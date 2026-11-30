@@ -23,6 +23,13 @@ jobs:
           GEOLINK_BUDGET_CAP_USD: "0.0"
           PYTHONPATH: .
         run: pytest test_geolink_all.py -v -k "not live_network"
+      - name: Run practical scenario in MOCK mode
+        env:
+          GEOLINK_MODE: mock
+          GEOLINK_LIVE_NETWORK: "0"
+          GEOLINK_BUDGET_CAP_USD: "0.0"
+          PYTHONPATH: .
+        run: python run_geolink_scenario.py
       - name: Run LIVE Gemini test if key secret exists
         if: ${{ env.GEMINI_API_KEY != '' }}
         env:
