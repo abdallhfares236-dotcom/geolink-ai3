@@ -24,7 +24,7 @@ jobs:
           PYTHONPATH: .
         run: pytest test_geolink_all.py -v -k "not live_network"
       - name: Run LIVE Gemini test if key secret exists
-        if: ${{ secrets.GEMINI_API_KEY != '' }}
+        if: ${{ secrets.GEMINI_API_KEY != "" }}
         env:
           GEOLINK_LIVE_NETWORK: "1"
           GEOLINK_MODE: live
