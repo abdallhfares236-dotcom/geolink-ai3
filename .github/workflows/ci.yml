@@ -32,3 +32,21 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PYTHONPATH: .
         run: pytest test_geolink_all.py -k "live_network and gemini" -v
+      - name: Run LIVE OpenAI test if key secret exists
+        if: ${{ env.OPENAI_API_KEY != '' }}
+        env:
+          GEOLINK_LIVE_NETWORK: "1"
+          GEOLINK_MODE: live
+          GEOLINK_BUDGET_CAP_USD: "0.05"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PYTHONPATH: .
+        run: pytest test_geolink_all.py -k "live_network and openai" -v
+      - name: Run LIVE DeepSeek test if key secret exists
+        if: ${{ env.DEEPSEEK_API_KEY != '' }}
+        env:
+          GEOLINK_LIVE_NETWORK: "1"
+          GEOLINK_MODE: live
+          GEOLINK_BUDGET_CAP_USD: "0.05"
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          PYTHONPATH: .
+        run: pytest test_geolink_all.py -k "live_network and deepseek" -v
