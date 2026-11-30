@@ -95,3 +95,41 @@ def test_live_network_gemini():
     resp = gw.generate(ModelRequest(task_type="general", prompt="Reply OK"), mode=ExecutionMode.LIVE)
     assert resp.is_mock is False
     assert len(resp.content.strip()) > 0
+
+
+@pytest.mark.skipif(
+    not LIVE_NETWORK_ENABLED or not os.getenv("OPENAI_API_KEY"),
+    reason="Requires GEOLINK_LIVE_NETWORK=1 and OPENAI_API_KEY",
+)
+def test_live_network_openai():
+    cfg = SystemConfig(mode=ExecutionMode.LIVE, budget_cap_usd=0.05)
+    gw = ModelGateway(config=cfg)
+    gw.register_adapter(
+        OpenAIProviderAdapter(
+            api_key=os.environ["OPENAI_API_KEY"],
+            pricing=ModelPricing(),
+            mode=ExecutionMode.LIVE,
+        )
+    )
+    resp = gw.generate(ModelRequest(task_type="general", prompt="Reply OK"), mode=ExecutionMode.LIVE)
+    assert resp.is_mock is False
+    assert len(resp.content.strip()) > 0
+
+
+@pytest.mark.skipif(
+    not LIVE_NETWORK_ENABLED or not os.getenv("DEEPSEEK_API_KEY"),
+    reason="Requires GEOLINK_LIVE_NETWORK=1 and DEEPSEEK_API_KEY",
+)
+def test_live_network_deepseek():
+    cfg = SystemConfig(mode=ExecutionMode.LIVE, budget_cap_usd=0.05)
+    gw = ModelGateway(config=cfg)
+    gw.register_adapter(
+        DeepSeekProviderAdapter(
+            api_key=os.environ["DEEPSEEK_API_KEY"],
+            pricing=ModelPricing(),
+            mode=ExecutionMode.LIVE,
+        )
+    )
+    resp = gw.generate(ModelRequest(task_type="general", prompt="Reply OK"), mode=ExecutionMode.LIVE)
+    assert resp.is_mock is False
+    assert len(resp.content.strip()) > 0
