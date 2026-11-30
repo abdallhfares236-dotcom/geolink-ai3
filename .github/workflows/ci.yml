@@ -1,0 +1,34 @@
+name: GeoLink AI CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - name: Run free MOCK suite
+        env:
+          GEOLINK_MODE: mock
+          GEOLINK_LIVE_NETWORK: "0"
+          GEOLINK_BUDGET_CAP_USD: "0.0"
+          PYTHONPATH: .
+        run: pytest test_geolink_all.py -v -k "not live_network"
+      - name: Run LIVE Gemini test if key secret exists
+        if: ${{ secrets.GEMINI_API_KEY != '' }}
+        env:
+          GEOLINK_LIVE_NETWORK: "1"
+          GEOLINK_MODE: live
+          GEOLINK_BUDGET_CAP_USD: "0.05"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PYTHONPATH: .
+        run: pytest test_geolink_all.py -k "live_network and gemini" -v
