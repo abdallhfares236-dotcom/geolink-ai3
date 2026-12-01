@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 from geolink_agents_and_orchestrator import (
@@ -24,6 +25,8 @@ from geolink_core_and_gateway import (
 )
 from geolink_master_training import LeadCommanderTrainer
 
+REPORT_PATH = Path("state/night_evolution_report.json")
+
 
 @dataclass(frozen=True)
 class OpenProviderConfig:
@@ -42,6 +45,27 @@ DEFAULT_OPEN_PROVIDERS: dict[str, OpenProviderConfig] = {
         env_key="DEEPSEEK_API_KEY",
         base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
         default_model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        live_enabled=os.getenv("GEOLINK_LIVE_NETWORK", "0") == "1",
+    ),
+    "groq_free": OpenProviderConfig(
+        name="groq_free",
+        env_key="GROQ_API_KEY",
+        base_url=os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+        default_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        live_enabled=os.getenv("GEOLINK_LIVE_NETWORK", "0") == "1",
+    ),
+    "openrouter_free": OpenProviderConfig(
+        name="openrouter_free",
+        env_key="OPENROUTER_API_KEY",
+        base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+        default_model=os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-r1:free"),
+        live_enabled=os.getenv("GEOLINK_LIVE_NETWORK", "0") == "1",
+    ),
+    "gemini_free": OpenProviderConfig(
+        name="gemini_free",
+        env_key="GEMINI_API_KEY",
+        base_url=os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
+        default_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
         live_enabled=os.getenv("GEOLINK_LIVE_NETWORK", "0") == "1",
     ),
     "open_local_ollama": OpenProviderConfig(
@@ -95,10 +119,18 @@ class CommanderConsole:
 
     def _register_default_adapters(self) -> None:
         self.gateway.register_adapter(
-            GeminiProviderAdapter(api_key=None, pricing=ModelPricing(), mode=ExecutionMode.MOCK)
+            GeminiProviderAdapter(
+                api_key=os.getenv("GEMINI_API_KEY"),
+                pricing=ModelPricing(),
+                mode=ExecutionMode.MOCK,
+            )
         )
         self.gateway.register_adapter(
-            OpenAIProviderAdapter(api_key=None, pricing=ModelPricing(), mode=ExecutionMode.MOCK)
+            OpenAIProviderAdapter(
+                api_key=os.getenv("OPENAI_API_KEY"),
+                pricing=ModelPricing(),
+                mode=ExecutionMode.MOCK,
+            )
         )
         self.gateway.register_adapter(
             DeepSeekProviderAdapter(
@@ -107,6 +139,16 @@ class CommanderConsole:
                 mode=ExecutionMode.MOCK,
             )
         )
+
+    def load_evolution_report(self) -> dict[str, Any]:
+        if REPORT_PATH.exists():
+            try:
+                data = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
 
     def inspect_open_provider(self, provider_name: str) -> dict[str, Any]:
         key = provider_name.strip().lower()
@@ -130,6 +172,13 @@ class CommanderConsole:
             "safe_fallback_mode": ExecutionMode.MOCK.value,
         }
 
+    def _detect_task_type(self, lowered_cmd: str) -> tuple[str, tuple[str, ...]]:
+        if any(k in lowered_cmd for k in ("كود", "برمج", "سكربت", "ملف", "python", "code", "bug", "error")):
+            return "coding", ("python", "developer", "engineer", "architect")
+        if any(k in lowered_cmd for k in ("تحليل", "بحث", "دراسة", "خطة", "plan", "research", "analysis")):
+            return "research", ("research", "analyst", "architect")
+        return "architecture", ("supervisor", "orchestrator", "coordinator", "lead")
+
     def execute_command(self, raw_command: str) -> dict[str, Any]:
         cmd = raw_command.strip()
         lowered = cmd.lower()
@@ -147,28 +196,69 @@ class CommanderConsole:
                 },
             }
 
-        if any(token in lowered for token in ("deepseek", "مفتوح", "open", "مزود", "provider")):
-            target = "deepseek" if "deepseek" in lowered or "دبسيك" in cmd else "open_local_ollama"
+        if any(token in lowered for token in ("تقرير", "انجاز", "إنجاز", "وردية", "report", "status")):
+            return {
+                "command": cmd,
+                "action": "evolution_report",
+                "mode": ExecutionMode.MOCK.value,
+                "report": self.load_evolution_report(),
+            }
+
+        if any(token in lowered for token in ("عائق", "عوائق", "obstacle", "obstacles", "مشاكل")):
+            report = self.load_evolution_report()
+            return {
+                "command": cmd,
+                "action": "obstacle_audit",
+                "mode": ExecutionMode.MOCK.value,
+                "total_bypassed": report.get("cumulative_obstacles_bypassed", 0),
+                "obstacles": report.get("recent_obstacles", []),
+            }
+
+        if any(token in lowered for token in ("deepseek", "groq", "gemini", "openrouter", "مفتوح", "open", "مزود", "provider")):
+            if "groq" in lowered:
+                target = "groq_free"
+            elif "gemini" in lowered or "جمناي" in cmd:
+                target = "gemini_free"
+            elif "openrouter" in lowered:
+                target = "openrouter_free"
+            elif "deepseek" in lowered or "دبسيك" in cmd:
+                target = "deepseek"
+            else:
+                target = "open_local_ollama"
             return {
                 "command": cmd,
                 "action": "open_provider_check",
                 "provider_status": self.inspect_open_provider(target),
             }
 
-        # مهمة عامة تُسند عبر المنسّق في وضع MOCK المجاني الآمن
+        task_type, agent_keywords = self._detect_task_type(lowered)
         task_id = f"{self.project_id}_cmd_{len(self.memory.decisions) + 1}"
         run_res = self.orchestrator.run_task_prompt(
             project_id=self.project_id,
             task_id=task_id,
             prompt=cmd,
-            task_type="architecture",
+            task_type=task_type,
             preferred_providers=("deepseek", "gemini", "openai"),
             mode=ExecutionMode.MOCK,
         )
+
+        assigned_agent = "lead"
+        try:
+            assigned_agent = self.trainer._resolve_agent_id(agent_keywords)
+            self.learning.record_task_outcome(
+                agent_id=assigned_agent,
+                success=True,
+                note=f"Command executed: {cmd[:100]}",
+            )
+        except Exception:
+            pass
+
         return {
             "command": cmd,
             "action": "direct_task_dispatched",
             "task_id": task_id,
+            "task_type": task_type,
+            "assigned_agent": assigned_agent,
             "mode": ExecutionMode.MOCK.value,
             "result": run_res,
         }
