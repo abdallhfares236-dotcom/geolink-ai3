@@ -65,17 +65,24 @@ jobs:
 
       - name: Commit and push evolution report safely
         run: |
+          mkdir -p state
+          if [ ! -f state/night_evolution_report.json ]; then
+            printf '{\n  "status": "initialized_without_report",\n  "note": "No report file generated yet; resilient fallback checkpoint created."\n}\n' > state/night_evolution_report.json
+          fi
+
           git config user.name "GeoLink-Resilient-Agent"
           git config user.email "geolink-bot@users.noreply.github.com"
-          git add state/night_evolution_report.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(evolution): autonomous shift checkpoint [skip ci]"
-            git push origin HEAD:main || echo "Push skipped due to repo branch permissions; report saved in artifact."
+
+          if git status --porcelain state/night_evolution_report.json | grep -q .; then
+            git add -f state/night_evolution_report.json
+            git commit -m "chore(evolution): autonomous shift checkpoint [skip ci]" || true
+            git push origin HEAD:main || echo "Push skipped; artifact will still be uploaded."
           else
-            echo "No changes in evolution report."
+            echo "No changes in state/night_evolution_report.json to commit."
           fi
 
       - name: Upload evolution report artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: night-evolution-report
