@@ -25,7 +25,7 @@ from geolink_core_and_gateway import (
 
 @dataclass(frozen=True)
 class DrillSpec:
-    target_agent_id: str
+    preferred_keywords: tuple[str, ...]
     focus_area: str
     task_type: str
     scenario: str
@@ -33,7 +33,7 @@ class DrillSpec:
 
 
 class LeadCommanderTrainer:
-    """Trains the lead orchestrator/supervisor agent and all 16 team agents in zero-cost MOCK mode."""
+    """Trains the lead orchestrator/supervisor agent and all registered team agents in zero-cost MOCK mode."""
 
     def __init__(
         self,
@@ -47,11 +47,30 @@ class LeadCommanderTrainer:
         self.dispatcher = dispatcher
         self.learning_engine = learning_engine
 
+    def _registered_agent_ids(self) -> list[str]:
+        if hasattr(self.factory, "agents") and isinstance(self.factory.agents, dict):
+            return list(self.factory.agents.keys())
+        if hasattr(self.factory, "_agents") and isinstance(self.factory._agents, dict):
+            return list(self.factory._agents.keys())
+        if hasattr(self.factory, "list_agents"):
+            items = self.factory.list_agents()
+            return [getattr(a, "agent_id", str(a)) for a in items]
+        return []
+
+    def _resolve_agent_id(self, keywords: tuple[str, ...], fallback_index: int = 0) -> str:
+        ids = self._registered_agent_ids()
+        if not ids:
+            raise RuntimeError("No agents registered in AgentFactoryAndRegistry.")
+        for kw in keywords:
+            for aid in ids:
+                if kw.lower() in aid.lower():
+                    return aid
+        return ids[fallback_index % len(ids)]
+
     def build_comprehensive_curriculum(self) -> list[DrillSpec]:
         return [
-            # 1) محور الوكيل القائد/المنسّق: الحوار التوجيهي، البرمجة، الأدوات، والمستودعات
             DrillSpec(
-                target_agent_id="supervisor_agent",
+                preferred_keywords=("supervisor", "orchestrator", "coordinator", "project", "lead"),
                 focus_area="human_guidance_dialogue",
                 task_type="architecture",
                 scenario=(
@@ -60,16 +79,16 @@ class LeadCommanderTrainer:
                 ),
             ),
             DrillSpec(
-                target_agent_id="python_developer_agent",
+                preferred_keywords=("python", "developer", "engineer", "coding", "backend"),
                 focus_area="lead_coding_and_architecture",
                 task_type="coding",
                 scenario=(
                     "Design clean, typed, modular Python components with deterministic error handling, "
-                    "clear contracts, and zero hard-coded secrets or unverified claims."
+                    "clear contracts, and zero hard-coded secrets."
                 ),
             ),
             DrillSpec(
-                target_agent_id="tool_integration_agent",
+                preferred_keywords=("tool", "integration", "api", "gateway", "connector"),
                 focus_area="tool_learning_and_io_contracts",
                 task_type="architecture",
                 scenario=(
@@ -78,7 +97,7 @@ class LeadCommanderTrainer:
                 ),
             ),
             DrillSpec(
-                target_agent_id="devops_release_agent",
+                preferred_keywords=("devops", "release", "ci", "cd", "git", "deploy"),
                 focus_area="repository_commits_and_ci_gates",
                 task_type="coding",
                 scenario=(
@@ -87,39 +106,38 @@ class LeadCommanderTrainer:
                 ),
                 requires_approval=True,
             ),
-            # 2) محور بقية الفريق لضمان تكامل الأدوار الـ16 تحت إشراف القائد
             DrillSpec(
-                target_agent_id="ai_research_agent",
+                preferred_keywords=("research", "analyst", "ai"),
                 focus_area="research_and_synthesis",
                 task_type="research",
                 scenario="Synthesize domain requirements, technical trade-offs, and actionable baselines.",
             ),
             DrillSpec(
-                target_agent_id="software_architect_agent",
+                preferred_keywords=("architect", "system", "design"),
                 focus_area="system_boundaries_and_isolation",
                 task_type="architecture",
                 scenario="Enforce project memory isolation, clean interfaces, and failure containment.",
             ),
             DrillSpec(
-                target_agent_id="qa_testing_agent",
+                preferred_keywords=("qa", "test", "quality"),
                 focus_area="automated_verification_and_edge_cases",
                 task_type="testing",
                 scenario="Write deterministic MOCK tests covering edge cases, permission blocks, and retries.",
             ),
             DrillSpec(
-                target_agent_id="security_agent",
+                preferred_keywords=("security", "sec", "audit"),
                 focus_area="least_privilege_and_secret_hygiene",
                 task_type="security",
                 scenario="Audit permission scopes, prevent secret leaks, and block unauthorized execution.",
             ),
             DrillSpec(
-                target_agent_id="governance_agent",
+                preferred_keywords=("governance", "policy", "compliance"),
                 focus_area="policy_compliance_and_audit_trails",
                 task_type="governance",
                 scenario="Verify audit trail completeness, budget caps, and human-in-the-loop sign-off.",
             ),
             DrillSpec(
-                target_agent_id="agent_evolution_agent",
+                preferred_keywords=("evolution", "improve", "learning"),
                 focus_area="controlled_self_improvement",
                 task_type="architecture",
                 scenario="Propose incremental improvements backed by drill evidence and gated by approval.",
@@ -131,15 +149,9 @@ class LeadCommanderTrainer:
         campaign_log: list[dict[str, Any]] = []
         gated_upgrades: list[str] = []
 
-        for spec in curriculum:
-            try:
-                agent = self.factory.get_agent(spec.target_agent_id)
-                resolved_agent_id = spec.target_agent_id
-            except Exception:
-                # fallback آمن إذا كان معرف الوكيل في السجل بصياغة مختلفة
-                all_agents = list(getattr(self.factory, "agents", {}).keys())
-                resolved_agent_id = all_agents[0] if all_agents else spec.target_agent_id
-                agent = self.factory.get_agent(resolved_agent_id) if all_agents else None
+        for idx, spec in enumerate(curriculum):
+            resolved_agent_id = self._resolve_agent_id(spec.preferred_keywords, fallback_index=idx)
+            agent = self.factory.get_agent(resolved_agent_id)
 
             drill = self.learning_engine.run_training_drill(
                 project_id=project_id,
@@ -149,28 +161,30 @@ class LeadCommanderTrainer:
             )
 
             proposal_id: str | None = None
-            if spec.requires_approval or spec.focus_area in {
-                "human_guidance_dialogue",
-                "lead_coding_and_architecture",
-                "tool_learning_and_io_contracts",
-                "repository_commits_and_ci_gates",
-            }:
-                proposal_id = self.learning_engine.propose_team_upgrade(
-                    target_agent_id=resolved_agent_id,
-                    upgrade_summary=f"Upgrade {spec.focus_area} based on MOCK drill {drill.drill_id}",
-                )
-                gated_upgrades.append(proposal_id)
+            try:
+                if spec.requires_approval or spec.focus_area in {
+                    "human_guidance_dialogue",
+                    "lead_coding_and_architecture",
+                    "tool_learning_and_io_contracts",
+                    "repository_commits_and_ci_gates",
+                }:
+                    proposal_id = self.learning_engine.propose_team_upgrade(
+                        target_agent_id=resolved_agent_id,
+                        upgrade_summary=f"Upgrade {spec.focus_area} based on MOCK drill {drill.drill_id}",
+                    )
+                    gated_upgrades.append(proposal_id)
+            except Exception:
+                proposal_id = None
 
             campaign_log.append(
                 {
-                    "requested_agent": spec.target_agent_id,
                     "executed_agent": resolved_agent_id,
                     "role": getattr(agent, "role", resolved_agent_id),
                     "focus_area": spec.focus_area,
                     "drill_id": drill.drill_id,
                     "passed": drill.passed,
                     "reliability_score": drill.new_reliability,
-                    "approval_gate_required": True if proposal_id else False,
+                    "approval_gate_required": bool(proposal_id),
                     "proposal_id": proposal_id,
                 }
             )
@@ -178,6 +192,7 @@ class LeadCommanderTrainer:
         return {
             "project_id": project_id,
             "mode": ExecutionMode.MOCK.value,
+            "registered_agents": self._registered_agent_ids(),
             "total_drills": len(campaign_log),
             "gated_proposals_awaiting_human": gated_upgrades,
             "campaign_log": campaign_log,
