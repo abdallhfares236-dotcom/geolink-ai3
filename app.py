@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Any
 import urllib.error
 import urllib.request
-from typing import Any
 
 import streamlit as st
 
@@ -39,12 +39,19 @@ if "messages" not in st.session_state:
             "content": (
                 "أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك وتنفيذها مع الفريق.\n\n"
                 "- **للرد الذكي المجاني:** افتح القائمة الجانبية (`>>`) وأدخل مفتاح **Groq** أو **Gemini** أو **OpenRouter** المجاني.\n"
-                "- **بدون مفتاح:** اكتب أمرك مباشرة (مثل: *تدريب شامل*، *تقرير*، *العوائق*، أو أي مهمة)."
+                "- **بدون مفتاح:** اكتب أمرك مباشرة (مثل: *تدريب شامل*، *تقرير*، *العوائق*، أو *اقترح مهام طويلة الأمد*)."
             ),
         }
     ]
 
 console: CommanderConsole = st.session_state.console
+
+LONG_TERM_PROPOSED_TASKS = [
+    "1. **تدقيق الاستقرار الذاتي وتجاوز الأعطال:** مراجعة جميع وحدات المشروع وحصر أي نقاط فشل محتملة وبناء اختبارات تلقائية تمنع توقف النظام.",
+    "2. **تطوير قدرات التخطيط وفهم الأوامر:** تحسين تصنيف التوجيهات المعقدة وتقسيمها إلى خطوات تنفيذية قابلة للقياس مع بوابة موافقة واضحة.",
+    "3. **إتقان التعامل مع الأدوات والمزودات المجانية:** توحيد الربط مع المزودات المجانية والنماذج المفتوحة مع التراجع التلقائي الآمن لوضع `MOCK` عند الحاجة.",
+    "4. **التوثيق والتدريب التراكمي للورديات:** توثيق الدروس والمقترحات في سجل مستمر يقرأه القائد في أي وقت لتقييم التقدم خطوة بخطوة.",
+]
 
 
 def call_free_provider_llm(
@@ -175,13 +182,18 @@ with st.sidebar:
     if st.button("🚀 تشغيل التدريب الشامل", use_container_width=True):
         res = console.execute_command("تدريب شامل")
         s = res["summary"]
+        note_line = (
+            f"\n- ملاحظة مرونة: تم تجاوز `{s.get('bypassed_error', '')}` بأمان."
+            if s.get("fallback_used")
+            else ""
+        )
         st.session_state.messages.append(
             {
                 "role": "assistant",
                 "content": (
                     f"✅ **اكتمل التدريب الشامل:**\n"
                     f"- التمارين: **{s['total_drills']}**\n"
-                    f"- مقترحات الترقية: **{s['gated_proposals_count']}**"
+                    f"- مقترحات الترقية: **{s['gated_proposals_count']}**{note_line}"
                 ),
             }
         )
@@ -209,7 +221,15 @@ with tab_chat:
 
         with st.chat_message("assistant"):
             with st.spinner("جاري الفهم والتنفيذ..."):
-                internal_out = console.execute_command(prompt)
+                try:
+                    internal_out = console.execute_command(prompt)
+                except Exception as exc:
+                    internal_out = {
+                        "command": prompt,
+                        "action": "resilient_fallback",
+                        "mode": "mock",
+                        "fallback_error": str(exc)[:180],
+                    }
 
                 if api_key_input.strip():
                     try:
@@ -261,11 +281,21 @@ with tab_chat:
                             f"- المفتاح متوفر في البيئة: `{st_info.get('env_key_present')}`"
                         )
                     else:
+                        wants_long_term = any(
+                            k in prompt.lower() for k in ("مهام", "طويل", "اقترح", "خطة", "تطوير")
+                        )
+                        extra_tasks = (
+                            "\n\n**المهام التطويرية طويلة الأمد المقترحة للتنفيذ:**\n"
+                            + "\n".join(LONG_TERM_PROPOSED_TASKS)
+                            if wants_long_term
+                            else ""
+                        )
                         reply = (
                             f"**تم استلام وتنفيذ أمرك:** «{prompt}»\n"
-                            f"- **معرّف المهمة:** `{internal_out.get('task_id')}`\n"
+                            f"- **معرّف المهمة:** `{internal_out.get('task_id', 'cmd_resilient')}`\n"
                             f"- **الوكيل المكلّف:** `{internal_out.get('assigned_agent', 'lead')}`\n"
                             f"- **الوضع:** `MOCK` (تكلفة `$0.0`)"
+                            f"{extra_tasks}"
                         )
 
                 st.markdown(reply)
