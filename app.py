@@ -4,13 +4,14 @@ import json
 import os
 import urllib.error
 import urllib.request
+from typing import Any
 
 import streamlit as st
 
 from geolink_command_interface import CommanderConsole
 
 st.set_page_config(
-    page_title="GeoLink AI | القائد والفريق",
+    page_title="GeoLink AI | غرفة القيادة",
     page_icon="🤖",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -22,6 +23,7 @@ st.markdown(
     .main .block-container { direction: rtl; text-align: right; }
     .stChatMessage { direction: rtl; text-align: right; }
     [data-testid="stSidebar"] { direction: rtl; text-align: right; }
+    [data-testid="stMetric"] { direction: rtl; text-align: right; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -35,9 +37,9 @@ if "messages" not in st.session_state:
         {
             "role": "assistant",
             "content": (
-                "أهلاً بك أيها القائد. أنا المنسّق العام لمنظومة **GeoLink AI**، وفريقي المكون من 16 وكيلاً جاهز لتنفيذ أوامرك.\n\n"
-                "- **للرد الذكي الحيّ:** افتح القائمة الجانبية (`>>`) وأدخل مفتاح **DeepSeek** أو أي مزود مفتوح.\n"
-                "- **للعمل المجاني بدون مفتاح:** اكتب رسالتك أو أمرك مباشرة في الأسفل وسأرد عليك وأوزّع المهام على الفريق."
+                "أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك وتنفيذها مع الفريق.\n\n"
+                "- **للرد الذكي المجاني:** افتح القائمة الجانبية (`>>`) وأدخل مفتاح **Groq** أو **Gemini** أو **OpenRouter** المجاني.\n"
+                "- **بدون مفتاح:** اكتب أمرك مباشرة (مثل: *تدريب شامل*، *تقرير*، *العوائق*، أو أي مهمة)."
             ),
         }
     ]
@@ -45,30 +47,64 @@ if "messages" not in st.session_state:
 console: CommanderConsole = st.session_state.console
 
 
-def call_live_commander_llm(
+def call_free_provider_llm(
     user_message: str,
+    internal_out: dict[str, Any],
     history: list[dict[str, str]],
+    provider: str,
     api_key: str,
     base_url: str,
     model_name: str,
 ) -> str:
-    agents_list = ", ".join(console.trainer._registered_agent_ids())
+    report = console.load_evolution_report()
     system_prompt = (
-        "أنت الوكيل القائد والمنسق العام لمنظومة GeoLink AI، تدير فريقاً من 16 وكيلاً متخصصاً "
-        f"({agents_list}). "
-        "تحدث بالعربية بوضوح واحترافية، واستقبل توجيهات القائد البشري، وحوّلها إلى خطوات عملية أو أكواد أو قرارات، "
-        "واحترم مبادئ الحوكمة والحد الأدنى للصلاحيات وعدم تنفيذ تغييرات خطيرة دون موافقة القائد."
+        "أنت الوكيل القائد لمنظومة GeoLink AI. "
+        f"إحصاءات التطور الحالية: ورديات={report.get('total_shifts_completed', 0)}، "
+        f"تمارين={report.get('cumulative_drills', 0)}، عوائق متجاوزة={report.get('cumulative_obstacles_bypassed', 0)}. "
+        f"نتيجة التنفيذ الداخلي: {json.dumps(internal_out, ensure_ascii=False)}. "
+        "أجب بالعربية بوضوح، واشرح كيف فهمت أمر القائد وما الخطوات المنفذة أو المقترحة."
     )
 
+    clean_key = api_key.strip()
+
+    if provider == "Google Gemini (مجاني)":
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name.strip()}:generateContent?key={clean_key}"
+        )
+        contents = []
+        for m in history[-6:]:
+            role = "user" if m["role"] == "user" else "model"
+            contents.append({"role": role, "parts": [{"text": m["content"]}]})
+        contents.append({"role": "user", "parts": [{"text": user_message}]})
+
+        payload = json.dumps(
+            {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": contents,
+                "generationConfig": {"temperature": 0.4},
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+
+    endpoint = base_url.rstrip("/") + "/chat/completions"
     chat_messages = [{"role": "system", "content": system_prompt}]
-    for m in history[-8:]:
+    for m in history[-6:]:
         chat_messages.append({"role": m["role"], "content": m["content"]})
     chat_messages.append({"role": "user", "content": user_message})
 
-    endpoint = base_url.rstrip("/") + "/chat/completions"
     payload = json.dumps(
         {
-            "model": model_name,
+            "model": model_name.strip(),
             "messages": chat_messages,
             "temperature": 0.4,
         }
@@ -79,7 +115,7 @@ def call_live_commander_llm(
         data=payload,
         headers={
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key.strip()}",
+            "Authorization": f"Bearer {clean_key}",
         },
         method="POST",
     )
@@ -89,113 +125,194 @@ def call_live_commander_llm(
 
 
 with st.sidebar:
-    st.subheader("لوحة قيادة GeoLink")
-    st.caption(f"الوضع الداخلي: `{console.config.mode.value.upper()}`")
+    st.subheader("⚙️ إعدادات المزود المجاني")
+    st.caption(f"الحد المالي: `${console.config.budget_cap_usd}` | الوضع: `MOCK`")
 
-    st.markdown("**🔌 ربط عقل المحادثة (DeepSeek / مفتوح)**")
-    provider_preset = st.selectbox(
+    provider_choice = st.selectbox(
         "المزود",
-        ["DeepSeek", "Groq (مجاني)", "OpenRouter", "مخصص (Custom URL)"],
+        [
+            "Groq (مجاني 100%)",
+            "Google Gemini (مجاني)",
+            "OpenRouter (نماذج مجانية)",
+            "DeepSeek",
+        ],
     )
 
-    default_urls = {
-        "DeepSeek": ("https://api.deepseek.com/v1", "deepseek-chat"),
-        "Groq (مجاني)": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
-        "OpenRouter": ("https://openrouter.ai/api/v1", "deepseek/deepseek-chat"),
-        "مخصص (Custom URL)": ("https://api.deepseek.com/v1", "deepseek-chat"),
+    presets = {
+        "Groq (مجاني 100%)": (
+            "https://api.groq.com/openai/v1",
+            "llama-3.3-70b-versatile",
+            os.getenv("GROQ_API_KEY", ""),
+        ),
+        "Google Gemini (مجاني)": (
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-2.5-flash",
+            os.getenv("GEMINI_API_KEY", ""),
+        ),
+        "OpenRouter (نماذج مجانية)": (
+            "https://openrouter.ai/api/v1",
+            "deepseek/deepseek-r1:free",
+            os.getenv("OPENROUTER_API_KEY", ""),
+        ),
+        "DeepSeek": (
+            "https://api.deepseek.com",
+            "deepseek-chat",
+            os.getenv("DEEPSEEK_API_KEY", ""),
+        ),
     }
-    preset_url, preset_model = default_urls[provider_preset]
 
+    default_url, default_model, env_key = presets[provider_choice]
     api_key_input = st.text_input(
-        "مفتاح API (اختياري)",
-        value=os.getenv("DEEPSEEK_API_KEY", ""),
+        "مفتاح API المجاني",
+        value=env_key,
         type="password",
-        placeholder="sk-...",
+        placeholder="اختياري...",
     )
-    base_url_input = st.text_input("رابط API Base URL", value=preset_url)
-    model_input = st.text_input("اسم النموذج", value=preset_model)
+    base_url_input = st.text_input("Base URL", value=default_url)
+    model_input = st.text_input("النموذج", value=default_model)
 
     st.divider()
-
-    if st.button("🚀 تشغيل التدريب الشامل للفريق", use_container_width=True):
-        try:
-            res = console.execute_command("تدريب شامل للقائد والفريق")
-            summary = res["summary"]
-            reply = (
-                f"✅ **اكتملت حملة التدريب الشاملة بنجاح:**\n"
-                f"- **التمارين المنفّذة:** {summary['total_drills']}\n"
-                f"- **مقترحات التطوير بانتظار موافقتك:** {summary['gated_proposals_count']}\n"
-                f"- **الوكلاء المتتبَّعون:** {summary['readiness']['tracked_agents']}"
-            )
-        except Exception as exc:
-            reply = f"⚠️ تعذّر إكمال التدريب: `{exc}`"
-        st.session_state.messages.append({"role": "assistant", "content": reply})
+    if st.button("🚀 تشغيل التدريب الشامل", use_container_width=True):
+        res = console.execute_command("تدريب شامل")
+        s = res["summary"]
+        st.session_state.messages.append(
+            {
+                "role": "assistant",
+                "content": (
+                    f"✅ **اكتمل التدريب الشامل:**\n"
+                    f"- التمارين: **{s['total_drills']}**\n"
+                    f"- مقترحات الترقية: **{s['gated_proposals_count']}**"
+                ),
+            }
+        )
         st.rerun()
 
-    if st.button("👥 عرض قائمة الوكلاء المسجلين", use_container_width=True):
-        agents = console.trainer._registered_agent_ids()
-        reply = "**فريق الوكلاء المسجّل تحت قيادتي:**\n" + "\n".join(f"- `{a}`" for a in agents)
-        st.session_state.messages.append({"role": "assistant", "content": reply})
-        st.rerun()
-
-    if st.button("🧹 مسح سجل المحادثة", use_container_width=True):
+    if st.button("🧹 مسح المحادثة", use_container_width=True):
         st.session_state.messages = st.session_state.messages[:1]
         st.rerun()
 
 st.title("🤖 GeoLink AI — غرفة القيادة")
 
-for msg in st.session_state.messages:
-    with st.chat_message(msg["role"]):
-        st.markdown(msg["content"])
+tab_chat, tab_reports, tab_obstacles = st.tabs(
+    ["💬 المحادثة والأوامر", "📊 التقارير والتطوير", "🛡️ العوائق"]
+)
 
-if prompt := st.chat_input("اكتب رسالتك أو توجيهك للوكيل القائد هنا..."):
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+with tab_chat:
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
 
-    with st.chat_message("assistant"):
-        with st.spinner("الوكيل القائد يعالج توجيهك..."):
-            # تسجيل التوجيه في سجل المنظومة الداخلي دائماً
-            internal_out = console.execute_command(prompt)
+    if prompt := st.chat_input("اكتب رسالتك أو أمرك هنا..."):
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
 
-            if api_key_input.strip():
-                try:
-                    reply = call_live_commander_llm(
-                        user_message=prompt,
-                        history=st.session_state.messages[:-1],
-                        api_key=api_key_input,
-                        base_url=base_url_input,
-                        model_name=model_input,
-                    )
-                except urllib.error.HTTPError as http_err:
-                    err_body = http_err.read().decode("utf-8", errors="ignore")
-                    reply = f"⚠️ خطأ من المزود (`{http_err.code}`): `{err_body[:200]}`"
-                except Exception as exc:
-                    reply = f"⚠️ تعذّر الاتصال بالمزود الحي (`{exc}`)، تم تسجيل المهمة محلياً."
-            else:
-                action = internal_out.get("action")
-                if action == "full_training_campaign":
-                    summary = internal_out["summary"]
-                    reply = (
-                        f"✅ **تم تنفيذ التدريب الشامل في وضع `{internal_out['mode']}`:**\n"
-                        f"- عدد التمارين: **{summary['total_drills']}**\n"
-                        f"- مقترحات الترقية بانتظار موافقتك: **{summary['gated_proposals_count']}**"
-                    )
-                elif action == "open_provider_check":
-                    st_info = internal_out["provider_status"]
-                    reply = (
-                        f"🔌 **فحص المزود المفتوح (`{st_info['provider']}`):**\n"
-                        f"- العنوان: `{st_info['base_url']}`\n"
-                        f"- النموذج: `{st_info['default_model']}`\n"
-                        f"- أدخل مفتاح API في القائمة الجانبية (`>>`) لتفعيل المحادثة الحيّة."
-                    )
+        with st.chat_message("assistant"):
+            with st.spinner("جاري الفهم والتنفيذ..."):
+                internal_out = console.execute_command(prompt)
+
+                if api_key_input.strip():
+                    try:
+                        reply = call_free_provider_llm(
+                            user_message=prompt,
+                            internal_out=internal_out,
+                            history=st.session_state.messages[:-1],
+                            provider=provider_choice,
+                            api_key=api_key_input,
+                            base_url=base_url_input,
+                            model_name=model_input,
+                        )
+                    except urllib.error.HTTPError as http_err:
+                        err_msg = http_err.read().decode("utf-8", errors="ignore")
+                        reply = f"⚠️ خطأ من المزود (`{http_err.code}`): `{err_msg[:180]}`"
+                    except Exception as exc:
+                        reply = f"⚠️ تعذّر الاتصال بالمزود (`{exc}`)؛ تم تنفيذ الأمر محلياً في وضع `MOCK`."
                 else:
-                    agents_count = len(console.trainer._registered_agent_ids())
-                    reply = (
-                        f"**استلمت توجيهك أيها القائد:** «{prompt}»\n\n"
-                        f"- **حالة التنفيذ الداخلي:** تم تسجيل المهمة (`{internal_out.get('task_id')}`) وتنسيقها مع الفريق ({agents_count} وكيلاً) في وضع `MOCK` المجاني.\n"
-                        f"- **ملاحظة:** لكي أردّ عليك بنقاش مفتوح وذكي على كل رسالة، افتح القائمة الجانبية (`>>`) وأدخل مفتاح **DeepSeek** أو **Groq (مجاني)**."
-                    )
+                    action = internal_out.get("action")
+                    if action == "full_training_campaign":
+                        s = internal_out["summary"]
+                        reply = (
+                            f"✅ **تم تنفيذ حملة التدريب الشاملة:**\n"
+                            f"- عدد التمارين: **{s['total_drills']}**\n"
+                            f"- المقترحات بانتظار موافقتك: **{s['gated_proposals_count']}**"
+                        )
+                    elif action == "evolution_report":
+                        rep = internal_out.get("report", {})
+                        reply = (
+                            f"📊 **تقرير التطور التراكمي:**\n"
+                            f"- الورديات المنجزة: **{rep.get('total_shifts_completed', 0)}**\n"
+                            f"- التمارين التراكمية: **{rep.get('cumulative_drills', 0)}**\n"
+                            f"- مراحل الخطة المنجزة: **{rep.get('cumulative_phases_completed', 0)}**\n"
+                            f"- العوائق المتجاوزة: **{rep.get('cumulative_obstacles_bypassed', 0)}**"
+                        )
+                    elif action == "obstacle_audit":
+                        obs_list = internal_out.get("obstacles", [])
+                        reply = (
+                            f"🛡️ **تقرير العوائق:**\n"
+                            f"- إجمالي العوائق المتجاوزة: **{internal_out.get('total_bypassed', 0)}**\n"
+                            f"- العوائق المسجلة حديثاً: **{len(obs_list)}** (راجع تبويب *العوائق* للتفاصيل)."
+                        )
+                    elif action == "open_provider_check":
+                        st_info = internal_out.get("provider_status", {})
+                        reply = (
+                            f"🔌 **فحص المزود (`{st_info.get('provider')}`):**\n"
+                            f"- العنوان: `{st_info.get('base_url')}`\n"
+                            f"- النموذج: `{st_info.get('default_model')}`\n"
+                            f"- المفتاح متوفر في البيئة: `{st_info.get('env_key_present')}`"
+                        )
+                    else:
+                        reply = (
+                            f"**تم استلام وتنفيذ أمرك:** «{prompt}»\n"
+                            f"- **معرّف المهمة:** `{internal_out.get('task_id')}`\n"
+                            f"- **الوكيل المكلّف:** `{internal_out.get('assigned_agent', 'lead')}`\n"
+                            f"- **الوضع:** `MOCK` (تكلفة `$0.0`)"
+                        )
 
-            st.markdown(reply)
-            st.session_state.messages.append({"role": "assistant", "content": reply})
+                st.markdown(reply)
+                st.session_state.messages.append({"role": "assistant", "content": reply})
+
+with tab_reports:
+    st.subheader("📊 التقارير وخطة التطوير")
+    report = console.load_evolution_report()
+    if not report:
+        st.info("لا يوجد تقرير محفوظ في `state/night_evolution_report.json` حتى الآن.")
+    else:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("الورديات", report.get("total_shifts_completed", 0))
+        c2.metric("التمارين", report.get("cumulative_drills", 0))
+        c3.metric("المراحل", report.get("cumulative_phases_completed", 0))
+        c4.metric("العوائق المتجاوزة", report.get("cumulative_obstacles_bypassed", 0))
+
+        roadmap = report.get("roadmap_progress", {})
+        if roadmap:
+            st.markdown("### 🗺️ مراحل خطة التطوير")
+            st.dataframe(
+                [
+                    {
+                        "المرحلة": k,
+                        "الوصف": v.get("last_note", "-"),
+                        "الدورات": v.get("runs", 0),
+                        "الحالة": v.get("status", "-"),
+                    }
+                    for k, v in roadmap.items()
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        if report.get("shifts_history"):
+            with st.expander("🕒 سجل الورديات"):
+                st.json(report["shifts_history"][-5:])
+
+with tab_obstacles:
+    st.subheader("🛡️ العوائق والتعافي الذاتي")
+    report = console.load_evolution_report()
+    obstacles = report.get("recent_obstacles", [])
+    if not obstacles:
+        st.success("لا توجد عوائق مسجلة حالياً.")
+    else:
+        for i, obs in enumerate(reversed(obstacles), start=1):
+            with st.expander(f"عائق #{i} — {obs.get('phase_id', 'N/A')} ({obs.get('error_type', 'Error')})"):
+                st.markdown(f"- **الوقت:** `{obs.get('timestamp_utc', 'N/A')}`")
+                st.markdown(f"- **السبب:** `{obs.get('message', '')}`")
+                st.markdown(f"- **المعالجة:** {obs.get('bypass_action', '')}")
