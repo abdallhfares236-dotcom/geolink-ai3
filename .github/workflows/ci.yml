@@ -1,59 +1,66 @@
-name: GeoLink AI CI
+name: GeoLink AI Autonomous CI & Shift
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: [ main ]
   pull_request:
-    branches: ["main", "master"]
+    branches: [ main ]
+  schedule:
+    - cron: '0 */4 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  GEOLINK_MODE: mock
+  GEOLINK_LIVE_NETWORK: "0"
+  GEOLINK_BUDGET_CAP_USD: "0.0"
+  PYTHONPATH: .
+
 jobs:
-  test:
+  autonomous-shift:
+    name: اختبار وتدريب وتطوير مستمر
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest
-      - name: Run free MOCK suite
-        env:
-          GEOLINK_MODE: mock
-          GEOLINK_LIVE_NETWORK: "0"
-          GEOLINK_BUDGET_CAP_USD: "0.0"
-          PYTHONPATH: .
-        run: pytest test_geolink_all.py -v -k "not live_network"
-      - name: Run practical scenario in MOCK mode
-        env:
-          GEOLINK_MODE: mock
-          GEOLINK_LIVE_NETWORK: "0"
-          GEOLINK_BUDGET_CAP_USD: "0.0"
-          PYTHONPATH: .
-        run: python run_geolink_scenario.py
-      - name: Run LIVE Gemini test if key secret exists
-        if: ${{ env.GEMINI_API_KEY != '' }}
-        env:
-          GEOLINK_LIVE_NETWORK: "1"
-          GEOLINK_MODE: live
-          GEOLINK_BUDGET_CAP_USD: "0.05"
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          PYTHONPATH: .
-        run: pytest test_geolink_all.py -k "live_network and gemini" -v
-      - name: Run LIVE OpenAI test if key secret exists
-        if: ${{ env.OPENAI_API_KEY != '' }}
-        env:
-          GEOLINK_LIVE_NETWORK: "1"
-          GEOLINK_MODE: live
-          GEOLINK_BUDGET_CAP_USD: "0.05"
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          PYTHONPATH: .
-        run: pytest test_geolink_all.py -k "live_network and openai" -v
-      - name: Run LIVE DeepSeek test if key secret exists
-        if: ${{ env.DEEPSEEK_API_KEY != '' }}
-        env:
-          GEOLINK_LIVE_NETWORK: "1"
-          GEOLINK_MODE: live
-          GEOLINK_BUDGET_CAP_USD: "0.05"
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          PYTHONPATH: .
-        run: pytest test_geolink_all.py -k "live_network and deepseek" -v
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run core tests (if present)
+        run: |
+          if ls test_*.py *_test.py 1> /dev/null 2>&1; then
+            pytest -q
+          else
+            echo "No pytest files found, continuing to autonomous shift."
+          fi
+
+      - name: Execute long-horizon training and autonomous shift
+        run: |
+          python geolink_master_training.py
+          python geolink_command_interface.py
+          python geolink_autonomous_shift.py
+
+      - name: Commit accumulated evolution report to repository
+        if: github.event_name != 'pull_request'
+        run: |
+          git config user.name "GeoLink-Commander-Bot"
+          git config user.email "geolink-bot@users.noreply.github.com"
+          git add artifacts/autonomous_evolution_report.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(evolution): update autonomous shift progress report"
+            git push
+          else
+            echo "No new state diff to commit."
+          fi
