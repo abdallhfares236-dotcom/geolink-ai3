@@ -37,21 +37,105 @@ if "messages" not in st.session_state:
         {
             "role": "assistant",
             "content": (
-                "أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك وتنفيذها مع الفريق.\n\n"
-                "- **للرد الذكي المجاني:** افتح القائمة الجانبية (`>>`) وأدخل مفتاح **Groq** أو **Gemini** أو **OpenRouter** المجاني.\n"
-                "- **بدون مفتاح:** اكتب أمرك مباشرة (مثل: *تدريب شامل*، *تقرير*، *العوائق*، أو *اقترح مهام طويلة الأمد*)."
+                "أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك وأسئلتك.\n\n"
+                "- **للرد الذكي الحر (أقوى فهم لغوي):** افتح القائمة الجانبية (`>>`) وأدخل مفتاح **Gemini** أو **Groq** أو **OpenRouter** المجاني.\n"
+                "- **في الوضع المجاني بدون مفتاح (`MOCK`):** أجيبك من بيانات الجلسة والوكلاء والتقارير (جرّب السؤال: *ماذا فعل فريق الوكلاء* أو *تقرير* أو *العوائق*)."
             ),
         }
     ]
 
 console: CommanderConsole = st.session_state.console
 
-LONG_TERM_PROPOSED_TASKS = [
-    "1. **تدقيق الاستقرار الذاتي وتجاوز الأعطال:** مراجعة جميع وحدات المشروع وحصر أي نقاط فشل محتملة وبناء اختبارات تلقائية تمنع توقف النظام.",
-    "2. **تطوير قدرات التخطيط وفهم الأوامر:** تحسين تصنيف التوجيهات المعقدة وتقسيمها إلى خطوات تنفيذية قابلة للقياس مع بوابة موافقة واضحة.",
-    "3. **إتقان التعامل مع الأدوات والمزودات المجانية:** توحيد الربط مع المزودات المجانية والنماذج المفتوحة مع التراجع التلقائي الآمن لوضع `MOCK` عند الحاجة.",
-    "4. **التوثيق والتدريب التراكمي للورديات:** توثيق الدروس والمقترحات في سجل مستمر يقرأه القائد في أي وقت لتقييم التقدم خطوة بخطوة.",
-]
+
+def build_smart_mock_reply(prompt: str, internal_out: dict[str, Any], history: list[dict[str, str]]) -> str:
+    lowered = prompt.strip().lower()
+    report = console.load_evolution_report()
+
+    try:
+        agents = console.trainer._registered_agent_ids()
+    except Exception:
+        agents = ["agent_project_manager_agent"]
+
+    user_turns = [m["content"] for m in history if m.get("role") == "user"]
+    recent_cmds = user_turns[-4:] if user_turns else [prompt]
+
+    action = internal_out.get("action")
+
+    if action == "full_training_campaign":
+        s = internal_out.get("summary", {})
+        note_line = (
+            f"\n- **ملاحظة مرونة:** تم تجاوز `{s.get('bypassed_error', '')}` بأمان."
+            if s.get("fallback_used")
+            else ""
+        )
+        return (
+            f"✅ **اكتملت دورة التدريب (`MOCK`):**\n"
+            f"- **التمارين المنفّذة:** {s.get('total_drills', 0)}\n"
+            f"- **مقترحات الترقية:** {s.get('gated_proposals_count', 0)}\n"
+            f"- **الوكلاء المتتبَّعون:** {s.get('readiness', {}).get('tracked_agents', len(agents))}{note_line}"
+        )
+
+    if action == "evolution_report":
+        if not report:
+            return (
+                "📊 **حالة التقرير التراكمي (`state/night_evolution_report.json`):**\n"
+                "- لا يوجد ملف تقرير محفوظ حالياً أو لم يُسجّل بعد.\n"
+                "- راجع تبويب **📊 التقارير والتطوير** لمتابعة البيانات عند توفرها."
+            )
+        return (
+            f"📊 **ملخص التقرير التراكمي:**\n"
+            f"- **الورديات المنجزة:** {report.get('total_shifts_completed', 0)}\n"
+            f"- **التمارين التراكمية:** {report.get('cumulative_drills', 0)}\n"
+            f"- **المراحل المنجزة:** {report.get('cumulative_phases_completed', 0)}\n"
+            f"- **العوائق المتجاوزة:** {report.get('cumulative_obstacles_bypassed', 0)}\n"
+            f"- **آخر تحديث (UTC):** `{report.get('last_updated_utc', 'غير متوفر')}`"
+        )
+
+    if action == "obstacle_audit":
+        obs_list = internal_out.get("obstacles", [])
+        return (
+            f"🛡️ **ملخص العوائق والتعافي الذاتي:**\n"
+            f"- **إجمالي العوائق المتجاوزة:** {internal_out.get('total_bypassed', 0)}\n"
+            f"- **العوائق المسجلة حديثاً:** {len(obs_list)}\n"
+            f"- يمكنك فحص التفاصيل في تبويب **🛡️ العوائق**."
+        )
+
+    if action == "open_provider_check":
+        st_info = internal_out.get("provider_status", {})
+        return (
+            f"🔌 **فحص المزود (`{st_info.get('provider')}`):**\n"
+            f"- **العنوان:** `{st_info.get('base_url')}`\n"
+            f"- **النموذج:** `{st_info.get('default_model')}`\n"
+            f"- **المفتاح متوفر في البيئة:** `{st_info.get('env_key_present')}`"
+        )
+
+    # فهم أسئلة متابعة الفريق والأداء
+    if any(k in lowered for k in ("فريق", "الوكلاء", "ماذا فعل", "سويت", "انجزت", "إنجازاتك", "حالك")):
+        cmds_preview = " | ".join(recent_cmds[-3:])
+        return (
+            f"👥 **ماذا فعل الفريق والنظام في هذه الجلسة (`MOCK`):**\n"
+            f"- **الوكيل المكلّف حالياً:** `{internal_out.get('assigned_agent', 'agent_project_manager_agent')}` (ضمن فريق يضم {len(agents)} وكلاء مسجلين).\n"
+            f"- **المهمة المسجّلة:** `{internal_out.get('task_id', 'cmd')}`.\n"
+            f"- **آخر توجيهاتك التي استقبلتها الجلسة:** {cmds_preview}.\n"
+            f"- **حالة السجل الليلي:** ورديات={report.get('total_shifts_completed', 0)}، عوائق متجاوزة={report.get('cumulative_obstacles_bypassed', 0)}.\n"
+            f"- *ملاحظة:* في وضع `MOCK` لا يولّد النظام نصوصاً حوارية حرة؛ لتفعيل حوار يشرح التفاصيل بدقة، أضف مفتاح **Gemini** أو **Groq** المجاني من القائمة الجانبية (`>>`)."
+        )
+
+    # فهم طلبات تطوير الفهم اللغوي والصياغة
+    if any(k in lowered for k in ("لغو", "لغتي", "افهم", "تفهم", "صياغ", "لغة")):
+        return (
+            "🧠 **توضيح حول الفهم اللغوي والقدرات الحالية:**\n"
+            "- **ما أستطيع فعله الآن (`MOCK`):** تصنيف الأوامر الشائعة (مثل *تدريب*، *تقرير*، *عوائق*، *فريق*، *مزود*) وتسجيل المهام بأمان دون توقف.\n"
+            "- **لماذا لا أستطيع توليد حوار لغوي حر ومرن الآن؟** لأنني أعمل بدون مفتاح نموذج لغوي (`LLM`) نشط في الجلسة الحالية.\n"
+            "- **الخطوة العملية:** متى ربطت مفتاح **Gemini** (`gemini-2.5-flash`) أو **Groq** (`llama-3.3-70b-versatile`) المجاني، سأقرأ سؤالك بحرية وأجيبك مباشرة بلغتك."
+        )
+
+    return (
+        f"**تم تسجيل توجيهك:** «{prompt}»\n"
+        f"- **الوكيل المكلّف:** `{internal_out.get('assigned_agent', 'agent_project_manager_agent')}`\n"
+        f"- **معرّف المهمة:** `{internal_out.get('task_id', 'cmd')}`\n"
+        f"- **الوضع الحالي:** `MOCK` (تكلفة `$0.0` — لتفعيل الردود الحوارية الحرة أضف مفتاحاً مجانياً من القائمة الجانبية `>>`)."
+    )
 
 
 def call_free_provider_llm(
@@ -69,7 +153,7 @@ def call_free_provider_llm(
         f"إحصاءات التطور الحالية: ورديات={report.get('total_shifts_completed', 0)}، "
         f"تمارين={report.get('cumulative_drills', 0)}، عوائق متجاوزة={report.get('cumulative_obstacles_bypassed', 0)}. "
         f"نتيجة التنفيذ الداخلي: {json.dumps(internal_out, ensure_ascii=False)}. "
-        "أجب بالعربية بوضوح، واشرح كيف فهمت أمر القائد وما الخطوات المنفذة أو المقترحة."
+        "أجب بالعربية بوضوح ومباشرة على سؤال أو أمر القائد، واشرح ما تم أو ما هو متاح بصدق ودقة."
     )
 
     clean_key = api_key.strip()
@@ -244,59 +328,17 @@ with tab_chat:
                         )
                     except urllib.error.HTTPError as http_err:
                         err_msg = http_err.read().decode("utf-8", errors="ignore")
-                        reply = f"⚠️ خطأ من المزود (`{http_err.code}`): `{err_msg[:180]}`"
+                        reply = (
+                            f"⚠️ خطأ من المزود (`{http_err.code}`): `{err_msg[:180]}`\n\n"
+                            + build_smart_mock_reply(prompt, internal_out, st.session_state.messages[:-1])
+                        )
                     except Exception as exc:
-                        reply = f"⚠️ تعذّر الاتصال بالمزود (`{exc}`)؛ تم تنفيذ الأمر محلياً في وضع `MOCK`."
+                        reply = (
+                            f"⚠️ تعذّر الاتصال بالمزود (`{exc}`).\n\n"
+                            + build_smart_mock_reply(prompt, internal_out, st.session_state.messages[:-1])
+                        )
                 else:
-                    action = internal_out.get("action")
-                    if action == "full_training_campaign":
-                        s = internal_out["summary"]
-                        reply = (
-                            f"✅ **تم تنفيذ حملة التدريب الشاملة:**\n"
-                            f"- عدد التمارين: **{s['total_drills']}**\n"
-                            f"- المقترحات بانتظار موافقتك: **{s['gated_proposals_count']}**"
-                        )
-                    elif action == "evolution_report":
-                        rep = internal_out.get("report", {})
-                        reply = (
-                            f"📊 **تقرير التطور التراكمي:**\n"
-                            f"- الورديات المنجزة: **{rep.get('total_shifts_completed', 0)}**\n"
-                            f"- التمارين التراكمية: **{rep.get('cumulative_drills', 0)}**\n"
-                            f"- مراحل الخطة المنجزة: **{rep.get('cumulative_phases_completed', 0)}**\n"
-                            f"- العوائق المتجاوزة: **{rep.get('cumulative_obstacles_bypassed', 0)}**"
-                        )
-                    elif action == "obstacle_audit":
-                        obs_list = internal_out.get("obstacles", [])
-                        reply = (
-                            f"🛡️ **تقرير العوائق:**\n"
-                            f"- إجمالي العوائق المتجاوزة: **{internal_out.get('total_bypassed', 0)}**\n"
-                            f"- العوائق المسجلة حديثاً: **{len(obs_list)}** (راجع تبويب *العوائق* للتفاصيل)."
-                        )
-                    elif action == "open_provider_check":
-                        st_info = internal_out.get("provider_status", {})
-                        reply = (
-                            f"🔌 **فحص المزود (`{st_info.get('provider')}`):**\n"
-                            f"- العنوان: `{st_info.get('base_url')}`\n"
-                            f"- النموذج: `{st_info.get('default_model')}`\n"
-                            f"- المفتاح متوفر في البيئة: `{st_info.get('env_key_present')}`"
-                        )
-                    else:
-                        wants_long_term = any(
-                            k in prompt.lower() for k in ("مهام", "طويل", "اقترح", "خطة", "تطوير")
-                        )
-                        extra_tasks = (
-                            "\n\n**المهام التطويرية طويلة الأمد المقترحة للتنفيذ:**\n"
-                            + "\n".join(LONG_TERM_PROPOSED_TASKS)
-                            if wants_long_term
-                            else ""
-                        )
-                        reply = (
-                            f"**تم استلام وتنفيذ أمرك:** «{prompt}»\n"
-                            f"- **معرّف المهمة:** `{internal_out.get('task_id', 'cmd_resilient')}`\n"
-                            f"- **الوكيل المكلّف:** `{internal_out.get('assigned_agent', 'lead')}`\n"
-                            f"- **الوضع:** `MOCK` (تكلفة `$0.0`)"
-                            f"{extra_tasks}"
-                        )
+                    reply = build_smart_mock_reply(prompt, internal_out, st.session_state.messages[:-1])
 
                 st.markdown(reply)
                 st.session_state.messages.append({"role": "assistant", "content": reply})
