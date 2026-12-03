@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import streamlit as st
 
 from geolink_command_interface import CommanderConsole
+from github_self_evolver import GitHubSelfEvolver
 
 st.set_page_config(
     page_title="GeoLink AI | غرفة القيادة",
@@ -37,105 +41,175 @@ if "messages" not in st.session_state:
         {
             "role": "assistant",
             "content": (
-                "أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك وأسئلتك.\n\n"
-                "- **للرد الذكي الحر (أقوى فهم لغوي):** افتح القائمة الجانبية (`>>`) وأدخل مفتاح **Gemini** أو **Groq** أو **OpenRouter** المجاني.\n"
-                "- **في الوضع المجاني بدون مفتاح (`MOCK`):** أجيبك من بيانات الجلسة والوكلاء والتقارير (جرّب السؤال: *ماذا فعل فريق الوكلاء* أو *تقرير* أو *العوائق*)."
+                "أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك، والبحث في الويب، ومحاورتك، "
+                "وتطوير ملفاتي البرمجية ورفعها إلى GitHub بأمان.\n\n"
+                "- **للبحث في الويب:** ابدأ رسالتك بكلمة *ابحث* أو *ابحث في الويب*.\n"
+                "- **لتطوير ملف ورفعه إلى GitHub:** اطلب تطوير ملف محدد مثل *طوّر ملف geolink_evolved_skills.py ...*."
             ),
         }
     ]
 
 console: CommanderConsole = st.session_state.console
+evolver = GitHubSelfEvolver()
 
 
-def build_smart_mock_reply(prompt: str, internal_out: dict[str, Any], history: list[dict[str, str]]) -> str:
-    lowered = prompt.strip().lower()
-    report = console.load_evolution_report()
+def should_search_web(prompt: str) -> bool:
+    """تحديد ما إذا كان الطلب يستدعي البحث في الويب."""
+    text = prompt.strip().lower()
+    if not text:
+        return False
+    web_keywords = (
+        "ابحث",
+        "بحث",
+        "في الويب",
+        "بالويب",
+        "انترنت",
+        "الإنترنت",
+        "أخبار",
+        "اخبار",
+        "ما الجديد",
+        "أحدث",
+        "احدث",
+        "سعر",
+        "تحديث",
+        "search",
+        "google",
+        "web",
+    )
+    return any(k in text for k in web_keywords)
+
+
+def clean_search_query(prompt: str) -> str:
+    """تنظيف عبارة البحث من الكلمات التمهيدية لزيادة دقة النتائج."""
+    q = prompt.strip()
+    prefixes = [
+        "ابحث في الويب عن",
+        "ابحث في الويب",
+        "ابحث عن",
+        "ابحث",
+        "بحث عن",
+        "ما الجديد حول",
+        "ما الجديد عن",
+    ]
+    lower_q = q.lower()
+    for p in prefixes:
+        if lower_q.startswith(p):
+            q = q[len(p) :].strip(" :،-؟?")
+            break
+    return q or prompt.strip()
+
+
+def search_web_free(query: str, max_results: int = 4) -> list[dict[str, str]]:
+    """بحث ويب مجاني بدون مفتاح مدفوع."""
+    cleaned = clean_search_query(query)
+    if not cleaned:
+        return []
+
+    results: list[dict[str, str]] = []
 
     try:
-        agents = console.trainer._registered_agent_ids()
+        from duckduckgo_search import DDGS  # type: ignore
+
+        with DDGS() as ddgs:
+            for item in ddgs.text(cleaned, max_results=max_results):
+                results.append(
+                    {
+                        "title": str(item.get("title", "")).strip(),
+                        "url": str(item.get("href", "")).strip(),
+                        "snippet": str(item.get("body", "")).strip(),
+                    }
+                )
+        if results:
+            return results[:max_results]
     except Exception:
-        agents = ["agent_project_manager_agent"]
+        pass
 
-    user_turns = [m["content"] for m in history if m.get("role") == "user"]
-    recent_cmds = user_turns[-4:] if user_turns else [prompt]
-
-    action = internal_out.get("action")
-
-    if action == "full_training_campaign":
-        s = internal_out.get("summary", {})
-        note_line = (
-            f"\n- **ملاحظة مرونة:** تم تجاوز `{s.get('bypassed_error', '')}` بأمان."
-            if s.get("fallback_used")
-            else ""
+    try:
+        encoded_q = urllib.parse.quote_plus(cleaned)
+        url = (
+            f"https://api.duckduckgo.com/?q={encoded_q}"
+            f"&format=json&no_html=1&skip_disambig=1"
         )
-        return (
-            f"✅ **اكتملت دورة التدريب (`MOCK`):**\n"
-            f"- **التمارين المنفّذة:** {s.get('total_drills', 0)}\n"
-            f"- **مقترحات الترقية:** {s.get('gated_proposals_count', 0)}\n"
-            f"- **الوكلاء المتتبَّعون:** {s.get('readiness', {}).get('tracked_agents', len(agents))}{note_line}"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "GeoLink-AI-Agent/1.0"},
+            method="GET",
         )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
 
-    if action == "evolution_report":
-        if not report:
-            return (
-                "📊 **حالة التقرير التراكمي (`state/night_evolution_report.json`):**\n"
-                "- لا يوجد ملف تقرير محفوظ حالياً أو لم يُسجّل بعد.\n"
-                "- راجع تبويب **📊 التقارير والتطوير** لمتابعة البيانات عند توفرها."
+        if data.get("AbstractText"):
+            results.append(
+                {
+                    "title": str(data.get("Heading") or cleaned).strip(),
+                    "url": str(data.get("AbstractURL") or "https://duckduckgo.com").strip(),
+                    "snippet": str(data.get("AbstractText")).strip(),
+                }
             )
-        return (
-            f"📊 **ملخص التقرير التراكمي:**\n"
-            f"- **الورديات المنجزة:** {report.get('total_shifts_completed', 0)}\n"
-            f"- **التمارين التراكمية:** {report.get('cumulative_drills', 0)}\n"
-            f"- **المراحل المنجزة:** {report.get('cumulative_phases_completed', 0)}\n"
-            f"- **العوائق المتجاوزة:** {report.get('cumulative_obstacles_bypassed', 0)}\n"
-            f"- **آخر تحديث (UTC):** `{report.get('last_updated_utc', 'غير متوفر')}`"
-        )
 
-    if action == "obstacle_audit":
-        obs_list = internal_out.get("obstacles", [])
-        return (
-            f"🛡️ **ملخص العوائق والتعافي الذاتي:**\n"
-            f"- **إجمالي العوائق المتجاوزة:** {internal_out.get('total_bypassed', 0)}\n"
-            f"- **العوائق المسجلة حديثاً:** {len(obs_list)}\n"
-            f"- يمكنك فحص التفاصيل في تبويب **🛡️ العوائق**."
-        )
+        for topic in data.get("RelatedTopics", [])[:max_results]:
+            if isinstance(topic, dict) and topic.get("Text"):
+                txt = str(topic.get("Text")).strip()
+                results.append(
+                    {
+                        "title": txt[:80],
+                        "url": str(topic.get("FirstURL") or "https://duckduckgo.com").strip(),
+                        "snippet": txt,
+                    }
+                )
+    except Exception:
+        pass
 
-    if action == "open_provider_check":
-        st_info = internal_out.get("provider_status", {})
-        return (
-            f"🔌 **فحص المزود (`{st_info.get('provider')}`):**\n"
-            f"- **العنوان:** `{st_info.get('base_url')}`\n"
-            f"- **النموذج:** `{st_info.get('default_model')}`\n"
-            f"- **المفتاح متوفر في البيئة:** `{st_info.get('env_key_present')}`"
-        )
+    return results[:max_results]
 
-    # فهم أسئلة متابعة الفريق والأداء
-    if any(k in lowered for k in ("فريق", "الوكلاء", "ماذا فعل", "سويت", "انجزت", "إنجازاتك", "حالك")):
-        cmds_preview = " | ".join(recent_cmds[-3:])
-        return (
-            f"👥 **ماذا فعل الفريق والنظام في هذه الجلسة (`MOCK`):**\n"
-            f"- **الوكيل المكلّف حالياً:** `{internal_out.get('assigned_agent', 'agent_project_manager_agent')}` (ضمن فريق يضم {len(agents)} وكلاء مسجلين).\n"
-            f"- **المهمة المسجّلة:** `{internal_out.get('task_id', 'cmd')}`.\n"
-            f"- **آخر توجيهاتك التي استقبلتها الجلسة:** {cmds_preview}.\n"
-            f"- **حالة السجل الليلي:** ورديات={report.get('total_shifts_completed', 0)}، عوائق متجاوزة={report.get('cumulative_obstacles_bypassed', 0)}.\n"
-            f"- *ملاحظة:* في وضع `MOCK` لا يولّد النظام نصوصاً حوارية حرة؛ لتفعيل حوار يشرح التفاصيل بدقة، أضف مفتاح **Gemini** أو **Groq** المجاني من القائمة الجانبية (`>>`)."
-        )
 
-    # فهم طلبات تطوير الفهم اللغوي والصياغة
-    if any(k in lowered for k in ("لغو", "لغتي", "افهم", "تفهم", "صياغ", "لغة")):
-        return (
-            "🧠 **توضيح حول الفهم اللغوي والقدرات الحالية:**\n"
-            "- **ما أستطيع فعله الآن (`MOCK`):** تصنيف الأوامر الشائعة (مثل *تدريب*، *تقرير*، *عوائق*، *فريق*، *مزود*) وتسجيل المهام بأمان دون توقف.\n"
-            "- **لماذا لا أستطيع توليد حوار لغوي حر ومرن الآن؟** لأنني أعمل بدون مفتاح نموذج لغوي (`LLM`) نشط في الجلسة الحالية.\n"
-            "- **الخطوة العملية:** متى ربطت مفتاح **Gemini** (`gemini-2.5-flash`) أو **Groq** (`llama-3.3-70b-versatile`) المجاني، سأقرأ سؤالك بحرية وأجيبك مباشرة بلغتك."
-        )
+def format_web_results_markdown(web_results: list[dict[str, str]]) -> str:
+    """تنسيق نتائج البحث للعرض المباشر."""
+    if not web_results:
+        return "🌐 **البحث في الويب:** لم يتم العثور على نتائج واضحة حالياً أو تعذّر الوصول للشبكة."
 
-    return (
-        f"**تم تسجيل توجيهك:** «{prompt}»\n"
-        f"- **الوكيل المكلّف:** `{internal_out.get('assigned_agent', 'agent_project_manager_agent')}`\n"
-        f"- **معرّف المهمة:** `{internal_out.get('task_id', 'cmd')}`\n"
-        f"- **الوضع الحالي:** `MOCK` (تكلفة `$0.0` — لتفعيل الردود الحوارية الحرة أضف مفتاحاً مجانياً من القائمة الجانبية `>>`)."
+    lines = ["🌐 **نتائج البحث في الويب:**"]
+    for idx, item in enumerate(web_results, start=1):
+        title = item.get("title") or f"نتيجة {idx}"
+        snippet = item.get("snippet") or "لا يوجد مقتطف متاح."
+        url = item.get("url") or ""
+        if url:
+            lines.append(f"{idx}. **{title}** — {snippet} ([المصدر]({url}))")
+        else:
+            lines.append(f"{idx}. **{title}** — {snippet}")
+    return "\n".join(lines)
+
+
+def should_evolve_file(prompt: str) -> str | None:
+    """استخراج مسار الملف إذا طلب المستخدم تطوير/تعديل/إنشاء/رفع ملف."""
+    evolve_verbs = (
+        "طوّر",
+        "طور",
+        "عدل",
+        "عدّل",
+        "حدث",
+        "حدّث",
+        "أنشئ",
+        "انشئ",
+        "أضف",
+        "اضف",
+        "ارفع",
+        "ادفع",
+        "evolve",
+        "update",
+        "push",
     )
+    if not any(v in prompt.lower() for v in evolve_verbs):
+        return None
+
+    match = re.search(r"([A-Za-z0-9_./-]+\.(?:py|json|md|txt))", prompt)
+    if match:
+        return match.group(1).strip()
+
+    if "مهار" in prompt or "skill" in prompt.lower() or "بنية" in prompt or "قدرات" in prompt:
+        return "geolink_evolved_skills.py"
+
+    return None
 
 
 def call_free_provider_llm(
@@ -146,14 +220,25 @@ def call_free_provider_llm(
     api_key: str,
     base_url: str,
     model_name: str,
+    web_results: list[dict[str, str]] | None = None,
+    system_override: str | None = None,
 ) -> str:
+    """استدعاء النموذج المجاني مع تزويده بنتائج البحث وحالة المنظومة."""
     report = console.load_evolution_report()
-    system_prompt = (
+    web_context = ""
+    if web_results:
+        web_context = (
+            "\nنتائج البحث من الويب:\n"
+            + json.dumps(web_results, ensure_ascii=False)
+        )
+
+    system_prompt = system_override or (
         "أنت الوكيل القائد لمنظومة GeoLink AI. "
         f"إحصاءات التطور الحالية: ورديات={report.get('total_shifts_completed', 0)}، "
         f"تمارين={report.get('cumulative_drills', 0)}، عوائق متجاوزة={report.get('cumulative_obstacles_bypassed', 0)}. "
-        f"نتيجة التنفيذ الداخلي: {json.dumps(internal_out, ensure_ascii=False)}. "
-        "أجب بالعربية بوضوح ومباشرة على سؤال أو أمر القائد، واشرح ما تم أو ما هو متاح بصدق ودقة."
+        f"نتيجة التنفيذ الداخلي: {json.dumps(internal_out, ensure_ascii=False)}."
+        f"{web_context}\n"
+        "أجب بالعربية بوضوح ومباشرة على سؤال أو أمر القائد، واستخدم نتائج البحث إن وُجدت مع الإشارة إلى المصادر."
     )
 
     clean_key = api_key.strip()
@@ -173,7 +258,7 @@ def call_free_provider_llm(
             {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
-                "generationConfig": {"temperature": 0.4},
+                "generationConfig": {"temperature": 0.35},
             }
         ).encode("utf-8")
 
@@ -197,7 +282,7 @@ def call_free_provider_llm(
         {
             "model": model_name.strip(),
             "messages": chat_messages,
-            "temperature": 0.4,
+            "temperature": 0.35,
         }
     ).encode("utf-8")
 
@@ -215,38 +300,154 @@ def call_free_provider_llm(
         return data["choices"][0]["message"]["content"]
 
 
+def execute_self_evolution_flow(
+    target_file: str,
+    user_instruction: str,
+    provider: str,
+    api_key: str,
+    base_url: str,
+    model_name: str,
+) -> str:
+    """قراءة الملف من GitHub، توليد التطوير عبر النموذج، فحصه، ورفعه."""
+    if not evolver.is_configured:
+        return (
+            "⚠️ **تعذّر التطوير التلقائي:** تأكد من ضبط `GITHUB_TOKEN` و`GITHUB_REPO` "
+            "في إعدادات البيئة في Render."
+        )
+
+    existing_content = ""
+    try:
+        existing_content, _ = evolver.read_file(target_file)
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            return f"⚠️ تعذّرت قراءة `{target_file}` من GitHub (رمز `{err.code}`)."
+    except Exception as exc:
+        return f"⚠️ خطأ أثناء قراءة `{target_file}`: `{exc}`"
+
+    code_system_prompt = (
+        "أنت مهندس برمجيات مسؤول عن تطوير ملفات Python لمنظومة GeoLink AI. "
+        "أعد المحتوى الكامل النهائي للملف المطلوب فقط بدون شرح خارجي وبدون كتل ```python أو ```. "
+        "حافظ على الدوال والتعريفات القائمة واجعل الكود نظيفاً وقابلاً للتشغيل."
+    )
+    code_prompt = (
+        f"الملف المستهدف: {target_file}\n"
+        f"المطلوب تنفيذه: {user_instruction}\n\n"
+        f"المحتوى الحالي للملف (إن وجد):\n{existing_content[:7000]}"
+    )
+
+    generated_code = call_free_provider_llm(
+        user_message=code_prompt,
+        internal_out={"target_file": target_file},
+        history=[],
+        provider=provider,
+        api_key=api_key,
+        base_url=base_url,
+        model_name=model_name,
+        system_override=code_system_prompt,
+    )
+    cleaned_code = generated_code.strip()
+    if cleaned_code.startswith("```"):
+        cleaned_code = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned_code)
+        cleaned_code = re.sub(r"\s*```$", "", cleaned_code).strip()
+
+    if target_file.endswith(".py"):
+        try:
+            ast.parse(cleaned_code)
+        except SyntaxError as exc:
+            return (
+                f"⚠️ **تم إيقاف الرفع لحماية المستودع:** فشل فحص الصياغة (`ast.parse`) "
+                f"في السطر `{exc.lineno}`: `{exc.msg}`."
+            )
+
+    push_res = evolver.update_or_create_file(
+        file_path=target_file,
+        new_content=cleaned_code,
+        commit_message=f"feat(self-evo): update {target_file} via GeoLink commander",
+    )
+    if not push_res.get("ok"):
+        return f"⚠️ **لم يكتمل الرفع إلى GitHub:** {push_res.get('error', 'خطأ غير معروف')}"
+
+    return (
+        f"🚀 **تم التطوير والرفع إلى GitHub بنجاح:**\n"
+        f"- **الملف:** `{push_res.get('file')}`\n"
+        f"- **رقم Commit:** `{push_res.get('commit_sha')}`\n"
+        f"- **الحالة:** تم اجتياز الفحص البرمجي وتحديث الفرع `{evolver.branch}`."
+    )
+
+
+def build_smart_mock_reply(
+    prompt: str,
+    internal_out: dict[str, Any],
+    history: list[dict[str, str]],
+    web_results: list[dict[str, str]] | None = None,
+) -> str:
+    """توليد رد منظم في وضع MOCK بدون مفتاح API."""
+    web_section = ""
+    if web_results is not None:
+        web_section = format_web_results_markdown(web_results) + "\n\n---\n\n"
+
+    report = console.load_evolution_report()
+    action = internal_out.get("action")
+
+    if action == "full_training_campaign":
+        s = internal_out.get("summary", {})
+        return web_section + (
+            f"✅ **اكتملت دورة التدريب (`MOCK`):**\n"
+            f"- **التمارين المنفّذة:** {s.get('total_drills', 0)}\n"
+            f"- **مقترحات الترقية:** {s.get('gated_proposals_count', 0)}"
+        )
+
+    if action == "evolution_report":
+        return web_section + (
+            f"📊 **ملخص التقرير التراكمي:**\n"
+            f"- **الورديات المنجزة:** {report.get('total_shifts_completed', 0)}\n"
+            f"- **التمارين التراكمية:** {report.get('cumulative_drills', 0)}\n"
+            f"- **العوائق المتجاوزة:** {report.get('cumulative_obstacles_bypassed', 0)}"
+        )
+
+    return web_section + (
+        f"**تم تسجيل توجيهك:** «{prompt}»\n"
+        f"- **الوكيل المكلّف:** `{internal_out.get('assigned_agent', 'agent_project_manager_agent')}`\n"
+        f"- **معرّف المهمة:** `{internal_out.get('task_id', 'cmd')}`\n"
+        f"- **الوضع الحالي:** `MOCK` (تكلفة `$0.0`)."
+    )
+
+
 with st.sidebar:
     st.subheader("⚙️ إعدادات المزود المجاني")
-    st.caption(f"الحد المالي: `${console.config.budget_cap_usd}` | الوضع: `MOCK`")
+    st.caption(
+        f"الحد المالي: `${console.config.budget_cap_usd}` | "
+        f"GitHub Evo: `{'مفعّل' if evolver.is_configured else 'غير مكتمل'}`"
+    )
 
     provider_choice = st.selectbox(
         "المزود",
         [
-            "Groq (مجاني 100%)",
             "Google Gemini (مجاني)",
+            "Groq (مجاني 100%)",
             "OpenRouter (نماذج مجانية)",
             "DeepSeek",
         ],
     )
 
     presets = {
+        "Google Gemini (مجاني)": (
+            "[https://generativelanguage.googleapis.com/v1beta](https://generativelanguage.googleapis.com/v1beta)",
+            "gemini-3.5-flash-lite",
+            os.getenv("GEMINI_API_KEY", ""),
+        ),
         "Groq (مجاني 100%)": (
-            "https://api.groq.com/openai/v1",
+            "[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)",
             "llama-3.3-70b-versatile",
             os.getenv("GROQ_API_KEY", ""),
         ),
-        "Google Gemini (مجاني)": (
-            "https://generativelanguage.googleapis.com/v1beta",
-            "gemini-2.5-flash",
-            os.getenv("GEMINI_API_KEY", ""),
-        ),
         "OpenRouter (نماذج مجانية)": (
-            "https://openrouter.ai/api/v1",
+            "[https://openrouter.ai/api/v1](https://openrouter.ai/api/v1)",
             "deepseek/deepseek-r1:free",
             os.getenv("OPENROUTER_API_KEY", ""),
         ),
         "DeepSeek": (
-            "https://api.deepseek.com",
+            "[https://api.deepseek.com](https://api.deepseek.com)",
             "deepseek-chat",
             os.getenv("DEEPSEEK_API_KEY", ""),
         ),
@@ -266,18 +467,13 @@ with st.sidebar:
     if st.button("🚀 تشغيل التدريب الشامل", use_container_width=True):
         res = console.execute_command("تدريب شامل")
         s = res["summary"]
-        note_line = (
-            f"\n- ملاحظة مرونة: تم تجاوز `{s.get('bypassed_error', '')}` بأمان."
-            if s.get("fallback_used")
-            else ""
-        )
         st.session_state.messages.append(
             {
                 "role": "assistant",
                 "content": (
                     f"✅ **اكتمل التدريب الشامل:**\n"
                     f"- التمارين: **{s['total_drills']}**\n"
-                    f"- مقترحات الترقية: **{s['gated_proposals_count']}**{note_line}"
+                    f"- مقترحات الترقية: **{s['gated_proposals_count']}**"
                 ),
             }
         )
@@ -304,7 +500,7 @@ with tab_chat:
             st.markdown(prompt)
 
         with st.chat_message("assistant"):
-            with st.spinner("جاري الفهم والتنفيذ..."):
+            with st.spinner("جاري التنفيذ والبحث والتطوير..."):
                 try:
                     internal_out = console.execute_command(prompt)
                 except Exception as exc:
@@ -315,30 +511,53 @@ with tab_chat:
                         "fallback_error": str(exc)[:180],
                     }
 
+                web_results: list[dict[str, str]] | None = None
+                if should_search_web(prompt):
+                    web_results = search_web_free(prompt, max_results=4)
+
+                target_evo_file = should_evolve_file(prompt)
+
                 if api_key_input.strip():
                     try:
-                        reply = call_free_provider_llm(
-                            user_message=prompt,
-                            internal_out=internal_out,
-                            history=st.session_state.messages[:-1],
-                            provider=provider_choice,
-                            api_key=api_key_input,
-                            base_url=base_url_input,
-                            model_name=model_input,
-                        )
+                        if target_evo_file:
+                            reply = execute_self_evolution_flow(
+                                target_file=target_evo_file,
+                                user_instruction=prompt,
+                                provider=provider_choice,
+                                api_key=api_key_input,
+                                base_url=base_url_input,
+                                model_name=model_input,
+                            )
+                        else:
+                            reply = call_free_provider_llm(
+                                user_message=prompt,
+                                internal_out=internal_out,
+                                history=st.session_state.messages[:-1],
+                                provider=provider_choice,
+                                api_key=api_key_input,
+                                base_url=base_url_input,
+                                model_name=model_input,
+                                web_results=web_results,
+                            )
                     except urllib.error.HTTPError as http_err:
                         err_msg = http_err.read().decode("utf-8", errors="ignore")
                         reply = (
                             f"⚠️ خطأ من المزود (`{http_err.code}`): `{err_msg[:180]}`\n\n"
-                            + build_smart_mock_reply(prompt, internal_out, st.session_state.messages[:-1])
+                            + build_smart_mock_reply(
+                                prompt, internal_out, st.session_state.messages[:-1], web_results
+                            )
                         )
                     except Exception as exc:
                         reply = (
                             f"⚠️ تعذّر الاتصال بالمزود (`{exc}`).\n\n"
-                            + build_smart_mock_reply(prompt, internal_out, st.session_state.messages[:-1])
+                            + build_smart_mock_reply(
+                                prompt, internal_out, st.session_state.messages[:-1], web_results
+                            )
                         )
                 else:
-                    reply = build_smart_mock_reply(prompt, internal_out, st.session_state.messages[:-1])
+                    reply = build_smart_mock_reply(
+                        prompt, internal_out, st.session_state.messages[:-1], web_results
+                    )
 
                 st.markdown(reply)
                 st.session_state.messages.append({"role": "assistant", "content": reply})
