@@ -3,6 +3,7 @@ import requests
 import logging
 import platform
 import psutil
+import base64
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("GeoLinkEvolvedSkills")
@@ -41,7 +42,7 @@ class AgentReadinessEvaluator:
         report["core_logic"] = "PASSED"
 
         readiness_percentage = (score / max_score) * 100
-        logger.info(f"Agent {self.agent_name} readiness score: {readiness_percentage}%")
+        logger.info(f"Agent {self.agent_name} readiness score: {readiness_percentage:.2f}%")
 
         return {
             "agent_name": self.agent_name,
@@ -98,7 +99,6 @@ def push_skills_to_github(file_path: str, repo: str, token: str, commit_message:
         logger.error(f"Failed to read file {file_path}: {e}")
         return False
 
-    import base64
     encoded_content = base64.b64encode(content.encode("utf-8")).decode("utf-8")
 
     # Check if file exists to get SHA
