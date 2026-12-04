@@ -6,12 +6,18 @@
       "tool": "Google Gemini (مجاني)",
       "outcome": "success",
       "detail": "حدّث الملف app.py بناءً على التوجيه: اطلب تغييراً واضحاً ومحدداً على app.py،  \"طوّر ملف app.py وأضف بطاقة حالة سريعة لعدد المهارات المتعلَّمة في أعلى غرفة ال"
+    },
+    {
+      "timestamp_utc": "2026-12-04T20:46:28.758248+00:00",
+      "tool": "Google Gemini (مجاني)",
+      "outcome": "failure",
+      "detail": "فشل استدعاء النموذج: <urlopen error unknown url type: [https>"
     }
   ],
   "tool_outcomes": {
     "Google Gemini (مجاني)": {
       "success": 1,
-      "failure": 0
+      "failure": 1
     }
   }
 }
