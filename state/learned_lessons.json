@@ -48,12 +48,18 @@
       "tool": "Google Gemini (مجاني)",
       "outcome": "failure",
       "detail": "فشل استدعاء النموذج: <urlopen error unknown url type: [https>"
+    },
+    {
+      "timestamp_utc": "2026-12-04T21:52:16.035581+00:00",
+      "tool": "Google Gemini (مجاني)",
+      "outcome": "failure",
+      "detail": "فشل استدعاء النموذج: <urlopen error unknown url type: [https>"
     }
   ],
   "tool_outcomes": {
     "Google Gemini (مجاني)": {
       "success": 1,
-      "failure": 7
+      "failure": 8
     }
   }
 }
