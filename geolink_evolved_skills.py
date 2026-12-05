@@ -1450,3 +1450,74 @@ if __name__ == "__main__":
 
     result = evaluate_agent_necessity(sample_cases)
     print(result)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: يمكننا بناء وتخصيص "وكيل فرعي متخصص" (Specialized Sub-agent) في حالة ظهور حاجة طارئة ومستق ---
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkSubAgent")
+
+def build_specialized_sub_agent(agent_config):
+    """
+    يبني ويخصص وكيل فرعي متخصص (Specialized Sub-agent) لمجال دقيق طارئ في منظومة GeoLink AI.
+    
+    المعلمات:
+    - agent_config (dict): إعدادات الوكيل مثل اسم المجال، والمهام الخاصة، ومستوى الأمان والاستقلالية.
+    
+    الرجوع:
+    - dict: نتيجة إنشاء وتكوين الوكيل الفرعي مع حالته وتفاصيله.
+    """
+    if not isinstance(agent_config, dict):
+        logger.error("Invalid agent configuration type provided. Expected a dictionary.")
+        return {
+            "status": "error",
+            "message": "تنسيق إعدادات الوكيل غير صالح. يجب أن يكون قاموس بيانات (dict)."
+        }
+
+    domain_name = agent_config.get("domain_name", "General_GIS_Specialist")
+    security_level = agent_config.get("security_level", "Standard")
+    capabilities = agent_config.get("capabilities", [])
+    max_autonomy_level = agent_config.get("max_autonomy_level", 5)
+
+    if not isinstance(domain_name, str):
+        domain_name = "General_GIS_Specialist"
+    if not isinstance(security_level, str):
+        security_level = "Standard"
+    if not isinstance(capabilities, list):
+        capabilities = [str(capabilities)] if capabilities else []
+    if not isinstance(max_autonomy_level, (int, float)):
+        max_autonomy_level = 5
+
+    validated_capabilities = [str(cap) for cap in capabilities if isinstance(cap, (str, int, float))]
+
+    agent_id = f"sub_agent_{domain_name.lower().replace(' ', '_')}_active"
+    
+    logger.info(f"Initializing specialized sub-agent for domain: {domain_name} with security level: {security_level}")
+
+    sub_agent_profile = {
+        "agent_id": agent_id,
+        "domain_name": domain_name,
+        "security_level": security_level,
+        "capabilities": validated_capabilities,
+        "max_autonomy_level": max_autonomy_level,
+        "status": "operational",
+        "system_integration": "GeoLink AI Core Architecture"
+    }
+
+    return {
+        "status": "success",
+        "agent_id": agent_id,
+        "agent_profile": sub_agent_profile,
+        "summary": f"تم بنجاح بناء وتخصيص الوكيل الفرعي المتخصص في مجال '{domain_name}' بكفاءة وجاهزية تامة."
+    }
+
+if __name__ == "__main__":
+    sample_config = {
+        "domain_name": "GIS Remote Sensing Imagery Analysis",
+        "security_level": "High",
+        "capabilities": ["raster_segmentation", "change_detection", "spatial_anomaly_detection"],
+        "max_autonomy_level": 8
+    }
+
+    creation_result = build_specialized_sub_agent(sample_config)
+    print(creation_result)
