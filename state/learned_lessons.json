@@ -149,6 +149,11 @@
       "name": "check_repository_payment_status",
       "file": "geolink_evolved_skills.py",
       "summary": "هل تم الدفع إلى المستودع"
+    },
+    {
+      "name": "run_self_evolution_cycle",
+      "file": "geolink_evolved_skills.py",
+      "summary": "نفّذ جولة تدريب وتطوير ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن أساليب متقدمة لتحسين الاستدلال وتقسيم المهام"
     }
   ],
   "lessons": [
@@ -427,6 +432,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): هل تم الدفع إلى المستودع"
+    },
+    {
+      "timestamp_utc": "2026-12-05T22:37:10.393088+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): نفّذ جولة تدريب وتطوير ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن أسال"
     }
   ],
   "tool_outcomes": {
@@ -435,7 +446,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 13,
+      "success": 14,
       "failure": 1
     }
   }
