@@ -2202,3 +2202,141 @@ if __name__ == "__main__":
     
     result = run_multi_agent_evolution_and_orchestration(sample_logs)
     print(result)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك الم ---
+import os
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkWorkflowCreator")
+
+def create_nightly_evolution_workflow(directory: str = ".github/workflows") -> dict:
+    """
+    أنشئ ملف سير العمل .github/workflows/geolink_nightly_evolution.yml
+    مع التحقق من صحة المدخلات وضمان عمله بكفاءة ضمن منظومة GeoLink AI.
+    """
+    try:
+        if not isinstance(directory, str):
+            if isinstance(directory, dict) and "directory" in directory:
+                directory = str(directory.get("directory", ".github/workflows"))
+            else:
+                directory = ".github/workflows"
+
+        os.makedirs(directory, exist_ok=True)
+        file_path = os.path.join(directory, "geolink_nightly_evolution.yml")
+
+        workflow_content = """name: GeoLink AI Nightly Self-Evolution
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      goal:
+        description: "هدف التطوير والتدريب الذاتي لهذه الجولة"
+        required: false
+        default: "راجع سجل المشاريع والدروس والعوائق، وابحث في الويب عن أساليب متقدمة لتحسين الاستدلال وموثوقية الكود، ثم طوّر مهارة جديدة نظيفة ومختبرة في ملف geolink_evolved_skills.py واختبرها وادفعها إلى GitHub ووثّق النتيجة في الذاكرة"
+      target_file:
+        description: "الملف المستهدف للتطوير"
+        required: false
+        default: "geolink_evolved_skills.py"
+
+permissions:
+  contents: write
+
+jobs:
+  evolve-geolink:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install requests
+          fi
+
+      - name: Run GeoLink autonomous evolution cycle
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          TASK_GOAL: ${{ github.event.inputs.goal || 'راجع سجل المشاريع والدروس والعوائق، وابحث في الويب عن أساليب متقدمة لتحسين الاستدلال وموثوقية الكود، ثم طوّر مهارة جديدة نظيفة ومختبرة في ملف geolink_evolved_skills.py واختبرها وادفعها إلى GitHub ووثّق النتيجة في الذاكرة' }}
+          TARGET_FILE: ${{ github.event.inputs.target_file || 'geolink_evolved_skills.py' }}
+        run: |
+          python - << 'EOF'
+          import os
+          from geolink_orchestrator import GeoLinkOrchestrator
+          from github_self_evolver import GitHubSelfEvolver
+          from model_gateway import ModelGateway
+
+          api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+          if not api_key:
+              raise RuntimeError("GEMINI_API_KEY غير مضبوط في GitHub Secrets.")
+
+          evolver = GitHubSelfEvolver()
+          gateway = ModelGateway()
+          orchestrator = GeoLinkOrchestrator(evolver=evolver, gateway=gateway, max_repair_cycles=2)
+
+          result = orchestrator.execute_autonomous_task(
+              goal=os.environ["TASK_GOAL"],
+              target_file=os.environ["TARGET_FILE"],
+              provider="gemini",
+              api_key=api_key,
+              on_progress=lambda msg: print(msg, flush=True),
+          )
+
+          print("RESULT:", result, flush=True)
+
+          if not isinstance(result, dict) or not result.get("ok"):
+              error_msg = result.get('error', 'خطأ غير معروف') if isinstance(result, dict) else 'نتيجة غير صالحة'
+              raise RuntimeError(f"فشلت الجولة: {error_msg}")
+          EOF
+
+      - name: Commit and push any local state or skill changes
+        run: |
+          git config user.name "GeoLink-Bot"
+          git config user.email "geolink-bot@users.noreply.github.com"
+          git add -A
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(evolution): sync nightly agent skills and memory"
+            git pull --rebase origin HEAD || true
+            git push
+          else
+            echo "لا توجد تغييرات محلية إضافية لرفعها."
+          fi
+"""
+
+        with open(file_path, "w", encoding="utf-8") as f:
+            f.write(workflow_content.strip() + "\n")
+
+        logger.info(f"Successfully created workflow file at {file_path}")
+        return {
+            "status": "success",
+            "file_path": file_path,
+            "message": "تم إنشاء ملف سير العمل بنجاح."
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to create workflow file: {str(e)}")
+        return {
+            "status": "failed",
+            "error": str(e)
+        }
+
+if __name__ == "__main__":
+    res = create_nightly_evolution_workflow()
+    print(res)
