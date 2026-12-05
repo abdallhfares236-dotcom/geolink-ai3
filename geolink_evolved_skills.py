@@ -528,3 +528,101 @@ if __name__ == "__main__":
     github_repo = os.environ.get("GITHUB_REPO", "owner/geolink-ai")
     if github_token:
         push_skills_to_github(__file__, github_repo, github_token)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: هل تم الرفع الحقيقي على جيت هوب ---
+import os
+import base64
+import logging
+import requests
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkAI-GitHubVerifier")
+
+def verify_real_github_push(file_path: str, repo: str, token: str) -> bool:
+    """
+    التحقق الفعلي من أن الملف تم رفعه حقاً إلى مستودع جيت هوب
+    ومطابقة محتواه المحلي مع المحتوى البعيد على الخادم.
+    """
+    if not isinstance(file_path, str) or not file_path:
+        logger.error("Invalid file path provided for verification.")
+        return False
+        
+    if not isinstance(repo, str) or not repo:
+        logger.error("Invalid repository name provided.")
+        return False
+        
+    if not isinstance(token, str) or not token:
+        logger.error("GitHub token is missing or invalid.")
+        return False
+
+    if not os.path.exists(file_path):
+        logger.error(f"Local file does not exist: {file_path}")
+        return False
+
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            local_content = f.read()
+    except Exception as e:
+        logger.error(f"Failed to read local file {file_path}: {e}")
+        return False
+
+    # استخراج اسم الملف النسبي من المسار
+    file_name = os.path.basename(file_path)
+    url = f"https://api.github.com/repos/{repo}/contents/{file_name}"
+    
+    headers = {
+        "Authorization": f"token {token}",
+        "Accept": "application/vnd.github.v3+json"
+    }
+
+    try:
+        response = requests.get(url, headers=headers, timeout=10)
+        if response.status_code != 200:
+            logger.error(f"File not found on GitHub or API error. Status code: {response.status_code}")
+            return False
+
+        resp_data = response.json()
+        if not isinstance(resp_data, dict):
+            logger.error("Unexpected response format from GitHub API.")
+            return False
+
+        remote_encoded_content = resp_data.get("content", "")
+        if not isinstance(remote_encoded_content, str):
+            logger.error("Invalid content format received from GitHub.")
+            return False
+
+        # إزالة الفواصل السطرية الناتجة عن الترميز البعيد
+        remote_encoded_content = remote_encoded_content.replace("\n", "")
+        
+        try:
+            decoded_bytes = base64.b64decode(remote_encoded_content.encode("utf-8"))
+            remote_content = decoded_bytes.decode("utf-8")
+        except Exception as dec_err:
+            logger.error(f"Failed to decode remote content: {dec_err}")
+            return False
+
+        # مطابقة تامة للمحتوى للتأكد من الرفع الحقيقي والناجح
+        if local_content.strip() == remote_content.strip():
+            logger.info("Verification successful: The file has been truly and accurately pushed to GitHub.")
+            return True
+        else:
+            logger.warning("Verification failed: Local content does not match the remote GitHub content.")
+            return False
+
+    except requests.exceptions.RequestException as req_err:
+        logger.error(f"Network error during GitHub verification: {req_err}")
+        return False
+    except Exception as e:
+        logger.error(f"Unexpected error during GitHub push verification: {e}")
+        return False
+
+if __name__ == "__main__":
+    gh_token = os.environ.get("GITHUB_TOKEN", "")
+    gh_repo = os.environ.get("GITHUB_REPO", "owner/geolink-ai")
+    current_file = __file__
+    
+    if gh_token:
+        is_pushed = verify_real_github_push(current_file, gh_repo, gh_token)
+        print("Real GitHub Push Verification Result:", is_pushed)
+    else:
+        print("Skipping verification: GITHUB_TOKEN environment variable not set.")
