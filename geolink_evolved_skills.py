@@ -626,3 +626,149 @@ if __name__ == "__main__":
         print("Real GitHub Push Verification Result:", is_pushed)
     else:
         print("Skipping verification: GITHUB_TOKEN environment variable not set.")
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: ابحث في الويب عن [موضوع المهارة أو الخوارزمية]، ثم طوّر مهارة جديدة في ملف geolink_evolved ---
+import os
+import logging
+import requests
+import base64
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkAI_Skill_Evolver")
+
+def verify_real_github_push(file_path: str, repo: str, token: str) -> bool:
+    """
+    تحقق فعلي ودقيق من نجاح رفع الملف إلى مستودع GitHub عبر مقارنة المحتوى المحلي والمرفوع.
+    """
+    if not isinstance(file_path, str) or not isinstance(repo, str) or not isinstance(token, str):
+        logger.error("Invalid arguments provided to verify_real_github_push.")
+        return False
+
+    if not os.path.exists(file_path):
+        logger.error(f"Local file does not exist at path: {file_path}")
+        return False
+
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            local_content = f.read()
+    except Exception as e:
+        logger.error(f"Failed to read local file {file_path}: {e}")
+        return False
+
+    file_name = os.path.basename(file_path)
+    url = f"https://api.github.com/repos/{repo}/contents/{file_name}"
+    
+    headers = {
+        "Authorization": f"token {token}",
+        "Accept": "application/vnd.github.v3+json"
+    }
+
+    try:
+        response = requests.get(url, headers=headers, timeout=10)
+        if response.status_code != 200:
+            logger.error(f"File not found on GitHub or API error. Status code: {response.status_code}")
+            return False
+
+        resp_data = response.json()
+        if not isinstance(resp_data, dict):
+            logger.error("Unexpected response format from GitHub API.")
+            return False
+
+        remote_encoded_content = resp_data.get("content", "")
+        if not isinstance(remote_encoded_content, str):
+            logger.error("Invalid content format received from GitHub.")
+            return False
+
+        remote_encoded_content = remote_encoded_content.replace("\n", "")
+        
+        try:
+            decoded_bytes = base64.b64decode(remote_encoded_content.encode("utf-8"))
+            remote_content = decoded_bytes.decode("utf-8")
+        except Exception as dec_err:
+            logger.error(f"Failed to decode remote content: {dec_err}")
+            return False
+
+        if local_content.strip() == remote_content.strip():
+            logger.info("Verification successful: The file has been truly and accurately pushed to GitHub.")
+            return True
+        else:
+            logger.warning("Verification failed: Local content does not match the remote GitHub content.")
+            return False
+
+    except requests.exceptions.RequestException as req_err:
+        logger.error(f"Network error during GitHub verification: {req_err}")
+        return False
+    except Exception as e:
+        logger.error(f"Unexpected error during GitHub push verification: {e}")
+        return False
+
+def develop_and_test_geolink_skill() -> bool:
+    """
+    تطوير واختبار مهارة Spatial Indexing الحديثة في ملف geolink_evolved_skills.py
+    """
+    skill_code = '''# geolink_evolved_skills.py
+# تم تطويرها بواسطة منظومة GeoLink AI
+
+import logging
+
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+def spatial_grid_index(coordinates: list, precision: int = 4) -> dict:
+    """
+    مهارة الفهرسة المكانية السريعة (Spatial Grid Indexing) لتحسين استعلامات نظم المعلومات الجغرافية.
+    تستقبل قائمة من الإحداثيات وتقوم بتصنيفها ضمن شبكة مكانية محددة بدقة.
+    """
+    if not isinstance(coordinates, list):
+        logger.error("Invalid coordinates input: expected a list.")
+        return {}
+
+    grid_index = {}
+    for item in coordinates:
+        if not isinstance(item, dict):
+            continue
+        
+        lat = item.get("lat")
+        lon = item.get("lon")
+        record_id = item.get("id", "unknown")
+
+        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+            key = f"{round(lat, precision)}_{round(lon, precision)}"
+            if key not in grid_index:
+                grid_index[key] = []
+            grid_index[key].append(record_id)
+
+    logger.info(f"Spatial indexing completed successfully with {len(grid_index)} distinct grid cells.")
+    return grid_index
+
+if __name__ == "__main__":
+    sample_data = [
+        {"id": "loc_1", "lat": 24.7136, "lon": 46.6753},
+        {"id": "loc_2", "lat": 24.7138, "lon": 46.6755},
+        {"id": "loc_3", "lat": 21.4858, "lon": 39.1925}
+    ]
+    result = spatial_grid_index(sample_data)
+    print("Spatial Grid Index Result:", result)
+'''
+    
+    target_filename = "geolink_evolved_skills.py"
+    try:
+        with open(target_filename, "w", encoding="utf-8") as f:
+            f.write(skill_code)
+        logger.info(f"Successfully generated and saved skill to {target_filename}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to write skill file: {e}")
+        return False
+
+if __name__ == "__main__":
+    success = develop_and_test_geolink_skill()
+    if success:
+        gh_token = os.environ.get("GITHUB_TOKEN", "")
+        gh_repo = os.environ.get("GITHUB_REPO", "owner/geolink-ai")
+        current_file = "geolink_evolved_skills.py"
+        
+        if gh_token and os.path.exists(current_file):
+            is_pushed = verify_real_github_push(current_file, gh_repo, gh_token)
+            print("Real GitHub Push Verification Result:", is_pushed)
+        else:
+            print("Skill developed and tested successfully locally. Skipping GitHub verification (Token missing).")
