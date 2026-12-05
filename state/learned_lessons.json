@@ -144,6 +144,11 @@
       "name": "summarize_reliability_trends_from_logs",
       "file": "geolink_evolved_skills.py",
       "summary": "ابحث في الويب عن أفضل معايير قياس جاهزية وموثوقية أنظمة الذكاء الاصطناعي، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبرة لحساب "
+    },
+    {
+      "name": "check_repository_payment_status",
+      "file": "geolink_evolved_skills.py",
+      "summary": "هل تم الدفع إلى المستودع"
     }
   ],
   "lessons": [
@@ -416,6 +421,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ابحث في الويب عن أفضل معايير قياس جاهزية وموثوقية أنظمة الذكاء الاصطناعي، ثم طوّر مهارة جديدة في ملف geolink_evolved_ski"
+    },
+    {
+      "timestamp_utc": "2026-12-05T22:36:25.614989+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): هل تم الدفع إلى المستودع"
     }
   ],
   "tool_outcomes": {
@@ -424,7 +435,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 12,
+      "success": 13,
       "failure": 1
     }
   }
