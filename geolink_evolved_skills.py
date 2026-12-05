@@ -1521,3 +1521,152 @@ if __name__ == "__main__":
 
     creation_result = build_specialized_sub_agent(sample_config)
     print(creation_result)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: ابحث في الويب عن أفضل معايير قياس جاهزية وموثوقية أنظمة الذكاء الاصطناعي، ثم طوّر مهارة جد ---
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkAI_EvolvedSkills")
+
+def calculate_ai_readiness_and_reliability_index(assessment_data):
+    """
+    يحسب مؤشر جاهزية وموثوقية أنظمة الذكاء الاصطناعي بناءً على معايير الأداء والأمان وسجلات الاختبار.
+    
+    المعلمات:
+    - assessment_data (dict): بيانات التقييم التي تحتوي على مقاييس الجاهزية والموثوقية.
+    
+    الرجوع:
+    - dict: مؤشر الجاهزية والموثوقية النهائي مع التوصيات.
+    """
+    if not isinstance(assessment_data, dict):
+        logger.error("Invalid assessment data type provided. Expected a dictionary.")
+        return {
+            "status": "error",
+            "message": "بيانات التقييم غير صالحة. يجب أن تكون قاموس بيانات (dict)."
+        }
+
+    security_score = assessment_data.get("security_score", 0.0)
+    robustness_score = assessment_data.get("robustness_score", 0.0)
+    scalability_score = assessment_data.get("scalability_score", 0.0)
+    compliance_score = assessment_data.get("compliance_score", 0.0)
+
+    if not isinstance(security_score, (int, float)):
+        security_score = 0.0
+    if not isinstance(robustness_score, (int, float)):
+        robustness_score = 0.0
+    if not isinstance(scalability_score, (int, float)):
+        scalability_score = 0.0
+    if not isinstance(compliance_score, (int, float)):
+        compliance_score = 0.0
+
+    readiness_index = (
+        (security_score * 0.3) +
+        (robustness_score * 0.3) +
+        (scalability_score * 0.2) +
+        (compliance_score * 0.2)
+    )
+
+    evaluation_status = "High Readiness" if readiness_index >= 80.0 else ("Moderate Readiness" if readiness_index >= 50.0 else "Needs Improvement")
+
+    logger.info(f"Calculated AI Readiness and Reliability Index: {readiness_index:.2f} with status: {evaluation_status}")
+
+    return {
+        "status": "success",
+        "readiness_index": round(readiness_index, 2),
+        "evaluation_status": evaluation_status,
+        "metrics_evaluated": {
+            "security_score": security_score,
+            "robustness_score": robustness_score,
+            "scalability_score": scalability_score,
+            "compliance_score": compliance_score
+        },
+        "summary": f"تم حساب مؤشر الجاهزية والموثوقية بنجاح بقيمة نهائية {round(readiness_index, 2)}%."
+    }
+
+def summarize_reliability_trends_from_logs(logs_list):
+    """
+    يلخص اتجاهات موثوقية النظام من قائمة السجلات وقوائم الأخطاء دون أخطاء نوع.
+    
+    المعلمات:
+    - logs_list (list): قائمة تحتوي على سجلات الأداء والأخطاء (إما كقواميس أو نصوص).
+    
+    الرجوع:
+    - dict: ملخص إحصائي لاتجاهات الموثوقية والأخطاء المكتشفة.
+    """
+    if not isinstance(logs_list, list):
+        logger.error("Invalid logs format provided. Expected a list.")
+        return {
+            "status": "error",
+            "message": "تنسيق السجلات غير صالح. يجب أن يكون قائمة (list)."
+        }
+
+    total_logs = len(logs_list)
+    error_count = 0
+    warning_count = 0
+    success_count = 0
+    error_types = {}
+
+    for item in logs_list:
+        if isinstance(item, dict):
+            level = item.get("level", "INFO")
+            if not isinstance(level, str):
+                level = "INFO"
+            level_upper = level.upper()
+
+            if level_upper in ["ERROR", "CRITICAL"]:
+                error_count += 1
+                err_type = item.get("error_type", "UnknownError")
+                if not isinstance(err_type, str):
+                    err_type = str(err_type)
+                error_types[err_type] = error_types.get(err_type, 0) + 1
+            elif level_upper == "WARNING":
+                warning_count += 1
+            else:
+                success_count += 1
+
+        elif isinstance(item, str):
+            item_lower = item.lower()
+            if "error" in item_lower or "fail" in item_lower:
+                error_count += 1
+                error_types["TextualError"] = error_types.get("TextualError", 0) + 1
+            elif "warn" in item_lower:
+                warning_count += 1
+            else:
+                success_count += 1
+
+    reliability_percentage = ((success_count + warning_count) / total_logs * 100) if total_logs > 0 else 100.0
+
+    logger.info(f"Summarized reliability trends: {total_logs} total logs analyzed, {error_count} errors found.")
+
+    return {
+        "status": "success",
+        "total_logs_analyzed": total_logs,
+        "success_count": success_count,
+        "warning_count": warning_count,
+        "error_count": error_count,
+        "reliability_percentage": round(reliability_percentage, 2),
+        "error_breakdown": error_types,
+        "summary": f"تحليل السجلات اكتمل. نسبة موثوقية النظام استناداً للسجلات هي {round(reliability_percentage, 2)}%."
+    }
+
+if __name__ == "__main__":
+    sample_assessment = {
+        "security_score": 85.5,
+        "robustness_score": 90.0,
+        "scalability_score": 80.0,
+        "compliance_score": 88.0
+    }
+    
+    sample_logs = [
+        {"level": "INFO", "message": "System operational"},
+        {"level": "ERROR", "error_type": "SpatialTimeoutError", "message": "GIS query timed out"},
+        {"level": "WARNING", "message": "High memory consumption"},
+        "Database connection stable",
+        {"level": "ERROR", "error_type": "SpatialTimeoutError", "message": "Raster segmentation failed"}
+    ]
+
+    readiness_result = calculate_ai_readiness_and_reliability_index(sample_assessment)
+    trends_result = summarize_reliability_trends_from_logs(sample_logs)
+
+    print(readiness_result)
+    print(trends_result)
