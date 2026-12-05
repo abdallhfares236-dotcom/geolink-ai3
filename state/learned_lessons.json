@@ -173,12 +173,6 @@
   ],
   "lessons": [
     {
-      "timestamp_utc": "2026-12-04T20:29:40.322707+00:00",
-      "tool": "Google Gemini (مجاني)",
-      "outcome": "success",
-      "detail": "حدّث الملف app.py بناءً على التوجيه: اطلب تغييراً واضحاً ومحدداً على app.py،  \"طوّر ملف app.py وأضف بطاقة حالة سريعة لعدد المهارات المتعلَّمة في أعلى غرفة ال"
-    },
-    {
       "timestamp_utc": "2026-12-04T20:46:28.758248+00:00",
       "tool": "Google Gemini (مجاني)",
       "outcome": "failure",
@@ -471,6 +465,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ​ابحث في الويب عن أفضل أنماط تصميم الأنظمة متعددة الوكلاء (Multi-Agent Architectures) وتوزيع الأدوار والتنسيق بين الوكلا"
+    },
+    {
+      "timestamp_utc": "2026-12-05T22:49:50.371717+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_orchestrator.py): ​طوّر ملف geolink_orchestrator.py بإضافة وكيلين جديدين إلى دورة التنفيذ: وكيل التخطيط (PlannerAgent) لتقسيم الهدف إلى خط"
     }
   ],
   "tool_outcomes": {
@@ -479,7 +479,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 17,
+      "success": 18,
       "failure": 1
     }
   }
