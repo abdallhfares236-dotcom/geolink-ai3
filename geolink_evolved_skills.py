@@ -1670,3 +1670,103 @@ if __name__ == "__main__":
 
     print(readiness_result)
     print(trends_result)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: هل تم الدفع إلى المستودع ---
+import logging
+from typing import Dict, Any, Union, List
+
+logger = logging.getLogger("GeoLinkAI.RepositoryPayment")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+def check_repository_payment_status(repository_data: Union[Dict[str, Any], List[Any], str]) -> Dict[str, Any]:
+    """
+    يفحص ما إذا تم إتمام عملية الدفع الخاصة بالمستودع بناءً على البيانات المستلمة.
+    يتحقق من أنواع البيانات بدقة لتجنب أي استثناءات من نوع AttributeError.
+    """
+    is_paid = False
+    payment_status = "unknown"
+    details = {}
+    messages = []
+
+    if isinstance(repository_data, dict):
+        status_val = repository_data.get("payment_status", "unpaid")
+        if isinstance(status_val, str):
+            payment_status = status_val.lower()
+            if payment_status in ["paid", "completed", "success", "active"]:
+                is_paid = True
+        elif isinstance(status_val, bool):
+            is_paid = status_val
+            payment_status = "paid" if is_paid else "unpaid"
+
+        paid_flag = repository_data.get("is_paid")
+        if isinstance(paid_flag, bool):
+            is_paid = paid_flag
+
+        sub_details = repository_data.get("details")
+        if isinstance(sub_details, dict):
+            details = sub_details
+
+        msgs = repository_data.get("messages")
+        if isinstance(msgs, list):
+            for m in msgs:
+                if isinstance(m, str):
+                    messages.append(m)
+
+    elif isinstance(repository_data, list):
+        for item in repository_data:
+            if isinstance(item, dict):
+                p_stat = item.get("payment_status")
+                if isinstance(p_stat, str) and p_stat.lower() in ["paid", "completed", "success", "active"]:
+                    is_paid = True
+                    payment_status = p_stat.lower()
+                    break
+                p_flag = item.get("is_paid")
+                if isinstance(p_flag, bool) and p_flag:
+                    is_paid = True
+                    payment_status = "paid"
+                    break
+            elif isinstance(item, str):
+                item_lower = item.lower()
+                if "paid" in item_lower or "success" in item_lower or "completed" in item_lower:
+                    is_paid = True
+                    payment_status = "paid"
+                    messages.append(item)
+
+    elif isinstance(repository_data, str):
+        text_lower = repository_data.lower()
+        if "paid" in text_lower or "success" in text_lower or "completed" in text_lower:
+            is_paid = True
+            payment_status = "paid"
+        messages.append(repository_data)
+
+    logger.info(f"Repository payment check completed. Status: {payment_status}, Is Paid: {is_paid}")
+
+    return {
+        "status": "success",
+        "is_paid": is_paid,
+        "payment_status": payment_status,
+        "details": details,
+        "messages": messages,
+        "summary": f"حالة الدفع للمستودع: {'تم الدفع بنجاح' if is_paid else 'لم يتم الدفع بعد'} (الحالة: {payment_status})."
+    }
+
+if __name__ == "__main__":
+    sample_repo_data = {
+        "repository_name": "geolink-core-repo",
+        "payment_status": "PAID",
+        "is_paid": True,
+        "details": {
+            "invoice_id": "INV-2023-0987",
+            "amount": 150.0,
+            "currency": "USD"
+        },
+        "messages": ["Payment processed successfully via gateway."]
+    }
+
+    result = check_repository_payment_status(sample_repo_data)
+    print(result)
