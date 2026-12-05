@@ -772,3 +772,114 @@ if __name__ == "__main__":
             print("Real GitHub Push Verification Result:", is_pushed)
         else:
             print("Skill developed and tested successfully locally. Skipping GitHub verification (Token missing).")
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر  ---
+import logging
+
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+def calculate_project_completion(tasks: list) -> float:
+    """
+    تحسب نسبة إنجاز المشروع بناءً على وزن المهام المكتملة.
+    تستقبل قائمة من المهام (Dictionaries) وتتحقق من صحة أنواع البيانات لكل مهمة.
+    """
+    if not isinstance(tasks, list):
+        logger.error("Invalid tasks input: expected a list.")
+        return 0.0
+
+    total_weight = 0.0
+    completed_weight = 0.0
+
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+
+        weight = task.get("weight", 1.0)
+        status = task.get("status", "pending")
+
+        if not isinstance(weight, (int, float)):
+            weight = 1.0
+
+        total_weight += weight
+        if isinstance(status, str) and status.lower() in ["completed", "done", "مكتملة"]:
+            completed_weight += weight
+
+    if total_weight == 0.0:
+        return 0.0
+
+    completion_percentage = (completed_weight / total_weight) * 100.0
+    return round(completion_percentage, 2)
+
+def evaluate_project_risks(risks: list) -> dict:
+    """
+    تقييم المخاطر الخاصة بالمشروع بناءً على الاحتمالية والتأثير لكل خطر.
+    """
+    if not isinstance(risks, list):
+        logger.error("Invalid risks input: expected a list.")
+        return {"total_risks": 0, "high_risks": 0, "risk_score": 0.0}
+
+    total_risks = len(risks)
+    high_risks = 0
+    total_score = 0.0
+
+    for risk in risks:
+        if not isinstance(risk, dict):
+            continue
+
+        probability = risk.get("probability", 1)
+        impact = risk.get("impact", 1)
+
+        if not isinstance(probability, (int, float)):
+            probability = 1
+        if not isinstance(impact, (int, float)):
+            impact = 1
+
+        score = probability * impact
+        total_score += score
+
+        if score >= 12:
+            high_risks += 1
+
+    avg_score = round(total_score / total_risks, 2) if total_risks > 0 else 0.0
+
+    return {
+        "total_risks": total_risks,
+        "high_risks": high_risks,
+        "average_risk_score": avg_score
+    }
+
+def generate_executive_summary(project_name: str, tasks: list, risks: list) -> str:
+    """
+    تولد ملخص حالة تنفيذي للمشروع يتضمن نسبة الإنجاز وتقييم المخاطر.
+    """
+    if not isinstance(project_name, str):
+        project_name = "Unknown Project"
+
+    completion = calculate_project_completion(tasks)
+    risk_evaluation = evaluate_project_risks(risks)
+
+    summary = (
+        f"تقرير الحالة التنفيذي لمشروع: {project_name}\n"
+        f"----------------------------------------\n"
+        f"نسبة الإنجاز الإجمالية: {completion}%\n"
+        f"إجمالي المخاطر المسجلة: {risk_evaluation.get('total_risks', 0)}\n"
+        f"المخاطر العالية الحرجة: {risk_evaluation.get('high_risks', 0)}\n"
+        f"متوسط مؤشر المخاطر: {risk_evaluation.get('average_risk_score', 0.0)}\n"
+    )
+
+    logger.info(f"Executive summary generated successfully for project: {project_name}")
+    return summary
+
+if __name__ == "__main__":
+    sample_tasks = [
+        {"id": "t1", "weight": 2.0, "status": "completed"},
+        {"id": "t2", "weight": 3.0, "status": "in_progress"},
+        {"id": "t3", "weight": 5.0, "status": "completed"}
+    ]
+    
+    sample_risks = [
+        {"id": "r1", "probability": 4, "impact": 4},
+        {"id": "r2", "probability": 2, "impact": 3}
+    ]
+
+    print(generate_executive_summary("GeoLink AI Core", sample_tasks, sample_risks))
