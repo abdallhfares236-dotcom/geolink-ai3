@@ -49,6 +49,16 @@
       "name": "verify_real_github_push",
       "file": "geolink_evolved_skills.py",
       "summary": "هل تم الرفع الحقيقي على جيت هوب"
+    },
+    {
+      "name": "verify_real_github_push",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن [موضوع المهارة أو الخوارزمية]، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تنفّذ [وصف الوظيفة المطلوبة]، واختبرها فعلياً عبر فريق المخ"
+    },
+    {
+      "name": "develop_and_test_geolink_skill",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن [موضوع المهارة أو الخوارزمية]، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تنفّذ [وصف الوظيفة المطلوبة]، واختبرها فعلياً عبر فريق المخ"
     }
   ],
   "lessons": [
@@ -267,6 +277,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): هل تم الرفع الحقيقي على جيت هوب"
+    },
+    {
+      "timestamp_utc": "2026-12-05T13:44:35.756364+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ابحث في الويب عن [موضوع المهارة أو الخوارزمية]، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تنفّذ [وصف الوظيفة "
     }
   ],
   "tool_outcomes": {
@@ -275,7 +291,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 3,
+      "success": 4,
       "failure": 1
     }
   }
