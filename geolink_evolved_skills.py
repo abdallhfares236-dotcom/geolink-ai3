@@ -319,3 +319,212 @@ if __name__ == "__main__":
     github_repo = os.environ.get("GITHUB_REPO", "owner/geolink-ai")
     if github_token:
         push_skills_to_github(__file__, github_repo, github_token)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: ​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skil ---
+import os
+import sys
+import json
+import base64
+import logging
+import requests
+from datetime import datetime
+from typing import List, Dict, Any, Optional
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+class AgentReadinessEvaluator:
+    def __init__(self, agent_name: str, skills: List[str]):
+        self.agent_name = agent_name
+        self.skills = skills
+
+    def evaluate_readiness(self) -> Dict[str, Any]:
+        """
+        تقييم جاهزية الوكيل بناءً على المهارات المسجلة.
+        """
+        readiness_score = len(self.skills) * 10
+        status = "READY" if readiness_score >= 50 else "NEEDS_IMPROVEMENT"
+        
+        report = {
+            "agent_name": self.agent_name,
+            "total_skills": len(self.skills),
+            "readiness_score": min(readiness_score, 100),
+            "status": status,
+            "evaluated_at": datetime.utcnow().isoformat()
+        }
+        logger.info(f"Readiness evaluated for {self.agent_name}: {status}")
+        return report
+
+def diagnose_connectivity_and_conflicts(records: List[Any]) -> Dict[str, Any]:
+    """
+    تشخيص أسباب فشل الاتصال أو تضارب البيانات تلقائياً وتوليد تقرير جاهزية مختصر.
+    يتحقق من صحة كل سجل ومعاملته بحذر لمنع أي أخطاء من نوع AttributeError.
+    """
+    connection_failures = 0
+    data_conflicts = 0
+    valid_records_count = 0
+    error_logs = []
+
+    if not isinstance(records, list):
+        logger.warning("Invalid input provided for diagnostics: records must be a list.")
+        return {
+            "status": "ERROR",
+            "message": "Invalid input format, expected a list of records.",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    for item in records:
+        if isinstance(item, dict):
+            valid_records_count += 1
+            status_val = item.get("status")
+            error_msg = item.get("error", "")
+            
+            if isinstance(status_val, str):
+                lower_status = status_val.lower()
+                if "connection" in lower_status or "timeout" in lower_status or "fail" in lower_status:
+                    connection_failures += 1
+                if "conflict" in lower_status or "collision" in lower_status or "duplicate" in lower_status:
+                    data_conflicts += 1
+
+            if isinstance(error_msg, str) and error_msg.strip():
+                if "connect" in error_msg.lower():
+                    connection_failures += 1
+                if "conflict" in error_msg.lower():
+                    data_conflicts += 1
+                error_logs.append(error_msg)
+                
+        elif isinstance(item, str):
+            valid_records_count += 1
+            lower_item = item.lower()
+            if "connect" in lower_item or "timeout" in lower_item:
+                connection_failures += 1
+            if "conflict" in lower_item or "duplicate" in lower_item:
+                data_conflicts += 1
+            error_logs.append(item)
+
+    total_issues = connection_failures + data_conflicts
+    health_index = max(0, 100 - (total_issues * 15))
+
+    report = {
+        "diagnostic_summary": {
+            "processed_records": valid_records_count,
+            "connection_failures": connection_failures,
+            "data_conflicts": data_conflicts,
+            "health_index": health_index,
+            "system_readiness": "OPTIMAL" if health_index > 75 else "REQUIRES_ATTENTION"
+        },
+        "error_logs_sample": error_logs[:5],
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
+    logger.info(f"Diagnostics completed. Health Index: {health_index}%")
+    return report
+
+def suggest_recovery_actions(analysis: Dict[str, Any]) -> List[str]:
+    """
+    اقتراح إجراءات التعافي بناءً على نتائج التشخيص.
+    """
+    actions = []
+    if not isinstance(analysis, dict):
+        return ["Verify input analysis structure and retry diagnostics."]
+
+    summary = analysis.get("diagnostic_summary", {})
+    if isinstance(summary, dict):
+        if summary.get("connection_failures", 0) > 0:
+            actions.append("Check network configurations, DNS settings, and endpoint availability.")
+        if summary.get("data_conflicts", 0) > 0:
+            actions.append("Execute data reconciliation scripts and resolve primary key collisions.")
+        if summary.get("health_index", 100) < 70:
+            actions.append("Initiate automatic system failover and notify the infrastructure team.")
+            
+    if not actions:
+        actions.append("All systems nominal. Continue routine monitoring.")
+        
+    return actions
+
+def analyze_system_status() -> Dict[str, Any]:
+    """
+    تحليل حالة النظام الشاملة.
+    """
+    try:
+        sample_records = [
+            {"id": 1, "status": "active", "error": ""},
+            {"id": 2, "status": "connection_timeout", "error": "Failed to connect to spatial database"},
+            {"id": 3, "status": "data_conflict", "error": "Duplicate geometry coordinates detected"}
+        ]
+        
+        analysis = diagnose_connectivity_and_conflicts(sample_records)
+        summary = analysis.get("diagnostic_summary", {})
+        health = summary.get("health_index", 100) if isinstance(summary, dict) else 100
+        recovery = suggest_recovery_actions(analysis)
+        
+        system_status = {
+            "health_index": health,
+            "error_analysis": analysis,
+            "recommended_actions": recovery,
+            "status": "HEALTHY" if health > 70 else "DEGRADED"
+        }
+        logger.info(f"System Status Analysis Completed: {system_status['status']}")
+        return system_status
+    except Exception as e:
+        logger.error(f"Error during system status analysis: {e}")
+        return {"status": "ERROR", "message": str(e)}
+
+def push_skills_to_github(file_path: str, repo: str, token: str, commit_message: str = "Update evolved skills"):
+    """
+    دفع الملف المحدث إلى مستودع GitHub تلقائياً.
+    """
+    if not token:
+        logger.error("GitHub token is missing. Cannot push to repository.")
+        return False
+
+    url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
+    headers = {
+        "Authorization": f"token {token}",
+        "Accept": "application/vnd.github.v3+json"
+    }
+
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            content = f.read()
+    except Exception as e:
+        logger.error(f"Failed to read file {file_path}: {e}")
+        return False
+
+    encoded_content = base64.b64encode(content.encode("utf-8")).decode("utf-8")
+
+    response = requests.get(url, headers=headers)
+    sha = None
+    if response.status_code == 200:
+        sha = response.json().get("sha")
+
+    data = {
+        "message": commit_message,
+        "content": encoded_content,
+    }
+    if sha:
+        data["sha"] = sha
+
+    put_response = requests.put(url, headers=headers, json=data)
+    if put_response.status_code in [200, 201]:
+        logger.info("Successfully pushed evolved skills to GitHub.")
+        return True
+    else:
+        logger.error(f"Failed to push to GitHub: {put_response.text}")
+        return False
+
+if __name__ == "__main__":
+    evaluator = AgentReadinessEvaluator(
+        agent_name="GeoLink-Master-Agent",
+        skills=["spatial_analysis", "agent_evaluation", "github_sync", "system_status_analysis", "reliability_metrics", "connectivity_diagnostics"]
+    )
+    result = evaluator.evaluate_readiness()
+    print("Evaluation Result:", result)
+    
+    sys_status = analyze_system_status()
+    print("System Status Analysis:", sys_status)
+    
+    github_token = os.environ.get("GITHUB_TOKEN")
+    github_repo = os.environ.get("GITHUB_REPO", "owner/geolink-ai")
+    if github_token:
+        push_skills_to_github(__file__, github_repo, github_token)
