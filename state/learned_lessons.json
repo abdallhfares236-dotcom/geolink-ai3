@@ -59,6 +59,21 @@
       "name": "develop_and_test_geolink_skill",
       "file": "geolink_evolved_skills.py",
       "summary": "ابحث في الويب عن [موضوع المهارة أو الخوارزمية]، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تنفّذ [وصف الوظيفة المطلوبة]، واختبرها فعلياً عبر فريق المخ"
+    },
+    {
+      "name": "calculate_project_completion",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبر"
+    },
+    {
+      "name": "evaluate_project_risks",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبر"
+    },
+    {
+      "name": "generate_executive_summary",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبر"
     }
   ],
   "lessons": [
@@ -283,6 +298,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ابحث في الويب عن [موضوع المهارة أو الخوارزمية]، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تنفّذ [وصف الوظيفة "
+    },
+    {
+      "timestamp_utc": "2026-12-05T13:59:31.614399+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر مهارة جديدة في ملف geolink_evo"
     }
   ],
   "tool_outcomes": {
@@ -291,7 +312,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 4,
+      "success": 5,
       "failure": 1
     }
   }
