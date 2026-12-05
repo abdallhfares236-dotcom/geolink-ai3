@@ -169,15 +169,14 @@
       "name": "run_multi_agent_evolution_and_orchestration",
       "file": "geolink_evolved_skills.py",
       "summary": "​ابحث في الويب عن أفضل أنماط تصميم الأنظمة متعددة الوكلاء (Multi-Agent Architectures) وتوزيع الأدوار والتنسيق بين الوكلاء، ثم طوّر مجموعة وكلاء متخصصين جدد في م"
+    },
+    {
+      "name": "create_nightly_evolution_workflow",
+      "file": "geolink_evolved_skills.py",
+      "summary": "إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_nightly_evolution.yml وضع"
     }
   ],
   "lessons": [
-    {
-      "timestamp_utc": "2026-12-04T20:50:54.640761+00:00",
-      "tool": "Google Gemini (مجاني)",
-      "outcome": "failure",
-      "detail": "فشل استدعاء النموذج: <urlopen error unknown url type: [https>"
-    },
     {
       "timestamp_utc": "2026-12-04T21:01:30.446410+00:00",
       "tool": "Google Gemini (مجاني)",
@@ -471,6 +470,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_orchestrator.py): ​طوّر ملف geolink_orchestrator.py بإضافة وكيلين جديدين إلى دورة التنفيذ: وكيل التخطيط (PlannerAgent) لتقسيم الهدف إلى خط"
+    },
+    {
+      "timestamp_utc": "2026-12-05T22:51:07.767463+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/wor"
     }
   ],
   "tool_outcomes": {
@@ -479,7 +484,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 19,
+      "success": 20,
       "failure": 1
     }
   }
