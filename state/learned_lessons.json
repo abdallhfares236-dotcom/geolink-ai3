@@ -44,6 +44,11 @@
       "name": "push_skills_to_github",
       "file": "geolink_evolved_skills.py",
       "summary": "​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل الاتصال أو تضارب البيانات تلقائياً وتوليد "
+    },
+    {
+      "name": "verify_real_github_push",
+      "file": "geolink_evolved_skills.py",
+      "summary": "هل تم الرفع الحقيقي على جيت هوب"
     }
   ],
   "lessons": [
@@ -256,6 +261,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل ال"
+    },
+    {
+      "timestamp_utc": "2026-12-05T13:43:37.815207+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): هل تم الرفع الحقيقي على جيت هوب"
     }
   ],
   "tool_outcomes": {
@@ -264,7 +275,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 2,
+      "success": 3,
       "failure": 1
     }
   }
