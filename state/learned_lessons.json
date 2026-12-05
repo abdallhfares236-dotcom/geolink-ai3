@@ -24,6 +24,26 @@
       "name": "push_skills_to_github",
       "file": "geolink_evolved_skills.py",
       "summary": "​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوال"
+    },
+    {
+      "name": "diagnose_connectivity_and_conflicts",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل الاتصال أو تضارب البيانات تلقائياً وتوليد "
+    },
+    {
+      "name": "suggest_recovery_actions",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل الاتصال أو تضارب البيانات تلقائياً وتوليد "
+    },
+    {
+      "name": "analyze_system_status",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل الاتصال أو تضارب البيانات تلقائياً وتوليد "
+    },
+    {
+      "name": "push_skills_to_github",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل الاتصال أو تضارب البيانات تلقائياً وتوليد "
     }
   ],
   "lessons": [
@@ -230,6 +250,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في "
+    },
+    {
+      "timestamp_utc": "2026-12-05T13:40:37.136286+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ​راجع الدروس والعوائق المسجلة في المنظومة، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تقوم بتشخيص أسباب فشل ال"
     }
   ],
   "tool_outcomes": {
@@ -238,7 +264,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 1,
+      "success": 2,
       "failure": 1
     }
   }
