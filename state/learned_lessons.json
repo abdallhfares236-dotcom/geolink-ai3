@@ -94,6 +94,26 @@
       "name": "optimize_system_reliability",
       "file": "geolink_evolved_skills.py",
       "summary": "نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسينات عملية لرفع موثوقية وكفاءة النظام، ثم"
+    },
+    {
+      "name": "calculate_project_completion",
+      "file": "geolink_evolved_skills.py",
+      "summary": "طور"
+    },
+    {
+      "name": "evaluate_project_risks",
+      "file": "geolink_evolved_skills.py",
+      "summary": "طور"
+    },
+    {
+      "name": "generate_executive_summary",
+      "file": "geolink_evolved_skills.py",
+      "summary": "طور"
+    },
+    {
+      "name": "optimize_system_reliability",
+      "file": "geolink_evolved_skills.py",
+      "summary": "طور"
     }
   ],
   "lessons": [
@@ -330,6 +350,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسي"
+    },
+    {
+      "timestamp_utc": "2026-12-05T14:08:23.516878+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): طور"
     }
   ],
   "tool_outcomes": {
@@ -338,7 +364,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 6,
+      "success": 7,
       "failure": 1
     }
   }
