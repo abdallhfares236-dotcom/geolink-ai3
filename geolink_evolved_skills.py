@@ -883,3 +883,169 @@ if __name__ == "__main__":
     ]
 
     print(generate_executive_summary("GeoLink AI Core", sample_tasks, sample_risks))
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق ا ---
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+def calculate_project_completion(tasks: list) -> float:
+    """
+    حساب نسبة إنجاز المشروع بناءً على أوزان المهام وحالتها.
+    """
+    if not isinstance(tasks, list):
+        logger.error("Invalid tasks input: expected a list.")
+        return 0.0
+
+    total_weight = 0.0
+    completed_weight = 0.0
+
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        
+        weight = task.get("weight", 1.0)
+        status = task.get("status", "pending")
+
+        if not isinstance(weight, (int, float)):
+            weight = 1.0
+        if not isinstance(status, str):
+            status = "pending"
+
+        total_weight += weight
+        if status.lower() == "completed":
+            completed_weight += weight
+
+    if total_weight <= 0.0:
+        return 0.0
+
+    completion_percentage = (completed_weight / total_weight) * 100.0
+    return round(completion_percentage, 2)
+
+def evaluate_project_risks(risks: list) -> dict:
+    """
+    تقييم المخاطر الخاصة بالمشروع بناءً على الاحتمالية والتأثير لكل خطر.
+    """
+    if not isinstance(risks, list):
+        logger.error("Invalid risks input: expected a list.")
+        return {"total_risks": 0, "high_risks": 0, "risk_score": 0.0}
+
+    total_risks = len(risks)
+    high_risks = 0
+    total_score = 0.0
+
+    for risk in risks:
+        if not isinstance(risk, dict):
+            continue
+
+        probability = risk.get("probability", 1)
+        impact = risk.get("impact", 1)
+
+        if not isinstance(probability, (int, float)):
+            probability = 1
+        if not isinstance(impact, (int, float)):
+            impact = 1
+
+        score = probability * impact
+        total_score += score
+
+        if score >= 12:
+            high_risks += 1
+
+    avg_score = round(total_score / total_risks, 2) if total_risks > 0 else 0.0
+
+    return {
+        "total_risks": total_risks,
+        "high_risks": high_risks,
+        "average_risk_score": avg_score
+    }
+
+def generate_executive_summary(project_name: str, tasks: list, risks: list) -> str:
+    """
+    تولد ملخص حالة تنفيذي للمشروع يتضمن نسبة الإنجاز وتقييم المخاطر.
+    """
+    if not isinstance(project_name, str):
+        project_name = "Unknown Project"
+
+    completion = calculate_project_completion(tasks)
+    risk_evaluation = evaluate_project_risks(risks)
+
+    summary = (
+        f"تقرير الحالة التنفيذي لمشروع: {project_name}\n"
+        f"----------------------------------------\n"
+        f"نسبة الإنجاز الإجمالية: {completion}%\n"
+        f"إجمالي المخاطر المسجلة: {risk_evaluation.get('total_risks', 0)}\n"
+        f"المخاطر العالية الحرجة: {risk_evaluation.get('high_risks', 0)}\n"
+        f"متوسط مؤشر المخاطر: {risk_evaluation.get('average_risk_score', 0.0)}\n"
+    )
+
+    logger.info(f"Executive summary generated successfully for project: {project_name}")
+    return summary
+
+def optimize_system_reliability(metrics: list) -> dict:
+    """
+    مهارة جديدة مطورة ذاتياً: تحليل مقاييس الأداء والموثوقية واقتراح تحسينات عملية لرفع كفاءة النظام.
+    """
+    if not isinstance(metrics, list):
+        logger.error("Invalid metrics input: expected a list.")
+        return {"status": "error", "recommendations": []}
+
+    total_checks = len(metrics)
+    failed_checks = 0
+    recommendations = []
+
+    for metric in metrics:
+        if not isinstance(metric, dict):
+            continue
+
+        name = metric.get("name", "Unknown Check")
+        status = metric.get("status", "pass")
+        latency = metric.get("latency_ms", 0.0)
+
+        if not isinstance(name, str):
+            name = "Unknown Check"
+        if not isinstance(status, str):
+            status = "pass"
+        if not isinstance(latency, (int, float)):
+            latency = 0.0
+
+        if status.lower() != "pass":
+            failed_checks += 1
+            recommendations.append(f"مراجعة وتحسين المكون '{name}' بسبب فشل الفحص الدوري.")
+        
+        if latency > 500.0:
+            recommendations.append(f"تحسين زمن الاستجابة للمكون '{name}' حيث بلغ {latency}ms (أعلى من الحد المسموح 500ms).")
+
+    if failed_checks == 0 and not recommendations:
+        recommendations.append("النظام يعمل بكفاءة عالية، يُنصح بمواصلة المراقبة الدورية.")
+
+    logger.info(f"System reliability optimization analyzed {total_checks} metrics with {failed_checks} failures.")
+    
+    return {
+        "total_checks": total_checks,
+        "failed_checks": failed_checks,
+        "recommendations": recommendations
+    }
+
+if __name__ == "__main__":
+    sample_tasks = [
+        {"id": "t1", "weight": 2.0, "status": "completed"},
+        {"id": "t2", "weight": 3.0, "status": "in_progress"},
+        {"id": "t3", "weight": 5.0, "status": "completed"}
+    ]
+    
+    sample_risks = [
+        {"id": "r1", "probability": 4, "impact": 4},
+        {"id": "r2", "probability": 2, "impact": 3}
+    ]
+
+    sample_metrics = [
+        {"name": "Database Connection", "status": "pass", "latency_ms": 45.0},
+        {"name": "AI Inference API", "status": "fail", "latency_ms": 620.0},
+        {"name": "Cache Service", "status": "pass", "latency_ms": 12.0}
+    ]
+
+    print(generate_executive_summary("GeoLink AI Core", sample_tasks, sample_risks))
+    print("\n[Self-Improvement Skill Test]")
+    print(optimize_system_reliability(sample_metrics))
