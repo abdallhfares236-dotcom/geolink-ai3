@@ -1361,3 +1361,92 @@ if __name__ == "__main__":
 
     result = analyze_and_develop_geolink_system(sample_metrics)
     print(result)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: هل نحتاج لبناء وكلاء ---
+import logging
+from typing import List, Dict, Any, Union
+
+logger = logging.getLogger("GeoLinkAI")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+def evaluate_agent_necessity(use_case_records: List[Union[Dict[str, Any], Any]]) -> Dict[str, Any]:
+    """
+    يقيم حاجة منظومة GeoLink AI لبناء وكلاء (AI Agents) بناءً على تعقيد المهام،
+    الحاجة لاتخاذ قرارات مستقلة، وتفاعل البيانات المكانية المتعددة.
+    """
+    if not isinstance(use_case_records, list):
+        logger.warning("تم إرسال بيانات غير صالحة، المتوقع قائمة من السجلات.")
+        return {
+            "status": "error",
+            "message": "Invalid input format, expected a list of records.",
+            "agents_recommended": False,
+            "evaluation_details": []
+        }
+
+    total_cases = 0
+    agents_needed_count = 0
+    evaluation_details = []
+
+    for item in use_case_records:
+        if not isinstance(item, dict):
+            continue
+
+        total_cases += 1
+        task_name = item.get("task_name", "Unknown_Task")
+        complexity_score = item.get("complexity_score", 0.0)
+        requires_autonomy = item.get("requires_autonomy", False)
+        multi_source_data = item.get("multi_source_data", False)
+
+        if not isinstance(task_name, str):
+            task_name = "Unknown_Task"
+        if not isinstance(complexity_score, (int, float)):
+            complexity_score = 0.0
+        if not isinstance(requires_autonomy, bool):
+            requires_autonomy = bool(requires_autonomy)
+        if not isinstance(multi_source_data, bool):
+            multi_source_data = bool(multi_source_data)
+
+        is_agent_needed = (complexity_score > 7.0) or (requires_autonomy and multi_source_data)
+
+        if is_agent_needed:
+            agents_needed_count += 1
+            evaluation_details.append({
+                "task_name": task_name,
+                "agent_required": True,
+                "justification": "المهمة تتطلب تعقيداً عالياً واتخاذ قرار ذاتي أو دمج مصادر بيانات متعددة مكانياً."
+            })
+        else:
+            evaluation_details.append({
+                "task_name": task_name,
+                "agent_required": False,
+                "justification": "المهمة بسيطة ويمكن تنفيذها عبر الدوال الإجرائية التقليدية دون الحاجة لوكلاء."
+            })
+
+    overall_recommendation = agents_needed_count > (total_cases / 2) if total_cases > 0 else False
+
+    logger.info(f"Agent necessity evaluation completed. Total analyzed: {total_cases}, Recommended agents: {agents_needed_count}.")
+
+    return {
+        "status": "success",
+        "total_analyzed_cases": total_cases,
+        "agents_recommended_count": agents_needed_count,
+        "overall_agents_needed": overall_recommendation,
+        "evaluation_details": evaluation_details,
+        "summary": f"تم تحليل {total_cases} حالة استخدام. التوصية العامة لبناء الوكلاء هي: {'نعم نحتاج' if overall_recommendation else 'لا نحتاج حالياً'}."
+    }
+
+if __name__ == "__main__":
+    sample_cases = [
+        {"task_name": "Dynamic_Disaster_Response", "complexity_score": 8.5, "requires_autonomy": True, "multi_source_data": True},
+        {"task_name": "Static_Map_Rendering", "complexity_score": 3.0, "requires_autonomy": False, "multi_source_data": False},
+        {"task_name": "Autonomous_Drone_Pathfinding", "complexity_score": 9.1, "requires_autonomy": True, "multi_source_data": True},
+        {"task_name": "Basic_Geocoding_Lookup", "complexity_score": 2.5, "requires_autonomy": False, "multi_source_data": False}
+    ]
+
+    result = evaluate_agent_necessity(sample_cases)
+    print(result)
