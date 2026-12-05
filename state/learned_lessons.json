@@ -1,5 +1,31 @@
 {
-  "skills_index": [],
+  "skills_index": [
+    {
+      "name": "calculate_system_health_index",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوال"
+    },
+    {
+      "name": "analyze_error_logs",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوال"
+    },
+    {
+      "name": "suggest_recovery_actions",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوال"
+    },
+    {
+      "name": "analyze_system_status",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوال"
+    },
+    {
+      "name": "push_skills_to_github",
+      "file": "geolink_evolved_skills.py",
+      "summary": "​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوال"
+    }
+  ],
   "lessons": [
     {
       "timestamp_utc": "2026-12-04T20:29:40.322707+00:00",
@@ -198,6 +224,12 @@
       "tool": "gemini",
       "outcome": "failure",
       "detail": "فشل مهمة (geolink_evolved_skills.py): فشل اختبار الدالة `analyze_error_logs`: AttributeError: 'str' object has no attribute 'get'"
+    },
+    {
+      "timestamp_utc": "2026-12-05T13:36:00.908411+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ​ابحث في الويب عن أفضل ممارسات قياس موثوقية وأداء الأنظمة البرمجية والتعافي التلقائي من الأخطاء، ثم طوّر مهارة جديدة في "
     }
   ],
   "tool_outcomes": {
@@ -206,7 +238,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 0,
+      "success": 1,
       "failure": 1
     }
   }
