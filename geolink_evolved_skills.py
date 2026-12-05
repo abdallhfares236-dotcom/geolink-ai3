@@ -1281,3 +1281,83 @@ if __name__ == "__main__":
 
     result = train_and_develop_system_4_hours(sample_logs)
     print(result)
+
+# --- مهارة مطوّرة عبر GeoLink Orchestrator: حلل وطور ---
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkAI_Analyzer")
+
+def analyze_and_develop_geolink_system(system_metrics: list) -> dict:
+    """
+    مهارة مطورة ذاتياً: تحليل أداء وتطوير منظومة GeoLink AI بناءً على مقاييس الأداء والسجلات الواردة،
+    وتقديم توصيات ذكية للتحسين المستمر وموثوقية النظام الجغرافي الذكي.
+    """
+    if not isinstance(system_metrics, list):
+        logger.error("Invalid system_metrics input: expected a list of records.")
+        return {
+            "status": "error",
+            "message": "Invalid input type, expected list of dictionaries.",
+            "analyzed_records": 0,
+            "development_actions": []
+        }
+
+    analyzed_records = 0
+    high_performance_count = 0
+    vulnerabilities_detected = 0
+    development_actions = []
+    total_latency = 0.0
+
+    for record in system_metrics:
+        if not isinstance(record, dict):
+            continue
+
+        analyzed_records += 1
+        module = record.get("module_name", "Unknown_Module")
+        latency = record.get("latency_ms", 0.0)
+        error_rate = record.get("error_rate", 0.0)
+        status = record.get("status", "stable")
+
+        if not isinstance(module, str):
+            module = "Unknown_Module"
+        if not isinstance(latency, (int, float)):
+            latency = 0.0
+        if not isinstance(error_rate, (int, float)):
+            error_rate = 0.0
+        if not isinstance(status, str):
+            status = "stable"
+
+        total_latency += float(latency)
+
+        if error_rate > 0.05 or status.lower() == "critical":
+            vulnerabilities_detected += 1
+            development_actions.append(f"إعادة هيكلة وتحسين الوحدة: {module} بسبب ارتفاع معدل الأخطاء.")
+        elif latency > 200.0:
+            development_actions.append(f"تحسين خوارزميات الأداء للوحدة: {module} لتقليل زمن الاستجابة.")
+        else:
+            high_performance_count += 1
+
+    avg_latency = (total_latency / analyzed_records) if analyzed_records > 0 else 0.0
+
+    logger.info(f"System analysis completed. Records: {analyzed_records}, Vulnerabilities: {vulnerabilities_detected}.")
+
+    return {
+        "status": "success",
+        "analyzed_records": analyzed_records,
+        "high_performance_modules": high_performance_count,
+        "vulnerabilities_detected": vulnerabilities_detected,
+        "average_latency_ms": round(avg_latency, 2),
+        "development_actions_recommended": development_actions,
+        "summary": f"تم تحليل {analyzed_records} سجلاً ورصد {vulnerabilities_detected} نقاط تحسين لتطوير كفاءة المنظومة."
+    }
+
+if __name__ == "__main__":
+    sample_metrics = [
+        {"module_name": "Spatial_Index", "latency_ms": 120.5, "error_rate": 0.01, "status": "stable"},
+        {"module_name": "Route_Engine", "latency_ms": 250.0, "error_rate": 0.03, "status": "warning"},
+        {"module_name": "Raster_Processor", "latency_ms": 310.2, "error_rate": 0.08, "status": "critical"},
+        {"module_name": "Vector_Analyzer", "latency_ms": 95.0, "error_rate": 0.0, "status": "stable"}
+    ]
+
+    result = analyze_and_develop_geolink_system(sample_metrics)
+    print(result)
