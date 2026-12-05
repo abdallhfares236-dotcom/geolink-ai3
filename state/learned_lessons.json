@@ -124,6 +124,11 @@
       "name": "analyze_and_develop_geolink_system",
       "file": "geolink_evolved_skills.py",
       "summary": "حلل وطور"
+    },
+    {
+      "name": "evaluate_agent_necessity",
+      "file": "geolink_evolved_skills.py",
+      "summary": "هل نحتاج لبناء وكلاء"
     }
   ],
   "lessons": [
@@ -378,6 +383,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): حلل وطور"
+    },
+    {
+      "timestamp_utc": "2026-12-05T22:20:10.455823+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): هل نحتاج لبناء وكلاء"
     }
   ],
   "tool_outcomes": {
@@ -386,7 +397,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 9,
+      "success": 10,
       "failure": 1
     }
   }
