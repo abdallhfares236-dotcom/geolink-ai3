@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_at": "2026-12-05T22:50:25Z",
+  "updated_at": "2026-12-05T22:51:08Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-05T22:49:01Z",
+      "updated_at": "2026-12-05T22:51:08Z",
       "plan": [],
-      "runs_count": 13,
-      "last_goal": "​ابحث في الويب عن أفضل أنماط تصميم الأنظمة متعددة الوكلاء (Multi-Agent Architectures) وتوزيع الأدوار والتنسيق بين الوكلاء، ثم طوّر مجموعة وكلاء متخصصين جدد في ملف geolink_evolved_skills.py (تشمل وكيل التخطيط الاستراتيجي، ووكيل المراجعة الأمنية وجودة "
+      "runs_count": 14,
+      "last_goal": "إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_nightly_evolution.yml وضع فيه هذا المحتوى:name: GeoLink AI Nightly Self-Evolution on: schedule: # يعمل تلقائياً كل "
     },
     {
       "id": "proj_002",
@@ -242,6 +242,20 @@
       "functions": [],
       "research_brief": "تم تحليل الهدف وتحديد المتطلبات البرمجية لـ: ​طوّر ملف geolink_orchestrator.py بإضافة وكيلين جديدين إلى دورة التنفيذ: وكيل التخطيط (PlannerAgent) لتقسيم الهدف إلى خطوات قبل البحث والبرم",
       "error": ""
+    },
+    {
+      "run_id": "run_0016",
+      "timestamp_utc": "2026-12-05T22:51:08Z",
+      "goal": "إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_nightly_evolution.yml وضع فيه هذا المحتوى:name: GeoLink AI Nightly Self-Evolution on: schedule: # يعمل تلقائياً كل ",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "ff80bad",
+      "functions": [
+        "create_nightly_evolution_workflow"
+      ],
+      "research_brief": "تم تحليل الهدف وتحديد المتطلبات البرمجية لـ: إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_night",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -335,12 +349,19 @@
       "goal": "​ابحث في الويب عن أفضل أنماط تصميم الأنظمة متعددة الوكلاء (Multi-Agent Architectures) وتوزيع الأدوار والتنسيق بين الوكلاء، ثم طوّر مجموعة وكلاء متخصصين جدد في ملف geolink_evolved_skills.py (تشمل وكيل التخطيط الاستراتيجي، ووكيل المراجعة الأمنية وجودة ",
       "commit_sha": "5abb3cf",
       "added_at": "2026-12-05T22:47:14Z"
+    },
+    {
+      "name": "create_nightly_evolution_workflow",
+      "file": "geolink_evolved_skills.py",
+      "goal": "إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_nightly_evolution.yml وضع فيه هذا المحتوى:name: GeoLink AI Nightly Self-Evolution on: schedule: # يعمل تلقائياً كل ",
+      "commit_sha": "ff80bad",
+      "added_at": "2026-12-05T22:51:08Z"
     }
   ],
   "metrics": {
-    "total_runs": 15,
-    "successful_runs": 15,
+    "total_runs": 16,
+    "successful_runs": 16,
     "failed_runs": 0,
-    "total_skills": 13
+    "total_skills": 14
   }
 }
