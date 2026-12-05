@@ -74,6 +74,26 @@
       "name": "generate_executive_summary",
       "file": "geolink_evolved_skills.py",
       "summary": "ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبر"
+    },
+    {
+      "name": "calculate_project_completion",
+      "file": "geolink_evolved_skills.py",
+      "summary": "نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسينات عملية لرفع موثوقية وكفاءة النظام، ثم"
+    },
+    {
+      "name": "evaluate_project_risks",
+      "file": "geolink_evolved_skills.py",
+      "summary": "نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسينات عملية لرفع موثوقية وكفاءة النظام، ثم"
+    },
+    {
+      "name": "generate_executive_summary",
+      "file": "geolink_evolved_skills.py",
+      "summary": "نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسينات عملية لرفع موثوقية وكفاءة النظام، ثم"
+    },
+    {
+      "name": "optimize_system_reliability",
+      "file": "geolink_evolved_skills.py",
+      "summary": "نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسينات عملية لرفع موثوقية وكفاءة النظام، ثم"
     }
   ],
   "lessons": [
@@ -304,6 +324,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ابحث في الويب عن أفضل معايير إدارة ومراقبة مشاريع البرمجيات وقياس مؤشرات الإنجاز، ثم طوّر مهارة جديدة في ملف geolink_evo"
+    },
+    {
+      "timestamp_utc": "2026-12-05T14:04:25.839365+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): نفّذ جولة تطوير وتدريب ذاتي شاملة لمنظومة GeoLink AI: راجع سجل المشاريع والدروس والعوائق المسجلة، وابحث في الويب عن تحسي"
     }
   ],
   "tool_outcomes": {
@@ -312,7 +338,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 5,
+      "success": 6,
       "failure": 1
     }
   }
