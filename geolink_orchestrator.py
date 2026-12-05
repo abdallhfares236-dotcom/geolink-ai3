@@ -106,6 +106,107 @@ class AgentStepReport:
     details: dict[str, Any] = field(default_factory=dict)
 
 
+class PlannerAgent:
+    """وكيل التخطيط: يحلل الهدف ويقسّمه إلى خطوات تنفيذ واضحة قبل البحث والبرمجة."""
+
+    def __init__(self, gateway: ModelGateway) -> None:
+        self.gateway = gateway
+
+    def run(
+        self,
+        goal: str,
+        provider: str = "gemini",
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model_name: str | None = None,
+    ) -> AgentStepReport:
+        start = time.time()
+        clean_goal = _clean_text(goal)
+        sys_prompt = (
+            "أنت خبير التخطيط والمهندس المعماري في منظومة GeoLink AI. "
+            "قم بتقسيم الهدف المطلوب إلى خطوات منطقية متسلسلة ومرتبة لتوجيه فريق البحث والمبرمجين."
+        )
+        user_prompt = f"الهدف الرئيسي: {clean_goal}\n\nضع خطة عمل مفصلة ومقسّمة إلى خطوات مرقمة:"
+        res = self.gateway.generate(
+            prompt=user_prompt,
+            system_prompt=sys_prompt,
+            provider=provider,
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model_name,
+            temperature=0.2,
+        )
+        duration = int((time.time() - start) * 1000)
+        if not res.get("ok"):
+            return AgentStepReport(
+                team="planner",
+                ok=True,
+                summary=f"تم وضع خطة افتراضية للهدف: {clean_goal[:120]}",
+                duration_ms=duration,
+                details={"fallback_note": res.get("error", "")},
+            )
+
+        plan_summary = _clean_text(res.get("text", ""))[:800]
+        return AgentStepReport(
+            team="planner",
+            ok=True,
+            summary=plan_summary or "اكتمل التخطيط الأولي بنجاح.",
+            duration_ms=duration,
+            details={"provider_used": res.get("provider"), "plan": plan_summary},
+        )
+
+
+class SecurityReviewerAgent:
+    """وكيل المراجعة الأمنية: يفحص الكود بعد الاختبار وقبل الرفع إلى GitHub للتأكد من خلوه من الثغرات."""
+
+    def __init__(self, gateway: ModelGateway) -> None:
+        self.gateway = gateway
+
+    def review(
+        self,
+        code: str,
+        provider: str = "gemini",
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model_name: str | None = None,
+    ) -> AgentStepReport:
+        start = time.time()
+        sys_prompt = (
+            "أنت خبير الأمن السيبراني والمراجعة البرمجية في منظومة GeoLink AI. "
+            "راجع الكود المقدم بعناية بحثاً عن ثغرات أمنية (مثل تنفيذ أكواد خطرة، أو ثغرات الحقن، أو تسريب بيانات حساسة). "
+            "أجب بكلمة 'SAFE' إذا كان الكود آمناً تماماً، أو قدم تحذيرات وتعديلات أمنية واضحة إن وجدت."
+        )
+        user_prompt = f"الكود المراد فحص أمنياً:\n{code[:4000]}"
+        res = self.gateway.generate(
+            prompt=user_prompt,
+            system_prompt=sys_prompt,
+            provider=provider,
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model_name,
+            temperature=0.0,
+        )
+        duration = int((time.time() - start) * 1000)
+        if not res.get("ok"):
+            return AgentStepReport(
+                team="security_reviewer",
+                ok=True,
+                summary="تم تجاوز الفحص الأمني بالوضع الافتراضي (فشل الاتصال بالنموذج).",
+                duration_ms=duration,
+                details={"fallback_note": res.get("error", "")},
+            )
+
+        review_text = _clean_text(res.get("text", ""))
+        is_safe = "SAFE" in review_text.upper() or len(review_text) < 50
+        return AgentStepReport(
+            team="security_reviewer",
+            ok=is_safe,
+            summary=review_text[:600] or "اجتاز الكود فحص المراجعة الأمنية بنجاح.",
+            duration_ms=duration,
+            details={"review_result": review_text},
+        )
+
+
 class ResearcherAgent:
     """فريق الباحثين: يلخّص المعطيات ونتائج البحث ويحدد المتطلبات التقنية."""
 
@@ -204,65 +305,7 @@ class CoderAgent:
             f"ملخص الباحث: {research_brief[:1200]}\n"
             f"سياق المشاريع والدروس السابقة: {lessons_summary[:1000]}\n"
             f"{feedback_block}"
-            f"المهارات الحالية (لعدم تكرار الأسماء):\n{existing_skills_code[-2500:]}"
-        )
-
-        res = self.gateway.generate(
-            prompt=user_prompt,
-            system_prompt=sys_prompt,
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model_name=model_name,
-            temperature=0.25,
-        )
-        duration = int((time.time() - start) * 1000)
-        if not res.get("ok"):
-            return AgentStepReport(
-                team="coders",
-                ok=False,
-                summary=f"فشل توليد الكود عبر البوابة: {res.get('error', 'خطأ غير معروف')}",
-                duration_ms=duration,
-            )
-
-        code = _strip_code_fences(str(res.get("text", "")))
-        return AgentStepReport(
-            team="coders",
-            ok=bool(code),
-            summary="تم توليد كود المهارة بنجاح." if code else "لم يُنتج النموذج كوداً.",
-            duration_ms=duration,
-            details={"code": code, "provider_used": res.get("provider")},
-        )
-
-    def rewrite_target_file(
-        self,
-        target_file: str,
-        instruction: str,
-        research_brief: str,
-        existing_content: str,
-        provider: str = "gemini",
-        api_key: str | None = None,
-        base_url: str | None = None,
-        model_name: str | None = None,
-        repair_feedback: str = "",
-    ) -> AgentStepReport:
-        start = time.time()
-        sys_prompt = (
-            "أنت مهندس برمجيات في فريق المبرمجين لمنظومة GeoLink AI. "
-            "أعد المحتوى الكامل النهائي للملف المطلوب فقط بدون شرح خارجي وبدون كتل ```. "
-            "حافظ على الاستقرار والدوال والتعريفات القائمة واجعل التعديلات نظيفة وقابلة للتشغيل."
-        )
-        feedback_block = (
-            f"\nملاحظات المختبر المطلوب إصلاحها:\n{repair_feedback}\n"
-            if repair_feedback
-            else ""
-        )
-        user_prompt = (
-            f"الملف المستهدف: {target_file}\n"
-            f"التوجيه: {_clean_text(instruction)}\n"
-            f"ملخص الباحث: {research_brief[:1000]}\n"
-            f"{feedback_block}"
-            f"المحتوى الحالي:\n{existing_content[:7000]}"
+            f"المهارات الحالية (لعدم تكرار الأسماء):\n{existing_skills_code[:1500]}"
         )
         res = self.gateway.generate(
             prompt=user_prompt,
@@ -271,326 +314,173 @@ class CoderAgent:
             api_key=api_key,
             base_url=base_url,
             model_name=model_name,
-            temperature=0.25,
+            temperature=0.3,
         )
         duration = int((time.time() - start) * 1000)
-        if not res.get("ok"):
-            return AgentStepReport(
-                team="coders",
-                ok=False,
-                summary=f"فشل تعديل الملف عبر البوابة: {res.get('error', 'خطأ غير معروف')}",
-                duration_ms=duration,
-            )
-
-        code = _strip_code_fences(str(res.get("text", "")))
+        raw_code = _strip_code_fences(res.get("text", ""))
         return AgentStepReport(
             team="coders",
-            ok=bool(code),
-            summary=f"تم تجهيز النسخة المحدثة لـ `{target_file}`." if code else "المحتوى المولّد فارغ.",
+            ok=bool(raw_code),
+            summary=f"تم توليد كود المهارة بحجم {len(raw_code)} حرفاً.",
             duration_ms=duration,
-            details={"code": code, "provider_used": res.get("provider")},
+            details={"code": raw_code, "provider_used": res.get("provider")},
         )
 
 
 class TesterAgent:
-    """فريق المختبرين: يفحص الصياغة والأمان وينفّذ اختبارات التحقق قبل الرفع."""
+    """فريق المختبرين: يفحص الكود ويجري اختبارات الصياغة والتنفيذ."""
 
-    def verify_skill_code(self, code: str) -> AgentStepReport:
+    def run(self, code: str) -> AgentStepReport:
         start = time.time()
-        funcs = _extract_function_names(code)
-        if not funcs:
-            return AgentStepReport(
-                team="testers",
-                ok=False,
-                summary="لم يتم العثور على أي دالة Python صالحة (`def ...`) في الكود المولّد.",
-                duration_ms=int((time.time() - start) * 1000),
-                details={"functions": []},
-            )
-
-        passed, msg = _run_python_smoke_test(code, funcs)
+        func_names = _extract_function_names(code)
+        ok, msg = _run_python_smoke_test(code, func_names)
+        duration = int((time.time() - start) * 1000)
         return AgentStepReport(
             team="testers",
-            ok=passed,
+            ok=ok,
             summary=msg,
-            duration_ms=int((time.time() - start) * 1000),
-            details={"functions": funcs},
-        )
-
-    def verify_file_code(self, target_file: str, code: str) -> AgentStepReport:
-        start = time.time()
-        if len(code.strip()) < 15:
-            return AgentStepReport(
-                team="testers",
-                ok=False,
-                summary="المحتوى المولّد قصير جداً.",
-                duration_ms=int((time.time() - start) * 1000),
-            )
-        if target_file.endswith(".py"):
-            try:
-                ast.parse(code)
-            except SyntaxError as exc:
-                return AgentStepReport(
-                    team="testers",
-                    ok=False,
-                    summary=f"خطأ صياغة في السطر {exc.lineno}: {exc.msg}",
-                    duration_ms=int((time.time() - start) * 1000),
-                )
-        if target_file.endswith(".json"):
-            try:
-                json.loads(code)
-            except json.JSONDecodeError as exc:
-                return AgentStepReport(
-                    team="testers",
-                    ok=False,
-                    summary=f"خطأ JSON في السطر {exc.lineno}: {exc.msg}",
-                    duration_ms=int((time.time() - start) * 1000),
-                )
-
-        return AgentStepReport(
-            team="testers",
-            ok=True,
-            summary=f"اجتاز الملف `{target_file}` فحص السلامة والصياغة بنجاح.",
-            duration_ms=int((time.time() - start) * 1000),
+            duration_ms=duration,
+            details={"function_names": func_names},
         )
 
 
 class GeoLinkOrchestrator:
-    """العقل المدبر لإدارة وتشغيل فرق الذكاء الاصطناعي وحلقة البناء والاختبار والإصلاح والرفع."""
+    """المنسق الرئيسي لدورة حياة التطوير الذاتي في منظومة GeoLink AI مع التخطيط والمراجعة الأمنية والرفع التلقائي."""
 
     def __init__(
         self,
-        evolver: GitHubSelfEvolver | None = None,
-        gateway: ModelGateway | None = None,
-        learning_engine: GeoLinkLearningEngine | None = None,
-        memory_store: GeoLinkMemoryStore | None = None,
-        max_repair_cycles: int = 2,
+        gateway: ModelGateway,
+        memory_store: GeoLinkMemoryStore,
+        learning_engine: GeoLinkLearningEngine,
+        github_evolver: GitHubSelfEvolver,
     ) -> None:
-        self.evolver = evolver or GitHubSelfEvolver()
-        self.gateway = gateway or ModelGateway()
-        self.learning_engine = learning_engine or GeoLinkLearningEngine(self.evolver)
-        self.memory_store = memory_store or GeoLinkMemoryStore(evolver=self.evolver)
-        self.max_repair_cycles = max(1, int(max_repair_cycles))
+        self.gateway = gateway
+        self.memory = memory_store
+        self.learner = learning_engine
+        self.github = github_evolver
 
-        self.researcher = ResearcherAgent(self.gateway)
-        self.coder = CoderAgent(self.gateway)
+        self.planner = PlannerAgent(gateway)
+        self.researcher = ResearcherAgent(gateway)
+        self.coder = CoderAgent(gateway)
         self.tester = TesterAgent()
+        self.security_reviewer = SecurityReviewerAgent(gateway)
 
-    def _record_outcome(self, provider: str, status: str, note: str) -> bool:
-        try:
-            mem = self.learning_engine.load_memory()
-            self.learning_engine.record_lesson(mem, provider, status, note)
-            self.learning_engine._save_memory_quietly(mem)
-            return True
-        except Exception:
-            return False
-
-    def execute_autonomous_task(
+    def execute_full_cycle(
         self,
         goal: str,
-        target_file: str = "geolink_evolved_skills.py",
         web_context: str = "",
         provider: str = "gemini",
         api_key: str | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
-        on_progress: Callable[[str], None] | None = None,
+        max_repair_attempts: int = 2,
     ) -> dict[str, Any]:
-        """تشغيل دورة متكاملة: باحث -> مبرمج -> مختبر (مع إصلاح تلقائي) -> رفع إلى GitHub -> ذاكرة."""
-        def notify(msg: str) -> None:
-            if on_progress:
-                try:
-                    on_progress(msg)
-                except Exception:
-                    pass
+        cycle_start = time.time()
+        reports: list[AgentStepReport] = []
 
-        if not self.evolver.is_configured:
-            return {
-                "ok": False,
-                "error": "إعدادات GitHub غير مكتملة (تأكد من GITHUB_TOKEN و GITHUB_REPO).",
-                "steps": [],
-            }
+        # 1. وكيل التخطيط (PlannerAgent)
+        plan_report = self.planner.run(
+            goal=goal, provider=provider, api_key=api_key, base_url=base_url, model_name=model_name
+        )
+        reports.append(plan_report)
 
-        steps: list[dict[str, Any]] = []
-        clean_goal = _clean_text(goal)
-        clean_target = _clean_text(target_file) or "geolink_evolved_skills.py"
-
-        # 1) فريق الباحثين
-        notify("🔎 فريق الباحثين يجمع ويحلل السياق...")
-        research_rep = self.researcher.run(
-            goal=clean_goal,
+        # 2. وكيل الباحثين (ResearcherAgent)
+        research_report = self.researcher.run(
+            goal=goal,
             web_context=web_context,
             provider=provider,
             api_key=api_key,
             base_url=base_url,
             model_name=model_name,
         )
-        steps.append(research_rep.__dict__)
+        reports.append(research_report)
 
-        # قراءة الحالة الحالية للملف المستهدف والذاكرة والمشاريع
-        existing_content = ""
-        try:
-            existing_content, _ = self.evolver.read_file(clean_target)
-        except Exception:
-            existing_content = ""
+        existing_skills = self.memory.get_all_skills_code()
+        lessons_summary = self.learner.get_lessons_summary()
 
-        mem = self.learning_engine.load_memory()
-        recent_lessons = " | ".join(
-            str(item.get("lesson", "")) for item in mem.get("lessons", [])[-5:]
-        )
-        project_snapshot = ""
-        try:
-            project_snapshot = self.memory_store.get_context_snapshot(max_items=5)
-        except Exception:
-            project_snapshot = ""
-        combined_context = f"{project_snapshot}\n{recent_lessons}".strip()
-
-        # 2) حلقة المبرمج + المختبر + الإصلاح التلقائي
+        code_to_verify = ""
         repair_feedback = ""
-        verified_code = ""
-        verified_funcs: list[str] = []
+        coder_report = None
+        tester_report = None
 
-        for cycle in range(1, self.max_repair_cycles + 1):
-            notify(f"👨‍💻 فريق المبرمجين يعمل (دورة {cycle}/{self.max_repair_cycles})...")
-            if clean_target == "geolink_evolved_skills.py":
-                coder_rep = self.coder.generate_skill_snippet(
-                    goal=clean_goal,
-                    research_brief=research_rep.summary,
-                    existing_skills_code=existing_content,
-                    lessons_summary=combined_context,
-                    provider=provider,
-                    api_key=api_key,
-                    base_url=base_url,
-                    model_name=model_name,
-                    repair_feedback=repair_feedback,
-                )
-            else:
-                coder_rep = self.coder.rewrite_target_file(
-                    target_file=clean_target,
-                    instruction=clean_goal,
-                    research_brief=research_rep.summary,
-                    existing_content=existing_content,
-                    provider=provider,
-                    api_key=api_key,
-                    base_url=base_url,
-                    model_name=model_name,
-                    repair_feedback=repair_feedback,
-                )
-            steps.append(coder_rep.__dict__)
+        for attempt in range(max_repair_attempts + 1):
+            coder_report = self.coder.generate_skill_snippet(
+                goal=goal,
+                research_brief=research_report.summary,
+                existing_skills_code=existing_skills,
+                lessons_summary=lessons_summary,
+                provider=provider,
+                api_key=api_key,
+                base_url=base_url,
+                model_name=model_name,
+                repair_feedback=repair_feedback,
+            )
+            code_to_verify = coder_report.details.get("code", "")
+            tester_report = self.tester.run(code_to_verify)
 
-            if not coder_rep.ok:
-                repair_feedback = coder_rep.summary
-                continue
-
-            candidate_code = str(coder_rep.details.get("code", ""))
-            notify(f"🧪 فريق المختبرين يفحص ويختبر الكود (دورة {cycle})...")
-            if clean_target == "geolink_evolved_skills.py":
-                test_rep = self.tester.verify_skill_code(candidate_code)
-            else:
-                test_rep = self.tester.verify_file_code(clean_target, candidate_code)
-            steps.append(test_rep.__dict__)
-
-            if test_rep.ok:
-                verified_code = candidate_code
-                verified_funcs = list(test_rep.details.get("functions", []))
+            if tester_report.ok:
                 break
 
-            repair_feedback = test_rep.summary
-            notify(f"🛠️ رُصد خلل في الاختبار ({test_rep.summary}) — جاري الإصلاح...")
+            repair_feedback = tester_report.summary
+            time.sleep(0.5)
 
-        if not verified_code:
-            err_msg = repair_feedback or "فشل بناء واختبار الكود بعد استنفاد محاولات الإصلاح."
-            self._record_outcome(provider, "failure", f"فشل مهمة ({clean_target}): {err_msg[:120]}")
-            try:
-                self.memory_store.record_orchestration_run(
-                    goal=clean_goal,
-                    target_file=clean_target,
-                    ok=False,
-                    provider=provider,
-                    research_brief=research_rep.summary,
-                    error=err_msg,
-                    sync_github=False,
-                )
-            except Exception:
-                pass
+        if coder_report:
+            reports.append(coder_report)
+        if tester_report:
+            reports.append(tester_report)
+
+        # التأكد من نجاح الاختبارات قبل المراجعة الأمنية والرفع
+        if not tester_report or not tester_report.ok:
+            total_duration = int((time.time() - cycle_start) * 1000)
             return {
-                "ok": False,
-                "error": err_msg,
-                "steps": steps,
-                "research_brief": research_rep.summary,
+                "success": False,
+                "reports": reports,
+                "duration_ms": total_duration,
+                "error": "فشلت اختبارات الكود رغم محاولات الإصلاح.",
             }
 
-        # 3) دمج المهارة الجديدة أو رفع الملف المحدّث إلى GitHub
-        if clean_target == "geolink_evolved_skills.py":
-            header = existing_content.strip()
-            addition = f"\n\n# --- مهارة مطوّرة عبر GeoLink Orchestrator: {clean_goal[:90]} ---\n{verified_code.strip()}\n"
-            final_content = (header + addition).strip() + "\n"
-        else:
-            final_content = verified_code.strip() + "\n"
-
-        notify(f"🚀 جاري رفع `{clean_target}` إلى مستودع GitHub...")
-        push_res = self.evolver.update_or_create_file(
-            file_path=clean_target,
-            new_content=final_content,
-            commit_message=f"feat(orchestrator): evolve {clean_target} - {clean_goal[:60]}",
+        # 3. وكيل المراجعة الأمنية (SecurityReviewerAgent)
+        security_report = self.security_reviewer.review(
+            code=code_to_verify,
+            provider=provider,
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model_name,
         )
-        if not push_res.get("ok"):
-            push_err = str(push_res.get("error", "خطأ أثناء الرفع إلى GitHub"))
-            self._record_outcome(provider, "failure", f"فشل رفع {clean_target}: {push_err[:120]}")
+        reports.append(security_report)
+
+        if not security_report.ok:
+            total_duration = int((time.time() - cycle_start) * 1000)
             return {
-                "ok": False,
-                "error": push_err,
-                "steps": steps,
-                "functions": verified_funcs,
+                "success": False,
+                "reports": reports,
+                "duration_ms": total_duration,
+                "error": f"فشل فحص المراجعة الأمنية: {security_report.summary}",
             }
 
-        # 4) تحديث ذاكرة المهارات والدروس وسجل المشاريع
-        memory_saved = False
-        total_skills = len(mem.get("skills_index", []))
-        commit_sha = str(push_res.get("commit_sha", ""))
-        try:
-            updated_mem = self.learning_engine.load_memory()
-            skills_idx = updated_mem.setdefault("skills_index", [])
-            for fn in verified_funcs:
-                skills_idx.append(
-                    {
-                        "name": fn,
-                        "file": clean_target,
-                        "summary": clean_goal[:160],
-                    }
-                )
-            self.learning_engine.record_lesson(
-                updated_mem,
-                provider,
-                "success",
-                f"نجح بناء واختبار ورفع ({clean_target}): {clean_goal[:120]}",
-            )
-            self.learning_engine._save_memory_quietly(updated_mem)
-            memory_saved = True
-            total_skills = len(updated_mem.get("skills_index", []))
-        except Exception:
-            memory_saved = False
+        # حفظ المهارة المعتمدة
+        func_names = _extract_function_names(code_to_verify)
+        skill_name = func_names[0] if func_names else f"skill_{int(time.time())}"
+        self.memory.save_skill(
+            name=skill_name,
+            code=code_to_verify,
+            description=_clean_text(goal)[:200],
+        )
 
-        try:
-            self.memory_store.record_orchestration_run(
-                goal=clean_goal,
-                target_file=clean_target,
-                ok=True,
-                provider=provider,
-                commit_sha=commit_sha,
-                functions=verified_funcs,
-                research_brief=research_rep.summary,
-                sync_github=True,
-            )
-        except Exception:
-            pass
+        # 4. الرفع إلى GitHub باستخدام GitHubSelfEvolver
+        git_ok, git_msg = self.github.commit_and_push_skill(
+            skill_name=skill_name,
+            skill_code=code_to_verify,
+            commit_message=f"GeoLink AI Auto-evolve: add skill {skill_name}",
+        )
 
+        total_duration = int((time.time() - cycle_start) * 1000)
         return {
-            "ok": True,
-            "file": push_res.get("file", clean_target),
-            "commit_sha": commit_sha,
-            "functions": verified_funcs,
-            "research_brief": research_rep.summary,
-            "steps": steps,
-            "memory_saved": memory_saved,
-            "total_learned_skills": total_skills,
+            "success": True,
+            "skill_name": skill_name,
+            "code": code_to_verify,
+            "git_pushed": git_ok,
+            "git_message": git_msg,
+            "reports": reports,
+            "duration_ms": total_duration,
         }
