@@ -134,6 +134,16 @@
       "name": "build_specialized_sub_agent",
       "file": "geolink_evolved_skills.py",
       "summary": "يمكننا بناء وتخصيص \"وكيل فرعي متخصص\" (Specialized Sub-agent) في حالة ظهور حاجة طارئة ومستقبلية لمجال دقيق جداً (مثل: وكيل متخصص حصرياً بتحليل الصور الجغرافية ال"
+    },
+    {
+      "name": "calculate_ai_readiness_and_reliability_index",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن أفضل معايير قياس جاهزية وموثوقية أنظمة الذكاء الاصطناعي، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبرة لحساب "
+    },
+    {
+      "name": "summarize_reliability_trends_from_logs",
+      "file": "geolink_evolved_skills.py",
+      "summary": "ابحث في الويب عن أفضل معايير قياس جاهزية وموثوقية أنظمة الذكاء الاصطناعي، ثم طوّر مهارة جديدة في ملف geolink_evolved_skills.py تتضمن دوالاً نظيفة ومختبرة لحساب "
     }
   ],
   "lessons": [
@@ -400,6 +410,12 @@
       "tool": "gemini",
       "outcome": "success",
       "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): يمكننا بناء وتخصيص \"وكيل فرعي متخصص\" (Specialized Sub-agent) في حالة ظهور حاجة طارئة ومستقبلية لمجال دقيق جداً (مثل: وكي"
+    },
+    {
+      "timestamp_utc": "2026-12-05T22:35:22.109459+00:00",
+      "tool": "gemini",
+      "outcome": "success",
+      "detail": "نجح بناء واختبار ورفع (geolink_evolved_skills.py): ابحث في الويب عن أفضل معايير قياس جاهزية وموثوقية أنظمة الذكاء الاصطناعي، ثم طوّر مهارة جديدة في ملف geolink_evolved_ski"
     }
   ],
   "tool_outcomes": {
@@ -408,7 +424,7 @@
       "failure": 30
     },
     "gemini": {
-      "success": 11,
+      "success": 12,
       "failure": 1
     }
   }
