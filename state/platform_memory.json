@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0",
-  "updated_at": "2026-12-05T22:51:08Z",
+  "schema_version": "1.1",
+  "updated_at": "2026-12-07T21:21:10Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-05T22:51:08Z",
+      "updated_at": "2026-12-07T21:21:10Z",
       "plan": [],
-      "runs_count": 14,
-      "last_goal": "إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_nightly_evolution.yml وضع فيه هذا المحتوى:name: GeoLink AI Nightly Self-Evolution on: schedule: # يعمل تلقائياً كل "
+      "runs_count": 15,
+      "last_goal": "from geolink_orchestrator import GeoLinkOrchestrator import continuous_learning_commands # يفعّل orch.run_command تلقائياً orch = GeoLinkOrchestrator() # 1. أمر تعلم مستمر من البحث والنقاش مع الأدوات لـ 3 دورات res1 = orch.run_command( \"تعلم مستمر: ب"
     },
     {
       "id": "proj_002",
@@ -256,6 +256,20 @@
       ],
       "research_brief": "تم تحليل الهدف وتحديد المتطلبات البرمجية لـ: إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_night",
       "error": ""
+    },
+    {
+      "run_id": "run_0017",
+      "timestamp_utc": "2026-12-07T21:21:10Z",
+      "goal": "from geolink_orchestrator import GeoLinkOrchestrator import continuous_learning_commands # يفعّل orch.run_command تلقائياً orch = GeoLinkOrchestrator() # 1. أمر تعلم مستمر من البحث والنقاش مع الأدوات لـ 3 دورات res1 = orch.run_command( \"تعلم مستمر: ب",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "c74914a",
+      "functions": [
+        "execute_geolink_evolution_workflow"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً في منظومة **GeoLink AI**، أقدم لك الدراسة المصغرة والتنفيذ البرمجي الملتزم بالقيود الصارمة (التركيز حصرياً على `geolink_evolved_skills.py` دون المساس بـ `app.py` أو أي واجهة أخرى).",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -356,12 +370,21 @@
       "goal": "إنشاء ملف سير العمل .github/workflows/geolink_nightly_evolution.yml ​أنشئ داخل مستودعك المسار والملف التالي: .github/workflows/geolink_nightly_evolution.yml وضع فيه هذا المحتوى:name: GeoLink AI Nightly Self-Evolution on: schedule: # يعمل تلقائياً كل ",
       "commit_sha": "ff80bad",
       "added_at": "2026-12-05T22:51:08Z"
+    },
+    {
+      "name": "execute_geolink_evolution_workflow",
+      "file": "geolink_evolved_skills.py",
+      "goal": "from geolink_orchestrator import GeoLinkOrchestrator import continuous_learning_commands # يفعّل orch.run_command تلقائياً orch = GeoLinkOrchestrator() # 1. أمر تعلم مستمر من البحث والنقاش مع الأدوات لـ 3 دورات res1 = orch.run_command( \"تعلم مستمر: ب",
+      "commit_sha": "c74914a",
+      "added_at": "2026-12-07T21:21:10Z"
     }
   ],
+  "sub_agents": [],
+  "episodic_notes": [],
   "metrics": {
-    "total_runs": 16,
-    "successful_runs": 16,
+    "total_runs": 17,
+    "successful_runs": 17,
     "failed_runs": 0,
-    "total_skills": 14
+    "total_skills": 15
   }
 }
