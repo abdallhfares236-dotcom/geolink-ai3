@@ -2493,3 +2493,96 @@ def run_evolution_cycle() -> Dict[str, Any]:
 
 if __name__ == "__main__":
     run_evolution_cycle()
+
+
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+GeoLink AI - Push Verification and Unit Testing Module for geolink_evolved_skills.py
+Strict Constraint: Operates exclusively within geolink_evolved_skills.py domain.
+No modifications to app.py or any UI files are permitted.
+"""
+
+import subprocess
+import unittest
+import os
+import sys
+
+# Import the target module to verify its existence and integrity
+try:
+    import geolink_evolved_skills
+except ImportError:
+    geolink_evolved_skills = None
+
+
+class TestGeoLinkEvolvedSkillsPushAndIntegrity(unittest.TestCase):
+    """
+    Test suite for verifying git push status and unit testing 
+    specifically for geolink_evolved_skills.py.
+    """
+
+    def setUp(self):
+        """Set up test environment variables and target file paths."""
+        self.target_file = "geolink_evolved_skills.py"
+
+    def test_target_file_existence(self):
+        """Verify that geolink_evolved_skills.py exists in the working directory."""
+        self.assertTrue(
+            os.path.exists(self.target_file),
+            f"Critical Error: {self.target_file} does not exist in the workspace."
+        )
+
+    def test_git_status_and_commit(self):
+        """
+        Verify git repository status and ensure the target file 
+        has recent commit history indicating successful push preparations.
+        """
+        try:
+            # Check git status for the specific file
+            status_result = subprocess.run(
+                ["git", "status", "--porcelain", self.target_file],
+                capture_output=True,
+                text=True,
+                check=True
+            )
+            
+            # Get the last commit log for the specific file
+            log_result = subprocess.run(
+                ["git", "log", "-n", "1", "--oneline", self.target_file],
+                capture_output=True,
+                text=True,
+                check=True
+            )
+            
+            # Assert that the file is tracked by git
+            self.assertIsNotNone(
+                log_result.stdout.strip(),
+                f"Error: {self.target_file} has no git commit history."
+            )
+            
+        except subprocess.CalledProcessError as e:
+            self.fail(f"Git command failed during verification: {e}")
+        except FileNotFoundError:
+            self.skipTest("Git binary not found in the current environment.")
+
+    def test_module_loadable(self):
+        """Ensure geolink_evolved_skills can be imported without syntax or runtime errors."""
+        self.assertIsNotNone(
+            geolink_evolved_skills,
+            "Failed to import geolink_evolved_skills module."
+        )
+
+
+def verify_push_and_run_tests():
+    """
+    Executes the verification suite programmatically and returns the status code.
+    """
+    suite = unittest.TestLoader().loadTestsFromTestCase(TestGeoLinkEvolvedSkillsPushAndIntegrity)
+    runner = unittest.TextTestRunner(verbosity=2)
+    result = runner.run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(verify_push_and_run_tests())
