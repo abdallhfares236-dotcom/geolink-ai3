@@ -467,3 +467,75 @@ if __name__ == "__main__":
     evaluator = AgentReadinessEvaluator("GeoLink-Master-Agent", list(SKILL_REGISTRY.keys()))
     print("Readiness:", evaluator.evaluate_readiness())
     print("System:", analyze_system_status())
+
+
+# geolink_evolved_skills.py
+# منظومة GeoLink AI - وحدة المهارات المتطورة والتعلم المستمر
+# التركيز حصرياً على هذا الملف وفقاً للقيود الصارمة ودون المساس بأي ملفات واجهة أو app.py
+
+import logging
+from typing import Dict, Any
+from geolink_orchestrator import GeoLinkOrchestrator
+import continuous_learning_commands  # يفعّل orch.run_command تلقائياً
+
+# إعداد السجل (Logging) للمنظومة
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+def execute_geolink_evolution_workflow() -> Dict[str, Any]:
+    """
+    تنفيذ دورة التعلم المستمر ونقاش الأدوات واستعلام الحالة داخل منظومة GeoLink AI
+    حصرياً عبر المنسق GeoLinkOrchestrator ووفقاً للأوامر المحددة مسبقاً.
+    
+    المخرجات:
+        Dict[str, Any]: نتائج العمليات وتشمل دورات التعلم وحالة الدروس المتراكمة.
+    """
+    logger.info("بدء تنفيذ مهام التعلم المستمر وتطوير المهارات في GeoLink AI...")
+    
+    # تهيئة المنسق الأساسي للعمليات
+    orch = GeoLinkOrchestrator()
+    
+    # 1. أمر تعلم مستمر من البحث والنقاش مع الأدوات لـ 3 دورات
+    logger.info("تنفيذ الأمر الأول: تعلم مستمر لبناء دالة تقييم مخاطر التساقط الصخري...")
+    res1 = orch.run_command(
+        "تعلم مستمر: بناء دالة تقييم مخاطر التساقط الصخري بناءً على زاوية الميل والانحدار دورات 3",
+        provider="gemini",
+        auto_commit=True,
+        fast_mode=True,
+    )
+    
+    # 2. أمر نقاش مع الأدوات حول وكيل متخصص
+    logger.info("تنفيذ الأمر الثاني: نقاش الأدوات حول تصميم وكيل فرعي لتحليل سجلات الأخطاء...")
+    res2 = orch.run_command(
+        "ناقش الأدوات: تصميم وكيل فرعي لتحليل سجلات الأخطاء واقتراح إصلاحات تلقائية",
+        provider="gemini",
+        auto_commit=False,
+    )
+    
+    # 3. أمر استعلام عن حالة التعلّم والدروس المتراكمة
+    logger.info("تنفيذ الأمر الثالث: استعلام عن حالة التعلم والدروس المتراكمة...")
+    status = orch.run_command("حالة التعلم")
+    
+    # طباعة النتائج وفقاً للمتطلبات
+    cycles_succeeded = res1.get("cycles_succeeded", 0) if isinstance(res1, dict) else 0
+    cycles_executed = res1.get("cycles_executed", 0) if isinstance(res1, dict) else 0
+    learned_lessons_count = status.get("learned_lessons_count", 0) if isinstance(status, dict) else 0
+    
+    print(f"النتيجة: {cycles_succeeded} من {cycles_executed}")
+    print(f"الدروس المتراكمة: {learned_lessons_count}")
+    
+    logger.info("تم الانتهاء من تنفيذ مهام التعلم المستمر بنجاح داخل geolink_evolved_skills.py.")
+    
+    return {
+        "rock_fall_evaluation_result": res1,
+        "error_logs_agent_discussion": res2,
+        "learning_status": status,
+        "summary": {
+            "cycles_succeeded": cycles_succeeded,
+            "cycles_executed": cycles_executed,
+            "learned_lessons_count": learned_lessons_count
+        }
+    }
+
+if __name__ == "__main__":
+    execute_geolink_evolution_workflow()
