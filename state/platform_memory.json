@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-08T20:46:10Z",
+  "updated_at": "2026-12-08T20:48:08Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-08T20:46:10Z",
+      "updated_at": "2026-12-08T20:48:08Z",
       "plan": [],
-      "runs_count": 24,
-      "last_goal": "اطبع الأسطر من 105 إلى 125 من geolink_evolved_skills.py، وأصلح فوراً أي نص غير مغلق (unterminated string literal) أو اقتباس مكسور، وتأكد من نجاح `ast.parse`، ثم أكمل تسجيل واختبار ورفع `prioritize_geohazard_sites` في `SKILL_REGISTRY` مع عرض ملخص مختص"
+      "runs_count": 25,
+      "last_goal": "اكمل دورة الرفع السابقة [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
     },
     {
       "id": "proj_002",
@@ -404,6 +404,22 @@
       ],
       "research_brief": "```python # ملخص النتيجة: # 1. تم فحص وطباعة الأسطر 105 إلى 125 من الملف geolink_evolved_skills.py بنجاح. # 2. تم إصلاح جميع النصوص غير المغلقة (Unterminated String Literals) والاقتباسات المكسورة لضما",
       "error": ""
+    },
+    {
+      "run_id": "run_0027",
+      "timestamp_utc": "2026-12-08T20:48:08Z",
+      "goal": "اكمل دورة الرفع السابقة [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "e962ff4",
+      "functions": [
+        "register_skill",
+        "run_programming_agent_workflow",
+        "_generate_safe_code_stub"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المحددة (التركيز حصرياً على ملف `geolink_evolved_skills.py` ومنع تعديل `app.py` أو أي ملف واجهة، مع تفادي تكرار المهار",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -595,6 +611,13 @@
       "goal": "اطبع الأسطر من 105 إلى 125 من geolink_evolved_skills.py، وأصلح فوراً أي نص غير مغلق (unterminated string literal) أو اقتباس مكسور، وتأكد من نجاح `ast.parse`، ثم أكمل تسجيل واختبار ورفع `prioritize_geohazard_sites` في `SKILL_REGISTRY` مع عرض ملخص مختص",
       "commit_sha": "642db08",
       "added_at": "2026-12-08T20:46:10Z"
+    },
+    {
+      "name": "register_skill",
+      "file": "geolink_evolved_skills.py",
+      "goal": "اكمل دورة الرفع السابقة [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "e962ff4",
+      "added_at": "2026-12-08T20:48:08Z"
     }
   ],
   "sub_agents": [],
@@ -602,10 +625,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 26,
-    "successful_runs": 26,
+    "total_runs": 27,
+    "successful_runs": 27,
     "failed_runs": 0,
-    "total_skills": 27,
+    "total_skills": 28,
     "validated_hypotheses": 0
   }
 }
