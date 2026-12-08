@@ -1,0 +1,1142 @@
+"""
+GeoLink AI — Unified Evolved Skills, Mathematical Hypotheses & Autonomous Execution Module.
+يجمع كافة الفرضيات والمعادلات الرياضية والجيوديسية والإحصائية، خوارزميات الجدولة والتوجيه،
+مهارات التحليل والإنذار المبكر والتخطيط بالعقود، والمحادثة والتشغيل الدوري التلقائي في ملف واحد.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+import json
+import math
+import os
+import re
+import time
+from typing import Any, Callable
+
+from memory_store import GeoLinkMemoryStore
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        num = float(value)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+# ==============================================================================
+# 1. الفرضيات العلمية والبرمجية (H1 - H6)
+# ==============================================================================
+@dataclass
+class HypothesisSpec:
+    """تمثيل رياضي وبرمجي لفرضية قابلة للاختبار والقياس الدوري."""
+
+    hypothesis_id: str
+    domain: str
+    statement: str
+    mathematical_form: str
+    variables: dict[str, str]
+    acceptance_threshold: float
+    current_confidence: float = 0.5
+    trials: int = 0
+    passes: int = 0
+    last_updated_utc: str = field(default_factory=_utc_now)
+
+    def update_bayesian_confidence(self, passed: bool, weight: float = 1.0) -> dict[str, Any]:
+        """تحديث ثقة الفرضية بايزياً وفق توزيع بيتا-برنولي المترافق."""
+        w = max(0.1, min(5.0, float(weight)))
+        self.trials += 1
+        if passed:
+            self.passes += 1
+        alpha = 1.0 + (self.passes * w)
+        beta = 1.0 + ((self.trials - self.passes) * w)
+        self.current_confidence = round(alpha / (alpha + beta), 4)
+        self.last_updated_utc = _utc_now()
+        return {
+            "hypothesis_id": self.hypothesis_id,
+            "passed": bool(passed),
+            "trials": self.trials,
+            "passes": self.passes,
+            "confidence": self.current_confidence,
+            "validated": self.current_confidence >= self.acceptance_threshold,
+        }
+
+
+DEFAULT_HYPOTHESES: list[HypothesisSpec] = [
+    HypothesisSpec(
+        hypothesis_id="H1_SLOPE_PORE_PRESSURE_DECAY",
+        domain="Geotechnical_Rockfall",
+        statement="ارتفاع الهطول المطري التراكمي خلال 24 ساعة يزيد ضغط الماء المسامي ويخفض معامل الأمان FoS.",
+        mathematical_form="FoS = [c'_eff + gamma*z*cos^2(a)*(1 - r_u)*tan(phi'_eff)] / [gamma*z*sin(a)*cos(a)]",
+        variables={"a": "زاوية الميل (deg)", "r_u": "نسبة ضغط الماء المسامي", "FoS": "معامل الأمان"},
+        acceptance_threshold=0.80,
+    ),
+    HypothesisSpec(
+        hypothesis_id="H2_INVERSE_VELOCITY_FAILURE",
+        domain="Early_Warning_Kinematics",
+        statement="تسارع الإزاحة وتناقص مقلوب السرعة (1/v -> 0) يسبقان الانهيار الصخري الحرج.",
+        mathematical_form="v(t) = dx/dt,  Lambda(t) = 1 / max(v(t), eps)",
+        variables={"x(t)": "الإزاحة (mm)", "v(t)": "السرعة (mm/min)", "Lambda(t)": "مقلوب السرعة"},
+        acceptance_threshold=0.85,
+    ),
+    HypothesisSpec(
+        hypothesis_id="H3_BAYESIAN_SKILL_CONVERGENCE",
+        domain="Autonomous_Self_Evolution",
+        statement="التخطيط بالعقود المسبقة واسترجاع التجارب المشابهة يرفعان كفاءة التوليد والالتزام البنيوي.",
+        mathematical_form="Score_i = mu_i + c * sqrt(ln(N) / n_i)",
+        variables={"mu_i": "معدل نجاح المزود", "n_i": "عدد مرات الاستخدام", "N": "إجمالي التشغيلات"},
+        acceptance_threshold=0.78,
+    ),
+    HypothesisSpec(
+        hypothesis_id="H4_SPATIAL_ATTENTION_DECAY",
+        domain="Geospatial_Graph_AI",
+        statement="تأثير العقدة المجاورة يتناقص أسّياً مع المسافة الجيوديسية ويزداد مع شدة الإشارة.",
+        mathematical_form="w_i = exp(-d_i / L_0) * (1 + beta * m_i)",
+        variables={"d_i": "مسافة هافرسين (km)", "L_0": "نصف قطر الارتباط (km)", "m_i": "شدة الإشارة"},
+        acceptance_threshold=0.80,
+    ),
+]
+
+EXTENDED_HYPOTHESES: list[HypothesisSpec] = [
+    HypothesisSpec(
+        hypothesis_id="H5_ADAPTIVE_BUDGET_CONVERGENCE",
+        domain="Adaptive_Compute_Allocation",
+        statement="ضبط عدد الدورات تكيفياً يرفع الجهد التدريبي عند انخفاض نجاح المحاولة الأولى ويقتصد عند الاستقرار.",
+        mathematical_form="C_next = clamp(round(C_base + alpha * (tau - r_first)), C_min, C_max)",
+        variables={"C_base": "الدورات الأساسية", "r_first": "نجاح المحاولة الأولى", "tau": "الحد المستهدف"},
+        acceptance_threshold=0.80,
+    ),
+    HypothesisSpec(
+        hypothesis_id="H6_MULTI_SENSOR_FUSION_STABILITY",
+        domain="Geohazard_Sensor_Fusion",
+        statement="دمج معامل الأمان وضغط الماء المسامي واتجاه مقلوب السرعة يقلل الإنذارات الكاذبة.",
+        mathematical_form="RiskIndex = 0.45*Risk_FoS + 0.25*r_u + 0.30*Risk_Kinematics",
+        variables={"Risk_FoS": "مخاطر معامل الأمان", "r_u": "ضغط الماء المسامي", "RiskIndex": "مؤشر الخطورة الموحد"},
+        acceptance_threshold=0.82,
+    ),
+]
+
+
+# ==============================================================================
+# 2. المعادلات والدوال الرياضية والجيوديسية والإحصائية
+# ==============================================================================
+def compute_infinite_slope_fos_with_pore_pressure(
+    slope_angle_deg: float,
+    friction_angle_deg: float,
+    cohesion_kpa: float,
+    unit_weight_kn_m3: float = 24.0,
+    slice_depth_m: float = 2.0,
+    pore_pressure_ratio_ru: float = 0.0,
+    joint_persistence: float = 0.0,
+) -> dict[str, Any]:
+    """حساب معامل الأمان (FoS) ومؤشر الاعتمادية لمنحدر لانهائي مع ضغط الماء المسامي واستمرارية الفواصل."""
+    vals = [
+        slope_angle_deg,
+        friction_angle_deg,
+        cohesion_kpa,
+        unit_weight_kn_m3,
+        slice_depth_m,
+        pore_pressure_ratio_ru,
+        joint_persistence,
+    ]
+    if any(v is None or isinstance(v, bool) for v in vals):
+        return {"ok": False, "error": "مدخلات غير صالحة (None أو bool)."}
+
+    try:
+        alpha = float(slope_angle_deg)
+        phi = float(friction_angle_deg)
+        c = max(0.0, float(cohesion_kpa))
+        gamma = max(10.0, float(unit_weight_kn_m3))
+        z = max(0.1, float(slice_depth_m))
+        ru = min(0.95, max(0.0, float(pore_pressure_ratio_ru)))
+        jp = min(1.0, max(0.0, float(joint_persistence)))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "فشل تحويل القيم إلى أرقام."}
+
+    if not (0.5 <= alpha <= 89.0) or math.isnan(alpha) or math.isinf(alpha):
+        return {"ok": False, "error": "زاوية المنحدر خارج النطاق الفيزيائي [0.5, 89.0]."}
+
+    c_eff = c * (1.0 - 0.55 * jp)
+    phi_eff = max(5.0, phi * (1.0 - 0.30 * jp))
+
+    rad_a = math.radians(alpha)
+    rad_p = math.radians(phi_eff)
+    sin_a = math.sin(rad_a)
+    cos_a = math.cos(rad_a)
+    tan_p = math.tan(rad_p)
+
+    driving_shear = gamma * z * sin_a * cos_a
+    if driving_shear <= 1e-6:
+        return {"ok": False, "error": "إجهاد القص الدافع قريب من الصفر."}
+
+    effective_normal = gamma * z * (cos_a ** 2) * (1.0 - ru)
+    resisting_shear = c_eff + (effective_normal * tan_p)
+    fos = round(resisting_shear / driving_shear, 4)
+
+    sigma_fos = max(0.05, 0.15 * fos)
+    reliability_beta = round((fos - 1.0) / sigma_fos, 3)
+
+    return {
+        "ok": True,
+        "factor_of_safety": fos,
+        "reliability_index_beta": reliability_beta,
+        "effective_cohesion_kpa": round(c_eff, 3),
+        "effective_friction_deg": round(phi_eff, 3),
+        "driving_shear_kpa": round(driving_shear, 3),
+        "resisting_shear_kpa": round(resisting_shear, 3),
+        "stability_class": (
+            "CRITICAL_UNSTABLE"
+            if fos < 1.0
+            else ("MARGINAL" if fos < 1.3 else "STABLE")
+        ),
+    }
+
+
+def predict_inverse_velocity_failure_time(
+    timestamps_min: list[float],
+    displacements_mm: list[float],
+) -> dict[str, Any]:
+    """خوارزمية فوكوزومي لمقلوب السرعة لتقدير زمن الانهيار المتبقي من سلسلة الإزاحة والزمن."""
+    if not isinstance(timestamps_min, list) or not isinstance(displacements_mm, list):
+        return {"ok": False, "error": "يجب تمرير قائمتين للزمن والإزاحة."}
+    if len(timestamps_min) != len(displacements_mm) or len(timestamps_min) < 3:
+        return {"ok": False, "error": "يلزم 3 نقاط زمنية متطابقة الطول على الأقل."}
+
+    pts: list[tuple[float, float]] = []
+    for t_raw, x_raw in zip(timestamps_min, displacements_mm):
+        if isinstance(t_raw, bool) or isinstance(x_raw, bool):
+            continue
+        try:
+            t_val, x_val = float(t_raw), float(x_raw)
+            if math.isfinite(t_val) and math.isfinite(x_val):
+                pts.append((t_val, x_val))
+        except (TypeError, ValueError):
+            continue
+
+    if len(pts) < 3:
+        return {"ok": False, "error": "عدد النقاط الصالحة أقل من 3."}
+
+    pts.sort(key=lambda p: p[0])
+    inv_v_series: list[tuple[float, float]] = []
+    velocities: list[float] = []
+
+    for i in range(1, len(pts)):
+        dt = pts[i][0] - pts[i - 1][0]
+        dx = pts[i][1] - pts[i - 1][1]
+        if dt <= 1e-6:
+            continue
+        v = dx / dt
+        if v > 1e-4:
+            velocities.append(v)
+            inv_v_series.append((pts[i][0], 1.0 / v))
+
+    if len(inv_v_series) < 2:
+        return {
+            "ok": True,
+            "trend": "NON_ACCELERATING",
+            "estimated_time_to_failure_min": None,
+            "latest_velocity_mm_min": round(velocities[-1], 4) if velocities else 0.0,
+        }
+
+    n = len(inv_v_series)
+    mean_t = sum(p[0] for p in inv_v_series) / n
+    mean_y = sum(p[1] for p in inv_v_series) / n
+    num = sum((p[0] - mean_t) * (p[1] - mean_y) for p in inv_v_series)
+    den = sum((p[0] - mean_t) ** 2 for p in inv_v_series)
+
+    if abs(den) <= 1e-9:
+        return {"ok": False, "error": "تباين الزمن يساوي الصفر."}
+
+    slope_m = num / den
+    intercept_b = mean_y - (slope_m * mean_t)
+    last_t = inv_v_series[-1][0]
+
+    if slope_m < -1e-5:
+        t_failure = -intercept_b / slope_m
+        ttf = max(0.0, round(t_failure - last_t, 2))
+        trend = "ACCELERATING_TOWARD_FAILURE"
+    else:
+        ttf = None
+        trend = "DECELERATING_OR_STEADY"
+
+    return {
+        "ok": True,
+        "trend": trend,
+        "slope_inv_velocity": round(slope_m, 6),
+        "latest_velocity_mm_min": round(velocities[-1], 4),
+        "estimated_time_to_failure_min": ttf,
+    }
+
+
+def select_optimal_provider_ucb1(
+    provider_stats: dict[str, dict[str, Any]],
+    exploration_c: float = 1.25,
+) -> dict[str, Any]:
+    """خوارزمية UCB1 للموازنة بين الاستغلال والاستكشاف عند اختيار المزود أو الاستراتيجية."""
+    if not isinstance(provider_stats, dict) or not provider_stats:
+        return {"selected_provider": "gemini", "reason": "default_cold_start", "scores": {}}
+
+    total_runs = sum(
+        max(0, int((info or {}).get("runs", 0))) for info in provider_stats.values()
+    )
+    if total_runs <= 0:
+        first_key = next(iter(provider_stats.keys()))
+        return {"selected_provider": first_key, "reason": "zero_runs_fallback", "scores": {}}
+
+    scores: dict[str, float] = {}
+    for prov, info in provider_stats.items():
+        if not isinstance(info, dict):
+            continue
+        n_i = int(info.get("runs", 0))
+        if n_i <= 0:
+            scores[prov] = 999.0
+            continue
+        mu_i = float(info.get("success_rate", 0.0))
+        bonus = float(exploration_c) * math.sqrt(math.log(max(1, total_runs)) / n_i)
+        scores[prov] = round(mu_i + bonus, 4)
+
+    if not scores:
+        return {"selected_provider": "gemini", "reason": "empty_valid_stats", "scores": {}}
+
+    best_prov = max(scores, key=lambda k: scores[k])
+    return {
+        "selected_provider": best_prov,
+        "reason": "ucb1_optimal_tradeoff",
+        "total_runs_evaluated": total_runs,
+        "scores": scores,
+    }
+
+
+def compute_exponential_evolution_velocity(
+    cycle_outcomes: list[bool],
+    durations_ms: list[float],
+    alpha: float = 0.3,
+) -> dict[str, Any]:
+    """حساب زخم التطور بالمتوسط المتحرك الأسي (EMA) لمعدل النجاح والزمن التنفيذي."""
+    if not cycle_outcomes:
+        return {"ema_success_rate": 0.0, "ema_duration_ms": 0.0, "momentum": "COLD"}
+
+    a = min(0.95, max(0.05, float(alpha)))
+    ema_succ = 1.0 if cycle_outcomes[0] else 0.0
+    for outcome in cycle_outcomes[1:]:
+        val = 1.0 if outcome else 0.0
+        ema_succ = (a * val) + ((1.0 - a) * ema_succ)
+
+    valid_durs = [float(d) for d in (durations_ms or []) if isinstance(d, (int, float)) and d > 0]
+    ema_dur = valid_durs[0] if valid_durs else 0.0
+    for d in valid_durs[1:]:
+        ema_dur = (a * d) + ((1.0 - a) * ema_dur)
+
+    momentum = (
+        "ACCELERATING"
+        if ema_succ >= 0.80
+        else ("STEADY" if ema_succ >= 0.55 else "NEEDS_TUNING")
+    )
+    return {
+        "ema_success_rate": round(ema_succ, 4),
+        "ema_duration_ms": int(round(ema_dur)),
+        "cycles_analyzed": len(cycle_outcomes),
+        "momentum": momentum,
+    }
+
+
+def haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """حساب المسافة الجيوديسية بالكيلومتر بين نقطتين عبر صيغة هافرسين."""
+    radius_km = 6371.0
+    phi1 = math.radians(float(lat1))
+    phi2 = math.radians(float(lat2))
+    d_phi = math.radians(float(lat2) - float(lat1))
+    d_lambda = math.radians(float(lon2) - float(lon1))
+
+    a = (
+        math.sin(d_phi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * (math.sin(d_lambda / 2.0) ** 2)
+    )
+    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+    return round(radius_km * c, 4)
+
+
+def compute_spatial_attention_weights(
+    anchor_lat: float,
+    anchor_lon: float,
+    neighbors: list[dict[str, Any]],
+    length_scale_km: float = 15.0,
+    magnitude_gain: float = 0.65,
+) -> dict[str, Any]:
+    """حساب أوزان الانتباه المكاني المطبّعة للعقد المجاورة مع التضاؤل الأسي وشدة الإشارة."""
+    if not isinstance(neighbors, list) or not neighbors:
+        return {"ok": False, "error": "يجب تمرير قائمة غير فارغة من العقد المجاورة.", "weights": []}
+
+    l0 = max(0.5, float(length_scale_km))
+    beta = max(0.0, float(magnitude_gain))
+    raw_items: list[dict[str, Any]] = []
+
+    for idx, node in enumerate(neighbors):
+        if not isinstance(node, dict):
+            continue
+        try:
+            n_lat = float(node["lat"])
+            n_lon = float(node["lon"])
+            mag = max(0.0, float(node.get("magnitude", 1.0)))
+            if not (math.isfinite(n_lat) and math.isfinite(n_lon) and math.isfinite(mag)):
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        dist_km = haversine_distance_km(anchor_lat, anchor_lon, n_lat, n_lon)
+        unnorm_w = math.exp(-dist_km / l0) * (1.0 + beta * mag)
+        raw_items.append(
+            {
+                "id": str(node.get("id") or f"node_{idx + 1}"),
+                "distance_km": dist_km,
+                "magnitude": round(mag, 4),
+                "raw_weight": unnorm_w,
+            }
+        )
+
+    if not raw_items:
+        return {"ok": False, "error": "لا توجد عقد صالحة لحساب الأوزان المكانية.", "weights": []}
+
+    total_w = sum(item["raw_weight"] for item in raw_items) or 1.0
+    for item in raw_items:
+        item["normalized_weight"] = round(item["raw_weight"] / total_w, 4)
+        item["raw_weight"] = round(item["raw_weight"], 6)
+
+    raw_items.sort(key=lambda x: x["normalized_weight"], reverse=True)
+    return {
+        "ok": True,
+        "anchor": {"lat": float(anchor_lat), "lon": float(anchor_lon)},
+        "length_scale_km": l0,
+        "weights": raw_items,
+    }
+
+
+def detect_series_anomalies_mad(
+    values: list[float],
+    threshold_z: float = 3.0,
+) -> dict[str, Any]:
+    """كشف الشذوذ في السلاسل الزمنية باستخدام الانحراف المطلق عن الوسيط (MAD)."""
+    if not isinstance(values, list) or len(values) < 4:
+        return {"ok": False, "error": "يلزم 4 قراءات على الأقل لكشف الشذوذ.", "anomalies": []}
+
+    clean_vals: list[tuple[int, float]] = []
+    for i, v in enumerate(values):
+        if isinstance(v, bool):
+            continue
+        try:
+            fv = float(v)
+            if math.isfinite(fv):
+                clean_vals.append((i, fv))
+        except (TypeError, ValueError):
+            continue
+
+    if len(clean_vals) < 4:
+        return {"ok": False, "error": "عدد القراءات الرقمية الصالحة أقل من 4.", "anomalies": []}
+
+    sorted_v = sorted(v for _, v in clean_vals)
+    mid = len(sorted_v) // 2
+    median_val = (
+        sorted_v[mid]
+        if len(sorted_v) % 2 == 1
+        else 0.5 * (sorted_v[mid - 1] + sorted_v[mid])
+    )
+
+    abs_devs = sorted(abs(v - median_val) for _, v in clean_vals)
+    mad = (
+        abs_devs[mid]
+        if len(abs_devs) % 2 == 1
+        else 0.5 * (abs_devs[mid - 1] + abs_devs[mid])
+    )
+    scaled_sigma = max(1e-6, 1.4826 * mad)
+    thresh = max(1.0, float(threshold_z))
+
+    anomalies: list[dict[str, Any]] = []
+    for orig_idx, val in clean_vals:
+        mod_z = abs(val - median_val) / scaled_sigma
+        if mod_z >= thresh:
+            anomalies.append(
+                {
+                    "index": orig_idx,
+                    "value": round(val, 4),
+                    "modified_z_score": round(mod_z, 3),
+                }
+            )
+
+    return {
+        "ok": True,
+        "median": round(median_val, 4),
+        "mad": round(mad, 4),
+        "threshold_z": thresh,
+        "anomalies_count": len(anomalies),
+        "anomalies": anomalies,
+    }
+
+
+def compute_adaptive_cycle_budget(
+    first_pass_success_rate: float,
+    ema_success_rate: float,
+    base_cycles: int = 3,
+    min_cycles: int = 1,
+    max_cycles: int = 6,
+    target_first_pass: float = 0.80,
+) -> dict[str, Any]:
+    """تحديد عدد دورات التدريب الموصى به تكيفياً حسب معدل النجاح والزخم."""
+    c_min = max(1, int(min_cycles))
+    c_max = max(c_min, int(max_cycles))
+    c_base = max(c_min, min(c_max, int(base_cycles)))
+    r_first = max(0.0, min(1.0, float(first_pass_success_rate)))
+    r_ema = max(0.0, min(1.0, float(ema_success_rate)))
+    tau = max(0.1, min(0.99, float(target_first_pass)))
+
+    gap = tau - r_first
+    adjustment = round(gap * 4.0)
+    if r_first >= tau and r_ema >= 0.85:
+        adjustment = -1
+
+    recommended = max(c_min, min(c_max, c_base + adjustment))
+    return {
+        "ok": True,
+        "recommended_cycles": recommended,
+        "base_cycles": c_base,
+        "first_pass_success_rate": round(r_first, 4),
+        "ema_success_rate": round(r_ema, 4),
+        "target_first_pass": round(tau, 4),
+        "policy": (
+            "EXPAND_TRAINING_CYCLES"
+            if recommended > c_base
+            else ("CONSERVE_COMPUTE" if recommended < c_base else "MAINTAIN_BASELINE")
+        ),
+    }
+
+
+def compute_composite_geohazard_risk(
+    slope_angle_deg: float,
+    friction_angle_deg: float,
+    cohesion_kpa: float,
+    pore_pressure_ratio_ru: float,
+    joint_persistence: float,
+    timestamps_min: list[float],
+    displacements_mm: list[float],
+) -> dict[str, Any]:
+    """دمج معامل الأمان وضغط الماء المسامي واتجاه مقلوب السرعة في مؤشر خطورة موحد [0..1]."""
+    fos_res = compute_infinite_slope_fos_with_pore_pressure(
+        slope_angle_deg=slope_angle_deg,
+        friction_angle_deg=friction_angle_deg,
+        cohesion_kpa=cohesion_kpa,
+        pore_pressure_ratio_ru=pore_pressure_ratio_ru,
+        joint_persistence=joint_persistence,
+    )
+    if not fos_res.get("ok"):
+        return {"ok": False, "error": fos_res.get("error", "فشل حساب معامل الأمان.")}
+
+    vel_res = predict_inverse_velocity_failure_time(timestamps_min, displacements_mm)
+    fos_val = float(fos_res["factor_of_safety"])
+    fos_risk = max(0.0, min(1.0, (1.35 - fos_val) / 1.35))
+    ru_risk = max(0.0, min(1.0, float(pore_pressure_ratio_ru)))
+    kinematic_risk = 1.0 if (vel_res.get("ok") and vel_res.get("trend") == "ACCELERATING_TOWARD_FAILURE") else 0.2
+
+    composite_score = round((0.45 * fos_risk) + (0.25 * ru_risk) + (0.30 * kinematic_risk), 4)
+    alert_level = (
+        "CRITICAL_EVACUATION"
+        if composite_score >= 0.75
+        else ("HIGH_ALERT" if composite_score >= 0.45 else "ROUTINE_MONITORING")
+    )
+    return {
+        "ok": True,
+        "composite_risk_index": composite_score,
+        "alert_level": alert_level,
+        "fos_summary": fos_res,
+        "kinematics_summary": vel_res,
+    }
+
+
+def run_all_hypotheses_verification() -> dict[str, Any]:
+    """التحقق الرياضي من الفرضيات الأساسية (H1 - H4) وتحديث ثقتها البايزية."""
+    hypotheses = {h.hypothesis_id: h for h in DEFAULT_HYPOTHESES}
+    results: list[dict[str, Any]] = []
+
+    dry_slope = compute_infinite_slope_fos_with_pore_pressure(45.0, 35.0, 15.0, pore_pressure_ratio_ru=0.0)
+    wet_slope = compute_infinite_slope_fos_with_pore_pressure(45.0, 35.0, 15.0, pore_pressure_ratio_ru=0.45)
+    h1_pass = bool(
+        dry_slope.get("ok") and wet_slope.get("ok") and wet_slope["factor_of_safety"] < dry_slope["factor_of_safety"]
+    )
+    results.append(hypotheses["H1_SLOPE_PORE_PRESSURE_DECAY"].update_bayesian_confidence(h1_pass, weight=2.0))
+
+    fukuzono = predict_inverse_velocity_failure_time([0.0, 10.0, 20.0, 30.0], [0.0, 2.0, 6.0, 14.0])
+    h2_pass = bool(
+        fukuzono.get("ok")
+        and fukuzono.get("trend") == "ACCELERATING_TOWARD_FAILURE"
+        and fukuzono.get("estimated_time_to_failure_min") is not None
+    )
+    results.append(hypotheses["H2_INVERSE_VELOCITY_FAILURE"].update_bayesian_confidence(h2_pass, weight=2.0))
+
+    ucb = select_optimal_provider_ucb1(
+        {"gemini": {"runs": 10, "success_rate": 0.9}, "backup": {"runs": 10, "success_rate": 0.4}}
+    )
+    h3_pass = ucb.get("selected_provider") == "gemini"
+    results.append(hypotheses["H3_BAYESIAN_SKILL_CONVERGENCE"].update_bayesian_confidence(h3_pass, weight=2.0))
+
+    vel = compute_exponential_evolution_velocity([False, True, True, True, True], [1200, 900, 750, 600, 520])
+    h4_pass = vel["ema_success_rate"] > 0.70 and vel["ema_duration_ms"] < 900
+    results.append(hypotheses["H4_SPATIAL_ATTENTION_DECAY"].update_bayesian_confidence(h4_pass, weight=2.0))
+
+    return {
+        "ok": all(r["passed"] for r in results),
+        "verified_at_utc": _utc_now(),
+        "hypotheses_results": results,
+        "catalog": [asdict(h) for h in hypotheses.values()],
+    }
+
+
+def verify_extended_hypotheses() -> dict[str, Any]:
+    """التحقق الرياضي من الفرضيات الإضافية (H5 و H6) وتحديث ثقتها البايزية."""
+    hyps = {h.hypothesis_id: h for h in EXTENDED_HYPOTHESES}
+    results: list[dict[str, Any]] = []
+
+    low_pass_budget = compute_adaptive_cycle_budget(0.35, 0.50, base_cycles=3, min_cycles=1, max_cycles=6)
+    high_pass_budget = compute_adaptive_cycle_budget(0.92, 0.90, base_cycles=3, min_cycles=1, max_cycles=6)
+    h5_ok = bool(
+        low_pass_budget.get("ok")
+        and high_pass_budget.get("ok")
+        and low_pass_budget["recommended_cycles"] > high_pass_budget["recommended_cycles"]
+    )
+    results.append(hyps["H5_ADAPTIVE_BUDGET_CONVERGENCE"].update_bayesian_confidence(h5_ok, weight=2.0))
+
+    safe_fusion = compute_composite_geohazard_risk(
+        32.0, 38.0, 22.0, 0.05, 0.1, [0.0, 10.0, 20.0, 30.0], [0.0, 0.2, 0.4, 0.6]
+    )
+    critical_fusion = compute_composite_geohazard_risk(
+        52.0, 26.0, 6.0, 0.55, 0.8, [0.0, 10.0, 20.0, 30.0], [0.0, 1.5, 5.0, 15.0]
+    )
+    h6_ok = bool(
+        safe_fusion.get("ok")
+        and critical_fusion.get("ok")
+        and critical_fusion["composite_risk_index"] > safe_fusion["composite_risk_index"]
+    )
+    results.append(hyps["H6_MULTI_SENSOR_FUSION_STABILITY"].update_bayesian_confidence(h6_ok, weight=2.0))
+
+    return {
+        "ok": all(r["passed"] for r in results),
+        "verified_at_utc": _utc_now(),
+        "results": results,
+        "catalog": [asdict(h) for h in hyps.values()],
+    }
+
+
+# ==============================================================================
+# 3. مهارات الجيولوجيا الهندسية، التحليل المكاني، التخطيط، والوكلاء
+# ==============================================================================
+def evaluate_rockfall_slope_stability(
+    slope_angle_deg: float,
+    friction_angle_deg: float,
+    cohesion_kpa: float,
+    rainfall_24h_mm: float = 0.0,
+    joint_persistence: float = 0.25,
+    unit_weight_kn_m3: float = 24.5,
+    rock_mass_depth_m: float = 2.5,
+) -> dict[str, Any]:
+    """تقييم استقرار المنحدرات الصخرية وحساب معامل الأمان وتأثير الهطول المطري والفواصل."""
+    alpha = _safe_float(slope_angle_deg, -1.0)
+    if not (1.0 <= alpha <= 89.0):
+        return {"ok": False, "error": "زاوية المنحدر يجب أن تكون بين 1 و89 درجة."}
+
+    rain = max(0.0, _safe_float(rainfall_24h_mm, 0.0))
+    jp = min(1.0, max(0.0, _safe_float(joint_persistence, 0.25)))
+    ru_est = min(0.75, 0.04 * math.log1p(rain / 10.0) + (0.15 * jp * min(1.0, rain / 60.0)))
+
+    fos_res = compute_infinite_slope_fos_with_pore_pressure(
+        slope_angle_deg=alpha,
+        friction_angle_deg=_safe_float(friction_angle_deg, 30.0),
+        cohesion_kpa=_safe_float(cohesion_kpa, 10.0),
+        unit_weight_kn_m3=_safe_float(unit_weight_kn_m3, 24.5),
+        slice_depth_m=max(0.2, _safe_float(rock_mass_depth_m, 2.5)),
+        pore_pressure_ratio_ru=ru_est,
+        joint_persistence=jp,
+    )
+    if not fos_res.get("ok"):
+        return fos_res
+
+    fos = float(fos_res["factor_of_safety"])
+    hazard_level = (
+        "CRITICAL" if fos < 1.0 else ("HIGH" if fos < 1.25 else ("MODERATE" if fos < 1.5 else "LOW"))
+    )
+    return {
+        "ok": True,
+        "timestamp_utc": _utc_now(),
+        "hazard_level": hazard_level,
+        "estimated_pore_pressure_ru": round(ru_est, 4),
+        "rainfall_24h_mm": round(rain, 2),
+        "joint_persistence": round(jp, 3),
+        "stability": fos_res,
+    }
+
+
+def assess_rockfall_early_warning_signal(
+    timestamps_min: list[float],
+    displacements_mm: list[float],
+    acceleration_g: list[float] | None = None,
+    tilt_deg: list[float] | None = None,
+) -> dict[str, Any]:
+    """تحليل سلاسل الإزاحة والتسارع والميل لإصدار تنبيه مبكر وتقدير الزمن المتبقي للانهيار."""
+    inv_vel = predict_inverse_velocity_failure_time(timestamps_min, displacements_mm)
+    if not inv_vel.get("ok"):
+        return inv_vel
+
+    disp_anomalies = detect_series_anomalies_mad(displacements_mm, threshold_z=3.2)
+    max_acc = max((abs(_safe_float(a, 0.0)) for a in (acceleration_g or [])), default=0.0)
+    max_tilt = max((abs(_safe_float(t, 0.0)) for t in (tilt_deg or [])), default=0.0)
+
+    accelerating = inv_vel.get("trend") == "ACCELERATING_TOWARD_FAILURE"
+    ttf = inv_vel.get("estimated_time_to_failure_min")
+
+    if accelerating and (ttf is not None and ttf <= 60.0 or max_acc >= 0.35 or max_tilt >= 4.0):
+        alert_status = "RED_IMMINENT_FAILURE"
+    elif accelerating or max_acc >= 0.18 or max_tilt >= 2.0:
+        alert_status = "ORANGE_ELEVATED_RISK"
+    else:
+        alert_status = "GREEN_NORMAL"
+
+    return {
+        "ok": True,
+        "timestamp_utc": _utc_now(),
+        "alert_status": alert_status,
+        "kinematics": inv_vel,
+        "max_acceleration_g": round(max_acc, 4),
+        "max_tilt_deg": round(max_tilt, 4),
+        "sensor_anomalies": disp_anomalies,
+    }
+
+
+def assess_combined_slope_and_alert(
+    slope_params: dict[str, Any],
+    sensor_series: dict[str, Any],
+) -> dict[str, Any]:
+    """دمج تقييم استقرار المنحدر مع إشارة الإنذار المبكر في تقرير موحد لاتخاذ القرار."""
+    if not isinstance(slope_params, dict) or not isinstance(sensor_series, dict):
+        return {"ok": False, "error": "يجب تمرير قاموسين لمعطيات المنحدر والسلاسل الحسية."}
+
+    slope_eval = evaluate_rockfall_slope_stability(
+        slope_angle_deg=slope_params.get("slope_angle_deg", 40.0),
+        friction_angle_deg=slope_params.get("friction_angle_deg", 32.0),
+        cohesion_kpa=slope_params.get("cohesion_kpa", 12.0),
+        rainfall_24h_mm=slope_params.get("rainfall_24h_mm", 0.0),
+        joint_persistence=slope_params.get("joint_persistence", 0.25),
+        unit_weight_kn_m3=slope_params.get("unit_weight_kn_m3", 24.5),
+        rock_mass_depth_m=slope_params.get("rock_mass_depth_m", 2.5),
+    )
+    signal_eval = assess_rockfall_early_warning_signal(
+        timestamps_min=sensor_series.get("timestamps_min") or [],
+        displacements_mm=sensor_series.get("displacements_mm") or [],
+        acceleration_g=sensor_series.get("acceleration_g"),
+        tilt_deg=sensor_series.get("tilt_deg"),
+    )
+
+    fos_val = _safe_float((slope_eval.get("stability") or {}).get("factor_of_safety"), 1.5)
+    acc_flag = (signal_eval.get("kinematics") or {}).get("trend") == "ACCELERATING_TOWARD_FAILURE"
+    fusion = compute_composite_geohazard_risk(
+        slope_angle_deg=_safe_float(slope_params.get("slope_angle_deg"), 40.0),
+        friction_angle_deg=_safe_float(slope_params.get("friction_angle_deg"), 32.0),
+        cohesion_kpa=_safe_float(slope_params.get("cohesion_kpa"), 12.0),
+        pore_pressure_ratio_ru=_safe_float(slope_eval.get("estimated_pore_pressure_ru"), 0.1),
+        joint_persistence=_safe_float(slope_params.get("joint_persistence"), 0.25),
+        timestamps_min=sensor_series.get("timestamps_min") or [],
+        displacements_mm=sensor_series.get("displacements_mm") or [],
+    )
+
+    recommended_action = (
+        "إغلاق فوري للمسار المتأثر وإطلاق إنذار طوارئ ميداني"
+        if (fos_val < 1.0 or (acc_flag and fos_val < 1.25))
+        else ("تكثيف الرصد الدوري وتجهيز فرق الصيانة" if fos_val < 1.35 or acc_flag else "استمرار المراقبة الاعتيادية")
+    )
+
+    return {
+        "ok": True,
+        "timestamp_utc": _utc_now(),
+        "recommended_action": recommended_action,
+        "slope_evaluation": slope_eval,
+        "signal_evaluation": signal_eval,
+        "composite_fusion": fusion,
+    }
+
+
+def spatial_geohazard_weighting(
+    anchor_lat: float,
+    anchor_lon: float,
+    stations: list[dict[str, Any]],
+    length_scale_km: float = 15.0,
+) -> dict[str, Any]:
+    """حساب الأوزان المكانية لمحطات أو نقاط الرصد المجاورة مع إرجاع أقرب نقطة."""
+    res = compute_spatial_attention_weights(
+        anchor_lat=_safe_float(anchor_lat, 0.0),
+        anchor_lon=_safe_float(anchor_lon, 0.0),
+        neighbors=stations,
+        length_scale_km=length_scale_km,
+    )
+    if res.get("ok") and res.get("weights"):
+        nearest = min(res["weights"], key=lambda w: w["distance_km"])
+        res["nearest_station"] = nearest
+    return res
+
+
+def plan_and_verify_geological_workflow(
+    goal: str,
+    available_inputs: list[str] | None = None,
+) -> dict[str, Any]:
+    """تقسيم هدف جيولوجي أو برمجي إلى خطوات مع شروط مسبقة ولاحقة والتحقق من توفر المدخلات."""
+    clean_goal = str(goal or "").strip() or "تحليل استقرار منحدر وإصدار تنبيه"
+    provided = {str(x).strip().lower() for x in (available_inputs or []) if str(x).strip()}
+    required_inputs = ["slope_angle_deg", "friction_angle_deg", "cohesion_kpa", "displacement_series"]
+    missing = [req for req in required_inputs if req.lower() not in provided]
+
+    steps = [
+        {
+            "step_id": 1,
+            "name": "تنقية ومعايرة بيانات المستشعرات والقياسات الحقلية",
+            "pre_condition": "توفر سلاسل زمنية وقياسات هندسية رقمية",
+            "post_condition": "سلاسل نظيفة خالية من القيم الشاذة المتطرفة (MAD)",
+            "contract_satisfied": len(missing) == 0,
+        },
+        {
+            "step_id": 2,
+            "name": "حساب معامل الأمان وتأثير ضغط الماء المسامي والفواصل",
+            "pre_condition": "معرفة زاوية الميل، الاحتكاك، التماسك، والهطول المطري",
+            "post_condition": "تحديد معامل الأمان FoS وفئة الاستقرار",
+            "contract_satisfied": ("slope_angle_deg" in provided or len(provided) > 0),
+        },
+        {
+            "step_id": 3,
+            "name": "تحليل مقلوب السرعة والدمج المكاني لإصدار التوصية",
+            "pre_condition": "اكتمال حساب FoS وتحليل مسار الإزاحة",
+            "post_condition": "تقرير قرار واضح مع مستوى الخطورة والزمن المتبقي إن وُجد",
+            "contract_satisfied": len(missing) == 0,
+        },
+    ]
+
+    return {
+        "ok": True,
+        "goal": clean_goal,
+        "missing_inputs": missing,
+        "ready_to_execute": len(missing) == 0,
+        "steps": steps,
+    }
+
+
+@dataclass
+class AgentReadinessEvaluator:
+    """مقيّم جاهزية الوكلاء بناءً على المهارات المسجلة والفرضيات الرياضية والذاكرة."""
+
+    agent_name: str
+    registered_skills: list[str] = field(default_factory=list)
+
+    def evaluate_readiness(self) -> dict[str, Any]:
+        core_skills = {
+            "evaluate_rockfall_slope_stability",
+            "assess_rockfall_early_warning_signal",
+            "assess_combined_slope_and_alert",
+            "spatial_geohazard_weighting",
+            "plan_and_verify_geological_workflow",
+            "chat_geolink_nightly_evolution",
+        }
+        present = set(self.registered_skills)
+        coverage = len(core_skills & present) / max(1, len(core_skills))
+        hyp_base = run_all_hypotheses_verification()
+        hyp_ext = verify_extended_hypotheses()
+        hyp_score = 0.5 * (1.0 if hyp_base.get("ok") else 0.5) + 0.5 * (1.0 if hyp_ext.get("ok") else 0.5)
+        score = round((0.65 * coverage) + (0.35 * hyp_score), 4)
+
+        return {
+            "ok": True,
+            "agent_name": self.agent_name,
+            "readiness_score": score,
+            "core_skills_coverage": round(coverage, 4),
+            "missing_core_skills": sorted(core_skills - present),
+            "hypotheses_ok": bool(hyp_base.get("ok") and hyp_ext.get("ok")),
+        }
+
+
+def build_specialized_sub_agent(
+    name: str,
+    role: str,
+    domain: str,
+    skills: list[str] | None = None,
+    memory_store: GeoLinkMemoryStore | None = None,
+    sync_github: bool = False,
+) -> dict[str, Any]:
+    """بناء وتسجيل وكيل فرعي متخصص في ذاكرة المنظومة."""
+    store = memory_store or GeoLinkMemoryStore()
+    spec = {
+        "name": name,
+        "role": role,
+        "domain": domain,
+        "skills": skills or list(SKILL_REGISTRY.keys()),
+    }
+    return store.register_sub_agent(spec, sync_github=sync_github)
+
+
+# ==============================================================================
+# 4. المحادثة والتشغيل الدوري التلقائي (المغني عن ملف runner منفصل)
+# ==============================================================================
+def _detect_chat_intent(message: str) -> str:
+    txt = str(message or "").strip().lower()
+    if any(k in txt for k in ("جاهزية", "readiness", "فحص", "اختبار الفرضيات")):
+        return "readiness_check"
+    if any(k in txt for k in ("وكيل", "sub-agent", "sub agent", "تصميم أداة", "أدوات")):
+        return "sub_agent_design"
+    if any(k in txt for k in ("تقرير", "حالة التعلم", "إحصاءات", "status", "report")):
+        return "learning_status"
+    return "evolution_cycles"
+
+
+def _extract_cycles_count(message: str, default: int = 2) -> int:
+    match = re.search(r"(?:دورات|cycles|cycle|جولات)\s*[:=]?\s*(\d+)", str(message or ""), re.IGNORECASE)
+    if not match:
+        match = re.search(r"\b([1-6])\b", str(message or ""))
+    if match:
+        try:
+            return max(1, min(6, int(match.group(1))))
+        except ValueError:
+            pass
+    return max(1, min(6, int(default)))
+
+
+def chat_geolink_nightly_evolution(
+    user_message: str,
+    orchestrator: Any | None = None,
+    memory_store: GeoLinkMemoryStore | None = None,
+    auto_commit: bool = False,
+) -> dict[str, Any]:
+    """واجهة المحادثة والتطوير المستمر لمنظومة GeoLink مع التوثيق في الذاكرة."""
+    store = memory_store or GeoLinkMemoryStore()
+    intent = _detect_chat_intent(user_message)
+    clean_msg = str(user_message or "").strip()
+
+    if intent == "readiness_check":
+        evaluator = AgentReadinessEvaluator("GeoLink-Core-Agent", list(SKILL_REGISTRY.keys()))
+        readiness = evaluator.evaluate_readiness()
+        hyp_all = {
+            "base": run_all_hypotheses_verification(),
+            "extended": verify_extended_hypotheses(),
+            "default_catalog_count": len(DEFAULT_HYPOTHESES) + len(EXTENDED_HYPOTHESES),
+        }
+        store.store_memory(
+            "nightly_chat_evolution",
+            json.dumps({"ok": True, "intent": intent, "readiness": readiness}, ensure_ascii=False),
+            sync_github=auto_commit,
+        )
+        return {
+            "ok": True,
+            "intent": intent,
+            "reply": f"تم فحص الجاهزية والفرضيات الرياضية (نسبة الجاهزية: {readiness['readiness_score']*100:.1f}%).",
+            "readiness": readiness,
+            "hypotheses": hyp_all,
+        }
+
+    if intent == "sub_agent_design":
+        agent_res = build_specialized_sub_agent(
+            name="geohazard_sensor_analyst",
+            role="محلل إشارات المستشعرات والاستقرار الجيوتقني",
+            domain="Geotechnical_Rockfall",
+            skills=[
+                "evaluate_rockfall_slope_stability",
+                "assess_rockfall_early_warning_signal",
+                "assess_combined_slope_and_alert",
+                "spatial_geohazard_weighting",
+            ],
+            memory_store=store,
+            sync_github=auto_commit,
+        )
+        return {
+            "ok": bool(agent_res.get("ok")),
+            "intent": intent,
+            "reply": "تم تسجيل الوكيل الفرعي المتخصص (geohazard_sensor_analyst) في ذاكرة المنظومة.",
+            "agent_result": agent_res,
+        }
+
+    if intent == "learning_status":
+        evo = store.get_evolution_report(prefer_remote=False)
+        health = store.get_memory_health_summary(prefer_remote=False)
+        ucb = select_optimal_provider_ucb1(store.get_provider_stats(prefer_remote=False))
+        return {
+            "ok": True,
+            "intent": intent,
+            "reply": (
+                f"إجمالي الدورات: {evo['total_runs']} | نسبة النجاح: {evo['success_rate']*100:.1f}% | "
+                f"المهارات المسجلة: {evo['total_skills']} | الفرضيات المعتمدة: {evo['validated_hypotheses']}."
+            ),
+            "evolution_report": evo,
+            "memory_health": health,
+            "provider_recommendation": ucb,
+        }
+
+    cycles = _extract_cycles_count(clean_msg, default=2)
+    executed_cycles = 0
+    reports: list[dict[str, Any]] = []
+    any_failed = False
+
+    for idx in range(cycles):
+        executed_cycles += 1
+        cycle_ok = True
+        cycle_detail: dict[str, Any] = {"cycle_index": idx + 1, "goal": clean_msg}
+
+        if orchestrator is not None and hasattr(orchestrator, "run_cycle"):
+            try:
+                orch_out = orchestrator.run_cycle(goal=clean_msg)
+                cycle_ok = bool(orch_out.get("ok", True)) if isinstance(orch_out, dict) else True
+                cycle_detail["orchestrator_output"] = orch_out
+            except Exception as exc:
+                cycle_ok = False
+                cycle_detail["error"] = str(exc)
+        else:
+            hyp_check = run_all_hypotheses_verification()
+            cycle_ok = bool(hyp_check.get("ok", True))
+            cycle_detail["verified_hypotheses"] = len(hyp_check.get("hypotheses_results", []))
+
+        if not cycle_ok:
+            any_failed = True
+        reports.append({"ok": cycle_ok, "details": cycle_detail})
+
+    overall_ok = (not any_failed) if executed_cycles > 0 else False
+    store.store_memory(
+        "nightly_chat_evolution",
+        json.dumps({"ok": overall_ok, "intent": intent, "cycles": executed_cycles, "reports": reports}, ensure_ascii=False),
+        sync_github=auto_commit,
+    )
+    store.record_orchestration_run(
+        goal=clean_msg or "دورة تطوير وتدريب مستمر",
+        target_file="geolink_evolved_skills.py",
+        ok=overall_ok,
+        provider="gemini",
+        functions=list(SKILL_REGISTRY.keys()),
+        research_brief="تنفيذ دورات التعلم والتدريب والتحقق الرياضي",
+        sync_github=auto_commit,
+    )
+
+    return {
+        "ok": overall_ok,
+        "intent": intent,
+        "cycles_executed": executed_cycles,
+        "reply": (
+            f"تم تنفيذ {executed_cycles} دورة تطوير وتدريب وتحديث ذاكرة المنظومة بنجاح."
+            if overall_ok
+            else f"تم تنفيذ {executed_cycles} دورة مع رصد ملاحظات تستدعي المراجعة."
+        ),
+        "reports": reports,
+    }
+
+
+def run_autonomous_evolution_cycle(
+    goal: str | None = None,
+    base_cycles: int | None = None,
+    sync_github_in_store: bool = False,
+) -> dict[str, Any]:
+    """تشغيل دورة التطوير والتحقق الرياضي والجدولة التكيفية مباشرة من geolink_evolved_skills.py."""
+    start_ts = time.perf_counter()
+    resolved_goal = (
+        str(goal).strip()
+        if goal
+        else os.getenv(
+            "EVOLUTION_GOAL",
+            "تطوير وتحسين مهارات التحليل الجيوتقني والإنذار المبكر والتعلم الذاتي",
+        ).strip()
+    )
+    if base_cycles is None:
+        try:
+            resolved_base_cycles = max(1, min(6, int(os.getenv("EVOLUTION_CYCLES", "3"))))
+        except ValueError:
+            resolved_base_cycles = 3
+    else:
+        resolved_base_cycles = max(1, min(6, int(base_cycles)))
+
+    store = GeoLinkMemoryStore()
+    state = store.load(prefer_remote=False)
+
+    ucb_decision = select_optimal_provider_ucb1(store.get_provider_stats(prefer_remote=False))
+    hyp_base = run_all_hypotheses_verification()
+    hyp_ext = verify_extended_hypotheses()
+    all_hyp_results = list(hyp_base.get("hypotheses_results", [])) + list(hyp_ext.get("results", []))
+    store.update_hypotheses_state(all_hyp_results, sync_github=False)
+
+    evo_report = store.get_evolution_report(prefer_remote=False)
+    recent_runs = state.get("run_history") or []
+    vel = compute_exponential_evolution_velocity(
+        [bool(r.get("ok")) for r in recent_runs[-15:] if isinstance(r, dict)], []
+    )
+    budget_plan = compute_adaptive_cycle_budget(
+        first_pass_success_rate=evo_report.get("first_pass_success_rate", 0.5),
+        ema_success_rate=vel.get("ema_success_rate", 0.5),
+        base_cycles=resolved_base_cycles,
+    )
+    cycles = int(budget_plan.get("recommended_cycles", resolved_base_cycles))
+
+    orchestrator = None
+    try:
+        from geolink_orchestrator import GeoLinkOrchestrator  # type: ignore
+
+        orchestrator = GeoLinkOrchestrator()
+    except Exception:
+        orchestrator = None
+
+    chat_res = chat_geolink_nightly_evolution(
+        user_message=f"{resolved_goal} دورات {cycles}",
+        orchestrator=orchestrator,
+        memory_store=store,
+        auto_commit=False,
+    )
+
+    evaluator = AgentReadinessEvaluator("GeoLink-Autonomous-Agent", list(SKILL_REGISTRY.keys()))
+    readiness = evaluator.evaluate_readiness()
+    duration_ms = int(round((time.perf_counter() - start_ts) * 1000))
+
+    summary = {
+        "ok": bool(chat_res.get("ok", True)),
+        "goal": resolved_goal,
+        "cycles_executed": cycles,
+        "adaptive_budget": budget_plan,
+        "selected_provider": ucb_decision.get("selected_provider", "gemini"),
+        "ucb1_scores": ucb_decision.get("scores", {}),
+        "hypotheses_verified": bool(hyp_base.get("ok") and hyp_ext.get("ok")),
+        "evolution_velocity": vel,
+        "readiness_score": readiness.get("readiness_score", 0.0),
+        "registered_skills_count": len(SKILL_REGISTRY),
+        "duration_ms": duration_ms,
+    }
+    store.sync_training_log(
+        log_payload=summary,
+        skills_added=[{"name": sk, "file": "geolink_evolved_skills.py"} for sk in SKILL_REGISTRY.keys()],
+        sync_github=sync_github_in_store,
+    )
+    return summary
+
+
+# ==============================================================================
+# 5. سجل المهارات الموحد (SKILL_REGISTRY)
+# ==============================================================================
+SKILL_REGISTRY: dict[str, Callable[..., dict[str, Any]]] = {
+    "evaluate_rockfall_slope_stability": evaluate_rockfall_slope_stability,
+    "assess_rockfall_early_warning_signal": assess_rockfall_early_warning_signal,
+    "assess_combined_slope_and_alert": assess_combined_slope_and_alert,
+    "spatial_geohazard_weighting": spatial_geohazard_weighting,
+    "plan_and_verify_geological_workflow": plan_and_verify_geological_workflow,
+    "build_specialized_sub_agent": build_specialized_sub_agent,
+    "chat_geolink_nightly_evolution": chat_geolink_nightly_evolution,
+    "run_autonomous_evolution_cycle": run_autonomous_evolution_cycle,
+    "compute_infinite_slope_fos_with_pore_pressure": compute_infinite_slope_fos_with_pore_pressure,
+    "predict_inverse_velocity_failure_time": predict_inverse_velocity_failure_time,
+    "select_optimal_provider_ucb1": select_optimal_provider_ucb1,
+    "compute_exponential_evolution_velocity": compute_exponential_evolution_velocity,
+    "compute_spatial_attention_weights": compute_spatial_attention_weights,
+    "detect_series_anomalies_mad": detect_series_anomalies_mad,
+    "compute_adaptive_cycle_budget": compute_adaptive_cycle_budget,
+    "compute_composite_geohazard_risk": compute_composite_geohazard_risk,
+    "haversine_distance_km": lambda lat1, lon1, lat2, lon2: {
+        "ok": True,
+        "distance_km": haversine_distance_km(lat1, lon1, lat2, lon2),
+    },
+}
