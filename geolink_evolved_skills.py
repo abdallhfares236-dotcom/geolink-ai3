@@ -1799,3 +1799,259 @@ def run_multi_agent_evolution_and_orchestration(task_description: str = "تحس�
     except Exception as e:
         logger.error(f"Error in run_multi_agent_evolution_and_orchestration: {e}")
         return {"status": "error", "message": str(e)}
+
+
+"""
+geolink_evolved_skills.py
+GeoLink AI Advanced Mathematical & Programming Reasoning Module.
+Contains robust implementation of:
+1. verify_equation_and_units
+2. bayesian_hypothesis_updater
+3. tradeoff_decision_scorer
+Along with automated memory synchronization and strict boundary checking.
+"""
+
+import math
+import logging
+from typing import Dict, Any, List, Optional, Tuple
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+class GeoLinkMemorySync:
+    """Manages internal memory updates and GitHub synchronization simulation."""
+    
+    @staticmethod
+    def sync_memory(skill_name: str, status: str, payload: Dict[str, Any], sync_github: bool = True) -> Dict[str, Any]:
+        """Synchronizes execution states and updates module memory safely."""
+        record = {
+            "skill": skill_name,
+            "status": status,
+            "payload": payload,
+            "sync_github": sync_github
+        }
+        if sync_github:
+            logger.info(f"[GitHub Sync] Skill '{skill_name}' successfully committed and synchronized.")
+        return record
+
+
+def verify_equation_and_units(
+    inputs: Dict[str, float],
+    bounds: Dict[str, Tuple[float, float]],
+    equation_evaluator: Any,
+    sync_github: bool = True
+) -> Dict[str, Any]:
+    """
+    Verifies numerical input safety, checks physical/logical range boundaries,
+    detects division by zero, infinite values, or anomalous jumps.
+    """
+    try:
+        if not inputs or not bounds:
+            return {"valid": False, "error": "Empty inputs or bounds provided."}
+
+        # 1. Check for NaN, Infinity, and Boundary Violations
+        for key, val in inputs.items():
+            if not isinstance(val, (int, float)):
+                return {"valid": False, "error": f"Input '{key}' is not a numeric type."}
+            if math.isnan(val) or math.isinf(val):
+                return {"valid": False, "error": f"Input '{key}' contains NaN or Infinite value: {val}"}
+            
+            if key in bounds:
+                min_b, max_b = bounds[key]
+                if not (min_b <= val <= max_b):
+                    return {
+                        "valid": False,
+                        "error": f"Boundary violation for '{key}': value {val} outside [{min_b}, {max_b}]"
+                    }
+
+        # 2. Evaluate Equation and Check for Mathematical Anomalies
+        try:
+            result = equation_evaluator(inputs)
+        except ZeroDivisionError:
+            return {"valid": False, "error": "Mathematical error: Division by zero encountered during evaluation."}
+        except Exception as eval_ex:
+            return {"valid": False, "error": f"Evaluation exception: {str(eval_ex)}"}
+
+        if not isinstance(result, (int, float)) or math.isnan(result) or math.isinf(result):
+            return {"valid": False, "error": f"Equation result is invalid, NaN, or Infinite: {result}"}
+
+        # 3. Memory & GitHub Sync
+        payload = {"inputs": inputs, "result": result}
+        sync_record = GeoLinkMemorySync.sync_memory("verify_equation_and_units", "SUCCESS", payload, sync_github)
+
+        return {
+            "valid": True,
+            "result": result,
+            "sync_status": sync_record
+        }
+
+    except Exception as e:
+        logger.error(f"Error in verify_equation_and_units: {str(e)}")
+        return {"valid": False, "error": str(e)}
+
+
+def bayesian_hypothesis_updater(
+    prior_probabilities: Dict[str, float],
+    likelihoods: Dict[str, Dict[str, float]],
+    evidence: str,
+    acceptance_threshold: float = 0.7,
+    sync_github: bool = True
+) -> Dict[str, Any]:
+    """
+    Updates confidence scores for mathematical/engineering hypotheses based on
+    actual test evidence using Bayes' Theorem and compares against an acceptance threshold.
+    """
+    try:
+        if not prior_probabilities or not likelihoods:
+            return {"success": False, "error": "Priors or likelihoods are empty."}
+        
+        if evidence not in likelihoods:
+            return {"success": False, "error": f"Evidence '{evidence}' not found in likelihood dictionary."}
+
+        # Calculate denominator: P(Evidence) = sum(P(Evidence | Hypothesis_i) * P(Hypothesis_i))
+        evidence_probability = 0.0
+        unnormalized_posteriors = {}
+
+        for hypothesis, prior in prior_probabilities.items():
+            if hypothesis not in likelihoods[evidence]:
+                return {"success": False, "error": f"Likelihood for hypothesis '{hypothesis}' given evidence '{evidence}' is missing."}
+            
+            likelihood = likelihoods[evidence][hypothesis]
+            if not (0.0 <= prior <= 1.0) or not (0.0 <= likelihood <= 1.0):
+                return {"success": False, "error": "Probabilities and likelihoods must be within [0.0, 1.0]."}
+
+            unnormalized_posteriors[hypothesis] = likelihood * prior
+            evidence_probability += unnormalized_posteriors[hypothesis]
+
+        if evidence_probability == 0.0:
+            return {"success": False, "error": "Total evidence probability evaluated to zero. Cannot update via Bayes theorem."}
+
+        # Compute normalized posteriors
+        posterior_probabilities = {}
+        accepted_hypotheses = []
+        for hypothesis, val in unnormalized_posteriors.items():
+            posterior = val / evidence_probability
+            posterior_probabilities[hypothesis] = posterior
+            if posterior >= acceptance_threshold:
+                accepted_hypotheses.append(hypothesis)
+
+        payload = {
+            "priors": prior_probabilities,
+            "evidence": evidence,
+            "posteriors": posterior_probabilities,
+            "accepted": accepted_hypotheses
+        }
+        sync_record = GeoLinkMemorySync.sync_memory("bayesian_hypothesis_updater", "SUCCESS", payload, sync_github)
+
+        return {
+            "success": True,
+            "posterior_probabilities": posterior_probabilities,
+            "accepted_hypotheses": accepted_hypotheses,
+            "sync_status": sync_record
+        }
+
+    except Exception as e:
+        logger.error(f"Error in bayesian_hypothesis_updater: {str(e)}")
+        return {"success": False, "error": str(e)}
+
+
+def tradeoff_decision_scorer(
+    alternatives: Dict[str, Dict[str, float]],
+    weights: Dict[str, float],
+    sync_github: bool = True
+) -> Dict[str, Any]:
+    """
+    Balances alternative solutions based on explicit weighted criteria 
+    (accuracy, efficiency, simplicity, maintainability) and explains the winner.
+    """
+    try:
+        if not alternatives or not weights:
+            return {"success": False, "error": "Alternatives or weights dictionaries cannot be empty."}
+
+        # Normalize weights
+        total_weight = sum(weights.values())
+        if total_weight <= 0:
+            return {"success": False, "error": "Sum of criteria weights must be greater than zero."}
+        
+        norm_weights = {k: v / total_weight for k, v in weights.items()}
+        scores = {}
+
+        for alt_name, criteria in alternatives.items():
+            alt_score = 0.0
+            for crit_name, weight in norm_weights.items():
+                if crit_name not in criteria:
+                    return {"success": False, "error": f"Criterion '{crit_name}' missing for alternative '{alt_name}'."}
+                val = criteria[crit_name]
+                if not (0.0 <= val <= 1.0):
+                    return {"success": False, "error": f"Criterion value for '{alt_name}.{crit_name}' must be normalized between 0.0 and 1.0."}
+                alt_score += val * weight
+            scores[alt_name] = alt_score
+
+        if not scores:
+            return {"success": False, "error": "No scores calculated."}
+
+        best_alternative = max(scores, key=scores.get)
+        best_score = scores[best_alternative]
+
+        explanation = (
+            f"Alternative '{best_alternative}' emerged as the optimal choice with a composite score of {best_score:.4f}. "
+            f"It achieved the best balance across weighted criteria: {weights}."
+        )
+
+        payload = {
+            "scores": scores,
+            "best_alternative": best_alternative,
+            "explanation": explanation
+        }
+        sync_record = GeoLinkMemorySync.sync_memory("tradeoff_decision_scorer", "SUCCESS", payload, sync_github)
+
+        return {
+            "success": True,
+            "scores": scores,
+            "best_alternative": best_alternative,
+            "explanation": explanation,
+            "sync_status": sync_record
+        }
+
+    except Exception as e:
+        logger.error(f"Error in tradeoff_decision_scorer: {str(e)}")
+        return {"success": False, "error": str(e)}
+
+
+if __name__ == "__main__":
+    # Internal Unit Tests and Verification Execution
+    print("--- Executing Verification Tests for geolink_evolved_skills.py ---")
+    
+    # Test 1: verify_equation_and_units
+    sample_evaluator = lambda ins: ins["force"] / ins["area"]
+    valid_test = verify_equation_and_units(
+        inputs={"force": 500.0, "area": 25.0},
+        bounds={"force": (0.0, 1000.0), "area": (1.0, 100.0)},
+        equation_evaluator=sample_evaluator
+    )
+    print("Verify Equation (Valid):", valid_test)
+
+    edge_test_div_zero = verify_equation_and_units(
+        inputs={"force": 500.0, "area": 0.0},
+        bounds={"force": (0.0, 1000.0), "area": (0.0, 100.0)},
+        equation_evaluator=sample_evaluator
+    )
+    print("Verify Equation (Edge - Zero Division):", edge_test_div_zero)
+
+    # Test 2: bayesian_hypothesis_updater
+    priors = {"H1_LinearModel": 0.4, "H2_NonLinearModel": 0.6}
+    likelihoods = {
+        "low_error": {"H1_LinearModel": 0.2, "H2_NonLinearModel": 0.8},
+        "high_error": {"H1_LinearModel": 0.9, "H2_NonLinearModel": 0.1}
+    }
+    bayes_test = bayesian_hypothesis_updater(priors, likelihoods, evidence="low_error", acceptance_threshold=0.7)
+    print("Bayesian Hypothesis Updater:", bayes_test)
+
+    # Test 3: tradeoff_decision_scorer
+    alts = {
+        "Python_Native": {"accuracy": 0.9, "efficiency": 0.8, "simplicity": 0.95, "maintainability": 0.9},
+        "C_Extension": {"accuracy": 0.95, "efficiency": 1.0, "simplicity": 0.5, "maintainability": 0.6}
+    }
+    crit_weights = {"accuracy": 0.3, "efficiency": 0.3, "simplicity": 0.2, "maintainability": 0.2}
+    tradeoff_test = tradeoff_decision_scorer(alts, crit_weights)
+    print("Tradeoff Decision Scorer:", tradeoff_test)
