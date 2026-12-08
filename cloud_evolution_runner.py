@@ -1,0 +1,127 @@
+"""
+GeoLink AI — Autonomous Cloud Evolution Runner (مشغّل الدورات السحابية التلقائي).
+يعمل داخل GitHub Actions أو أي بيئة سحابية لتنفيذ دورات التعلم والتدريب المستمر،
+اختيار المزود الأمثل عبر خوارزمية UCB1، التحقق من الفرضيات الرياضية، وتحديث الذاكرة.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from typing import Any
+
+from geolink_advanced_algorithms import (
+    compute_adaptive_cycle_budget,
+    verify_extended_hypotheses,
+)
+from geolink_evolved_skills import (
+    SKILL_REGISTRY,
+    AgentReadinessEvaluator,
+    chat_geolink_nightly_evolution,
+)
+from geolink_math_and_hypotheses import (
+    compute_exponential_evolution_velocity,
+    run_all_hypotheses_verification,
+    select_optimal_provider_ucb1,
+)
+from memory_store import GeoLinkMemoryStore
+
+
+def run_cloud_evolution_pipeline() -> dict[str, Any]:
+    start_ts = time.perf_counter()
+    goal = os.getenv(
+        "EVOLUTION_GOAL",
+        "تطوير وتحسين مهارات التحليل الجيوتقني والإنذار المبكر والتعلم الذاتي",
+    ).strip()
+    try:
+        cycles = max(1, min(6, int(os.getenv("EVOLUTION_CYCLES", "3"))))
+    except ValueError:
+        cycles = 3
+
+    store = GeoLinkMemoryStore()
+    state = store.load(prefer_remote=False)
+
+    # 1. اختيار المزود الأمثل رياضياً عبر خوارزمية UCB1
+    provider_stats = store.get_provider_stats(prefer_remote=False)
+    ucb_decision = select_optimal_provider_ucb1(provider_stats)
+    selected_provider = ucb_decision["selected_provider"]
+
+    # 2. التحقق الرياضي من الفرضيات الأساسية والإضافية وتحديث ثقتها في الذاكرة
+    hyp_report = run_all_hypotheses_verification()
+    ext_hyp_report = verify_extended_hypotheses()
+    all_hyp_results = list(hyp_report.get("hypotheses_results", [])) + list(ext_hyp_report.get("results", []))
+    store.update_hypotheses_state(all_hyp_results, sync_github=False)
+
+    # 3. ضبط ميزانية الدورات تكيفياً بناءً على الأداء السابق
+    evo_report = store.get_evolution_report(prefer_remote=False)
+    recent_runs_init = state.get("run_history") or []
+    vel_init = compute_exponential_evolution_velocity(
+        [bool(r.get("ok")) for r in recent_runs_init[-15:] if isinstance(r, dict)], []
+    )
+    budget_plan = compute_adaptive_cycle_budget(
+        first_pass_success_rate=evo_report.get("first_pass_success_rate", 0.5),
+        ema_success_rate=vel_init.get("ema_success_rate", 0.5),
+        base_cycles=cycles,
+    )
+    cycles = int(budget_plan.get("recommended_cycles", cycles))
+
+    # 4. محاولة ربط المنسّق الكامل إن وجد في المستودع
+    orchestrator = None
+    try:
+        from geolink_orchestrator import GeoLinkOrchestrator  # type: ignore
+
+        try:
+            import continuous_learning_commands  # type: ignore  # noqa: F401
+        except ImportError:
+            pass
+        orchestrator = GeoLinkOrchestrator()
+    except Exception:
+        orchestrator = None
+
+    # 5. تنفيذ جولة التطوير والتدريب عبر واجهة المحادثة الموحدة
+    chat_result = chat_geolink_nightly_evolution(
+        user_message=f"{goal} دورات {cycles}",
+        orchestrator=orchestrator,
+        memory_store=store,
+        auto_commit=False,
+    )
+
+    # 6. حساب زخم التطور الأسي (EMA) وتحديث سجل التدريب الشامل
+    recent_runs = state.get("run_history") or []
+    outcomes = [bool(r.get("ok")) for r in recent_runs[-15:] if isinstance(r, dict)]
+    outcomes.append(bool(chat_result.get("ok")))
+    velocity = compute_exponential_evolution_velocity(outcomes, [])
+
+    evaluator = AgentReadinessEvaluator("GeoLink-Cloud-Agent", list(SKILL_REGISTRY.keys()))
+    readiness = evaluator.evaluate_readiness()
+
+    duration_ms = int(round((time.perf_counter() - start_ts) * 1000))
+    summary_payload = {
+        "mode": "cloud_autonomous_cron",
+        "goal": goal,
+        "cycles_executed": cycles,
+        "adaptive_budget": budget_plan,
+        "selected_provider": selected_provider,
+        "ucb1_scores": ucb_decision.get("scores", {}),
+        "hypotheses_verified": bool(hyp_report.get("ok", False) and ext_hyp_report.get("ok", False)),
+        "evolution_velocity": velocity,
+        "readiness_score": readiness.get("readiness_score", 0.0),
+        "registered_skills_count": len(SKILL_REGISTRY),
+        "duration_ms": duration_ms,
+    }
+
+    store.sync_training_log(
+        log_payload=summary_payload,
+        skills_added=[
+            {"name": sk_name, "file": "geolink_evolved_skills.py"}
+            for sk_name in SKILL_REGISTRY.keys()
+        ],
+        sync_github=False,
+    )
+
+    print(json.dumps(summary_payload, ensure_ascii=False, indent=2))
+    return summary_payload
+
+
+if __name__ == "__main__":
+    run_cloud_evolution_pipeline()
