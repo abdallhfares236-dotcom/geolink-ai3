@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-08T20:48:08Z",
+  "updated_at": "2026-12-08T21:05:49Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-08T20:48:08Z",
+      "updated_at": "2026-12-08T21:05:49Z",
       "plan": [],
-      "runs_count": 25,
-      "last_goal": "اكمل دورة الرفع السابقة [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
+      "runs_count": 26,
+      "last_goal": "Skip to main content ⚙️ إعدادات بوابة النماذج الحد المالي: $0.0 | حماية الواجهة: مفعّلة (app.py محمي) المزود مفتاح API Base URL النموذج 🤖 GeoLink AI — غرفة القيادة 💬 المحادثة والأوامر 🧩 فرق العمل والمنسّق 📦 المشاريع والذاكرة 📊 التقارير والتطوير 🛡️ ال"
     },
     {
       "id": "proj_002",
@@ -420,6 +420,24 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المحددة (التركيز حصرياً على ملف `geolink_evolved_skills.py` ومنع تعديل `app.py` أو أي ملف واجهة، مع تفادي تكرار المهار",
       "error": ""
+    },
+    {
+      "run_id": "run_0028",
+      "timestamp_utc": "2026-12-08T21:05:49Z",
+      "goal": "Skip to main content ⚙️ إعدادات بوابة النماذج الحد المالي: $0.0 | حماية الواجهة: مفعّلة (app.py محمي) المزود مفتاح API Base URL النموذج 🤖 GeoLink AI — غرفة القيادة 💬 المحادثة والأوامر 🧩 فرق العمل والمنسّق 📦 المشاريع والذاكرة 📊 التقارير والتطوير 🛡️ ال",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "a73b4c9",
+      "functions": [
+        "register_skill",
+        "_generate_safe_code_stub",
+        "run_programming_agent_workflow",
+        "run_geolink_system_diagnostic",
+        "execute_geolink_evolution_workflow"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، أضع بين يديك الملخص التقني والمرجعيات الخوارزمية لتنفيذ حملة التطوير والتدريب الشاملة (`full_training_campaign`)، مع الالتزام التام بالقيود الصارمة",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -625,8 +643,8 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 27,
-    "successful_runs": 27,
+    "total_runs": 28,
+    "successful_runs": 28,
     "failed_runs": 0,
     "total_skills": 28,
     "validated_hypotheses": 0
