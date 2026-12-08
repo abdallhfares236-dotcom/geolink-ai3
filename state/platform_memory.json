@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-08T19:21:04Z",
+  "updated_at": "2026-12-08T19:58:59Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-08T19:21:04Z",
+      "updated_at": "2026-12-08T19:58:59Z",
       "plan": [],
-      "runs_count": 18,
-      "last_goal": "طور قدرتك على حفظ سجلات المهام وابني بنية برمجية خوارزمية قوية وذكية لهذا [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
+      "runs_count": 19,
+      "last_goal": "فعّل وضع \"الشراكة والتوجيه مع Gemini والبحث المحدّث\" كقدرة أساسية في المنظومة، وطوّر مهارة `gemini_web_coarchitect_bridge` في geolink_evolved_skills.py تتبع هذه القواعد: 1. عند مواجهة مشكلة معمارية أو خوارزمية أو حاجة لمعايير حديثة، يجمع نموذجك السيا"
     },
     {
       "id": "proj_002",
@@ -316,6 +316,20 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المحددة (التركيز حصرياً على ملف `geolink_evolved_skills.py` دون المساس بملف `app.py` أو أي واجهات أخرى)، قمت بتصميم بن",
       "error": ""
+    },
+    {
+      "run_id": "run_0021",
+      "timestamp_utc": "2026-12-08T19:58:59Z",
+      "goal": "فعّل وضع \"الشراكة والتوجيه مع Gemini والبحث المحدّث\" كقدرة أساسية في المنظومة، وطوّر مهارة `gemini_web_coarchitect_bridge` في geolink_evolved_skills.py تتبع هذه القواعد: 1. عند مواجهة مشكلة معمارية أو خوارزمية أو حاجة لمعايير حديثة، يجمع نموذجك السيا",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "1a479a4",
+      "functions": [
+        "gemini_web_coarchitect_bridge"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، أستعرض أدناه المرجعيات والنماذج الخوارزمية لتفعيل مهارة `gemini_web_coarchitect_bridge` في الملف المستهدف حصراً (`geolink_evolved_skills.py`)، مع ا",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -444,6 +458,13 @@
       "goal": "افحص حالة المنظومة بالكامل الآن، واعرض تقريراً موجزاً يشمل: 1. نسبة جاهزية الوكيل وحالة الفرضيات الرياضية (H1 إلى H6). 2. ملخص سجل الذاكرة (عدد المشاريع، المهارات المسجلة، الدورات السابقة، ومعدل نجاح المحاولة الأولى). 3. توصية المزود أو الاستراتيجية ",
       "commit_sha": "616cecc",
       "added_at": "2026-12-08T14:37:34Z"
+    },
+    {
+      "name": "gemini_web_coarchitect_bridge",
+      "file": "geolink_evolved_skills.py",
+      "goal": "فعّل وضع \"الشراكة والتوجيه مع Gemini والبحث المحدّث\" كقدرة أساسية في المنظومة، وطوّر مهارة `gemini_web_coarchitect_bridge` في geolink_evolved_skills.py تتبع هذه القواعد: 1. عند مواجهة مشكلة معمارية أو خوارزمية أو حاجة لمعايير حديثة، يجمع نموذجك السيا",
+      "commit_sha": "1a479a4",
+      "added_at": "2026-12-08T19:58:59Z"
     }
   ],
   "sub_agents": [],
@@ -451,10 +472,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 20,
-    "successful_runs": 20,
+    "total_runs": 21,
+    "successful_runs": 21,
     "failed_runs": 0,
-    "total_skills": 18,
+    "total_skills": 19,
     "validated_hypotheses": 0
   }
 }
