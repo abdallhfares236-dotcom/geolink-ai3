@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-08T20:04:43Z",
+  "updated_at": "2026-12-08T20:08:24Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-08T20:04:43Z",
+      "updated_at": "2026-12-08T20:08:24Z",
       "plan": [],
-      "runs_count": 20,
-      "last_goal": "ابنِ وفعّل منظومة \"التفكير العميق وفرق الوكلاء المتكاملة\" في GeoLinkMemoryStore وgeolink_evolved_skills.py: - فعّل التفكير العميق عبر تفكيك أي مهمة إلى: (المعطيات، الافتراضات، القيود، الحالات الحدّية، ومقارنة بديلين على الأقل قبل الاختيار). - سجّل 4 "
+      "runs_count": 21,
+      "last_goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس"
     },
     {
       "id": "proj_002",
@@ -344,6 +344,22 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً في منظومة **GeoLink AI**، قمت بتصميم وتنفيذ بنية \"التفكير العميق وفرق الوكلاء المتكاملة\" حصرياً داخل الملف **`geolink_evolved_skills.py`**، مع الالتزام التام بالقيد الصارم بعدم الم",
       "error": ""
+    },
+    {
+      "run_id": "run_0023",
+      "timestamp_utc": "2026-12-08T20:08:24Z",
+      "goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "b879503",
+      "functions": [
+        "verify_equation_and_units",
+        "bayesian_hypothesis_updater",
+        "tradeoff_decision_scorer"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى المرجعيات البرمجية والمعمارية المعتمدة لرفع مستوى **الاستدلال البرمجي والرياضي (Mathematical & Programming Reasoning)**، قمت بتصميم و",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -479,6 +495,27 @@
       "goal": "فعّل وضع \"الشراكة والتوجيه مع Gemini والبحث المحدّث\" كقدرة أساسية في المنظومة، وطوّر مهارة `gemini_web_coarchitect_bridge` في geolink_evolved_skills.py تتبع هذه القواعد: 1. عند مواجهة مشكلة معمارية أو خوارزمية أو حاجة لمعايير حديثة، يجمع نموذجك السيا",
       "commit_sha": "1a479a4",
       "added_at": "2026-12-08T19:58:59Z"
+    },
+    {
+      "name": "verify_equation_and_units",
+      "file": "geolink_evolved_skills.py",
+      "goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس",
+      "commit_sha": "b879503",
+      "added_at": "2026-12-08T20:08:24Z"
+    },
+    {
+      "name": "bayesian_hypothesis_updater",
+      "file": "geolink_evolved_skills.py",
+      "goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس",
+      "commit_sha": "b879503",
+      "added_at": "2026-12-08T20:08:24Z"
+    },
+    {
+      "name": "tradeoff_decision_scorer",
+      "file": "geolink_evolved_skills.py",
+      "goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس",
+      "commit_sha": "b879503",
+      "added_at": "2026-12-08T20:08:24Z"
     }
   ],
   "sub_agents": [],
@@ -486,10 +523,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 22,
-    "successful_runs": 22,
+    "total_runs": 23,
+    "successful_runs": 23,
     "failed_runs": 0,
-    "total_skills": 19,
+    "total_skills": 22,
     "validated_hypotheses": 0
   }
 }
