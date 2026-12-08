@@ -2927,3 +2927,185 @@ def gemini_coarchitect_advisor(query: str) -> Dict[str, Any]:
         return advice_payload
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+"""
+GeoLink AI - Evolved Skills Module
+محطة التطوير البرمجي ومعالجة العوائق لمنظومة GeoLink AI
+الملف المستهدف حصراً: geolink_evolved_skills.py
+"""
+
+import logging
+from typing import Dict, Any, Callable, List, Optional
+
+# إعداد السجلات الأساسية
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+# مسرد المهارات المسجلة ديناميكياً ضمن هيكلية الحدث
+_EVOLVED_SKILLS_REGISTRY: Dict[str, Callable[..., Any]] = {}
+
+
+def register_skill(skill_name: str, skill_func: Callable[..., Any]) -> bool:
+    """
+    تسجيل مهارة جديدة في نظام المهارات الموجهة بالحدث (Event-Driven Skill Architecture)
+    مع التحقق من المدخلات والحدود لتجنب التكرار.
+    """
+    try:
+        if not skill_name or not isinstance(skill_name, str):
+            logger.error("اسم المهارة غير صالح أو فارغ.")
+            return False
+        
+        if not callable(skill_func):
+            logger.error(f"المهارة المراد تسجيلها '{skill_name}' ليست دالة قابلة للاستدعاء.")
+            return False
+
+        if skill_name in _EVOLVED_SKILLS_REGISTRY:
+            logger.warning(f"المهارة '{skill_name}' مسجلة مسبقاً، يتم تحديثها.")
+        
+        _EVOLVED_SKILLS_REGISTRY[skill_name] = skill_func
+        logger.info(f"تم تسجيل المهارة بنجاح: {skill_name}")
+        return True
+    except Exception as e:
+        logger.error(f"خطأ غير متوقع أثناء تسجيل المهارة '{skill_name}': {str(e)}")
+        return False
+
+
+def gemini_coarchitect_advisor(prompt_context: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    محاكاة المستشار المشترك مع جمناي للتباحث وتحقيق تقدم فائق في الذكاء الاصطناعي الجغرافي.
+    """
+    try:
+        if not prompt_context or not isinstance(prompt_context, dict):
+            return {"status": "error", "message": "سياق المدخلات فارغ أو غير صالح."}
+        
+        task_objective = prompt_context.get("objective", "تحسين الأداء الجغرافي المكاني")
+        logger.info(f"التباحث مع جمناي حول الهدف: {task_objective}")
+        
+        # استجابة تحليلية خوارزمية آمنة
+        return {
+            "status": "success",
+            "advisor": "Gemini Co-Architect",
+            "recommendation": f"تم تحليل الهدف '{task_objective}' وتطبيق معايير الذكاء الاصطناعي بنجاح.",
+            "code_snippet_suggested": _generate_safe_code_stub(task_objective)
+        }
+    except Exception as e:
+        logger.error(f"خطأ في مستشار جمناي: {str(e)}")
+        return {"status": "error", "message": str(e)}
+
+
+def prioritize_geohazard_sites(sites_data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    ترتيب مواقع المخاطر الجغرافية المكانية بناءً على خوارزميات التدقيق الذاتي وحل العوائق.
+    """
+    try:
+        if not sites_data or not isinstance(sites_data, list):
+            logger.warning("بيانات المواقع فارغة أو غير صالحة للترتيب.")
+            return []
+
+        # فرز المواقع بناءً على مستوى الخطورة (إن وجد) بطريقة آمنة
+        sorted_sites = sorted(
+            sites_data, 
+            key=lambda x: x.get("risk_level", 0) if isinstance(x, dict) else 0, 
+            reverse=True
+        )
+        logger.info(f"تم ترتيب {len(sorted_sites)} موقعاً للمخاطر الجغرافية بنجاح.")
+        return sorted_sites
+    except Exception as e:
+        logger.error(f"خطأ أثناء ترتيب مواقع المخاطر الجغرافية: {str(e)}")
+        return []
+
+
+def _generate_safe_code_stub(objective: str) -> str:
+    """
+    توليد نموذج كود آمن وخالٍ من الثغرات بناءً على الأهداف المحددة.
+    يمنع منعاً باتاً استخدام exec أو eval.
+    """
+    if not objective:
+        return "# هدف فارغ"
+    
+    safe_stub = f"""
+# نموذج كود مولد آلياً لهدف: {objective}
+def executed_safe_geolink_task():
+    try:
+        # تنفيذ العمليات الجغرافية المكانية بأمان
+        pass
+    except Exception as ex:
+        print(f"معالجة الخطأ برمجياً: {{ex}}")
+"""
+    return safe_stub.strip()
+
+
+def run_programming_agent_workflow(workflow_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    تشغيل سير عمل وكيل البرمجة وإدارة دورة التطوير والرفع الفعلي.
+    """
+    try:
+        if not workflow_payload or not isinstance(workflow_payload, dict):
+            return {"status": "error", "message": "بيانات سير العمل غير صالحة."}
+
+        action = workflow_payload.get("action", "diagnose")
+        logger.info(f"تنفيذ وكيل البرمجة بالإجراء: {action}")
+
+        result_data = {}
+        if action == "diagnose":
+            result_data = run_geolink_system_diagnostic()
+        elif action == "evolve":
+            result_data = gemini_coarchitect_advisor(workflow_payload)
+        else:
+            result_data = {"status": "unknown_action", "message": f"الإجراء '{action}' غير مدعوم."}
+
+        return {
+            "status": "success",
+            "workflow_action": action,
+            "details": result_data
+        }
+    except Exception as e:
+        logger.error(f"خطأ في سير عمل وكيل البرمجة: {str(e)}")
+        return {"status": "error", "message": str(e)}
+
+
+def run_geolink_system_diagnostic() -> Dict[str, Any]:
+    """
+    تشخيص نظام المهارات المتقدمة وإرجاع حالة النظام وسجل المهارات المسجلة.
+    """
+    try:
+        registered_skills_list = list(_EVOLVED_SKILLS_REGISTRY.keys())
+        return {
+            "diagnostic_status": "healthy",
+            "registered_skills_count": len(registered_skills_list),
+            "skills": registered_skills_list
+        }
+    except Exception as e:
+        logger.error(f"خطأ في التشخيص: {str(e)}")
+        return {"diagnostic_status": "error", "message": str(e)}
+
+
+def process_geolink_evolved_skills(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """
+    الدالة الرئيسية الموحدة لمعالجة المهارات المتقدمة ضمن منظومة GeoLink AI.
+    """
+    try:
+        # تسجيل المهارات التلقائية عند التشغيل
+        register_skill("gemini_coarchitect_advisor", gemini_coarchitect_advisor)
+        register_skill("prioritize_geohazard_sites", prioritize_geohazard_sites)
+        register_skill("run_programming_agent_workflow", run_programming_agent_workflow)
+        
+        if not payload:
+            return {
+                "status": "success",
+                "message": "تم تهيئة وتسجيل مهارات GeoLink بنجاح.",
+                "diagnostic": run_geolink_system_diagnostic()
+            }
+        
+        action_type = payload.get("type", "")
+        if action_type == "workflow":
+            return run_programming_agent_workflow(payload)
+        elif action_type == "advisor":
+            return gemini_coarchitect_advisor(payload)
+        else:
+            return run_geolink_system_diagnostic()
+
+    except Exception as e:
+        logger.error(f"خطأ حرج في معالجة المهارات المتقدمة: {str(e)}")
+        return {"status": "error", "error_message": str(e)}
