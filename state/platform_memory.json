@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-08T21:32:56Z",
+  "updated_at": "2026-12-08T21:37:29Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-08T21:32:56Z",
+      "updated_at": "2026-12-08T21:37:29Z",
       "plan": [],
-      "runs_count": 30,
-      "last_goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس"
+      "runs_count": 31,
+      "last_goal": "استمر بالتدريب والتطوير والتعليم بدورات معددة طويلة الامد من خلال البحث في ويب والشراكة مع جمناي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
     },
     {
       "id": "proj_002",
@@ -511,6 +511,22 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى المعايير الهندسية للذكاء الاصطناعي والاستدلال البرمجي والرياضي، قمت بتطوير وتحديث الملف المستهدف `geolink_evolved_skills.py` حصراً (م",
       "error": ""
+    },
+    {
+      "run_id": "run_0033",
+      "timestamp_utc": "2026-12-08T21:37:29Z",
+      "goal": "استمر بالتدريب والتطوير والتعليم بدورات معددة طويلة الامد من خلال البحث في ويب والشراكة مع جمناي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "05b17e4",
+      "functions": [
+        "register_evolved_skill",
+        "gemini_long_term_coarchitect_advisor",
+        "execute_long_term_training_cycle"
+      ],
+      "research_brief": "بصفتي باحث تقني خبير في منظومة **GeoLink AI**، أؤكد الالتزام التام بالقيود الصارمة المحددة: **التركيز المطلق على الملف `geolink_evolved_skills.py` فقط**، ومنع تعديل ملف `app.py` أو أي ملف واجهة بأي شك",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -716,6 +732,27 @@
       "goal": "استعن بالبحث في الويب وبشراكة Gemini لرفع مستوى \"الاستدلال البرمجي والرياضي\" في geolink_evolved_skills.py عبر إضافة واختبار مهارات متينة: 1. `verify_equation_and_units`: تتحقق من سلامة المدخلات الرقمية، وتفحص حدود النطاق الفيزيائي/المنطقي، وتكشف القس",
       "commit_sha": "298c73d",
       "added_at": "2026-12-08T21:32:56Z"
+    },
+    {
+      "name": "register_evolved_skill",
+      "file": "geolink_evolved_skills.py",
+      "goal": "استمر بالتدريب والتطوير والتعليم بدورات معددة طويلة الامد من خلال البحث في ويب والشراكة مع جمناي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "05b17e4",
+      "added_at": "2026-12-08T21:37:29Z"
+    },
+    {
+      "name": "gemini_long_term_coarchitect_advisor",
+      "file": "geolink_evolved_skills.py",
+      "goal": "استمر بالتدريب والتطوير والتعليم بدورات معددة طويلة الامد من خلال البحث في ويب والشراكة مع جمناي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "05b17e4",
+      "added_at": "2026-12-08T21:37:29Z"
+    },
+    {
+      "name": "execute_long_term_training_cycle",
+      "file": "geolink_evolved_skills.py",
+      "goal": "استمر بالتدريب والتطوير والتعليم بدورات معددة طويلة الامد من خلال البحث في ويب والشراكة مع جمناي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "05b17e4",
+      "added_at": "2026-12-08T21:37:29Z"
     }
   ],
   "sub_agents": [],
@@ -723,10 +760,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 32,
-    "successful_runs": 32,
+    "total_runs": 33,
+    "successful_runs": 33,
     "failed_runs": 0,
-    "total_skills": 29,
+    "total_skills": 32,
     "validated_hypotheses": 0
   }
 }
