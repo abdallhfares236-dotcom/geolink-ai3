@@ -3582,3 +3582,58 @@ def initialize_platform_memory() -> None:
 
 if __name__ == "__main__":
     initialize_platform_memory()
+
+
+import os
+import json
+from datetime import datetime
+
+def initialize_platform_memory() -> dict:
+    """
+    تثبيت المهمة التطويرية والتعليمية طويلة الأمد بروتوكول التفكير العميق 
+    في ملف الذاكرة state/platform_memory.json حصرياً، مع تفعيل المزامنة sync_github=True.
+    """
+    memory_path = os.path.join("state", "platform_memory.json")
+    
+    try:
+        os.makedirs("state", exist_ok=True)
+        
+        platform_memory = {
+            "status": "initialized_and_active",
+            "sync_github": True,
+            "timestamp": datetime.utcnow().isoformat(),
+            "protocol": {
+                "name": "التفكير العميق والاستدلال المنظم",
+                "rules": [
+                    "تفكيك كل مهمة إلى: معطيات، افتراضات، قيود، حالات حدّية (Edge Cases).",
+                    "مقارنة بديلين هندسيين/برمجيين على الأقل رياضياً ومنطقياً قبل الاعتماد.",
+                    "تحديد شروط تحقق مسبقة (Pre-conditions) ولاحقة (Post-conditions)."
+                ]
+            },
+            "background_training_cycles": {
+                "enabled": True,
+                "components": [
+                    "البحث المرجعي لاستخلاص أفضل الممارسات.",
+                    "الشراكة والتوجيه المستمر مع Gemini للمراجعة وبناء القدرات.",
+                    "بناء واختبار مهارات ضمن geolink_evolved_skills.py عبر ast.parse وحماية try/except."
+                ]
+            },
+            "current_mission": {
+                "objective": "دورات تطوير وتعلم وتدريب متتالية في الخلفية",
+                "start_time": datetime.utcnow().isoformat(),
+                "target_file": "geolink_evolved_skills.py",
+                "restricted_files": ["app.py"],
+                "note": "تم تثبيت المهمة بنجاح، وجاهزة للتنفيذ التلقائي فور عودتك."
+            }
+        }
+        
+        with open(memory_path, "w", encoding="utf-8") as f:
+            json.dump(platform_memory, f, ensure_ascii=False, indent=4)
+            
+        return platform_memory
+        
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+if __name__ == "__main__":
+    initialize_platform_memory()
