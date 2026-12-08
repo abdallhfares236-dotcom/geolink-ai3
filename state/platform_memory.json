@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-08T21:05:49Z",
+  "updated_at": "2026-12-08T21:18:07Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-08T21:05:49Z",
+      "updated_at": "2026-12-08T21:18:07Z",
       "plan": [],
-      "runs_count": 26,
-      "last_goal": "Skip to main content ⚙️ إعدادات بوابة النماذج الحد المالي: $0.0 | حماية الواجهة: مفعّلة (app.py محمي) المزود مفتاح API Base URL النموذج 🤖 GeoLink AI — غرفة القيادة 💬 المحادثة والأوامر 🧩 فرق العمل والمنسّق 📦 المشاريع والذاكرة 📊 التقارير والتطوير 🛡️ ال"
+      "runs_count": 27,
+      "last_goal": "اولا راجع وارفع فعليا [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
     },
     {
       "id": "proj_002",
@@ -438,6 +438,23 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، أضع بين يديك الملخص التقني والمرجعيات الخوارزمية لتنفيذ حملة التطوير والتدريب الشاملة (`full_training_campaign`)، مع الالتزام التام بالقيود الصارمة",
       "error": ""
+    },
+    {
+      "run_id": "run_0029",
+      "timestamp_utc": "2026-12-08T21:18:07Z",
+      "goal": "اولا راجع وارفع فعليا [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "d4af17d",
+      "functions": [
+        "register_skill",
+        "gemini_coarchitect_advisor",
+        "prioritize_geohazard_sites",
+        "process_geolink_evolved_skills"
+      ],
+      "research_brief": "بصفتي باحث تقني خبير في منظومة **GeoLink AI**، وبناءً على القيود الصارمة المحددة: 1. **التركيز المطلق:** العمل حصرياً داخل ملف `geolink_evolved_skills.py`، مع الحظر التام لأي تعديل على ملف `app.py` أو",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -643,8 +660,8 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 28,
-    "successful_runs": 28,
+    "total_runs": 29,
+    "successful_runs": 29,
     "failed_runs": 0,
     "total_skills": 28,
     "validated_hypotheses": 0
