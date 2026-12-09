@@ -4229,3 +4229,130 @@ def evaluate_sensor_anomaly_risk(sensor_data: List[Dict[str, Any]], threshold_co
 
 # تسجيل المهارة في السجل الرسمي للمنظومة
 register_evolved_skill("evaluate_sensor_anomaly_risk", evaluate_sensor_anomaly_risk)
+
+
+"""
+geolink_evolved_skills.py
+GeoLink AI Evolved Skills Module
+"""
+
+import ast
+import logging
+from typing import Dict, Any, List
+
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+SKILL_REGISTRY: Dict[str, Any] = {}
+
+def register_evolved_skill(name: str, func: Any) -> None:
+    """مسجل المهارات المتقدمة ضمن النظام."""
+    try:
+        if not name or not callable(func):
+            raise ValueError("Invalid skill name or function object.")
+        SKILL_REGISTRY[name] = func
+    except Exception as e:
+        logger.error(f"Error registering skill {name}: {str(e)}")
+
+def track_tasks_and_risks(data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    تتبع مؤشرات إنجاز المهام والمخاطر.
+    حساب نسبة الإنجاز، رصد المهام المتأخرة أو الحرجة، وتقييم مستوى المخاطر والأولوية.
+    """
+    result = {
+        "ok": False,
+        "error": None,
+        "summary": {},
+        "items": [],
+        "warnings": []
+    }
+    
+    try:
+        if not isinstance(data, dict):
+            raise ValueError("Input data must be a dictionary containing tasks and risks.")
+            
+        tasks = data.get("tasks", [])
+        risks = data.get("risks", [])
+        
+        if not isinstance(tasks, list):
+            tasks = []
+            result["warnings"].append("Tasks input was not a list, defaulting to empty list.")
+            
+        if not isinstance(risks, list):
+            risks = []
+            result["warnings"].append("Risks input was not a list, defaulting to empty list.")
+
+        total_tasks = len(tasks)
+        completed_tasks = 0
+        delayed_tasks = 0
+        critical_tasks = 0
+        
+        processed_items: List[Dict[str, Any]] = []
+
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            
+            status = str(task.get("status", "pending")).lower()
+            priority = str(task.get("priority", "normal")).lower()
+            is_delayed = bool(task.get("is_delayed", False))
+            
+            if status in ["completed", "done", "finished"]:
+                completed_tasks += 1
+            if is_delayed:
+                delayed_tasks += 1
+            if priority in ["critical", "high"]:
+                critical_tasks += 1
+                
+            processed_items.append({
+                "type": "task",
+                "id": task.get("id", "unknown"),
+                "status": status,
+                "priority": priority,
+                "is_delayed": is_delayed
+            })
+
+        high_risks_count = 0
+        for risk in risks:
+            if not isinstance(risk, dict):
+                continue
+                
+            severity = str(risk.get("severity", "low")).lower()
+            if severity in ["high", "critical", "severe"]:
+                high_risks_count += 1
+                
+            processed_items.append({
+                "type": "risk",
+                "id": risk.get("id", "unknown"),
+                "severity": severity
+            })
+
+        completion_rate = (completed_tasks / total_tasks * 100.0) if total_tasks > 0 else 0.0
+
+        risk_level = "Low"
+        if high_risks_count > 3 or critical_tasks > 5:
+            risk_level = "High"
+        elif high_risks_count > 0 or delayed_tasks > 2:
+            risk_level = "Medium"
+
+        result["summary"] = {
+            "total_tasks": total_tasks,
+            "completed_tasks": completed_tasks,
+            "completion_rate_percent": round(completion_rate, 2),
+            "delayed_tasks": delayed_tasks,
+            "critical_tasks": critical_tasks,
+            "high_risks_count": high_risks_count,
+            "overall_risk_level": risk_level
+        }
+        
+        result["items"] = processed_items
+        result["ok"] = True
+
+    except Exception as e:
+        result["ok"] = False
+        result["error"] = str(e)
+        logger.error(f"Error in track_tasks_and_risks: {str(e)}")
+
+    return result
+
+# تسجيل المهارة في النظام
+register_evolved_skill("track_tasks_and_risks", track_tasks_and_risks)
