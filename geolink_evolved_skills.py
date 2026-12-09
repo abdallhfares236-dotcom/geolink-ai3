@@ -5160,3 +5160,226 @@ def execute_long_term_training_cycle(dataset_chunk: List[Dict[str, Any]]) -> Dic
     except Exception as e:
         logger.error(f"خطأ في تنفيذ execute_long_term_training_cycle: {str(e)}")
         return {"status": "error", "message": str(e), "timestamp": datetime.utcnow().isoformat()}
+
+
+"""
+geolink_evolved_skills.py
+GeoLink AI Evolved Skills Module - Infrastructure Push Implementation
+Strictly focused on advanced spatial analytics and structural skill integration.
+"""
+
+import logging
+from typing import Dict, Any, List, Optional, Callable
+
+# Configure module logger
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+logger.setLevel(logging.INFO)
+
+
+class BaseEvolvedSkill:
+    """
+    Base class for all self-contained evolved spatial skills within GeoLink AI.
+    Implements the Structural Push Protocol (SPP) framework.
+    """
+
+    def __init__(self, name: str, description: str):
+        self.name = name
+        self.description = description
+
+    def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Execute the skill logic safely."""
+        raise NotImplementedError("Subclasses must implement the execute method.")
+
+
+class StructuralSkillRegistry:
+    """Registry for managing and pushing dynamic spatial skills internally."""
+
+    def __init__(self):
+        self._skills: Dict[str, BaseEvolvedSkill] = {}
+
+    def register(self, skill: BaseEvolvedSkill) -> bool:
+        """Registers a new evolved skill securely."""
+        try:
+            if not skill or not skill.name:
+                logger.error("Attempted to register an invalid or empty skill.")
+                return False
+            self._skills[skill.name] = skill
+            logger.info(f"Skill successfully registered via SPP: {skill.name}")
+            return True
+        except Exception as e:
+            logger.error(f"Error registering skill {getattr(skill, 'name', 'unknown')}: {str(e)}")
+            return False
+
+    def get_skill(self, name: str) -> Optional[BaseEvolvedSkill]:
+        """Retrieves a registered skill by name."""
+        if not name or not isinstance(name, str):
+            return None
+        return self._skills.get(name)
+
+
+# Global registry instance
+_GLOBAL_SKILL_REGISTRY = StructuralSkillRegistry()
+
+
+def register_skill(name: str, description: str, execute_func: Callable[[Dict[str, Any]], Dict[str, Any]]) -> bool:
+    """
+    Registers a dynamic functional skill into the GeoLink architecture.
+    """
+    try:
+        if not name or not callable(execute_func):
+            logger.warning("Invalid parameters provided to register_skill.")
+            return False
+
+        class DynamicSkill(BaseEvolvedSkill):
+            def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+                return execute_func(payload)
+
+        skill_instance = DynamicSkill(name, description)
+        return _GLOBAL_SKILL_REGISTRY.register(skill_instance)
+    except Exception as e:
+        logger.error(f"Failed in register_skill for {name}: {str(e)}")
+        return False
+
+
+def gemini_coarchitect_advisor(context_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Provides Gemini-style spatial co-architectural insights based on input metrics.
+    """
+    try:
+        if not context_data or not isinstance(context_data, dict):
+            return {"status": "error", "message": "Invalid or empty context data provided."}
+
+        spatial_density = context_data.get("spatial_density", 0.0)
+        risk_factor = context_data.get("risk_factor", 0.0)
+
+        recommendations = []
+        if spatial_density > 75.0:
+            recommendations.load = "High spatial congestion detected. Recommend load-balancing vector partitions."
+        else:
+            recommendations.append("Spatial density within optimal operational boundaries.")
+
+        if risk_factor > 0.6:
+            recommendations.append("Critical geohazard threshold exceeded. Prioritize site mitigation protocols.")
+
+        return {
+            "status": "success",
+            "coarchitect_advice": recommendations,
+            "metrics_analyzed": {
+                "spatial_density": spatial_density,
+                "risk_factor": risk_factor
+            }
+        }
+    except Exception as e:
+        logger.error(f"Error in gemini_coarchitect_advisor: {str(e)}")
+        return {"status": "error", "message": str(e)}
+
+
+def prioritize_geohazard_sites(sites: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Prioritizes geographical hazard sites based on severity and proximity factors.
+    """
+    try:
+        if not sites or not isinstance(sites, list):
+            logger.warning("Empty or invalid sites list provided to prioritize_geohazard_sites.")
+            return []
+
+        scored_sites = []
+        for site in sites:
+            if not isinstance(site, dict):
+                continue
+            severity = site.get("severity", 0.0)
+            proximity = site.get("proximity_index", 1.0)
+            
+            # Mathematical prioritization model
+            priority_score = float(severity) * (1.0 / max(float(proximity), 0.001))
+            
+            site_copy = site.copy()
+            site_copy["priority_score"] = round(priority_score, 4)
+            scored_sites.append(site_copy)
+
+        # Sort descending by priority score
+        scored_sites.sort(key=lambda x: x.get("priority_score", 0.0), reverse=True)
+        return scored_sites
+    except Exception as e:
+        logger.error(f"Error in prioritize_geohazard_sites: {str(e)}")
+        return []
+
+
+def _generate_safe_code_stub(module_name: str, objective: str) -> str:
+    """
+    Generates a secure, execution-safe code stub for dynamic programming agents.
+    """
+    try:
+        if not module_name or not objective:
+            return "# Error: Module name and objective are required."
+
+        safe_stub = f'''"""
+Generated Safe Code Stub for: {module_name}
+Objective: {objective}
+"""
+
+def execute_generated_logic(data: dict) -> dict:
+    if not data:
+        return {{"status": "empty_input"}}
+    # Insert secure algorithmic processing here
+    return {{"status": "success", "module": "{module_name}"}}
+'''
+        return safe_stub
+    except Exception as e:
+        logger.error(f"Error generating safe code stub: {str(e)}")
+        return "# Generation failed due to internal exception."
+
+
+def run_programming_agent_workflow(workflow_config: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Executes the programming agent workflow for internal skill enhancement.
+    """
+    try:
+        if not workflow_config or not isinstance(workflow_config, dict):
+            return {"status": "error", "message": "Invalid workflow configuration."}
+
+        target_module = workflow_config.get("module_name", "default_spatial_module")
+        objective = workflow_config.get("objective", "Optimize spatial data indexing.")
+
+        code_stub = _generate_safe_code_stub(target_module, objective)
+
+        return {
+            "status": "success",
+            "module_name": target_module,
+            "generated_stub": code_stub,
+            "execution_protocol": "Structural Push Protocol (SPP)"
+        }
+    except Exception as e:
+        logger.error(f"Error in run_programming_agent_workflow: {str(e)}")
+        return {"status": "error", "message": str(e)}
+
+
+def process_geolink_evolved_skills(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Master entry point for processing advanced evolved spatial skills.
+    """
+    try:
+        if not payload or not isinstance(payload, dict):
+            return {"status": "error", "message": "Invalid payload received."}
+
+        action = payload.get("action", "")
+        data = payload.get("data", {})
+
+        if action == "coarchitect":
+            result = gemini_coarchitect_advisor(data)
+        elif action == "prioritize_hazards":
+            sites = data.get("sites", [])
+            result = {"prioritized_sites": prioritize_geohazard_sites(sites)}
+        elif action == "programming_agent":
+            result = run_programming_agent_workflow(data)
+        else:
+            result = {"status": "error", "message": f"Unknown action: {action}"}
+
+        return {
+            "status": "success",
+            "action_processed": action,
+            "result": result
+        }
+    except Exception as e:
+        logger.error(f"Error in process_geolink_evolved_skills: {str(e)}")
+        return {"status": "error", "message": str(e)}
