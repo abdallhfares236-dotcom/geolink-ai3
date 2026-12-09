@@ -4119,3 +4119,113 @@ register_skill("load_chat_history", load_chat_history)
 register_skill("append_chat_message", append_chat_message)
 register_skill("sync_chat_history", sync_chat_history)
 register_skill("clear_chat_history", clear_chat_history)
+
+
+import ast
+import logging
+from typing import Dict, Any, List, Optional
+
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+SKILL_REGISTRY: Dict[str, Any] = {}
+
+def register_evolved_skill(name: str, func: Any) -> None:
+    """تسجيل المهارة المطورة بأمان في السجل العام."""
+    if name and callable(func):
+        SKILL_REGISTRY[name] = func
+
+def evaluate_sensor_anomaly_risk(sensor_data: List[Dict[str, Any]], threshold_config: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+    """
+    تقييم حالة الحساسات أو القراءات الميدانية لرصد القيم الشاذة أو الناقصة
+    وحساب مستوى الخطورة والأولوية ضمن منظومة GeoLink AI.
+    """
+    results: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    
+    try:
+        if not isinstance(sensor_data, list):
+            return {
+                "ok": False,
+                "error": "Input 'sensor_data' must be a list of dictionaries.",
+                "results": [],
+                "warnings": []
+            }
+            
+        if not sensor_data:
+            warnings.append("Sensor data list is empty.")
+            return {
+                "ok": True,
+                "error": None,
+                "results": [],
+                "warnings": warnings
+            }
+
+        config = threshold_config or {"min_val": 0.0, "max_val": 100.0, "risk_multiplier": 1.5}
+        min_val = config.get("min_val", 0.0)
+        max_val = config.get("max_val", 100.0)
+
+        for index, item in enumerate(sensor_data):
+            if not isinstance(item, dict):
+                warnings.append(f"Item at index {index} is not a valid dictionary.")
+                continue
+
+            sensor_id = item.get("sensor_id", f"UNKNOWN_{index}")
+            value = item.get("value")
+
+            if value is None:
+                results.append({
+                    "sensor_id": sensor_id,
+                    "status": "MISSING",
+                    "risk_level": "HIGH",
+                    "priority": 1,
+                    "message": "Sensor value is missing."
+                })
+                continue
+
+            try:
+                numeric_val = float(value)
+            except (ValueError, TypeError):
+                results.append({
+                    "sensor_id": sensor_id,
+                    "status": "INVALID",
+                    "risk_level": "CRITICAL",
+                    "priority": 0,
+                    "message": f"Sensor value '{value}' is not numeric."
+                })
+                continue
+
+            if numeric_val < min_val or numeric_val > max_val:
+                results.append({
+                    "sensor_id": sensor_id,
+                    "status": "ANOMALY",
+                    "risk_level": "MEDIUM",
+                    "priority": 2,
+                    "message": f"Value {numeric_val} is out of safe bounds [{min_val}, {max_val}]."
+                })
+            else:
+                results.append({
+                    "sensor_id": sensor_id,
+                    "status": "NORMAL",
+                    "risk_level": "LOW",
+                    "priority": 5,
+                    "message": "Sensor operating within normal parameters."
+                })
+
+        return {
+            "ok": True,
+            "error": None,
+            "results": results,
+            "warnings": warnings
+        }
+
+    except Exception as e:
+        logger.error(f"Error in evaluate_sensor_anomaly_risk: {str(e)}")
+        return {
+            "ok": False,
+            "error": str(e),
+            "results": [],
+            "warnings": warnings
+        }
+
+# تسجيل المهارة في السجل الرسمي للمنظومة
+register_evolved_skill("evaluate_sensor_anomaly_risk", evaluate_sensor_anomaly_risk)
