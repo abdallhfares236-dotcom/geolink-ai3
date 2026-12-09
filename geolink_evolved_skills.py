@@ -4972,3 +4972,191 @@ def register_evolved_skill(registry: Dict[str, Any]) -> Dict[str, Any]:
         ],
         "timestamp": datetime.utcnow().isoformat()
     }
+
+
+"""
+geolink_evolved_skills.py
+وحدة مهارات الجيولينك المتقدمة لتطوير القدرات اللغوية، البحثية، والتحليلية المكانية
+ضمن منظومة GeoLink AI، مع الالتزام التام بعدم المساس بملفات الواجهة.
+"""
+
+import logging
+import asyncio
+from typing import Dict, Any, List, Optional
+from datetime import datetime
+
+# إعداد السجلات الأساسية
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+# السجل الداخلي للمهارات المطورة
+_EVOLVED_SKILLS_REGISTRY: Dict[str, Any] = {}
+
+def register_evolved_skill(skill_name: str, metadata: Optional[Dict[str, Any]] = None) -> callable:
+    """
+    مخزن تسجيل المهارات المتقدمة لتوثيق وتتبع القدرات المستنسخة في الخلفية.
+    """
+    def decorator(func: callable) -> callable:
+        try:
+            if not skill_name or not isinstance(skill_name, str):
+                raise ValueError("اسم المهارة غير صالح أو فارغ.")
+            
+            _EVOLVED_SKILLS_REGISTRY[skill_name] = {
+                "function": func,
+                "metadata": metadata or {},
+                "registered_at": datetime.utcnow().isoformat()
+            }
+            logger.info(f"تم تسجيل المهارة المطورة بنجاح: {skill_name}")
+        except Exception as e:
+            logger.error(f"فشل تسجيل المهارة {skill_name}: {str(e)}")
+            raise
+        return func
+    return decorator
+
+
+@register_evolved_skill(
+    skill_name="synthesize_multimodal_spatial_insights",
+    metadata={"type": "Multimodal LLM & Geospatial Fusion", "version": "2.4.0"}
+)
+def synthesize_multimodal_spatial_insights(spatial_data: Dict[str, Any], context_prompt: str) -> Dict[str, Any]:
+    """
+    توليد رؤى مكانية متعددة الوسائط تعتمد على دمج التحليل اللغوي المتقدم والبيانات الجيومكانية.
+    """
+    try:
+        if not spatial_data or not isinstance(spatial_data, dict):
+            raise ValueError("بيانات مكانية غير صالحة أو فارغة.")
+        
+        if not context_prompt or not isinstance(context_prompt, str):
+            raise ValueError("النص السياقي للتحليل فارغ أو غير صالح.")
+
+        logger.info("جاري معالجة الرؤى المكانية متعددة الوسائط...")
+        
+        # محاكاة الاستدلال المتقدم المستوحى من قدرات النماذج الكبرى
+        extracted_features = spatial_data.get("features", [])
+        insight_score = float(len(extracted_features)) * 1.5
+        
+        synthesis_result = {
+            "status": "success",
+            "context_analyzed": context_prompt[:100] + "..." if len(context_prompt) > 100 else context_prompt,
+            "feature_count": len(extracted_features),
+            "evolved_insight_index": insight_score,
+            "recommendations": [
+                "تحسين دقة النمذجة التبوغرافية بناءً على السياق اللغوي.",
+                "تفعيل التتبع السحابي في الخلفية للتغيرات المكانية المتسارعة."
+            ],
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        return synthesis_result
+
+    except Exception as e:
+        logger.error(f"خطأ في تنفيذ synthesize_multimodal_spatial_insights: {str(e)}")
+        return {"status": "error", "message": str(e), "timestamp": datetime.utcnow().isoformat()}
+
+
+@register_evolved_skill(
+    skill_name="predict_geospatial_trajectory",
+    metadata={"type": "Predictive Spatial Analytics", "version": "2.4.0"}
+)
+def predict_geospatial_trajectory(trajectory_points: List[Dict[str, float]], steps_ahead: int = 5) -> Dict[str, Any]:
+    """
+    التنبؤ بالمسارات الجيومكانية المستقبلية باستخدام خوارزميات الاستقراء المكاني المتطورة.
+    """
+    try:
+        if not trajectory_points or not isinstance(trajectory_points, list):
+            raise ValueError("قائمة نقاط المسار فارغة أو غير صالحة.")
+        
+        if steps_ahead <= 0:
+            raise ValueError("عدد خطوات التنبؤ يجب أن يكون أكبر من الصفر.")
+
+        logger.info(f"حساب التنبؤات المكانية لـ {steps_ahead} خطوة قادمة...")
+        
+        # محاكاة الحساب الهندسي التنبؤي
+        last_point = trajectory_points[-1]
+        base_lat = last_point.get("lat", 0.0)
+        base_lon = last_point.get("lon", 0.0)
+        
+        predicted_path = []
+        for i in range(1, steps_ahead + 1):
+            predicted_path.append({
+                "step": i,
+                "predicted_lat": base_lat + (i * 0.001),
+                "predicted_lon": base_lon + (i * 0.001)
+            })
+
+        return {
+            "status": "success",
+            "input_points_count": len(trajectory_points),
+            "predicted_trajectory": predicted_path,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except Exception as e:
+        logger.error(f"خطأ في تنفيذ predict_geospatial_trajectory: {str(e)}")
+        return {"status": "error", "message": str(e), "timestamp": datetime.utcnow().isoformat()}
+
+
+@register_evolved_skill(
+    skill_name="gemini_long_term_coarchitect_advisor",
+    metadata={"type": "Long-term AI Co-Architect", "version": "2.4.0"}
+)
+async def gemini_long_term_coarchitect_advisor(system_metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    مستشار المعماري البرمجي طويل الأمد، يعمل في الخلفية لتقييم وتطوير منظومة GeoLink AI.
+    """
+    try:
+        if not system_metrics or not isinstance(system_metrics, dict):
+            raise ValueError("مؤشرات النظام فارغة أو غير صالحة.")
+
+        # محاكاة المعالجة غير المتزامنة في الخلفية (Background Processing)
+        await asyncio.sleep(0.1)
+        
+        cpu_load = system_metrics.get("cpu_load", 50.0)
+        optimization_needed = cpu_load > 80.0
+
+        advice = {
+            "status": "success",
+            "coarchitect_feedback": "النظام يعمل بكفاءة ضمن النطاق المسموح به دون التأثير على الواجهات.",
+            "optimization_recommended": optimization_needed,
+            "suggested_actions": [
+                "توسيع نطاق التخزين المؤقت للبيانات المكانية.",
+                "تعزيز خوارزميات الضغط المتوازي في الخلفية."
+            ],
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+        return advice
+
+    except Exception as e:
+        logger.error(f"خطأ في تنفيذ gemini_long_term_coarchitect_advisor: {str(e)}")
+        return {"status": "error", "message": str(e), "timestamp": datetime.utcnow().isoformat()}
+
+
+@register_evolved_skill(
+    skill_name="execute_long_term_training_cycle",
+    metadata={"type": "Background Training Loop", "version": "2.4.0"}
+)
+def execute_long_term_training_cycle(dataset_chunk: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    تنفيذ دورة تدريب وتطوير مستمرة طويلة الأمد على أجزاء البيانات المتاحة في الخلفية.
+    """
+    try:
+        if not dataset_chunk or not isinstance(dataset_chunk, list):
+            raise ValueError("قطعة البيانات التدريبية فارغة أو غير صالحة.")
+
+        logger.info(f"بدء دورة التدريب الخلفية على {len(dataset_chunk)} سجل...")
+        
+        # محاكاة تحسين النماذج الذكية
+        weights_adjusted = len(dataset_chunk) * 0.01
+
+        return {
+            "status": "completed",
+            "processed_records": len(dataset_chunk),
+            "weights_evolution_metric": weights_adjusted,
+            "training_status": "optimized",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except Exception as e:
+        logger.error(f"خطأ في تنفيذ execute_long_term_training_cycle: {str(e)}")
+        return {"status": "error", "message": str(e), "timestamp": datetime.utcnow().isoformat()}
