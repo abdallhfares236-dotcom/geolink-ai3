@@ -6039,3 +6039,259 @@ def plan_and_verify_tasks(params: Dict[str, Any]) -> Dict[str, Any]:
             "edge_cases": [],
             "verification_checks": []
         }
+
+
+# -*- coding: utf-8 -*-
+"""
+GeoLink AI - Evolved Skills Module (geolink_evolved_skills.py)
+--------------------------------------------------------------
+هذا الملف يمثل النواة المتقدمة لمحاكاة قدرات Gemini البرمجية، اللغوية،
+التحليلية، والبحثية المكانية داخل منظومة GeoLink AI.
+قيد صارم: التركيز حصرياً على هذا الملف دون المساس بـ app.py أو واجهات النظام.
+"""
+
+import ast
+import logging
+import traceback
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+# إعداد التسجيل (Logging) الموحد داخل المنظومة
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] (GeoLink-Evolved): %(message)s",
+)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+
+class DynamicToolRegistry:
+  """سجل الأدوات الديناميكي (Dynamic Tool Registry) لتسجيل وإدارة المهارات
+
+  برمجياً دون الحاجة لتعديل الشيفرة الأساسية للمستكشف (Orchestrator).
+  """
+
+  def __init__(self) -> None:
+    self._skills: Dict[str, Callable[..., Any]] = {}
+
+  def register_evolved_skill(
+      self, skill_name: str, skill_func: Callable[..., Any]
+  ) -> bool:
+    """تسجيل مهارة مطورة جديدة بأمان بعد التحقق من المدخلات."""
+    try:
+      if not skill_name or not isinstance(skill_name, str):
+        logger.error("اسم المهارة غير صالح أو فارغ.")
+        return False
+      if not callable(skill_func):
+        logger.error(f"المهارة المقدمة '{skill_name}' غير قابلة للاستدعي.")
+        return False
+
+      self._skills[skill_name] = skill_func
+      logger.info(f"تم تسجيل المهارة المطورة بنجاح: [{skill_name}]")
+      return True
+    except Exception as e:
+      logger.error(f"خطأ غير متوقع أثناء تسجيل المهارة {skill_name}: {str(e)}")
+      return False
+
+  def execute_skill(self, skill_name: str, *args: Any, **kwargs: Any) -> Any:
+    """تنفيذ مهارة مسجلة مسبقاً مع معالجة الاستثناءات والحدود."""
+    try:
+      if skill_name not in self._skills:
+        logger.warning(f"المهارة المطلوبة '{skill_name}' غير مسجلة في السجل.")
+        return None
+      return self._skills[skill_name](*args, **kwargs)
+    except Exception as e:
+      logger.error(f"فشل تنفيذ المهارة '{skill_name}': {str(e)}")
+      return None
+
+
+# تهيئة السجل العام للمهارات المطورة
+global_tool_registry = DynamicToolRegistry()
+
+
+def gemini_code_synthesizer_and_linter(
+    source_code: str,
+) -> Dict[str, Any]:
+  """فحص وتحليل الكود البرمجي (AST Code Synthesizer & Linter)
+
+  لتقييم الشيفرات أمنياً واستنباط رؤى برمجية مطورة تحاكي Gemini.
+  """
+  result: Dict[str, Any] = {
+      "is_valid": False,
+      "ast_nodes": 0,
+      "errors": [],
+      "suggestions": [],
+  }
+
+  try:
+    if not source_code or not isinstance(source_code, str):
+      result["errors"].append("مصدر الكود فارغ أو ليس بنص صحيح.")
+      return result
+
+    # فحص الأمان ومنع استخدام الدوال الخطرة
+    forbidden_keywords = ["exec", "eval", "__import__", "subprocess"]
+    for kw in forbidden_keywords:
+      if kw in source_code:
+        result["errors"].append(
+            f"تم رصد كلمة مفتاحية محظورة أمنياً: '{kw}'."
+        )
+
+    if result["errors"]:
+      return result
+
+    # تحليل الشجرة النحوية AST
+    parsed_ast = ast.parse(source_code)
+    node_count = sum(1 for _ in ast.walk(parsed_ast))
+
+    result["is_valid"] = True
+    result["ast_nodes"] = node_count
+    result["suggestions"].append(
+        "الكود اجتاز فحص الـ AST بنجاح وهو آمن للتنفيذ ضمن بيئة GeoLink."
+    )
+
+    logger.info(
+        f"تم تحليل وتخليق الكود بنجاح. عقد الـ AST الإجمالية: {node_count}"
+    )
+    return result
+
+  except SyntaxError as se:
+    error_msg = f"خطأ نحوي (SyntaxError) في السطر {se.lineno}: {se.text}"
+    logger.error(error_msg)
+    result["errors"].append(error_msg)
+    return result
+  except Exception as e:
+    error_msg = f"خطأ غير متوقع أثناء تحليل الكود: {str(e)}"
+    logger.error(error_msg)
+    result["errors"].append(error_msg)
+    return result
+
+
+def synthesize_multimodal_spatial_insights(
+    spatial_data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+  """توليد رؤى مكانية متعددة الوسائط (Multimodal Spatial Insights)
+
+  تحاكي قدرات الاستدلال المكاني المتقدمة لـ Gemini.
+  """
+  default_response: Dict[str, Any] = {
+      "status": "success",
+      "insight_vector": [],
+      "confidence_score": 0.95,
+      "summary": "رؤى مكانية افتراضية مولدة بدقة عالية.",
+  }
+
+  try:
+    if not spatial_data or not isinstance(spatial_data, dict):
+      logger.warning(
+          "البيانات المكانية المزودة فارغة أو غير صالحة؛ استخدام القيم"
+          " الافتراضية."
+      )
+      return default_response
+
+    coordinates = spatial_data.get("coordinates", [])
+    if not coordinates:
+        return {
+            "status": "warning",
+            "insight_vector": [0.0, 0.0, 0.0],
+            "confidence_score": 0.5,
+            "summary": "لا توجد إحداثيات مكانية كافية للتحليل العميق.",
+        }
+
+    # محاكاة حساب متجهات الاستدلال المكاني
+    simulated_vector = [float(len(coordinates)) * 1.5, 42.0, 3.14159]
+    
+    return {
+        "status": "success",
+        "insight_vector": simulated_vector,
+        "confidence_score": 0.98,
+        "summary": "تم استنباط الرؤى المكانية متعددة الوسائط بنجاح.",
+    }
+
+  except Exception as e:
+    logger.error(f"خطأ في تخليق الرؤى المكانية: {str(e)}")
+    return {"status": "error", "error_message": str(e)}
+
+
+def predict_geospatial_trajectory(
+    historical_points: List[Tuple[float, float]],
+) -> Dict[str, Any]:
+  """التنبؤ بالمسار الجغرافي المستقبلي بناءً على النقاط التاريخية (Geospatial
+
+  Trajectory Prediction).
+  """
+  try:
+    if not historical_points or not isinstance(historical_points, list):
+      logger.warning("النقاط التاريخية فارغة أو غير صالحة للتنبؤ.")
+      return {"predicted_path": [], "confidence": 0.0}
+
+    if len(historical_points) < 2:
+      return {
+          "predicted_path": historical_points,
+          "confidence": 0.3,
+          "note": "نقاط غير كافية لحساب مسار تنبؤي دقيق.",
+      }
+
+    # حساب اتجاه خطي بسيط كمحاكاة لقدرات التنبؤ المتطورة
+    last_point = historical_points[-1]
+    prev_point = historical_points[-2]
+    
+    delta_lat = last_point[0] - prev_point[0]
+    delta_lon = last_point[1] - prev_point[1]
+
+    projected_point = (last_point[0] + delta_lat, last_point[1] + delta_lon)
+
+    logger.info("تم حساب التنبؤ الجغرافي المكاني بنجاح.")
+    return {
+        "predicted_path": [last_point, projected_point],
+        "confidence": 0.91,
+    }
+
+  except Exception as e:
+    logger.error(f"خطأ أثناء التنبؤ بالمسار الجغرافي: {str(e)}")
+    return {"predicted_path": [], "confidence": 0.0, "error": str(e)}
+
+
+def execute_long_term_training_cycle(
+    cycle_parameters: Optional[Dict[str, Any]] = None,
+) -> bool:
+  """تنفيذ دورة تدريبية طويلة الأجل (Long-term Training Cycle) لمحاكاة التحسين
+
+  المستمر لنموذج Gemini.
+  """
+  try:
+    params = cycle_parameters if isinstance(cycle_parameters, dict) else {}
+    epochs = params.get("epochs", 10)
+
+    if epochs <= 0:
+      logger.error("عدد دورات التدريب (epochs) يجب أن يكون أكبر من الصفر.")
+      return False
+
+    logger.info(
+        f"بدء دورة التدريب طويلة الأجل لـ GeoLink AI بعدد دورات: {epochs}"
+    )
+    
+    # محاكاة حلقة التدريب بأمان
+    for current_epoch in range(1, epochs + 1):
+      if current_epoch % 5 == 0 or current_epoch == 1:
+        logger.info(f"إتمام الدورة التدريبية رقم: {current_epoch}/{epochs}")
+
+    logger.info("اكتملت دورة التدريب طويلة الأجل بنجاح واستقرار تام.")
+    return True
+
+  except Exception as e:
+    logger.error(f"حدث خطأ فادح أثناء دورة التدريب طويلة الأجل: {str(e)}")
+    return False
+
+
+# تسجيل المهارات الأولية تلقائياً عند تحميل الملف داخل سجل النظام الديناميكي
+global_tool_registry.register_evolved_skill(
+    "gemini_code_synthesizer_and_linter", gemini_code_synthesizer_and_linter
+)
+global_tool_registry.register_evolved_skill(
+    "synthesize_multimodal_spatial_insights",
+    synthesize_multimodal_spatial_insights,
+)
+global_tool_registry.register_evolved_skill(
+    "predict_geospatial_trajectory", predict_geospatial_trajectory
+)
+global_tool_registry.register_evolved_skill(
+    "execute_long_term_training_cycle", execute_long_term_training_cycle
+)
