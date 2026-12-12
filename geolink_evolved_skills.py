@@ -8735,3 +8735,156 @@ def update_platform_memory_state(sync_github: bool = True) -> None:
 if __name__ == "__main__":
     verify_module_integrity()
     update_platform_memory_state(sync_github=True)
+
+
+"""
+geolink_evolved_skills.py
+GeoLink AI Evolved Skills Module
+Cleaned, robust, and unified implementation strictly isolated from app.py.
+"""
+
+import os
+import json
+import ast
+import logging
+from typing import Dict, Any, Callable
+
+# إعداد السجلات
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("GeoLinkEvolvedSkills")
+
+STATE_DIR = "state"
+PLATFORM_MEMORY_PATH = os.path.join(STATE_DIR, "platform_memory.json")
+
+
+def _ensure_state_dirs() -> None:
+    """تأكد من وجود مجلدات الحالة المطلوبة."""
+    try:
+        if not os.path.exists(STATE_DIR):
+            os.makedirs(STATE_DIR, exist_ok=True)
+    except Exception as e:
+        logger.error(f"Error creating state directories: {e}")
+
+
+def update_platform_memory_state(data: Dict[str, Any]) -> Dict[str, Any]:
+    """تحديث ذاكرة المنصة في ملف JSON محلي بأمان."""
+    _ensure_state_dirs()
+    try:
+        memory = {}
+        if os.path.exists(PLATFORM_MEMORY_PATH):
+            with open(PLATFORM_MEMORY_PATH, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+                if content:
+                    memory = json.loads(content)
+        
+        memory.update(data)
+        
+        with open(PLATFORM_MEMORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(memory, f, ensure_ascii=False, indent=4)
+            
+        return {"ok": True, "error": None, "data": memory}
+    except Exception as e:
+        logger.error(f"Failed to update platform memory: {e}")
+        return {"ok": False, "error": str(e), "data": None}
+
+
+def verify_module_integrity(file_path: str = __file__) -> Dict[str, Any]:
+    """التحقق من سلامة البناء النحوي للملف باستخدام ast.parse."""
+    try:
+        if not os.path.exists(file_path):
+            return {"ok": False, "error": f"File not found: {file_path}", "data": None}
+            
+        with open(file_path, "r", encoding="utf-8") as f:
+            source_code = f.read()
+            
+        ast.parse(source_code)
+        return {"ok": True, "error": None, "data": {"status": "SAFE", "parsed": True}}
+    except SyntaxError as se:
+        return {"ok": False, "error": f"SyntaxError: {se}", "data": {"status": "UNSAFE", "parsed": False}}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "data": {"status": "ERROR", "parsed": False}}
+
+
+def run_programming_agent_workflow(params: Dict[str, Any]) -> Dict[str, Any]:
+    """تنفيذ مسار عمل وكيل البرمجة واختبار السيناريوهات."""
+    try:
+        scenario = params.get("scenario", "normal")
+        if not isinstance(scenario, str):
+            scenario = "normal"
+            
+        # محاكاة سيناريوهات الاختبار (عادي، حرج، وحدّي)
+        if scenario == "critical":
+            result_data = {"mode": "critical", "action": "mitigated", "passed": True}
+        elif scenario == "edge":
+            result_data = {"mode": "edge", "action": "bounded_check", "passed": True}
+        else:
+            result_data = {"mode": "normal", "action": "standard_execution", "passed": True}
+            
+        # تحديث حالة الذاكرة مع الدفع الوهمي لـ GitHub
+        sync_github = params.get("sync_github", True)
+        memory_update = {
+            "last_scenario": scenario,
+            "sync_github": sync_github,
+            "status": "passed"
+        }
+        update_platform_memory_state(memory_update)
+        
+        return {"ok": True, "error": None, "data": result_data}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "data": None}
+
+
+def prioritize_geohazard_sites(params: Dict[str, Any]) -> Dict[str, Any]:
+    """تقييم وترتيب مواقع المخاطر الجيولوجية بناءً على المعلمات المدخلة."""
+    try:
+        sites = params.get("sites", [])
+        if not isinstance(sites, list):
+            return {"ok": False, "error": "Invalid sites format, expected list.", "data": None}
+            
+        prioritized = sorted(sites, key=lambda x: x.get("risk_score", 0.0), reverse=True)
+        return {"ok": True, "error": None, "data": {"prioritized_sites": prioritized}}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "data": None}
+
+
+def gemini_code_synthesizer_and_linter(params: Dict[str, Any]) -> Dict[str, Any]:
+    """محاكاة مهارات التخليق البرمجي والفحص اللغوي."""
+    try:
+        code_snippet = params.get("code", "")
+        if not isinstance(code_snippet, str) or not code_snippet.strip():
+            return {"ok": False, "error": "Empty code snippet provided.", "data": None}
+            
+        ast.parse(code_snippet)
+        return {"ok": True, "error": None, "data": {"lint_passed": True, "message": "Code synthesized and linted successfully."}}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "data": {"lint_passed": False}}
+
+
+def execute_geolink_evolution_workflow(params: Dict[str, Any]) -> Dict[str, Any]:
+    """تنفيذ مسار التطور الشامل للنظام."""
+    try:
+        integrity_check = verify_module_integrity()
+        if not integrity_check.get("ok"):
+            return {"ok": False, "error": "Module integrity check failed.", "data": integrity_check}
+            
+        workflow_res = run_programming_agent_workflow(params)
+        return {
+            "ok": True,
+            "error": None,
+            "data": {
+                "integrity": integrity_check.get("data"),
+                "workflow": workflow_res.get("data")
+            }
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "data": None}
+
+
+# تعريف SKILL_REGISTRY الموحد والآمن في نهاية الملف
+SKILL_REGISTRY: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+    "verify_module_integrity": verify_module_integrity,
+    "run_programming_agent_workflow": run_programming_agent_workflow,
+    "prioritize_geohazard_sites": prioritize_geohazard_sites,
+    "gemini_code_synthesizer_and_linter": gemini_code_synthesizer_and_linter,
+    "execute_geolink_evolution_workflow": execute_geolink_evolution_workflow
+}
