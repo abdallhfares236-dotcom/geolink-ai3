@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-12T20:53:39Z",
+  "updated_at": "2026-12-12T21:01:22Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-12T20:53:39Z",
+      "updated_at": "2026-12-12T21:01:22Z",
       "plan": [],
-      "runs_count": 76,
-      "last_goal": "طور من قدراتك [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
+      "runs_count": 77,
+      "last_goal": "أسّس وأضف في `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) مهارات متكاملة لتشغيل **مهام ليلية تدريبية وتطويرية طويلة الأمد** تعمل في ساعات النوم وتطوّر قدرات النظام تدريجياً عبر ورديات ومراحل، مع الحفاظ الصارم على عدم المساس بـ `app.py` "
     },
     {
       "id": "proj_002",
@@ -1331,6 +1331,22 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المحددة (التركيز حصرياً على ملف `geolink_evolved_skills.py` ومنع تعديل `app.py` أو أي واجهة أخرى)، قمنا بتصميم وتطوير",
       "error": ""
+    },
+    {
+      "run_id": "run_0079",
+      "timestamp_utc": "2026-12-12T21:01:22Z",
+      "goal": "أسّس وأضف في `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) مهارات متكاملة لتشغيل **مهام ليلية تدريبية وتطويرية طويلة الأمد** تعمل في ساعات النوم وتطوّر قدرات النظام تدريجياً عبر ورديات ومراحل، مع الحفاظ الصارم على عدم المساس بـ `app.py` ",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "c65b30f",
+      "functions": [
+        "register_evolved_skill",
+        "plan_nightly_evolution_shift",
+        "record_nightly_checkpoint"
+      ],
+      "research_brief": "بصفتي باحث تقني خبير في منظومة **GeoLink AI**، قمت بتصميم وتنفيذ المهارات الليلية التطويرية طويلة الأمد داخل الملف **`geolink_evolved_skills.py`** فقط، مع الالتزام التام بالقيود الصارمة (عدم المساس بـ",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -1956,6 +1972,20 @@
       "goal": "طور من قدراتك [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
       "commit_sha": "9d50d14",
       "added_at": "2026-12-12T20:53:39Z"
+    },
+    {
+      "name": "plan_nightly_evolution_shift",
+      "file": "geolink_evolved_skills.py",
+      "goal": "أسّس وأضف في `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) مهارات متكاملة لتشغيل **مهام ليلية تدريبية وتطويرية طويلة الأمد** تعمل في ساعات النوم وتطوّر قدرات النظام تدريجياً عبر ورديات ومراحل، مع الحفاظ الصارم على عدم المساس بـ `app.py` ",
+      "commit_sha": "c65b30f",
+      "added_at": "2026-12-12T21:01:22Z"
+    },
+    {
+      "name": "record_nightly_checkpoint",
+      "file": "geolink_evolved_skills.py",
+      "goal": "أسّس وأضف في `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) مهارات متكاملة لتشغيل **مهام ليلية تدريبية وتطويرية طويلة الأمد** تعمل في ساعات النوم وتطوّر قدرات النظام تدريجياً عبر ورديات ومراحل، مع الحفاظ الصارم على عدم المساس بـ `app.py` ",
+      "commit_sha": "c65b30f",
+      "added_at": "2026-12-12T21:01:22Z"
     }
   ],
   "sub_agents": [],
@@ -1963,10 +1993,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 78,
-    "successful_runs": 78,
+    "total_runs": 79,
+    "successful_runs": 79,
     "failed_runs": 0,
-    "total_skills": 89,
+    "total_skills": 91,
     "validated_hypotheses": 0
   }
 }
