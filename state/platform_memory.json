@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-12T21:01:22Z",
+  "updated_at": "2026-12-12T21:01:49Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-12T21:01:22Z",
+      "updated_at": "2026-12-12T21:01:49Z",
       "plan": [],
-      "runs_count": 77,
-      "last_goal": "أسّس وأضف في `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) مهارات متكاملة لتشغيل **مهام ليلية تدريبية وتطويرية طويلة الأمد** تعمل في ساعات النوم وتطوّر قدرات النظام تدريجياً عبر ورديات ومراحل، مع الحفاظ الصارم على عدم المساس بـ `app.py` "
+      "runs_count": 78,
+      "last_goal": "أضف في ملف `nightly_shift.py` (أو في `geolink_evolved_skills.py` ومسجلاً في `SKILL_REGISTRY`) دالة `run_nightly_evolution_shift` لتشغيل وردية تطوير ليلية آمنة في السحابة أو محلياً، مع الحفاظ الصارم على عدم المساس بـ `app.py`: 1. **التشغيل الآمن والسق"
     },
     {
       "id": "proj_002",
@@ -1347,6 +1347,20 @@
       ],
       "research_brief": "بصفتي باحث تقني خبير في منظومة **GeoLink AI**، قمت بتصميم وتنفيذ المهارات الليلية التطويرية طويلة الأمد داخل الملف **`geolink_evolved_skills.py`** فقط، مع الالتزام التام بالقيود الصارمة (عدم المساس بـ",
       "error": ""
+    },
+    {
+      "run_id": "run_0080",
+      "timestamp_utc": "2026-12-12T21:01:49Z",
+      "goal": "أضف في ملف `nightly_shift.py` (أو في `geolink_evolved_skills.py` ومسجلاً في `SKILL_REGISTRY`) دالة `run_nightly_evolution_shift` لتشغيل وردية تطوير ليلية آمنة في السحابة أو محلياً، مع الحفاظ الصارم على عدم المساس بـ `app.py`: 1. **التشغيل الآمن والسق",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "10c8e1d",
+      "functions": [
+        "run_nightly_evolution_shift"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى سياق الذاكرة والقيود الصارمة (خصوصاً منع تكرار المهارات الموجودة مثل `plan_nightly_evolution_shift` و`record_nightly_checkpoint`، وال",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -1986,6 +2000,13 @@
       "goal": "أسّس وأضف في `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) مهارات متكاملة لتشغيل **مهام ليلية تدريبية وتطويرية طويلة الأمد** تعمل في ساعات النوم وتطوّر قدرات النظام تدريجياً عبر ورديات ومراحل، مع الحفاظ الصارم على عدم المساس بـ `app.py` ",
       "commit_sha": "c65b30f",
       "added_at": "2026-12-12T21:01:22Z"
+    },
+    {
+      "name": "run_nightly_evolution_shift",
+      "file": "geolink_evolved_skills.py",
+      "goal": "أضف في ملف `nightly_shift.py` (أو في `geolink_evolved_skills.py` ومسجلاً في `SKILL_REGISTRY`) دالة `run_nightly_evolution_shift` لتشغيل وردية تطوير ليلية آمنة في السحابة أو محلياً، مع الحفاظ الصارم على عدم المساس بـ `app.py`: 1. **التشغيل الآمن والسق",
+      "commit_sha": "10c8e1d",
+      "added_at": "2026-12-12T21:01:49Z"
     }
   ],
   "sub_agents": [],
@@ -1993,10 +2014,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 79,
-    "successful_runs": 79,
+    "total_runs": 80,
+    "successful_runs": 80,
     "failed_runs": 0,
-    "total_skills": 91,
+    "total_skills": 92,
     "validated_hypotheses": 0
   }
 }
