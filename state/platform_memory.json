@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-12T20:01:49Z",
+  "updated_at": "2026-12-12T20:33:56Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-12T20:01:49Z",
+      "updated_at": "2026-12-12T20:33:56Z",
       "plan": [],
-      "runs_count": 74,
-      "last_goal": "اريد بناء نظام استشعار عن بعد اعطيه الإحداثيات وهو يطلب الصور من الأقمار الصناعية وكالات الفضاء ويعمل على تحليل ومعالجة الصور من خلال منظومة خوارزمية وربط قواعد معلومات جيولوجية وطيفية وبحث ويب وشراكة مع ادوات ذكاء لنستطيع معرفة الثروات المعدنية وتصن"
+      "runs_count": 75,
+      "last_goal": "اقراء الصورة [قيد صارم: نفّذ التطوير على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
     },
     {
       "id": "proj_002",
@@ -1293,6 +1293,23 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المحددة (التركيز حصرياً على ملف `geolink_evolved_skills.py` ومنع تعديل `app.py` أو أي واجهة)، أقدم لك التصميم التقني والخوارز",
       "error": ""
+    },
+    {
+      "run_id": "run_0077",
+      "timestamp_utc": "2026-12-12T20:33:56Z",
+      "goal": "اقراء الصورة [قيد صارم: نفّذ التطوير على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "6d1c414",
+      "functions": [
+        "register_evolved_skill",
+        "_process_spatial_query",
+        "execute_geolink_core_action",
+        "read_and_process_spatial_image"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المحددة (التنفيذ حصرياً داخل الملف `geolink_evolved_skills.py` ومنع تعديل واجهات المستخدم أو ملف `app.py`، مع تجنب تكر",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -1904,6 +1921,13 @@
       "goal": "نفذ ذالك ابني بنيتك الكلية لتستطيع فعل هذا اما المحاكاة فقط غير مجدية [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
       "commit_sha": "1f06919",
       "added_at": "2026-12-12T19:50:18Z"
+    },
+    {
+      "name": "read_and_process_spatial_image",
+      "file": "geolink_evolved_skills.py",
+      "goal": "اقراء الصورة [قيد صارم: نفّذ التطوير على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "6d1c414",
+      "added_at": "2026-12-12T20:33:56Z"
     }
   ],
   "sub_agents": [],
@@ -1911,10 +1935,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 76,
-    "successful_runs": 76,
+    "total_runs": 77,
+    "successful_runs": 77,
     "failed_runs": 0,
-    "total_skills": 87,
+    "total_skills": 88,
     "validated_hypotheses": 0
   }
 }
