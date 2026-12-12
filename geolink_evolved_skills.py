@@ -7701,3 +7701,98 @@ except NameError:
         "save_checkpoint": save_checkpoint,
         "create_github_workflow": create_github_workflow
     }
+
+
+import ast
+import json
+import os
+from typing import Any, Dict, List, Tuple
+
+SKILL_REGISTRY: Dict[str, Any] = {}
+
+
+def register_skill(name: str, func: Any) -> None:
+    """تسجيل المهارة في السجل المركزي مع فحص الحدود والأخطاء."""
+    try:
+        if not name or not isinstance(name, str):
+            raise ValueError("اسم المهارة يجب ألا يكون فارغاً ويجب أن يكون نصاً.")
+        if not callable(func):
+            raise TypeError("المهارة المسجلة يجب أن تكون دالة قابلة للاستدعاء.")
+        SKILL_REGISTRY[name] = func
+    except (ValueError, TypeError) as e:
+        print(f"خطأ أثناء تسجيل المهارة '{name}': {e}")
+
+
+def build_general_coding_blueprint(
+    spec: str,
+) -> Dict[str, Any]:
+    """بناء المخطط البرمجي العام للمهارات مع معالجة المدخلات الحدية والآمنة."""
+    try:
+        if not spec or not isinstance(spec, str):
+            return {
+                "ok": False,
+                "error": "مواصفات المهارة فارغة أو غير صالحة.",
+                "stages": [],
+                "dependencies": [],
+                "edge_cases": [],
+                "verification_gates": [],
+                "warnings": ["مدخلات فارغة تم رصدها."],
+            }
+
+        cleaned_spec = spec.strip()
+        stages = ["init", "parse", "process", "verify"]
+        dependencies = ["ast", "json"]
+        edge_cases = ["empty_input", "malformed_syntax"]
+        verification_gates = ["ast.parse_check", "type_check"]
+        warnings = []
+
+        if len(cleaned_spec) < 3:
+            warnings.append("المواصفات قصيرة جداً.")
+
+        return {
+            "ok": True,
+            "error": None,
+            "stages": stages,
+            "dependencies": dependencies,
+            "edge_cases": edge_cases,
+            "verification_gates": verification_gates,
+            "warnings": warnings,
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "error": str(e),
+            "stages": [],
+            "dependencies": [],
+            "edge_cases": [],
+            "verification_gates": [],
+            "warnings": ["حدث استثناء غير متوقع أثناء البناء."],
+        }
+
+
+# تسجيل المهارة المطلوبة بشكل آمن
+register_skill("build_general_coding_blueprint", build_general_coding_blueprint)
+
+
+def verify_module_integrity(file_path: str = __file__) -> bool:
+    """التحقق من سلامة البناء البرمجي و خلوه من أخطاء الصياغة عبر ast.parse."""
+    try:
+        if not os.path.exists(file_path):
+            return False
+        with open(file_path, "r", encoding="utf-8") as f:
+            source_code = f.read()
+        ast.parse(source_code)
+        return True
+    except SyntaxError as se:
+        print(f"خطأ صياغة تم رصده: {se}")
+        return False
+    except Exception as e:
+        print(f"خطأ غير متوقع أثناء التحقق: {e}")
+        return False
+
+
+if __name__ == "__main__":
+    is_valid = verify_module_integrity()
+    print(f"Module AST Integrity Check: {is_valid}")
+    test_result = build_general_coding_blueprint("Test Spec")
+    print(f"Blueprint Test Result: {test_result}")
