@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-12T19:39:22Z",
+  "updated_at": "2026-12-12T19:50:18Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-12T19:39:22Z",
+      "updated_at": "2026-12-12T19:50:18Z",
       "plan": [],
-      "runs_count": 72,
-      "last_goal": "🤖 GeoLink AI — غرفة القيادة 💬 المحادثة والأوامر 🧩 فرق العمل والمنسّق 📦 المشاريع والذاكرة 📊 التقارير والتطوير 🛡️ العوائق 🧠 المهارات والتعلّم أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك، والبحث في الويب، وتشغيل فرق التخطيط والبحث والبرمجة والاختبار وا"
+      "runs_count": 73,
+      "last_goal": "نفذ ذالك ابني بنيتك الكلية لتستطيع فعل هذا اما المحاكاة فقط غير مجدية [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
     },
     {
       "id": "proj_002",
@@ -1254,6 +1254,22 @@
       ],
       "research_brief": "بصفتي باحثاً تقنياً خبيراً وممثلاً لمنظومة **GeoLink AI**، أستعرض أدناه الملخص الهندسي والمرجعية البرمجية لمعالجة خطأ الصيغة الأخير (`'u' and 'f' prefixes are incompatible`) وتأمين دورة الرفع والاختبا",
       "error": ""
+    },
+    {
+      "run_id": "run_0075",
+      "timestamp_utc": "2026-12-12T19:50:18Z",
+      "goal": "نفذ ذالك ابني بنيتك الكلية لتستطيع فعل هذا اما المحاكاة فقط غير مجدية [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "1f06919",
+      "functions": [
+        "register_evolved_skill",
+        "_process_spatial_query",
+        "execute_geolink_core_action"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة وسياق الذاكرة المحدث، إليك الهيكلية البرمجية العملية لتنفيذ المهارة المطلوبة مباشرة داخل الملف **`geolink_evolved_skil",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -1851,6 +1867,20 @@
       "goal": "🤖 GeoLink AI — غرفة القيادة 💬 المحادثة والأوامر 🧩 فرق العمل والمنسّق 📦 المشاريع والذاكرة 📊 التقارير والتطوير 🛡️ العوائق 🧠 المهارات والتعلّم أهلاً بك أيها القائد. أنا جاهز لقراءة أوامرك، والبحث في الويب، وتشغيل فرق التخطيط والبحث والبرمجة والاختبار وا",
       "commit_sha": "67ed792",
       "added_at": "2026-12-12T19:39:22Z"
+    },
+    {
+      "name": "_process_spatial_query",
+      "file": "geolink_evolved_skills.py",
+      "goal": "نفذ ذالك ابني بنيتك الكلية لتستطيع فعل هذا اما المحاكاة فقط غير مجدية [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "1f06919",
+      "added_at": "2026-12-12T19:50:18Z"
+    },
+    {
+      "name": "execute_geolink_core_action",
+      "file": "geolink_evolved_skills.py",
+      "goal": "نفذ ذالك ابني بنيتك الكلية لتستطيع فعل هذا اما المحاكاة فقط غير مجدية [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "1f06919",
+      "added_at": "2026-12-12T19:50:18Z"
     }
   ],
   "sub_agents": [],
@@ -1858,10 +1888,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 74,
-    "successful_runs": 74,
+    "total_runs": 75,
+    "successful_runs": 75,
     "failed_runs": 0,
-    "total_skills": 85,
+    "total_skills": 87,
     "validated_hypotheses": 0
   }
 }
