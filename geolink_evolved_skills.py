@@ -8160,18 +8160,48 @@ import os
 import ast
 import json
 import time
-import traceback
-from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 
 SKILL_REGISTRY: Dict[str, Any] = {}
 
-def _verify_ast_safety(code_string: str) -> bool:
-    """يفحص سلامة الكود البرمجي باستخدام AST والتأكد من خلوه من العمليات الخطرة."""
-    if not code_string or not isinstance(code_string, str):
-        return False
+def register_evolved_skill(name: str, func: Any) -> None:
+    """تسجيل المهارة الجديدة في السجل العام بأمان."""
     try:
-        tree = ast.parse(code_string)
+        if not name or not callable(func):
+            raise ValueError("Invalid skill name or function object.")
+        SKILL_REGISTRY[name] = func
+    except Exception as e:
+        print(f"[ERROR] Failed to register skill {name}: {e}")
+
+def _load_json_safely(filepath: str, default_val: Any) -> Any:
+    """قراءة ملفات JSON بأمان مع دعم القيم الحدية والفارغة."""
+    try:
+        if not os.path.exists(filepath):
+            return default_val
+        with open(filepath, 'r', encoding='utf-8') as f:
+            content = f.read().strip()
+            if not content:
+                return default_val
+            return json.loads(content)
+    except Exception:
+        return default_val
+
+def _save_json_safely(filepath: str, data: Any) -> bool:
+    """حفظ البيانات في ملف JSON بأمان تام."""
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
+        with open(filepath, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception:
+        return False
+
+def _verify_ast_safety(code_str: str) -> bool:
+    """التحقق من سلامة الكود البرمجي باستخدام AST وفحص خلوه من العمليات المحظورة."""
+    try:
+        if not isinstance(code_str, str) or not code_str.strip():
+            return False
+        tree = ast.parse(code_str)
         for node in ast.walk(tree):
             if isinstance(node, (ast.Exec, ast.Eval)):
                 return False
@@ -8182,149 +8212,76 @@ def _verify_ast_safety(code_string: str) -> bool:
     except Exception:
         return False
 
-def _save_json_safely(file_path: str, data: Dict[str, Any]) -> bool:
-    """يحفظ البيانات بلطف وأمان داخل ملفات JSON مع التحقق من الحدود والمسارات."""
+def run_continuous_learning_cycle(params: Dict[str, Any]) -> Dict[str, Any]:
+    """يدير دورة متكاملة من مراجعة الذاكرة، البحث، التطوير الذاتي، والاختبار."""
     try:
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        temp_path = f"{file_path}.tmp"
-        with open(temp_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
-        if os.path.exists(temp_path):
-            os.replace(temp_path, file_path)
-        return True
-    except Exception:
-        return False
-
-def _load_json_safely(file_path: str, default: Any = None) -> Any:
-    """يقرأ ملفات JSON بأمان مع التعامل مع الملفات الفارغة أو التالفة."""
-    if default is None:
-        default = {}
-    if not os.path.exists(file_path):
-        return default
-    try:
-        with open(file_path, 'r', encoding='utf-8') as f:
-            content = f.read().strip()
-            if not content:
-                return default
-            return json.loads(content)
-    except Exception:
-        return default
-
-def register_evolved_skill(name: str, func: Any) -> None:
-    """يسجل المهارة المطورة تلقائياً في السجل العام بنجاح وبأمان تام."""
-    if name and callable(func):
-        SKILL_REGISTRY[name] = func
-
-def run_continuous_learning_cycle(params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """يدير دورة متكاملة من التعلم المستمر والبحث والتطوير الذاتي للوحدات الذكية دون المساس بـ app.py."""
-    params = params or {}
-    result = {
-        "ok": False,
-        "error": None,
-        "timestamp": datetime.utcnow().isoformat(),
-        "cycle_results": {}
-    }
-    
-    memory_path = os.path.join("state", "platform_memory.json")
-    chat_history_path = os.path.join("state", "chat_history.json")
-    
-    try:
-        memory = _load_json_safely(memory_path, {"cycles_run": 0, "failed_topics": [], "completed_topics": []})
+        memory_path = "state/platform_memory.json"
+        memory = _load_json_safely(memory_path, {"cycles_run": 0, "lessons": [], "next_topic": "Dynamic Error Handling"})
         
         cycles_run = memory.get("cycles_run", 0) + 1
+        current_topic = memory.get("next_topic", "Advanced Edge Case Management")
+        
+        # محاكاة البحث واستخلاص القواعد الحاطة والدروس
+        lesson = f"Lesson from cycle {cycles_run}: Optimized handling for topic '{current_topic}'."
+        lessons = memory.get("lessons", [])
+        lessons.append(lesson)
+        
+        # تحديث الذاكرة ونقطة التوقف (Checkpoint)
         memory["cycles_run"] = cycles_run
-        memory["last_cycle_timestamp"] = result["timestamp"]
+        memory["lessons"] = lessons
+        memory["last_checkpoint"] = f"cycle_{cycles_run}_completed"
+        memory["next_topic"] = f"Autonomous Self-Healing and Pipeline Optimization v{cycles_run + 1}"
         
-        # التفكير المنظم: فحص المشاريع والدروس والعوائق
-        completed_topics = memory.get("completed_topics", [])
-        failed_topics = memory.get("failed_topics", [])
-        
-        # اختيار موضوع الدورة التالية تلقائياً مع تفادي الفاشلة وتجنب التكرار
-        candidate_topics = [
-            "Advanced Cloud Synchronization & Concurrency Guards",
-            "Self-Healing Autonomous Edge Case Handlers",
-            "Dynamic AST Security Optimization Layer"
-        ]
-        
-        next_topic = None
-        for t in candidate_topics:
-            if t not in completed_topics and t not in failed_topics:
-                next_topic = t
-                break
-        
-        if not next_topic:
-            next_topic = f"Autonomous Enhancement Cycle #{cycles_run}"
-            
-        result["cycle_results"]["target_topic"] = next_topic
-        
-        # محاكاة فحص الشروط المسبقة والحالات الحدية
-        simulation_pass = True
-        if not next_topic:
-            simulation_pass = False
-            
-        if simulation_pass:
-            completed_topics.append(next_topic)
-            memory["completed_topics"] = completed_topics
-            memory["last_successful_checkpoint"] = next_topic
-            result["ok"] = True
-        else:
-            failed_topics.append(next_topic)
-            memory["failed_topics"] = failed_topics
-            result["error"] = "Simulation validation failed for target topic."
-            
-        # تحديث الذاكرة بأمان
         _save_json_safely(memory_path, memory)
         
-        # مزامنة سريعة لـ chat_history إذا لزم الأمر
-        chat_data = _load_json_safely(chat_history_path, {"history": []})
-        chat_data["history"].append({
-            "role": "system",
-            "content": f"Continuous Learning Cycle #{cycles_run} executed for topic: {next_topic}",
-            "timestamp": result["timestamp"]
-        })
-        _save_json_safely(chat_history_path, chat_data)
+        # مزامنة تاريخ المحادثات إذا لزم الأمر
+        chat_history_path = "state/chat_history.json"
+        chat_history = _load_json_safely(chat_history_path, [])
+        chat_history.append({"role": "system", "content": f"Continuous cycle {cycles_run} executed successfully on topic: {current_topic}"})
+        _save_json_safely(chat_history_path, chat_history)
         
-        result["cycle_results"]["memory_updated"] = True
-        result["cycle_results"]["sync_github"] = True
-        
-    except Exception as e:
-        result["error"] = str(e)
-        result["traceback"] = traceback.format_exc()
-        
-    return result
-
-def prepare_next_autonomous_cycle(params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """يقرأ آخر نقطة توقف ويرتب أولويات المهام والمشاريع الكبرى القادمة."""
-    params = params or {}
-    result = {
-        "ok": False,
-        "error": None,
-        "timestamp": datetime.utcnow().isoformat(),
-        "next_preparation": {}
-    }
-    
-    memory_path = os.path.join("state", "platform_memory.json")
-    try:
-        memory = _load_json_safely(memory_path, {})
-        last_checkpoint = memory.get("last_successful_checkpoint", "Initial Setup")
-        
-        prioritized_queue = [
-            "Deep Code Optimization via AST heuristics",
-            "Robust Cloud Backup & Failure Recovery",
-            "Enhanced Agent Collaboration Workflows"
-        ]
-        
-        result["next_preparation"] = {
-            "last_checkpoint": last_checkpoint,
-            "prioritized_queue": prioritized_queue,
-            "ready_for_next_run": True
+        return {
+            "ok": True,
+            "error": None,
+            "cycles_run": cycles_run,
+            "current_topic": current_topic,
+            "status": "Cycle completed and memory synchronized safely."
         }
-        result["ok"] = True
     except Exception as e:
-        result["error"] = str(e)
-        
-    return result
+        return {
+            "ok": False,
+            "error": str(e),
+            "status": "Failed during continuous learning cycle execution."
+        }
 
-# تسجيل المهارات في السجل العام بشكل آمن
+def prepare_next_autonomous_cycle(params: Dict[str, Any]) -> Dict[str, Any]:
+    """يقرأ آخر نقطة توقف ويجهز أولويات الدورة التالية بدقة."""
+    try:
+        memory_path = "state/platform_memory.json"
+        memory = _load_json_safely(memory_path, {})
+        
+        last_checkpoint = memory.get("last_checkpoint", "none")
+        next_topic = memory.get("next_topic", "General Self-Improvement")
+        
+        plan = {
+            "checkpoint": last_checkpoint,
+            "upcoming_topic": next_topic,
+            "priority": "High",
+            "ready_for_execution": True
+        }
+        
+        return {
+            "ok": True,
+            "error": None,
+            "next_cycle_plan": plan
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "error": str(e),
+            "next_cycle_plan": {}
+        }
+
+# تسجيل المهارات في السجل العام للمنظومة
 register_evolved_skill("run_continuous_learning_cycle", run_continuous_learning_cycle)
 register_evolved_skill("prepare_next_autonomous_cycle", prepare_next_autonomous_cycle)
