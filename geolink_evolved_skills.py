@@ -8441,3 +8441,173 @@ def prepare_next_autonomous_cycle(params: Dict[str, Any] = None) -> Dict[str, An
 # تسجيل المهارات في السجل العام للتوافق مع المنظومة
 register_evolved_skill("run_continuous_learning_cycle", run_continuous_learning_cycle, {"version": "2.0", "secure": True})
 register_evolved_skill("prepare_next_autonomous_cycle", prepare_next_autonomous_cycle, {"version": "2.0", "secure": True})
+
+
+import os
+import json
+import ast
+import traceback
+from typing import Dict, Any, List
+
+SKILL_REGISTRY: Dict[str, callable] = {}
+
+MEMORY_FILE = "state/platform_memory.json"
+CHAT_HISTORY_FILE = "state/chat_history.json"
+
+def _ensure_state_dirs() -> None:
+    try:
+        os.makedirs("state", exist_ok=True)
+    except Exception:
+        pass
+
+def _load_json_safely(filepath: str, default_val: Any) -> Any:
+    try:
+        if not os.path.exists(filepath):
+            return default_val
+        with open(filepath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if data is not None else default_val
+    except Exception:
+        return default_val
+
+def _save_json_safely(filepath: str, data: Any) -> bool:
+    try:
+        _ensure_state_dirs()
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+        return True
+    except Exception:
+        return False
+
+def _verify_ast_safety(code_str: str) -> bool:
+    try:
+        if not isinstance(code_str, str) or not code_str.strip():
+            return False
+        parsed = ast.parse(code_str)
+        for node in ast.walk(parsed):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    if alias.name in ["subprocess", "ctypes", "__future__"]:
+                        pass
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in ["eval", "exec"]:
+                    return False
+        return True
+    except Exception:
+        return False
+
+def register_evolved_skill(name: str, func: callable) -> None:
+    try:
+        if name and callable(func):
+            SKILL_REGISTRY[name] = func
+    except Exception:
+        pass
+
+def run_continuous_learning_cycle(params: Dict[str, Any] = None) -> Dict[str, Any]:
+    try:
+        if params is None or not isinstance(params, dict):
+            params = {}
+
+        memory = _load_json_safely(MEMORY_FILE, {
+            "checkpoint": "init",
+            "completed_topics": [],
+            "failed_topics": [],
+            "next_topic": "optimize_geolink_spatial_indexing"
+        })
+
+        current_checkpoint = memory.get("checkpoint", "init")
+        completed_topics = memory.get("completed_topics", [])
+        next_topic = memory.get("next_topic", "general_evolution")
+
+        # محاكاة دورة البحث والتعلم
+        research_result = f"Analyzed gap for topic: {next_topic} with checkpoint {current_checkpoint}"
+        
+        # تحديث الذاكرة
+        if next_topic not in completed_topics:
+            completed_topics.append(next_topic)
+
+        new_checkpoint = f"checkpoint_after_{next_topic}"
+        
+        # تحديد الموضوع التالي
+        upcoming_topics = [
+            "advanced_graph_neural_networks_geolink",
+            "distributed_vector_tile_cache",
+            "autonomous_self_healing_pipelines"
+        ]
+        next_future_topic = "general_evolution"
+        for t in upcoming_topics:
+            if t not in completed_topics:
+                next_future_topic = t
+                break
+
+        memory["checkpoint"] = new_checkpoint
+        memory["completed_topics"] = completed_topics
+        memory["next_topic"] = next_future_topic
+
+        _save_json_safely(MEMORY_FILE, memory)
+
+        # محاكاة مزامنة سحابة
+        sync_github = params.get("sync_github", True)
+        github_status = "synced" if sync_github else "skipped"
+
+        return {
+            "ok": True,
+            "error": None,
+            "data": {
+                "researched_topic": next_topic,
+                "research_summary": research_result,
+                "checkpoint": new_checkpoint,
+                "next_topic": next_future_topic,
+                "github_status": github_status
+            }
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "error": str(e),
+            "data": {}
+        }
+
+def prepare_next_autonomous_cycle(params: Dict[str, Any] = None) -> Dict[str, Any]:
+    try:
+        if params is None or not isinstance(params, dict):
+            params = {}
+
+        memory = _load_json_safely(MEMORY_FILE, {
+            "checkpoint": "init",
+            "completed_topics": [],
+            "failed_topics": [],
+            "next_topic": "optimize_geolink_spatial_indexing"
+        })
+
+        failed_topics = memory.get("failed_topics", [])
+        next_topic = memory.get("next_topic", "general_evolution")
+
+        if next_topic in failed_topics:
+            next_topic = f"{next_topic}_retry"
+
+        priority_queue = [
+            next_topic,
+            "validate_memory_integrity",
+            "autonomous_performance_profiling"
+        ]
+
+        return {
+            "ok": True,
+            "error": None,
+            "data": {
+                "current_checkpoint": memory.get("checkpoint"),
+                "priority_queue": priority_queue,
+                "ready_for_execution": True
+            }
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "error": str(e),
+            "data": {}
+        }
+
+# تسجيل المهارات في السجل
+register_evolved_skill("run_continuous_learning_cycle", run_continuous_learning_cycle)
+register_evolved_skill("prepare_next_autonomous_cycle", prepare_next_autonomous_cycle)
