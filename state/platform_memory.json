@@ -1,6 +1,6 @@
 {
   "schema_version": "1.5",
-  "updated_at": "2026-12-12T21:08:25Z",
+  "updated_at": "2026-12-12T21:10:27Z",
   "projects": [
     {
       "id": "proj_001",
@@ -9,10 +9,10 @@
       "target_file": "geolink_evolved_skills.py",
       "status": "completed",
       "created_at": "2026-12-05T13:59:33Z",
-      "updated_at": "2026-12-12T21:08:25Z",
+      "updated_at": "2026-12-12T21:10:27Z",
       "plan": [],
-      "runs_count": 81,
-      "last_goal": "اريد بناء نظام استشعار عن بعد اعطيه الإحداثيات وهو يطلب الصور من الأقمار الصناعية وكالات الفضاء ويعمل على تحليل ومعالجة الصور من خلال منظومة خوارزمية وربط قواعد معلومات جيولوجية وطيفية وبحث ويب وشراكة مع ادوات ذكاء لنستطيع معرفة الثروات المعدنية وتصن"
+      "runs_count": 82,
+      "last_goal": "نفذ التطوير الليلي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة]."
     },
     {
       "id": "proj_002",
@@ -1416,6 +1416,23 @@
       ],
       "research_brief": "بصفتي باحث تقني خبير في منظومة **GeoLink AI**، واستناداً إلى القيود الصارمة المذكورة (التركيز حصرياً على ملف `geolink_evolved_skills.py` ومنع تعديل `app.py` أو أي واجهة أخرى)، إليك تلخيص المرجعيات، ال",
       "error": ""
+    },
+    {
+      "run_id": "run_0084",
+      "timestamp_utc": "2026-12-12T21:10:27Z",
+      "goal": "نفذ التطوير الليلي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "target_file": "geolink_evolved_skills.py",
+      "ok": true,
+      "provider": "gemini",
+      "commit_sha": "eebfe92",
+      "functions": [
+        "register_evolved_skill",
+        "execute_geolink_core_action",
+        "_process_spatial_query",
+        "execute_advanced_spatial_analytics"
+      ],
+      "research_brief": "بصفتي باحثاً تقنياً خبيراً في منظومة **GeoLink AI**، أقدّم لك التلخيص التقني والمرجعيات الخوارزمية لتنفيذ التطوير الليلي المطلوب ضمن **القيود الصارمة** المفروضة. --- ### 1. القيود والتحولات الحرجة (Co",
+      "error": ""
     }
   ],
   "skills_catalog": [
@@ -2090,6 +2107,13 @@
       "goal": "نفّذ دورة تطوير وتكامل شاملة في ملف `geolink_evolved_skills.py` (والمسجلة في `SKILL_REGISTRY`) لربط كل قدرات المنظومة معاً وتفعيل المهام الليلية الآمنة دون المساس بـ `app.py` أو تضخيم الملفات: 1. **التطوير الليلي والـ Checkpoint والربط الشامل:** أضف/",
       "commit_sha": "d4ac2ca",
       "added_at": "2026-12-12T21:05:13Z"
+    },
+    {
+      "name": "execute_advanced_spatial_analytics",
+      "file": "geolink_evolved_skills.py",
+      "goal": "نفذ التطوير الليلي [قيد صارم: ركّز على الملف geolink_evolved_skills.py فقط، ويُمنع منعاً باتاً تعديل app.py أو أي ملف واجهة].",
+      "commit_sha": "eebfe92",
+      "added_at": "2026-12-12T21:10:27Z"
     }
   ],
   "sub_agents": [],
@@ -2097,10 +2121,10 @@
   "nightly_training_logs": [],
   "hypotheses_state": [],
   "metrics": {
-    "total_runs": 83,
-    "successful_runs": 83,
+    "total_runs": 84,
+    "successful_runs": 84,
     "failed_runs": 0,
-    "total_skills": 96,
+    "total_skills": 97,
     "validated_hypotheses": 0
   }
 }
