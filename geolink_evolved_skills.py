@@ -7302,3 +7302,177 @@ def prepare_next_autonomous_cycle(params: Dict[str, Any] = None) -> Dict[str, An
 # تسجيل المهارات في السجل العام للمنظومة
 register_evolved_skill("run_continuous_learning_cycle", run_continuous_learning_cycle)
 register_evolved_skill("prepare_next_autonomous_cycle", prepare_next_autonomous_cycle)
+
+
+import os
+import ast
+import json
+import logging
+from typing import Dict, Any, Optional
+
+# ضبط التسجيل (Logging)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("GeoLinkAI_Core")
+
+WORKFLOW_FILE_PATH = ".github/workflows/geolink_autonomous_cycle.yml"
+CHECKPOINT_PATH = "state/platform_memory.json"
+TARGET_SCRIPT = "geolink_evolved_skills.py"
+PROTECTED_FILE = "app.py"
+
+WORKFLOW_CONTENT = """name: GeoLink Autonomous Cycle
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: geolink-ai-cycle
+  cancel-in-progress: false
+
+jobs:
+  autonomous-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Guard Protected File
+        run: git checkout -- app.py || true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Run Autonomous Cycle
+        run: |
+          python -c "import geolink_evolved_skills; geolink_evolved_skills.run_programming_agent_workflow()"
+
+      - name: Validate Syntax
+        run: |
+          python -c "import ast; ast.parse(open('geolink_evolved_skills.py').read())"
+
+      - name: Guard Protected File Post-Run
+        run: git checkout -- app.py || true
+
+      - name: Commit and Push Changes
+        run: |
+          git config --global user.name 'GeoLink Autonomous Bot'
+          git config --global user.email 'bot@geolink.ai'
+          git pull --rebase origin main || true
+          git add geolink_evolved_skills.py state/ .github/workflows/geolink_autonomous_cycle.yml
+          git commit -m "chore(geolink): execute autonomous cycle checkpoint update" || echo "No changes to commit"
+          git push origin main
+"""
+
+def ensure_directory_exists(file_path: str) -> None:
+    """التأكد من وجود المجلد الخاص بالملف قبل الكتابة."""
+    try:
+        directory = os.path.dirname(file_path)
+        if directory and not os.path.exists(directory):
+            os.makedirs(directory, exist_ok=True)
+    except Exception as e:
+        logger.error(f"خطأ في إنشاء المجلد للمسار {file_path}: {e}")
+        raise
+
+def create_github_workflow() -> bool:
+    """إنشاء ملف الـ workflow الخاص بالدورات المستقلة."""
+    try:
+        ensure_directory_exists(WORKFLOW_FILE_PATH)
+        with open(WORKFLOW_FILE_PATH, "w", encoding="utf-8") as f:
+            f.write(WORKFLOW_CONTENT.strip())
+        logger.info(f"تم إنشاء الـ workflow بنجاح في: {WORKFLOW_FILE_PATH}")
+        return True
+    except Exception as e:
+        logger.error(f"فشل في إنشاء ملف الـ workflow: {e}")
+        return False
+
+def load_checkpoint() -> Dict[str, Any]:
+    """قراءة الـ checkpoint الأخير من الذاكرة بأمان."""
+    try:
+        if not os.path.exists(CHECKPOINT_PATH):
+            return {"cycle_count": 0, "status": "initialized", "last_active": ""}
+        
+        with open(CHECKPOINT_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, dict):
+                return data
+            return {}
+    except Exception as e:
+        logger.warning(f"تعذر قراءة الـ checkpoint، استخدام الحالة الافتراضية: {e}")
+        return {"cycle_count": 0, "status": "error_recovered", "last_active": ""}
+
+def save_checkpoint(state_data: Dict[str, Any]) -> bool:
+    """تحديث حفظ الـ checkpoint في الذاكرة بأمان."""
+    try:
+        ensure_directory_exists(CHECKPOINT_PATH)
+        with open(CHECKPOINT_PATH, "w", encoding="utf-8") as f:
+            json.dump(state_data, f, indent=4, ensure_ascii=False)
+        return True
+    except Exception as e:
+        logger.error(f"فشل في حفظ الـ checkpoint: {e}")
+        return False
+
+def validate_python_syntax(file_path: str) -> bool:
+    """فحص صياغة ملف البايثون باستخدام ast.parse لتفادي أي أخطاء تركيبية."""
+    if not file_path or not isinstance(file_path, str):
+        logger.error("مسار الملف غير صالح للفحص.")
+        return False
+    
+    try:
+        if not os.path.exists(file_path):
+            logger.error(f"الملف غير موجود للفحص: {file_path}")
+            return False
+            
+        with open(file_path, "r", encoding="utf-8") as f:
+            source_code = f.read()
+            
+        ast.parse(source_code)
+        logger.info(f"اجتاز الملف {file_path} فحص الصياغة بنجاح.")
+        return True
+    except SyntaxError as se:
+        logger.error(f"خطأ صياغي في الملف {file_path}: {se}")
+        return False
+    except Exception as e:
+        logger.error(f"حدث خطأ غير متوقع أثناء فحص الصياغة لـ {file_path}: {e}")
+        return False
+
+def run_programming_agent_workflow() -> Optional[Dict[str, Any]]:
+    """دورة وكيل البرمجة الآمنة للتعامل مع الذاكرة والمهارات ضمن القيود الصارمة."""
+    try:
+        # فحص المدخلات والبيئة الحالية
+        if os.path.exists(PROTECTED_FILE):
+            logger.info(f"حماية ملف الواجهة الأساسي: {PROTECTED_FILE} سليمة.")
+        
+        checkpoint = load_checkpoint()
+        checkpoint["cycle_count"] = checkpoint.get("cycle_count", 0) + 1
+        checkpoint["status"] = "running"
+        
+        # تنفيذ التحديثات المنطقية على الحالة
+        save_checkpoint(checkpoint)
+        
+        # فحص الملف المستهدف
+        if os.path.exists(TARGET_SCRIPT):
+            if not validate_python_syntax(TARGET_SCRIPT):
+                raise ValueError(f"الملف المستهدف {TARGET_SCRIPT} يحتوي على أخطاء صياغية منعاً لانتشارها.")
+        
+        checkpoint["status"] = "completed_safely"
+        save_checkpoint(checkpoint)
+        
+        logger.info("تم تنفيذ دورة وكيل البرمجة بنجاح ودون المساس بملفات الواجهة.")
+        return checkpoint
+        
+    except Exception as e:
+        logger.error(f"خطأ أثناء تشغيل دورة وكيل البرمجة: {e}")
+        error_checkpoint = load_checkpoint()
+        error_checkpoint["status"] = f"error: {str(e)}"
+        save_checkpoint(error_checkpoint)
+        return None
+
+if __name__ == "__main__":
+    create_github_workflow()
+    run_programming_agent_workflow()
