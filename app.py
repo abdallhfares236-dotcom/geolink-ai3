@@ -1,0 +1,579 @@
+import os
+import tempfile
+from pathlib import Path
+import streamlit as st
+
+from agent_engine import GeoLinkAgentEngine
+from evolution_manager import EvolutionManager
+from governance import GovernanceManager
+from math_engine import MATH_TOOLS
+from model_gateway import GeminiGateway
+from skill_registry import AGENT_ROLES, SkillRegistry
+from task_and_chat_manager import WorkspaceStore
+from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
+
+ROLE_LABELS = {
+    "general": "عام / منسّق (general)",
+    "coder": "البرمجة والهندسة (coder)",
+    "researcher": "البحث والتحليل (researcher)",
+    "ui_builder": "الواجهات والمواقع (ui_builder)",
+    "tester": "الاختبار وضمان الجودة (tester)",
+}
+
+TEAM_ROLES_DEFAULT = ["researcher", "coder", "ui_builder", "tester"]
+MODEL_OPTIONS = ["gemini-3.5-flash-lite", "بدون Gemini (وضع محلي)"]
+
+st.set_page_config(
+    page_title="GeoLink AI",
+    page_icon="✦",
+    layout="wide",
+)
+
+st.markdown(
+    """
+    <style>
+    [data-testid="stMainBlockContainer"] {
+        direction: rtl;
+        text-align: right;
+    }
+    [data-testid="stSidebarContent"] {
+        direction: rtl;
+        text-align: right;
+        overflow-x: hidden !important;
+    }
+    .stChatMessage, .stMarkdown, .stTextInput, .stTextArea, .stSelectbox {
+        direction: rtl;
+        text-align: right;
+    }
+    pre, code {
+        direction: ltr;
+        text-align: left;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+governance = GovernanceManager("workspace_data")
+store = WorkspaceStore("workspace_data", governance=governance)
+registry = SkillRegistry(
+    skills_dir="custom_skills",
+    registry_file="workspace_data/skills_registry.json",
+    governance=governance,
+)
+evolution = EvolutionManager(registry=registry, governance=governance)
+
+base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
+api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
+
+if "active_chat_id" not in st.session_state:
+    existing = store.list_chats()
+    if existing:
+        st.session_state.active_chat_id = existing[0]["id"]
+    else:
+        new_chat = store.create_chat(title="محادثة جديدة", mode="متكيف")
+        st.session_state.active_chat_id = new_chat["id"]
+
+current_chat = store.load_chat(st.session_state.active_chat_id)
+if not current_chat:
+    current_chat = store.create_chat(title="محادثة جديدة", mode="متكيف")
+    st.session_state.active_chat_id = current_chat["id"]
+
+if "role" not in current_chat or current_chat["role"] not in AGENT_ROLES:
+    current_chat["role"] = "general"
+    store.save_chat(current_chat)
+
+
+def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
+    if (
+        "agent" not in st.session_state
+        or st.session_state.get("agent_chat_id") != chat_id
+        or st.session_state.get("agent_model") != model
+    ):
+        gateway = GeminiGateway(model_name=model)
+        st.session_state.agent = GeoLinkAgentEngine(
+            gateway=gateway,
+            tools=base_tools,
+            skill_registry=registry,
+            governance=governance,
+            max_turns=8,
+        )
+        st.session_state.agent_chat_id = chat_id
+        st.session_state.agent_model = model
+    return st.session_state.agent
+
+
+def _render_images_from_message(msg: dict) -> None:
+    if msg.get("image_path") and Path(msg["image_path"]).exists():
+        st.image(msg["image_path"], caption=msg.get("image_caption") or "صورة")
+    for step in msg.get("trace") or []:
+        res = step.get("result") or {}
+        img_p = res.get("image_path")
+        if img_p and Path(img_p).exists():
+            st.image(img_p, caption=step.get("tool") or "صورة")
+
+
+def _render_trace(trace_items: list, evaluation: dict | None = None) -> None:
+    if show_trace and (trace_items or evaluation):
+        with st.expander("خطوات التنفيذ والأدوات والتحقق"):
+            if evaluation:
+                st.caption(
+                    f"الجودة والتحقق الرمزي: `{evaluation.get('score', '-')}/100` | "
+                    f"الحالة: `{'ناجح' if evaluation.get('passed') else 'يحتاج مراجعة'}`"
+                )
+            for step in trace_items or []:
+                badge = "✅" if step.get("ok") else "⚠️"
+                role_tag = f" | الدور: `{step['role']}`" if step.get("role") else ""
+                st.markdown(f"**{badge} الخطوة {step.get('turn')}{role_tag}: `{step.get('tool')}`**")
+                st.json({"args": step.get("args"), "result": step.get("result")})
+
+
+def _run_no_gemini_mode(prompt_text: str, attached_path: str | None) -> tuple[str, list, str | None]:
+    trace: list = []
+    img_out: str | None = None
+
+    if attached_path:
+        suffix = Path(attached_path).suffix.lower()
+        if suffix in (".png", ".jpg", ".jpeg", ".webp"):
+            img_out = attached_path
+            trace.append(
+                {
+                    "turn": 1,
+                    "role": current_chat.get("role", "general"),
+                    "tool": "read_tabular_or_json_file",
+                    "ok": True,
+                    "args": {"file_path": attached_path},
+                    "result": {"ok": True, "image_path": attached_path},
+                }
+            )
+            return f"تم استلام وعرض الصورة المرفقة: `{Path(attached_path).name}`.", trace, img_out
+
+        file_res = read_tabular_or_json_file(attached_path, max_rows=20)
+        trace.append(
+            {
+                "turn": 1,
+                "role": current_chat.get("role", "general"),
+                "tool": "read_tabular_or_json_file",
+                "ok": bool(file_res.get("ok")),
+                "args": {"file_path": attached_path},
+                "result": file_res,
+            }
+        )
+        if file_res.get("ok"):
+            cols = file_res.get("columns") or file_res.get("keys") or []
+            rows_cnt = file_res.get("total_rows") or file_res.get("total_items") or ""
+            return (
+                f"تمت قراءة الملف `{Path(attached_path).name}` في الوضع المحلي (بدون Gemini).\n"
+                f"- النوع: `{file_res.get('format')}`\n"
+                f"- السجلات/العناصر: `{rows_cnt}`\n"
+                f"- الحقول/الأعمدة: `{cols}`",
+                trace,
+                None,
+            )
+
+    if any(k in prompt_text for k in ("صورة", "ارسم", "ولّد صورة", "image", "draw")):
+        gen_res = generate_image_file(prompt=prompt_text)
+        trace.append(
+            {
+                "turn": 1,
+                "role": current_chat.get("role", "general"),
+                "tool": "generate_image_file",
+                "ok": bool(gen_res.get("ok")),
+                "args": {"prompt": prompt_text},
+                "result": gen_res,
+            }
+        )
+        if gen_res.get("ok") and gen_res.get("image_path"):
+            return "تم توليد الصورة وحفظها وعرضها أدناه:", trace, gen_res["image_path"]
+        return f"تعذر توليد الصورة في الوضع المحلي: {gen_res.get('error')}", trace, None
+
+    return (
+        "الوضع الحالي هو **بدون Gemini (وضع محلي)**. يمكنك إرفاق ملف (`CSV` / `JSON` / `TXT` / صورة) "
+        "أو طلب توليد صورة، أو التبديل إلى نموذج Gemini من الشريط الجانبي للتفكير والحوار الكامل.",
+        trace,
+        None,
+    )
+
+
+# --- الشريط الجانبي ---
+with st.sidebar:
+    st.markdown("### ✦ GeoLink AI")
+
+    if st.button("✎ محادثة جديدة", use_container_width=True):
+        fresh = store.create_chat(
+            title="محادثة جديدة",
+            mode=current_chat.get("mode", "متكيف"),
+        )
+        fresh["role"] = current_chat.get("role", "general")
+        store.save_chat(fresh)
+        st.session_state.active_chat_id = fresh["id"]
+        st.session_state.pop("agent", None)
+        st.rerun()
+
+    model_name = st.selectbox(
+        "النموذج",
+        options=MODEL_OPTIONS,
+        index=0,
+    )
+    no_gemini_mode = model_name.startswith("بدون Gemini")
+
+    modes = ["متكيف", "تحليل أعمق", "برمجة ومهام معقدة", "تخطيط ومهام طويلة"]
+    selected_mode = st.selectbox(
+        "وضع العمل",
+        options=modes,
+        index=modes.index(current_chat["mode"]) if current_chat.get("mode") in modes else 0,
+    )
+    if selected_mode != current_chat.get("mode"):
+        current_chat["mode"] = selected_mode
+        store.save_chat(current_chat)
+
+    selected_role = st.selectbox(
+        "دور الوكيل",
+        options=list(AGENT_ROLES),
+        format_func=lambda r: ROLE_LABELS.get(r, r),
+        index=list(AGENT_ROLES).index(current_chat.get("role", "general")),
+    )
+    if selected_role != current_chat.get("role"):
+        current_chat["role"] = selected_role
+        store.save_chat(current_chat)
+
+    show_trace = st.toggle("إظهار خطوات الأدوات", value=True)
+
+    if no_gemini_mode:
+        st.caption("● وضع بدون Gemini (محلي / أدوات مباشرة)")
+    elif api_key_ready:
+        st.caption("● متصل بـ Gemini API")
+    else:
+        st.warning("اضبط GEMINI_API_KEY أو اختر وضع بدون Gemini.")
+
+    # --- تشغيل سير عمل الفريق المتعدد الوكلاء ---
+    st.markdown("---")
+    st.markdown("#### فريق الوكلاء (run_team_workflow)")
+    with st.expander("تشغيل هدف عبر فريق الوكلاء", expanded=False):
+        team_goal = st.text_area(
+            "الهدف المطلوب تنفيذه من الفريق",
+            placeholder="مثال: تحليل بيانات أو تصميم نظام وإعداد خطة تنفيذ واختبار...",
+            height=90,
+        )
+        team_roles = st.multiselect(
+            "أدوار الفريق (بالترتيب)",
+            options=TEAM_ROLES_DEFAULT,
+            default=TEAM_ROLES_DEFAULT,
+        )
+        run_team_btn = st.button(
+            "🚀 تشغيل سير عمل الفريق",
+            use_container_width=True,
+            disabled=(not api_key_ready and not no_gemini_mode),
+        )
+        if run_team_btn:
+            if not team_goal.strip():
+                st.warning("اكتب هدفاً واضحاً أولاً.")
+            elif no_gemini_mode:
+                st.info("تشغيل فريق الوكلاء يتطلب اختيار نموذج Gemini نشط.")
+            else:
+                chosen_roles = team_roles or TEAM_ROLES_DEFAULT
+                eng = _get_or_create_engine(model_name, current_chat["id"])
+                current_chat["messages"].append(
+                    {
+                        "role": "user",
+                        "content": f"[سير عمل الفريق — الأدوار: {', '.join(chosen_roles)}]\n{team_goal.strip()}",
+                    }
+                )
+                if current_chat.get("title") == "محادثة جديدة":
+                    current_chat["title"] = team_goal.strip()[:36]
+                store.save_chat(current_chat)
+
+                with st.spinner("ينفّذ فريق الوكلاء المراحل بالتسلسل..."):
+                    wf_out = eng.run_team_workflow(
+                        goal=team_goal.strip(),
+                        roles_order=chosen_roles,
+                        mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
+                    )
+
+                current_chat["messages"].append(
+                    {
+                        "role": "assistant",
+                        "content": wf_out.get("answer", "تم تنفيذ سير عمل الفريق."),
+                        "trace": wf_out.get("trace", []),
+                    }
+                )
+                store.save_chat(current_chat)
+                st.rerun()
+
+    # --- عرض المهارات المسجلة في السجل المركزي ---
+    st.markdown("---")
+    st.markdown("#### سجل المهارات المسجلة")
+    filter_by_role = st.checkbox("إظهار مهارات الدور النشط فقط", value=True)
+    registered_skills = registry.list_skills(role=selected_role if filter_by_role else None)
+
+    if not registered_skills:
+        st.caption("لا توجد مهارات مسجلة حالياً لهذا الاختيار.")
+    else:
+        for sk in registered_skills:
+            verified_badge = "✅" if sk.get("verified") else "⚠️"
+            roles_str = ", ".join(sk.get("roles", []))
+            with st.expander(f"{verified_badge} {sk.get('name')} ({sk.get('func_name')})"):
+                st.caption(f"الأدوار: `{roles_str}`")
+                if sk.get("description"):
+                    st.write(sk["description"])
+                src_eval = sk.get("source_evaluation", {})
+                if src_eval:
+                    st.caption(
+                        f"المصدر: {src_eval.get('source', '-')} | "
+                        f"الرخصة: {src_eval.get('license', '-')} | "
+                        f"الثقة: {src_eval.get('trust_score', '-')}/100"
+                    )
+
+    # --- الحوكمة والموافقات البشرية وسجل التدقيق ---
+    st.markdown("---")
+    st.markdown("#### الحوكمة والموافقات البشرية")
+    pending_approvals = governance.list_approvals(status="pending")
+    with st.expander(f"طلبات الموافقة المعلقة ({len(pending_approvals)})", expanded=bool(pending_approvals)):
+        if not pending_approvals:
+            st.caption("لا توجد طلبات موافقة معلقة حالياً.")
+        for req in pending_approvals[:10]:
+            st.markdown(f"**`{req.get('action')}` → `{req.get('target')}`**")
+            st.caption(req.get("reason", ""))
+            c_app, c_rej = st.columns(2)
+            if c_app.button("اعتماد", key=f"app_{req['id']}", use_container_width=True):
+                governance.resolve_approval(req["id"], approved=True, decided_by="human_operator")
+                if req.get("action") == "promote_skill" and req.get("target"):
+                    registry.promote_staged_skill(
+                        req["target"],
+                        actor_role="admin",
+                        require_human_approval=False,
+                        approval_note="معتمد بشرياً من الواجهة",
+                    )
+                st.rerun()
+            if c_rej.button("رفض", key=f"rej_{req['id']}", use_container_width=True):
+                governance.resolve_approval(req["id"], approved=False, decided_by="human_operator")
+                st.rerun()
+
+    with st.expander("سجل التدقيق (Audit Log)", expanded=False):
+        for ev in governance.list_audit_events(limit=12):
+            st.caption(
+                f"[{ev.get('status')}] {ev.get('actor_role')} → `{ev.get('action')}` ({ev.get('target', '-')})"
+            )
+
+    # --- العزل والتطوير الذاتي المنضبط ---
+    st.markdown("---")
+    st.markdown("#### العزل والتطوير المنضبط (Sandbox)")
+    staged_list = registry.list_staged_skills()
+    if staged_list:
+        with st.expander(f"مهارات في بيئة العزل ({len(staged_list)})", expanded=False):
+            for stg in staged_list:
+                st.write(f"`{stg.get('name')}` — ناجحة: `{stg.get('sandbox_passed')}`")
+                if stg.get("sandbox_passed"):
+                    if st.button(f"طلب ترقية {stg['name']}", key=f"prom_{stg['name']}", use_container_width=True):
+                        registry.promote_staged_skill(
+                            stg["name"],
+                            actor_role=current_chat.get("role", "coder"),
+                            require_human_approval=True,
+                        )
+                        st.rerun()
+
+    with st.expander("اقتراح مهارة واختبارها في Sandbox", expanded=False):
+        prop_skill = st.text_input("اسم المهارة (إنجليزي/أرقام)", placeholder="risk_ratio_check")
+        prop_func = st.text_input("اسم الدالة داخل الكود", placeholder="check_risk_ratio")
+        prop_rationale = st.text_input("سبب التطوير / الفائدة", placeholder="حساب نسبة المخاطر بأمان")
+        prop_code = st.text_area(
+            "كود Python للدالة (دون مكتبات محظورة)",
+            height=110,
+            value="def check_risk_ratio(numerator: float, denominator: float) -> dict:\n    if denominator == 0:\n        return {'ok': False, 'error': 'المقام يساوي صفراً'}\n    return {'ok': True, 'ratio': round(numerator / denominator, 4)}\n",
+        )
+        if st.button("اختبار في العزل وطلب اعتماد", use_container_width=True):
+            res = evolution.propose_and_sandbox_skill(
+                skill_name=prop_skill,
+                func_name=prop_func,
+                python_code=prop_code,
+                roles=[current_chat.get("role", "coder"), "tester"],
+                description=prop_rationale or "مهارة مقترحة عبر التطوير الذاتي المنضبط",
+                rationale=prop_rationale,
+                actor_role=current_chat.get("role", "coder"),
+            )
+            p_info = res.get("proposal") or {}
+            if p_info.get("sandbox_passed"):
+                st.success(f"اجتازت العزل (التقييم: {p_info.get('evaluation_score')}/100) وأُرسلت للموافقة البشرية.")
+            else:
+                st.error(f"لم تجتز العزل: {p_info.get('error')}")
+            st.rerun()
+
+    # --- سجل المحادثات ---
+    st.markdown("---")
+    st.markdown("#### سجل المحادثات")
+    for ch in store.list_chats():
+        col1, col2 = st.columns([5, 1])
+        if col1.button(ch["title"], key=f"open_{ch['id']}", use_container_width=True):
+            st.session_state.active_chat_id = ch["id"]
+            st.session_state.pop("agent", None)
+            st.rerun()
+        if col2.button("×", key=f"del_{ch['id']}"):
+            store.delete_chat(ch["id"], actor_role=current_chat.get("role", "general"))
+            if st.session_state.active_chat_id == ch["id"]:
+                st.session_state.pop("active_chat_id", None)
+                st.session_state.pop("agent", None)
+            st.rerun()
+
+    # --- مهام طويلة الأمد (Durable Execution) ---
+    st.markdown("---")
+    st.markdown("#### مهام طويلة الأمد")
+    with st.expander("إنشاء مهمة طويلة جديدة"):
+        goal_txt = st.text_input("الهدف العام للمهمة")
+        steps_txt = st.text_area(
+            "الخطوات (كل سطر خطوة)",
+            placeholder="1. فحص المصادر والبيانات\n2. تنفيذ الحسابات والتحليل\n3. صياغة التقرير النهائي",
+        )
+        if st.button("بدء المهمة", use_container_width=True):
+            steps_list = [s.strip() for s in steps_txt.splitlines() if s.strip()]
+            if goal_txt.strip() and steps_list:
+                store.create_long_job(
+                    goal_txt.strip(),
+                    steps_list,
+                    actor_role=current_chat.get("role", "general"),
+                )
+                st.rerun()
+
+    for job in store.list_jobs()[:5]:
+        done_cnt = sum(1 for s in job["steps"] if s["done"])
+        tot_cnt = len(job["steps"])
+        with st.expander(f"{job['goal']} ({done_cnt}/{tot_cnt} — {job['status']})"):
+            for s in job["steps"]:
+                icon = "✅" if s["done"] else "⏳"
+                st.write(f"{icon} {s['index'] + 1}. {s['title']}")
+                if s.get("output"):
+                    st.caption(f"النتيجة: {str(s['output'])[:180]}")
+
+            if job.get("status") != "completed":
+                if st.button(
+                    "استئناف المهمة بأمان",
+                    key=f"resume_job_{job['id']}",
+                    use_container_width=True,
+                ):
+                    store.resume_job(job["id"], actor_role=current_chat.get("role", "general"))
+                    st.rerun()
+
+            idx = job.get("current_step_index", 0)
+            if job["status"] in ("running", "paused") and idx < tot_cnt and api_key_ready and not no_gemini_mode:
+                if st.button(
+                    f"تنفيذ الخطوة {idx + 1}",
+                    key=f"run_step_{job['id']}_{idx}",
+                    use_container_width=True,
+                ):
+                    eng = _get_or_create_engine(model_name, current_chat["id"])
+                    step_prompt = (
+                        f"الهدف العام للمهمة طويلة الأمد: {job['goal']}\n"
+                        f"الخطوة الحالية المطلوب تنفيذها: {job['steps'][idx]['title']}\n"
+                        f"قدّم نتيجة واضحة ومباشرة لهذه الخطوة."
+                    )
+                    res = eng.ask_with_trace(
+                        step_prompt,
+                        mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
+                        role=current_chat.get("role", "general"),
+                    )
+                    store.mark_step_result(
+                        job["id"],
+                        idx,
+                        output=res["answer"],
+                        actor_role=current_chat.get("role", "general"),
+                    )
+                    st.rerun()
+
+# --- منطقة المحادثة الرئيسية ---
+st.header(current_chat.get("title", "محادثة جديدة"))
+st.caption(
+    f"الوكيل النشط: `{current_chat.get('role', 'general')}` | "
+    f"الوضع: `{current_chat.get('mode', 'متكيف')}` | "
+    f"النموذج: `{model_name}`"
+)
+
+if api_key_ready and not no_gemini_mode:
+    _get_or_create_engine(model_name, current_chat["id"])
+
+for m in current_chat.get("messages", []):
+    with st.chat_message(m["role"]):
+        st.markdown(m["content"])
+        _render_images_from_message(m)
+        _render_trace(m.get("trace") or [], m.get("evaluation"))
+
+uploaded_file = st.file_uploader(
+    "إرفاق ملف أو صورة للتحليل أو العرض الفوري",
+    type=["csv", "json", "txt", "png", "jpg", "jpeg", "webp"],
+    label_visibility="collapsed",
+)
+
+temp_file_path: str | None = None
+uploaded_is_image = False
+if uploaded_file is not None:
+    tmp_dir = Path(tempfile.gettempdir()) / "geolink_uploads"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    saved_tmp = tmp_dir / uploaded_file.name
+    saved_tmp.write_bytes(uploaded_file.getvalue())
+    temp_file_path = str(saved_tmp)
+    uploaded_is_image = saved_tmp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+    st.caption(f"الملف المرفق جاهز: `{temp_file_path}`")
+    if uploaded_is_image:
+        st.image(temp_file_path, caption=f"معاينة الصورة المرفقة: {uploaded_file.name}")
+
+user_prompt = st.chat_input("اسأل GeoLink AI أو اطلب صورة أو أرفق ملفاً...")
+
+if user_prompt:
+    effective_prompt = user_prompt
+    if temp_file_path:
+        effective_prompt = f"{user_prompt}\n\n[ملف مرفق متاح للقراءة عبر الأدوات: {temp_file_path}]"
+
+    user_msg = {"role": "user", "content": user_prompt}
+    if temp_file_path and uploaded_is_image:
+        user_msg["image_path"] = temp_file_path
+        user_msg["image_caption"] = uploaded_file.name if uploaded_file else "صورة مرفقة"
+
+    current_chat["messages"].append(user_msg)
+    if current_chat.get("title") == "محادثة جديدة":
+        current_chat["title"] = user_prompt[:36].strip() or "محادثة جديدة"
+    store.save_chat(current_chat)
+
+    with st.chat_message("user"):
+        st.markdown(user_prompt)
+        _render_images_from_message(user_msg)
+
+    if no_gemini_mode:
+        with st.chat_message("assistant"):
+            answer, trace, gen_img = _run_no_gemini_mode(user_prompt, temp_file_path)
+            assistant_msg = {"role": "assistant", "content": answer, "trace": trace}
+            if gen_img:
+                assistant_msg["image_path"] = gen_img
+                assistant_msg["image_caption"] = "الصورة المولّدة"
+            st.markdown(answer)
+            _render_images_from_message(assistant_msg)
+            _render_trace(trace)
+        current_chat["messages"].append(assistant_msg)
+        store.save_chat(current_chat)
+    elif not api_key_ready:
+        err = "يرجى ضبط متغير البيئة `GEMINI_API_KEY` أو اختيار **بدون Gemini (وضع محلي)**."
+        with st.chat_message("assistant"):
+            st.error(err)
+        current_chat["messages"].append({"role": "assistant", "content": err})
+        store.save_chat(current_chat)
+    else:
+        with st.chat_message("assistant"):
+            with st.spinner("يفكّر الوكيل وينفّذ الأدوات..."):
+                out = st.session_state.agent.ask_with_trace(
+                    effective_prompt,
+                    mode=current_chat.get("mode", "متكيف"),
+                    role=current_chat.get("role", "general"),
+                )
+
+            answer = out["answer"]
+            trace = out["trace"]
+            evaluation = out.get("evaluation")
+            assistant_msg = {
+                "role": "assistant",
+                "content": answer,
+                "trace": trace,
+                "evaluation": evaluation,
+            }
+            st.markdown(answer)
+            _render_images_from_message(assistant_msg)
+            _render_trace(trace, evaluation)
+
+        current_chat["messages"].append(assistant_msg)
+        store.save_chat(current_chat)
