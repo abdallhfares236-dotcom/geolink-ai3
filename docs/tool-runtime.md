@@ -1,0 +1,70 @@
+# GeoLink Tool Runtime
+
+## Purpose
+
+The tool runtime provides a small, explicit boundary between GeoLink orchestration and callable capabilities. Tools must be registered by trusted application code before they can be resolved or invoked.
+
+## Components
+
+- `ToolDefinition`: declarative metadata, input schema, required permission, approval flag, and idempotency declaration.
+- `ToolRegistry`: stores tool definitions and optional trusted handlers. Registration never invokes a handler.
+- `ToolRouter`: resolves only registered tool names.
+- `ToolExecutionEngine`: validates arguments, checks role permissions and approval requirements, then simulates by default or invokes a trusted handler in explicitly selected live mode.
+- `GeoLinkOrchestrator`: exposes `list_registered_tools()` and `execute_tool()` and creates a mock-mode engine by default.
+
+## Safe default
+
+`ToolExecutionEngine(registry)` uses `mode="mock"`. Mock mode does not invoke handlers and returns `status="simulated"`. The orchestrator also defaults to mock mode. Do not change production applications to live mode until each handler has been reviewed and its external effects, credentials, network access, and failure behavior are controlled.
+
+## Permissions and approvals
+
+Roles are currently an internal allow-list in `tool_runtime.py`. A tool declares one permission. Tools marked `requires_approval=True` require the caller to pass `approved=True`. This is a basic in-process gate, not yet a complete identity, policy, or human-approval service. The caller must not accept an arbitrary model-generated approval flag as human consent.
+
+## Input validation and audit
+
+The registry rejects malformed object schemas and the engine validates JSON-compatible object arguments, required keys, property types, simple string limits/enums, numeric bounds, and maximum serialized input size. This is a deliberately small schema subset, not full JSON Schema.
+
+Audit events are held in process memory and are bounded to the most recent 2,000 entries. Secret-like keys are redacted; raw argument values are not intentionally written to audit events. This is not durable audit storage.
+
+Idempotency results are cached in process memory only. They do not survive restarts and are not safe as a distributed exactly-once mechanism.
+
+## Execution boundary — important limitations
+
+- Live handlers run directly in the current Python process.
+- There is no subprocess/container sandbox, OS-level isolation, or network policy enforcement.
+- `max_runtime_sec` is checked only after a handler returns. It cannot interrupt or kill a stuck handler and is not a hard timeout.
+- The role map is not yet connected to authenticated user identities or the existing governance manager.
+- Approval is a boolean API argument, not a signed approval record or approval workflow.
+- The runtime does not yet provide durable queues, retries, distributed locks, or persistent execution state.
+
+Never register model-generated code, arbitrary plugins, shell commands, or untrusted callbacks as live handlers. Before enabling untrusted or long-running execution, implement isolated workers (for example, short-lived containers or a separately managed worker service), enforce resource and network limits outside the Python process, and persist approvals, idempotency, and audit records.
+
+## Minimal example
+
+```python
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+
+registry = ToolRegistry()
+registry.register(
+    ToolDefinition(
+        name="demo.echo",
+        description="A harmless demonstration tool",
+        input_schema={
+            "type": "object",
+            "properties": {"message": {"type": "string", "maxLength": 100}},
+            "required": ["message"],
+            "additionalProperties": False,
+        },
+    ),
+    handler=lambda message: {"echo": message},
+)
+
+# Safe default: handler is not called.
+engine = ToolExecutionEngine(registry)
+result = engine.execute("demo.echo", {"message": "hello"})
+assert result["status"] == "simulated"
+```
+
+## Verification
+
+The offline test suite covers registration, mock behavior, unknown-tool denial, permission and approval gates, schema validation, idempotency replay, redaction, and the orchestrator bridge. GitHub Actions is the authoritative test result for the branch. Live-mode tests use only harmless in-process test handlers; they do not establish sandbox security.
