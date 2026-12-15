@@ -150,13 +150,7 @@ class ModelGateway:
         import urllib.parse
         import urllib.request
 
-        default_model, canonical_base_url = self.PROVIDER_DEFAULTS[provider]
-        if base_url is not None:
-            supplied = str(base_url).strip().rstrip("/")
-            canonical = canonical_base_url.rstrip("/")
-            if supplied != canonical:
-                return {"ok": False, "error": "رُفض عنوان base_url؛ يجب استخدام عنوان المزود الرسمي فقط.", "retryable": False}
-        base_url = canonical_base_url
+        default_model, base_url = self.PROVIDER_DEFAULTS[provider]
         model = (model_name or default_model).strip()
         if provider == "gemini":
             query = urllib.parse.urlencode({"key": api_key})
@@ -231,6 +225,19 @@ class ModelGateway:
         if selected not in self.PROVIDER_DEFAULTS:
             return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
                     "provider": selected, "attempts": 0}
+
+        _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]
+        if base_url is not None:
+            supplied = str(base_url).strip().rstrip("/")
+            canonical = canonical_base_url.rstrip("/")
+            if supplied != canonical:
+                return {
+                    "ok": False,
+                    "error": "رُفض عنوان base_url؛ يجب استخدام عنوان المزود الرسمي فقط.",
+                    "provider": selected,
+                    "attempts": 0,
+                    "retryable": False,
+                }
 
         key = self._provider_key(selected, api_key)
         if not key:
