@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: geolink-baseline-${{ github.ref }}
+  group: geolink-baseline-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,13 +22,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
       - name: Install development requirements
         run: python -m pip install -r requirements-dev.txt
-      - name: Run offline baseline checks
-        run: python -m pytest -q tests/test_repo_sanity.py
+      - name: Run offline test suite
+        run: python -m pytest -q
