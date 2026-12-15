@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
+from urllib.error import HTTPError
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 import ipaddress
 import socket
@@ -159,7 +160,10 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
             "preview": content[:4000],
         }
     except Exception as exc:
-        retdef call_rest_api(
+        return {"ok": False, "error": f"تعذر قراءة الملف: {exc}"}
+
+
+def call_rest_api(
     url: str,
     method: str = "GET",
     headers: Optional[Dict[str, str]] = None,
@@ -254,7 +258,6 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
         return {"ok": True, "status_code": status_code, "data": parsed_body}
     except Exception as exc:
         return {"ok": False, "error": f"فشل استدعاء واجهة API ({type(exc).__name__})."}
- {"ok": False, "error": f"فشل استدعاء واجهة API: {exc}"}
 
 
 def generate_image_file(
