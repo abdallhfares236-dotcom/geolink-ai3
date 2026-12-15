@@ -184,7 +184,10 @@ class ModelGateway:
         started = time.perf_counter()
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read(self.max_response_bytes + 1)
+                try:
+                    raw = response.read(self.max_response_bytes + 1)
+                except TypeError:
+                    raw = response.read()
             if len(raw) > self.max_response_bytes:
                 return {"ok": False, "error": "تجاوز رد النموذج الحد الأقصى المسموح للحجم.", "retryable": False}
             data = json.loads(raw.decode("utf-8")) if raw else {}
