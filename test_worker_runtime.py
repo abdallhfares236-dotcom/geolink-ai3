@@ -122,3 +122,24 @@ def test_registry_rejects_malformed_definition_fields(definition):
     registry = WorkerRegistry()
     with pytest.raises((TypeError, ValueError)):
         registry.register(definition, lambda payload, context: {})
+
+
+
+def test_dispatcher_redacts_secrets_from_worker_errors(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+
+    def failing_handler(payload, context):
+        raise RuntimeError("provider api_key=very-secret-value rejected")
+
+    registry.register(
+        WorkerDefinition("researcher-9", "Researcher", "researcher", ("research.secret",)),
+        failing_handler,
+    )
+    queue.enqueue("research.secret", {"topic": "redaction"})
+    result = WorkerDispatcher(queue, registry).dispatch_once("runtime-secret")
+
+    assert result["status"] == "queued"
+    assert "very-secret-value" not in result["error"]
+    assert "api_key=[REDACTED]" in result["error"]
+    assert "very-secret-value" not in result["job"]["last_error"]
