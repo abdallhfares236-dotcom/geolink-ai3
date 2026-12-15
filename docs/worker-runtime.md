@@ -39,3 +39,8 @@ print(WorkerDispatcher(queue, registry).dispatch_once("worker-process-1"))
 ```
 
 The example handler is a trusted, application-defined mock. Provider integration, tool permission enforcement, and isolated execution are intentionally separate future steps.
+
+
+## Orchestrator integration
+
+The orchestrator accepts an optional `worker_dispatcher` alongside an explicitly configured `task_queue`. It validates that both components share the exact same queue instance. Call `dispatch_background_task(worker_id)` to claim and process at most one supported task. If no dispatcher is configured, dispatch fails closed with a clear runtime error; the orchestrator never creates a queue or worker registry implicitly.
