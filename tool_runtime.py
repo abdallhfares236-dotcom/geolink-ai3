@@ -70,10 +70,30 @@ class ToolRegistry:
         schema = definition.input_schema
         if not isinstance(schema, Mapping) or schema.get("type") != "object":
             raise ValueError("input_schema must be an object schema")
-        if not isinstance(schema.get("properties", {}), Mapping):
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        if not isinstance(properties, Mapping):
             raise ValueError("schema properties must be an object")
-        if not isinstance(schema.get("required", []), list):
-            raise ValueError("schema required must be a list")
+        if not isinstance(required, list) or any(not isinstance(key, str) for key in required):
+            raise ValueError("schema required must be a list of names")
+        if any(key not in properties for key in required):
+            raise ValueError("required fields must exist in properties")
+        if not isinstance(schema.get("additionalProperties", False), bool):
+            raise ValueError("additionalProperties must be a boolean")
+        supported_types = {"string", "integer", "number", "boolean", "object", "array", "null"}
+        for key, rule in properties.items():
+            if not isinstance(key, str) or not isinstance(rule, Mapping):
+                raise ValueError("each property must have an object rule")
+            expected = rule.get("type")
+            if expected is not None and expected not in supported_types:
+                raise ValueError("unsupported property type")
+            if "maxLength" in rule and (
+                not isinstance(rule["maxLength"], int) or isinstance(rule["maxLength"], bool)
+                or rule["maxLength"] < 0
+            ):
+                raise ValueError("maxLength must be a non-negative integer")
+            if "enum" in rule and not isinstance(rule["enum"], list):
+                raise ValueError("enum must be a list")
         self._tools[definition.name] = RegisteredTool(definition, handler)
 
     def get(self, name: str) -> Optional[RegisteredTool]:
