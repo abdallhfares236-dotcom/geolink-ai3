@@ -3,7 +3,9 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener
+import ipaddress
+import socket
 
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
@@ -157,59 +159,102 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
             "preview": content[:4000],
         }
     except Exception as exc:
-        return {"ok": False, "error": f"تعذر قراءة الملف: {exc}"}
-
-
-def call_rest_api(
+        retdef call_rest_api(
     url: str,
     method: str = "GET",
     headers: Optional[Dict[str, str]] = None,
     payload: Optional[Dict[str, Any]] = None,
     timeout_sec: int = 15,
 ) -> Dict[str, Any]:
-    """يرسل طلباً خارجياً إلى واجهة REST API ويعيد الاستجابة المهيكلة."""
+    """ينفذ طلب HTTPS إلى نطاق موثوق ومصرح به فقط، مع حدود للوقت والحجم ومنع التحويلات."""
     if not url or not isinstance(url, str):
         return {"ok": False, "error": "الرابط url مطلوب."}
 
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return {"ok": False, "error": "الرابط يجب أن يبدأ بـ http:// أو https:// ويحتوي على نطاق صالح."}
-
-    clean_method = (method or "GET").strip().upper()
-    if clean_method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
-        return {"ok": False, "error": f"الطريقة HTTP '{clean_method}' غير مدعومة."}
-
-    req_headers: Dict[str, str] = {"User-Agent": "GeoLink-AI/1.0"}
-    if isinstance(headers, dict):
-        for k, v in headers.items():
-            if isinstance(k, str) and isinstance(v, str):
-                req_headers[k] = v
-
-    data_bytes: Optional[bytes] = None
-    if payload is not None and clean_method != "GET":
-        req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
-        data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-
-    safe_timeout = max(3, min(int(timeout_sec or 15), 60))
-
     try:
-        request = Request(url=url.strip(), data=data_bytes, headers=req_headers, method=clean_method)
-        with urlopen(request, timeout=safe_timeout) as response:
-            status_code = response.getcode()
-            body_text = response.read().decode("utf-8", errors="replace")
+        parsed = urlparse(url.strip())
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if (
+            parsed.scheme != "https"
+            or not host
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+        ):
+            return {"ok": False, "error": "يُسمح بروابط HTTPS صريحة فقط، دون بيانات اعتماد أو أجزاء URL."}
 
+        allowed_hosts = {
+            item.strip().lower().rstrip(".")
+            for item in os.getenv("GEOLINK_ALLOWED_API_HOSTS", "").split(",")
+            if item.strip()
+        }
+        if not allowed_hosts or host not in allowed_hosts:
+            return {"ok": False, "error": "النطاق غير مصرح به. أضفه صراحةً إلى GEOLINK_ALLOWED_API_HOSTS."}
+
+        # Fail closed if DNS cannot be resolved or any answer is not globally routable.
+        try:
+            addresses = {
+                item[4][0]
+                for item in socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+            }
+        except OSError:
+            return {"ok": False, "error": "تعذر التحقق من عنوان النطاق."}
+        if not addresses or any(not ipaddress.ip_address(addr).is_global for addr in addresses):
+            return {"ok": False, "error": "رُفض النطاق لأنه يحل إلى عنوان IP غير عام أو غير آمن."}
+
+        clean_method = (method or "GET").strip().upper()
+        if clean_method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+            return {"ok": False, "error": f"طريقة HTTP غير مدعومة: {clean_method}."}
+
+        req_headers: Dict[str, str] = {"User-Agent": "GeoLink-AI/1.0"}
+        if isinstance(headers, dict):
+            for key, value in headers.items():
+                if isinstance(key, str) and isinstance(value, str):
+                    if key.lower() in ("host", "connection", "content-length", "transfer-encoding"):
+                        return {"ok": False, "error": "رُفض ترويس HTTP محجوز."}
+                    req_headers[key] = value
+
+        data_bytes: Optional[bytes] = None
+        if payload is not None and clean_method != "GET":
+            data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            if len(data_bytes) > 256 * 1024:
+                return {"ok": False, "error": "حجم الطلب يتجاوز الحد المسموح."}
+            req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
+
+        safe_timeout = max(3, min(int(timeout_sec or 15), 30))
+        request = Request(
+            url=url.strip(),
+            data=data_bytes,
+            headers=req_headers,
+            method=clean_method,
+        )
+
+        class _NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, response_headers, new_url):
+                return None
+
+        opener = build_opener(_NoRedirect())
+        try:
+            with opener.open(request, timeout=safe_timeout) as response:
+                status_code = response.getcode()
+                raw_body = response.read(1_048_577)
+        except HTTPError as exc:
+            # Redirects and HTTP errors are deliberately not followed or returned verbatim.
+            if 300 <= exc.code < 400:
+                return {"ok": False, "status_code": exc.code, "error": "رُفضت إعادة توجيه HTTP."}
+            return {"ok": False, "status_code": exc.code, "error": "أعاد الخادم المستهدف استجابة HTTP غير ناجحة."}
+
+        if len(raw_body) > 1_048_576:
+            return {"ok": False, "error": "تجاوز رد API الحد الأقصى المسموح للحجم."}
+        body_text = raw_body.decode("utf-8", errors="replace")
         try:
             parsed_body: Any = json.loads(body_text)
-        except Exception:
+        except (ValueError, TypeError):
             parsed_body = body_text[:4000]
 
-        return {
-            "ok": True,
-            "status_code": status_code,
-            "data": parsed_body,
-        }
+        return {"ok": True, "status_code": status_code, "data": parsed_body}
     except Exception as exc:
-        return {"ok": False, "error": f"فشل استدعاء واجهة API: {exc}"}
+        return {"ok": False, "error": f"فشل استدعاء واجهة API ({type(exc).__name__})."}
+ {"ok": False, "error": f"فشل استدعاء واجهة API: {exc}"}
 
 
 def generate_image_file(
