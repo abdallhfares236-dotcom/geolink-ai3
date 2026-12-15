@@ -1,0 +1,115 @@
+import pytest
+
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "message": {"type": "string", "maxLength": 40},
+        "count": {"type": "integer", "minimum": 1, "maximum": 5},
+    },
+    "required": ["message"],
+    "additionalProperties": False,
+}
+
+
+def definition(**overrides):
+    values = {
+        "name": "demo.echo",
+        "description": "A harmless test tool",
+        "input_schema": SCHEMA,
+        "permission": "execute_safe",
+        "requires_approval": False,
+        "idempotent": False,
+    }
+    values.update(overrides)
+    return ToolDefinition(**values)
+
+
+def test_registration_does_not_execute_handler():
+    calls = []
+    registry = ToolRegistry()
+    registry.register(definition(), handler=lambda **kwargs: calls.append(kwargs))
+    assert calls == []
+    assert registry.list_tools()[0]["has_handler"] is True
+
+
+def test_mock_mode_never_invokes_handler():
+    calls = []
+    registry = ToolRegistry()
+    registry.register(definition(), handler=lambda **kwargs: calls.append(kwargs))
+    result = ToolExecutionEngine(registry).execute(
+        "demo.echo", {"message": "hello"}
+    )
+    assert result["status"] == "simulated"
+    assert calls == []
+
+
+def test_unknown_tools_are_denied():
+    engine = ToolExecutionEngine(ToolRegistry())
+    result = engine.execute("system.shell", {})
+    assert result["status"] == "denied"
+
+
+def test_sensitive_tool_requires_explicit_approval():
+    registry = ToolRegistry()
+    registry.register(definition(requires_approval=True), handler=lambda **kwargs: "done")
+    engine = ToolExecutionEngine(registry, mode="live")
+    denied = engine.execute("demo.echo", {"message": "hello"})
+    assert denied["status"] == "approval_required"
+    allowed = engine.execute("demo.echo", {"message": "hello"}, approved=True)
+    assert allowed["status"] == "completed"
+
+
+def test_role_permission_is_enforced():
+    registry = ToolRegistry()
+    registry.register(definition(permission="approve_sensitive"), handler=lambda **kwargs: "done")
+    engine = ToolExecutionEngine(registry, mode="live")
+    result = engine.execute("demo.echo", {"message": "hello"}, actor_role="general")
+    assert result["status"] == "denied"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"count": 2},
+        {"message": 42},
+        {"message": "hello", "unexpected": True},
+        {"message": "x" * 41},
+        {"message": "hello", "count": 0},
+    ],
+)
+def test_schema_validation_rejects_invalid_arguments(arguments):
+    registry = ToolRegistry()
+    registry.register(definition())
+    result = ToolExecutionEngine(registry).execute("demo.echo", arguments)
+    assert result["status"] == "invalid"
+
+
+def test_live_execution_and_idempotency_replay():
+    calls = []
+    registry = ToolRegistry()
+    registry.register(
+        definition(idempotent=True),
+        handler=lambda **kwargs: calls.append(kwargs) or {"echo": kwargs["message"]},
+    )
+    engine = ToolExecutionEngine(registry, mode="live")
+    first = engine.execute(
+        "demo.echo", {"message": "hello"}, idempotency_key="request-1"
+    )
+    second = engine.execute(
+        "demo.echo", {"message": "hello"}, idempotency_key="request-1"
+    )
+    assert first["status"] == "completed"
+    assert second == first
+    assert len(calls) == 1
+
+
+def test_audit_redacts_secret_values():
+    registry = ToolRegistry()
+    registry.register(definition())
+    engine = ToolExecutionEngine(registry)
+    engine.execute("demo.echo", {"message": "hello", "api_key": "do-not-log"})
+    events = engine.list_audit_events()
+    assert "do-not-log" not in str(events)
