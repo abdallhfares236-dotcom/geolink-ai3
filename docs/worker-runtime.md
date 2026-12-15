@@ -1,0 +1,41 @@
+# GeoLink Worker Runtime
+
+## Purpose
+
+`worker_runtime.py` adds a small, offline-first dispatch layer between the persistent task queue and reviewed worker implementations.
+
+## Safety model
+
+- A worker is registered only with an explicit, trusted Python callable supplied by application code.
+- Registration never invokes the handler.
+- Task payloads are treated strictly as JSON data. The dispatcher never imports, evaluates, compiles, or executes payload strings or model-generated code.
+- Unknown task types are not claimed; they remain queued until a matching worker is registered.
+- Worker handlers run in the current Python process. They are trusted application code, **not sandboxed**. Do not register model-generated or user-supplied code as a handler.
+- The first version does not provide OS-level isolation, process supervision, network restrictions, or hard execution timeouts. A future live execution layer must use a separate process/container/remote worker with resource and network controls.
+- The queue's lease and heartbeat rules still apply. Long-running handlers must call `context.heartbeat()` periodically.
+- Results and errors are stored in the SQLite queue. Do not place credentials or secrets in task payloads or returned results.
+
+## Components
+
+- `WorkerDefinition`: stable identity, role, task-type routes, capabilities, and provider label.
+- `WorkerRegistry`: validates definitions and enforces one registered worker per task type.
+- `WorkerContext`: exposes job identity and a lease heartbeat callback.
+- `WorkerDispatcher`: claims only task types registered in the registry, invokes the matching trusted handler, and records completion or retry/failure.
+
+## Minimal example
+
+```python
+from task_queue import SQLiteTaskQueue
+from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+queue = SQLiteTaskQueue("data/geolink_jobs.sqlite3")
+registry = WorkerRegistry()
+registry.register(
+    WorkerDefinition("researcher-1", "Researcher", "researcher", ("research",)),
+    lambda payload, context: {"summary": "Mock result for " + payload["goal"]},
+)
+queue.enqueue("research", {"goal": "map the architecture"})
+print(WorkerDispatcher(queue, registry).dispatch_once("worker-process-1"))
+```
+
+The example handler is a trusted, application-defined mock. Provider integration, tool permission enforcement, and isolated execution are intentionally separate future steps.
