@@ -5,6 +5,7 @@ It is a persistence/coordination primitive, not a sandbox or distributed workflo
 """
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import sqlite3
 import time
@@ -37,7 +38,7 @@ class SQLiteTaskQueue:
         return conn
 
     def _initialize(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute(
                 """
