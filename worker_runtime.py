@@ -124,7 +124,7 @@ class WorkerDispatcher:
     def _safe_error(exc: Exception) -> str:
         message = str(exc)
         message = re.sub(
-            r"(?i)(api[_-]?key|token|password|secret|authorization)\\s*[:=]\\s*[^\\s,;]+",
+            r"(?i)(api[_-]?key|token|password|secret|authorization)\s*[:=]\s*[^\s,;]+",
             r"\\1=[REDACTED]",
             message,
         )
