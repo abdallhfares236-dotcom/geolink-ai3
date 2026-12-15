@@ -16,6 +16,7 @@ from github_self_evolver import GitHubSelfEvolver
 from memory_store import GeoLinkMemoryStore
 from model_gateway import ModelGateway
 from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+from task_queue import SQLiteTaskQueue
 
 
 def _clean_text(value: str | None) -> str:
@@ -772,6 +773,7 @@ class GeoLinkOrchestrator:
         search_helper: LiveWebSearchHelper | None = None,
         tool_registry: ToolRegistry | None = None,
         tool_engine: ToolExecutionEngine | None = None,
+        task_queue: SQLiteTaskQueue | None = None,
     ) -> None:
         self.gateway = gateway or ModelGateway()
         self.memory = memory or GeoLinkMemoryStore()
@@ -793,11 +795,41 @@ class GeoLinkOrchestrator:
             self.tool_registry,
             mode="mock",
         )
+        # Queue persistence is opt-in; constructing the orchestrator creates no DB file.
+        self.task_queue = task_queue
 
         self.planner = PlannerAgent(self.gateway)
         self.researcher = ResearchAgent(self.gateway, search_helper=self.search_helper)
         self.coder = CoderAgent(self.gateway)
         self.security_reviewer = SecurityReviewerAgent(self.gateway)
+
+    def enqueue_background_task(
+        self,
+        task_type: str,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+        max_attempts: int = 3,
+    ) -> dict[str, Any]:
+        """Persist a background task when a queue was explicitly configured."""
+        if self.task_queue is None:
+            raise RuntimeError("No persistent task queue is configured")
+        return self.task_queue.enqueue(
+            task_type,
+            payload,
+            idempotency_key=idempotency_key,
+            max_attempts=max_attempts,
+        )
+
+    def claim_background_task(
+        self,
+        worker_id: str,
+        lease_seconds: float = 60.0,
+    ) -> dict[str, Any] | None:
+        """Claim one queued task for an external worker; this does not execute it."""
+        if self.task_queue is None:
+            raise RuntimeError("No persistent task queue is configured")
+        return self.task_queue.claim_next(worker_id, lease_seconds=lease_seconds)
 
     def list_registered_tools(self) -> list[dict[str, Any]]:
         """Return metadata for tools explicitly registered with GeoLink."""
