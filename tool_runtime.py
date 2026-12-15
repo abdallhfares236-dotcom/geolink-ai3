@@ -1,0 +1,287 @@
+"""Governed tool registry and execution primitives for GeoLink AI.
+
+Registration is declarative: handlers are never invoked by registration.
+The default execution mode is mock. This module does not sandbox Python handlers;
+live handlers must be trusted, reviewed functions with their own resource limits.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+import time
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+
+_PERMISSION_BY_ROLE = {
+    "general": {"read", "plan", "execute_safe", "propose_change"},
+    "researcher": {"read", "plan", "execute_safe"},
+    "coder": {"read", "plan", "execute_safe", "propose_change", "run_sandbox"},
+    "tester": {"read", "plan", "execute_safe", "verify", "run_sandbox"},
+    "admin": {"read", "plan", "execute_safe", "verify", "run_sandbox",
+              "propose_change", "approve_sensitive"},
+}
+_SECRET_KEY = re.compile(r"(secret|token|password|api[_-]?key|authorization|cookie)", re.I)
+_NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
+_MAX_INPUT_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True)
+class ToolDefinition:
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
+    permission: str = "execute_safe"
+    requires_approval: bool = False
+    idempotent: bool = False
+
+
+@dataclass(frozen=True)
+class RegisteredTool:
+    definition: ToolDefinition
+    handler: Optional[Callable[..., Any]] = None
+
+
+class ToolRegistry:
+    """Stores reviewed tool definitions and optional trusted handlers."""
+
+    def __init__(self) -> None:
+        self._tools: Dict[str, RegisteredTool] = {}
+
+    def register(
+        self,
+        definition: ToolDefinition,
+        handler: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        if not isinstance(definition, ToolDefinition):
+            raise TypeError("definition must be a ToolDefinition")
+        if not _NAME.fullmatch(definition.name):
+            raise ValueError("invalid tool name")
+        if definition.name in self._tools:
+            raise ValueError("tool already registered")
+        if not definition.description.strip():
+            raise ValueError("tool description is required")
+        if definition.permission not in {
+            "read", "plan", "execute_safe", "verify", "run_sandbox",
+            "propose_change", "approve_sensitive",
+        }:
+            raise ValueError("unknown permission")
+        schema = definition.input_schema
+        if not isinstance(schema, Mapping) or schema.get("type") != "object":
+            raise ValueError("input_schema must be an object schema")
+        if not isinstance(schema.get("properties", {}), Mapping):
+            raise ValueError("schema properties must be an object")
+        if not isinstance(schema.get("required", []), list):
+            raise ValueError("schema required must be a list")
+        self._tools[definition.name] = RegisteredTool(definition, handler)
+
+    def get(self, name: str) -> Optional[RegisteredTool]:
+        return self._tools.get(name)
+
+    def list_tools(self) -> List[Dict[str, Any]]:
+        return [
+            {
+                "name": item.definition.name,
+                "description": item.definition.description,
+                "permission": item.definition.permission,
+                "requires_approval": item.definition.requires_approval,
+                "idempotent": item.definition.idempotent,
+                "input_schema": dict(item.definition.input_schema),
+                "has_handler": item.handler is not None,
+            }
+            for item in self._tools.values()
+        ]
+
+
+class ToolRouter:
+    """Resolves only explicitly registered tool names."""
+
+    def __init__(self, registry: ToolRegistry) -> None:
+        self.registry = registry
+
+    def resolve(self, tool_name: str) -> RegisteredTool:
+        item = self.registry.get(tool_name)
+        if item is None:
+            raise KeyError("tool is not registered")
+        return item
+
+
+class ToolExecutionEngine:
+    """Mock-first executor with RBAC, approval gates, limits and audit events."""
+
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        mode: str = "mock",
+        max_input_bytes: int = _MAX_INPUT_BYTES,
+        max_runtime_sec: float = 30.0,
+    ) -> None:
+        if mode not in {"mock", "live"}:
+            raise ValueError("mode must be 'mock' or 'live'")
+        self.router = ToolRouter(registry)
+        self.mode = mode
+        self.max_input_bytes = max(1, min(int(max_input_bytes), _MAX_INPUT_BYTES))
+        self.max_runtime_sec = max(0.1, min(float(max_runtime_sec), 300.0))
+        self._idempotency: Dict[str, Dict[str, Any]] = {}
+        self._audit: List[Dict[str, Any]] = []
+
+    @staticmethod
+    def _has_permission(role: str, permission: str) -> bool:
+        return permission in _PERMISSION_BY_ROLE.get(role, _PERMISSION_BY_ROLE["general"])
+
+    @staticmethod
+    def _matches_type(value: Any, expected: str) -> bool:
+        checks = {
+            "string": lambda v: isinstance(v, str),
+            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+            "boolean": lambda v: isinstance(v, bool),
+            "object": lambda v: isinstance(v, dict),
+            "array": lambda v: isinstance(v, list),
+            "null": lambda v: v is None,
+        }
+        return checks.get(expected, lambda _v: False)(value)
+
+    def _validate_args(self, schema: Mapping[str, Any], args: Any) -> Optional[str]:
+        if not isinstance(args, dict):
+            return "arguments must be an object"
+        try:
+            encoded = json.dumps(args, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            return "arguments must be JSON-compatible"
+        if len(encoded) > self.max_input_bytes:
+            return "input exceeds configured size limit"
+
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        for key in required:
+            if key not in args:
+                return "missing required argument"
+        if schema.get("additionalProperties", False) is False:
+            if any(key not in properties for key in args):
+                return "unknown argument"
+        for key, value in args.items():
+            rule = properties.get(key)
+            if rule is None:
+                continue
+            expected = rule.get("type") if isinstance(rule, Mapping) else None
+            if expected and not self._matches_type(value, expected):
+                return "argument type mismatch"
+            if isinstance(value, str):
+                if len(value) > int(rule.get("maxLength", self.max_input_bytes)):
+                    return "string argument exceeds length limit"
+                if "enum" in rule and value not in rule["enum"]:
+                    return "argument value is not allowed"
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if "minimum" in rule and value < rule["minimum"]:
+                    return "argument is below minimum"
+                if "maximum" in rule and value > rule["maximum"]:
+                    return "argument exceeds maximum"
+        return None
+
+    @staticmethod
+    def _redact(value: Any, depth: int = 0) -> Any:
+        if depth > 5:
+            return "[depth-limited]"
+        if isinstance(value, dict):
+            return {
+                str(key): ("[REDACTED]" if _SECRET_KEY.search(str(key))
+                           else ToolExecutionEngine._redact(item, depth + 1))
+                for key, item in list(value.items())[:50]
+            }
+        if isinstance(value, list):
+            return [ToolExecutionEngine._redact(item, depth + 1) for item in value[:50]]
+        if isinstance(value, str):
+            return value[:500]
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        return "[unsupported]"
+
+    def _record(self, actor: str, tool: str, status: str, details: Dict[str, Any]) -> None:
+        self._audit.append({
+            "timestamp": time.time(),
+            "actor_role": actor,
+            "tool": tool,
+            "status": status,
+            "details": self._redact(details),
+        })
+        self._audit = self._audit[-2000:]
+
+    def execute(
+        self,
+        tool_name: str,
+        arguments: Optional[Dict[str, Any]] = None,
+        actor_role: str = "general",
+        approved: bool = False,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        args = arguments if arguments is not None else {}
+        try:
+            registered = self.router.resolve(tool_name)
+        except KeyError:
+            self._record(actor_role, tool_name, "denied", {"reason": "not_registered"})
+            return {"ok": False, "status": "denied", "error": "الأداة غير مسجلة."}
+
+        definition = registered.definition
+        validation_error = self._validate_args(definition.input_schema, args)
+        if validation_error:
+            self._record(actor_role, tool_name, "invalid", {"reason": validation_error})
+            return {"ok": False, "status": "invalid", "error": validation_error}
+
+        if not self._has_permission(actor_role, definition.permission):
+            self._record(actor_role, tool_name, "denied", {"reason": "permission"})
+            return {"ok": False, "status": "denied", "error": "لا يملك الدور صلاحية هذه الأداة."}
+
+        if definition.requires_approval and not approved:
+            self._record(actor_role, tool_name, "approval_required", {"reason": "human_approval"})
+            return {"ok": False, "status": "approval_required", "error": "تتطلب الأداة موافقة بشرية صريحة."}
+
+        key = None
+        if idempotency_key:
+            if not definition.idempotent:
+                return {"ok": False, "status": "invalid", "error": "الأداة لا تعلن دعم idempotency."}
+            if not isinstance(idempotency_key, str) or not (1 <= len(idempotency_key) <= 128):
+                return {"ok": False, "status": "invalid", "error": "مفتاح idempotency غير صالح."}
+            key = hashlib.sha256(f"{tool_name}:{idempotency_key}".encode()).hexdigest()
+            if key in self._idempotency:
+                self._record(actor_role, tool_name, "replayed", {"idempotency": True})
+                return dict(self._idempotency[key])
+
+        if self.mode == "mock":
+            result = {
+                "ok": True,
+                "status": "simulated",
+                "tool": tool_name,
+                "message": "Mock Mode: لم يتم تنفيذ أي أثر خارجي.",
+            }
+            self._record(actor_role, tool_name, "simulated", {"argument_keys": list(args)})
+            if key:
+                self._idempotency[key] = dict(result)
+            return result
+
+        if registered.handler is None:
+            self._record(actor_role, tool_name, "unavailable", {"reason": "no_handler"})
+            return {"ok": False, "status": "unavailable", "error": "لا يوجد منفذ موثوق مسجل لهذه الأداة."}
+
+        started = time.monotonic()
+        try:
+            result_value = registered.handler(**args)
+        except Exception as exc:
+            self._record(actor_role, tool_name, "failed", {"exception_type": type(exc).__name__})
+            return {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة."}
+
+        elapsed = time.monotonic() - started
+        if elapsed > self.max_runtime_sec:
+            self._record(actor_role, tool_name, "timeout_exceeded", {"elapsed_sec": round(elapsed, 3)})
+            return {"ok": False, "status": "timeout_exceeded", "error": "تجاوز التنفيذ حد الزمن بعد عودة المنفذ."}
+
+        result = {"ok": True, "status": "completed", "result": result_value}
+        self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)})
+        if key:
+            self._idempotency[key] = dict(result)
+        return result
+
+    def list_audit_events(self, limit: int = 50) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(int(limit or 50), 500))
+        return list(reversed(self._audit[-safe_limit:]))
