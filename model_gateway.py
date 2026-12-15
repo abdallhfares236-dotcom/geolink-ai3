@@ -150,7 +150,13 @@ class ModelGateway:
         import urllib.parse
         import urllib.request
 
-        default_model, base_url = self.PROVIDER_DEFAULTS[provider]
+        default_model, canonical_base_url = self.PROVIDER_DEFAULTS[provider]
+        if base_url is not None:
+            supplied = str(base_url).strip().rstrip("/")
+            canonical = canonical_base_url.rstrip("/")
+            if supplied != canonical:
+                return {"ok": False, "error": "رُفض عنوان base_url؛ يجب استخدام عنوان المزود الرسمي فقط.", "retryable": False}
+        base_url = canonical_base_url
         model = (model_name or default_model).strip()
         if provider == "gemini":
             query = urllib.parse.urlencode({"key": api_key})
