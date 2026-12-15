@@ -134,9 +134,20 @@ class SQLiteTaskQueue:
             conn.commit()
         return {"created": True, "job": self._decode(row)}
 
-    def claim_next(self, worker_id: str, lease_seconds: float = 60.0) -> dict[str, Any] | None:
+    def claim_next(
+        self,
+        worker_id: str,
+        lease_seconds: float = 60.0,
+        task_types: list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, Any] | None:
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 120:
             raise ValueError("worker_id must be a non-empty string of at most 120 characters")
+        if task_types is not None:
+            if not isinstance(task_types, (list, tuple)) or not task_types:
+                raise ValueError("task_types must be a non-empty list or tuple when provided")
+            if any(not isinstance(item, str) or not item.strip() for item in task_types):
+                raise ValueError("task_types must contain non-empty strings")
+            task_types = tuple(dict.fromkeys(item.strip() for item in task_types))
         lease = max(1.0, min(float(lease_seconds), 3600.0))
         now = time.time()
         with self._connect() as conn:
@@ -150,15 +161,23 @@ class SQLiteTaskQueue:
                 """,
                 (now, now),
             )
+            type_filter = ""
+            query_args: list[Any] = [now, now]
+            if task_types is not None:
+                placeholders = ",".join("?" for _ in task_types)
+                type_filter = f" AND task_type IN ({placeholders})"
+                query_args.extend(task_types)
             row = conn.execute(
-                """
+                f"""
                 SELECT * FROM geolink_jobs
-                WHERE (status='queued' AND available_at <= ?)
-                   OR (status='running' AND lease_until <= ? AND attempts < max_attempts)
+                WHERE (
+                    (status='queued' AND available_at <= ?)
+                    OR (status='running' AND lease_until <= ? AND attempts < max_attempts)
+                ){type_filter}
                 ORDER BY available_at ASC, created_at ASC
                 LIMIT 1
                 """,
-                (now, now),
+                query_args,
             ).fetchone()
             if row is None:
                 conn.commit()
