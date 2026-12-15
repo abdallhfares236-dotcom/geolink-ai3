@@ -105,3 +105,20 @@ def test_dispatcher_with_empty_registry_does_not_claim_jobs(tmp_path):
     result = WorkerDispatcher(queue, WorkerRegistry()).dispatch_once("runtime-e")
     assert result == {"status": "idle", "reason": "no_registered_workers"}
     assert queue.get(created["job"]["id"])["status"] == "queued"
+
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        WorkerDefinition(None, "Planner", "planner", ("plan",)),
+        WorkerDefinition("planner-2", None, "planner", ("plan",)),
+        WorkerDefinition("planner-3", "Planner", [], ("plan",)),
+        WorkerDefinition("planner-4", "Planner", "planner", ("plan", {"bad": "type"})),
+        WorkerDefinition("planner-5", "Planner", "planner", ("plan", "plan")),
+    ],
+)
+def test_registry_rejects_malformed_definition_fields(definition):
+    registry = WorkerRegistry()
+    with pytest.raises((TypeError, ValueError)):
+        registry.register(definition, lambda payload, context: {})
