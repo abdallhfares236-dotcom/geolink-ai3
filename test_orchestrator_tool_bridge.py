@@ -47,3 +47,42 @@ def test_orchestrator_denies_unregistered_tools():
 
     result = orchestrator.execute_tool("system.shell", {})
     assert result["status"] == "denied"
+
+
+def test_orchestrator_uses_explicitly_configured_persistent_queue(tmp_path):
+    from task_queue import SQLiteTaskQueue
+
+    queue = SQLiteTaskQueue(str(tmp_path / "orchestrator-jobs.sqlite3"))
+    orchestrator = GeoLinkOrchestrator(
+        gateway=object(),
+        memory=object(),
+        evolver=object(),
+        learning_engine=object(),
+        search_helper=object(),
+        task_queue=queue,
+    )
+
+    created = orchestrator.enqueue_background_task(
+        "research",
+        {"goal": "study worker leases"},
+        idempotency_key="research:leases:v1",
+    )
+    claimed = orchestrator.claim_background_task("worker-test")
+
+    assert created["created"] is True
+    assert claimed["id"] == created["job"]["id"]
+    assert claimed["status"] == "running"
+
+
+def test_orchestrator_does_not_create_queue_unless_configured():
+    orchestrator = GeoLinkOrchestrator(
+        gateway=object(),
+        memory=object(),
+        evolver=object(),
+        learning_engine=object(),
+        search_helper=object(),
+    )
+
+    import pytest
+    with pytest.raises(RuntimeError, match="No persistent task queue"):
+        orchestrator.enqueue_background_task("research", {"goal": "test"})
