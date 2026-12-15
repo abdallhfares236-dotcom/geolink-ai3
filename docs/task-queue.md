@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`SQLiteTaskQueue` is a file-backed, standard-library queue for durable task records. It is intended as a local foundation for future worker processes, not as a complete cloud orchestration service.
+`SQLiteTaskQueue` is a file-backed, standard-library queue for durable task records. It is intended as a local foundation for external worker processes, not as a complete cloud orchestration service. `GeoLinkOrchestrator` can use it through optional `task_queue=` injection and exposes `enqueue_background_task()` and `claim_background_task()`; it does not execute claimed work.
 
 ## Lifecycle
 
