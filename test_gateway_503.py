@@ -86,3 +86,42 @@ def test_gateway_uses_mock_without_credentials(monkeypatch):
     assert result["is_mock"] is True
     assert result["attempts"] == 0
     assert "offline test" in result["text"]
+
+ 
+def test_gateway_rejects_noncanonical_base_url_without_network(monkeypatch):
+    calls = {"count": 0}
+
+    def forbidden_urlopen(*args, **kwargs):
+        calls["count"] += 1
+        raise AssertionError("network must not be called for an untrusted base_url")
+
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden_urlopen)
+    result = ModelGateway().generate(
+        prompt="ping",
+        provider="gemini",
+        api_key="TEST_KEY",
+        base_url="https://example.com",
+    )
+
+    assert result["ok"] is False
+    assert "base_url" in result["error"]
+    assert calls["count"] == 0
+
+
+def test_gateway_accepts_only_canonical_provider_origin(monkeypatch):
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda request, timeout=25.0: FakeResponse(
+            {"candidates": [{"content": {"parts": [{"text": "SAFE"}]}}]}
+        ),
+    )
+    result = ModelGateway().generate(
+        prompt="ping",
+        provider="gemini",
+        api_key="TEST_KEY",
+        base_url="https://generativelanguage.googleapis.com/",
+    )
+
+    assert result["ok"] is True
+    assert result["text"] == "SAFE"
