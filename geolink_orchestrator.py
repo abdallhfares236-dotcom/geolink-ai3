@@ -15,6 +15,7 @@ from geolink_learning_engine import ExperienceRecord, GeoLinkLearningEngine
 from github_self_evolver import GitHubSelfEvolver
 from memory_store import GeoLinkMemoryStore
 from model_gateway import ModelGateway
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 
 
 def _clean_text(value: str | None) -> str:
@@ -769,6 +770,8 @@ class GeoLinkOrchestrator:
         evolver: GitHubSelfEvolver | None = None,
         learning_engine: GeoLinkLearningEngine | None = None,
         search_helper: LiveWebSearchHelper | None = None,
+        tool_registry: ToolRegistry | None = None,
+        tool_engine: ToolExecutionEngine | None = None,
     ) -> None:
         self.gateway = gateway or ModelGateway()
         self.memory = memory or GeoLinkMemoryStore()
@@ -779,10 +782,44 @@ class GeoLinkOrchestrator:
         )
         self.search_helper = search_helper or LiveWebSearchHelper()
 
+        # Tool execution is deliberately MOCK-first; live handlers require
+        # an explicitly supplied engine configured by trusted application code.
+        if tool_engine is not None and tool_registry is None:
+            tool_registry = tool_engine.router.registry
+        self.tool_registry = tool_registry or ToolRegistry()
+        if tool_engine is not None and tool_engine.router.registry is not self.tool_registry:
+            raise ValueError("tool_engine and tool_registry must use the same registry")
+        self.tool_engine = tool_engine or ToolExecutionEngine(
+            self.tool_registry,
+            mode="mock",
+        )
+
         self.planner = PlannerAgent(self.gateway)
         self.researcher = ResearchAgent(self.gateway, search_helper=self.search_helper)
         self.coder = CoderAgent(self.gateway)
         self.security_reviewer = SecurityReviewerAgent(self.gateway)
+
+    def list_registered_tools(self) -> list[dict[str, Any]]:
+        """Return metadata for tools explicitly registered with GeoLink."""
+        return self.tool_registry.list_tools()
+
+    def execute_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        actor_role: str = "general",
+        approved: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Route a tool call through the governed, MOCK-first execution engine."""
+        return self.tool_engine.execute(
+            tool_name,
+            arguments,
+            actor_role=actor_role,
+            approved=approved,
+            idempotency_key=idempotency_key,
+        )
 
     def spawn_specialist_agent(self, domain: str, goal: str) -> dict[str, Any]:
         """توليد وكيل فرعي متخصص وتسجيله في محرك التعلّم والذاكرة."""
