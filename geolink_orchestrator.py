@@ -17,6 +17,7 @@ from memory_store import GeoLinkMemoryStore
 from model_gateway import ModelGateway
 from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 from task_queue import SQLiteTaskQueue
+from worker_runtime import WorkerDispatcher
 
 
 def _clean_text(value: str | None) -> str:
@@ -774,6 +775,7 @@ class GeoLinkOrchestrator:
         tool_registry: ToolRegistry | None = None,
         tool_engine: ToolExecutionEngine | None = None,
         task_queue: SQLiteTaskQueue | None = None,
+        worker_dispatcher: WorkerDispatcher | None = None,
     ) -> None:
         self.gateway = gateway or ModelGateway()
         self.memory = memory or GeoLinkMemoryStore()
@@ -795,8 +797,14 @@ class GeoLinkOrchestrator:
             self.tool_registry,
             mode="mock",
         )
-        # Queue persistence is opt-in; constructing the orchestrator creates no DB file.
+        # Queue persistence and worker dispatch are opt-in.
         self.task_queue = task_queue
+        if worker_dispatcher is not None:
+            if task_queue is None:
+                raise ValueError("worker_dispatcher requires an explicitly configured task_queue")
+            if worker_dispatcher.queue is not task_queue:
+                raise ValueError("worker_dispatcher must use the orchestrator task_queue")
+        self.worker_dispatcher = worker_dispatcher
 
         self.planner = PlannerAgent(self.gateway)
         self.researcher = ResearchAgent(self.gateway, search_helper=self.search_helper)
@@ -830,6 +838,22 @@ class GeoLinkOrchestrator:
         if self.task_queue is None:
             raise RuntimeError("No persistent task queue is configured")
         return self.task_queue.claim_next(worker_id, lease_seconds=lease_seconds)
+
+    def dispatch_background_task(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: float = 60.0,
+        retry_delay_seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        """Dispatch one queued job through explicitly registered trusted workers."""
+        if self.worker_dispatcher is None:
+            raise RuntimeError("No trusted worker dispatcher is configured")
+        return self.worker_dispatcher.dispatch_once(
+            worker_id,
+            lease_seconds=lease_seconds,
+            retry_delay_seconds=retry_delay_seconds,
+        )
 
     def list_registered_tools(self) -> list[dict[str, Any]]:
         """Return metadata for tools explicitly registered with GeoLink."""
