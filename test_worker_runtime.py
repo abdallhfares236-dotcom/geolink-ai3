@@ -1,0 +1,107 @@
+import pytest
+
+from task_queue import SQLiteTaskQueue
+from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+
+def make_queue(tmp_path):
+    return SQLiteTaskQueue(str(tmp_path / "worker-jobs.sqlite3"))
+
+
+def test_registry_rejects_duplicate_worker_and_task_routes():
+    registry = WorkerRegistry()
+    definition = WorkerDefinition("researcher-1", "Researcher", "researcher", ("research",))
+    registry.register(definition, lambda payload, context: {"ok": True})
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(definition, lambda payload, context: {"ok": True})
+    with pytest.raises(ValueError, match="already has a registered worker"):
+        registry.register(
+            WorkerDefinition("researcher-2", "Other", "researcher", ("research",)),
+            lambda payload, context: {"ok": True},
+        )
+
+
+def test_registry_requires_trusted_callable_and_valid_definition():
+    registry = WorkerRegistry()
+    with pytest.raises(TypeError, match="trusted callable"):
+        registry.register(
+            WorkerDefinition("planner-1", "Planner", "planner", ("plan",)),
+            None,
+        )
+    with pytest.raises(ValueError, match="unsupported worker role"):
+        registry.register(
+            WorkerDefinition("planner-1", "Planner", "root", ("plan",)),
+            lambda payload, context: {},
+        )
+
+
+def test_dispatcher_executes_only_registered_handler_and_completes_job(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    calls = []
+
+    def handler(payload, context):
+        calls.append((payload, context.definition.worker_id))
+        assert context.heartbeat(30) is True
+        return {"summary": f"done: {payload['goal']}"}
+
+    registry.register(
+        WorkerDefinition(
+            "researcher-1", "Research worker", "researcher",
+            ("research",), ("web-research",), "mock",
+        ),
+        handler,
+    )
+    queue.enqueue("research", {"goal": "inspect architecture"})
+    queue.enqueue("unregistered.task", {"goal": "must remain queued"})
+
+    result = WorkerDispatcher(queue, registry).dispatch_once("runtime-a")
+
+    assert result["status"] == "completed"
+    assert result["job"]["result"] == {"summary": "done: inspect architecture"}
+    assert calls == [({"goal": "inspect architecture"}, "researcher-1")]
+    assert queue.list_jobs()[0]["status"] == "queued"
+
+
+def test_dispatcher_does_not_execute_generated_payload_code(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    calls = []
+    registry.register(
+        WorkerDefinition("reviewer-1", "Reviewer", "reviewer", ("review",)),
+        lambda payload, context: calls.append(payload) or {"reviewed": True},
+    )
+    queue.enqueue("review", {"code": "__import__('os').system('touch unsafe')"})
+    result = WorkerDispatcher(queue, registry).dispatch_once("runtime-b")
+    assert result["status"] == "completed"
+    assert calls[0]["code"].startswith("__import__")
+    # The payload is ordinary data; it is never evaluated by the dispatcher.
+
+
+def test_dispatcher_retries_handler_failure(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+
+    def broken(payload, context):
+        raise RuntimeError("temporary failure")
+
+    registry.register(
+        WorkerDefinition("tester-1", "Tester", "tester", ("test",)),
+        broken,
+    )
+    created = queue.enqueue("test", {"suite": "offline"}, max_attempts=2)
+    dispatcher = WorkerDispatcher(queue, registry)
+    first = dispatcher.dispatch_once("runtime-c")
+    assert first["status"] == "queued"
+    assert first["error"].startswith("RuntimeError:")
+    second = dispatcher.dispatch_once("runtime-d")
+    assert second["status"] == "failed"
+    assert queue.get(created["job"]["id"])["status"] == "failed"
+
+
+def test_dispatcher_with_empty_registry_does_not_claim_jobs(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("research", {"goal": "keep waiting"})
+    result = WorkerDispatcher(queue, WorkerRegistry()).dispatch_once("runtime-e")
+    assert result == {"status": "idle", "reason": "no_registered_workers"}
+    assert queue.get(created["job"]["id"])["status"] == "queued"
