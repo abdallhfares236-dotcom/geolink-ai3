@@ -81,3 +81,15 @@ def test_payload_must_be_json_compatible_and_bounded(tmp_path):
         queue.enqueue("bad", {"value": object()})
     with pytest.raises(ValueError):
         queue.enqueue("large", {"value": "x" * 2000})
+
+
+
+def test_claim_next_can_filter_supported_task_types(tmp_path):
+    queue = make_queue(tmp_path)
+    unsupported = queue.enqueue("deploy", {"target": "production"})
+    supported = queue.enqueue("research", {"topic": "worker routing"})
+
+    claimed = queue.claim_next("research-worker", task_types=("research",))
+
+    assert claimed["id"] == supported["job"]["id"]
+    assert queue.get(unsupported["job"]["id"])["status"] == "queued"
