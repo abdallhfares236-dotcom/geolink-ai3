@@ -25,6 +25,8 @@ class LeaseError(TaskQueueError):
 class SQLiteTaskQueue:
     def __init__(self, database_path: str = "data/geolink_jobs.sqlite3", max_payload_bytes: int = 256 * 1024) -> None:
         self.database_path = str(database_path)
+        if self.database_path == ":memory:":
+            raise ValueError("SQLiteTaskQueue requires a file-backed database for durable operation")
         self.max_payload_bytes = max(1024, min(int(max_payload_bytes), 1024 * 1024))
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
