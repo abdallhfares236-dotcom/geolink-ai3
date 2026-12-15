@@ -106,10 +106,34 @@ def test_live_execution_and_idempotency_replay():
     assert len(calls) == 1
 
 
-def test_audit_redacts_secret_values():
+def test_redaction_masks_secret_values_in_nested_audit_data():
+    redacted = ToolExecutionEngine._redact(
+        {
+            "api_key": "do-not-log",
+            "nested": {"Authorization": "Bearer secret-value"},
+            "safe": "visible",
+        }
+    )
+    assert redacted["api_key"] == "[REDACTED]"
+    assert redacted["nested"]["Authorization"] == "[REDACTED]"
+    assert redacted["safe"] == "visible"
+
+
+def test_audit_events_do_not_include_raw_arguments():
     registry = ToolRegistry()
     registry.register(definition())
     engine = ToolExecutionEngine(registry)
-    engine.execute("demo.echo", {"message": "hello", "api_key": "do-not-log"})
-    events = engine.list_audit_events()
-    assert "do-not-log" not in str(events)
+    engine.execute("demo.echo", {"message": "private-input"})
+    assert "private-input" not in str(engine.list_audit_events())
+
+
+def test_registration_rejects_malformed_property_rules():
+    registry = ToolRegistry()
+    malformed = {
+        "type": "object",
+        "properties": {"message": "string"},
+        "required": ["message"],
+        "additionalProperties": False,
+    }
+    with pytest.raises(ValueError):
+        registry.register(definition(input_schema=malformed))
