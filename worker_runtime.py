@@ -127,7 +127,7 @@ class WorkerDispatcher:
         message = str(exc)
         message = re.sub(
             r"(?i)(api[_-]?key|token|password|secret|authorization)\s*[:=]\s*[^\s,;]+",
-            r"\\1=[REDACTED]",
+            r"\1=[REDACTED]",
             message,
         )
         return f"{type(exc).__name__}: {message[:900]}"
