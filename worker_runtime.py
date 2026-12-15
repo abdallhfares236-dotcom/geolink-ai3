@@ -54,25 +54,27 @@ class WorkerRegistry:
     def register(self, definition: WorkerDefinition, handler: WorkerHandler) -> None:
         if not isinstance(definition, WorkerDefinition):
             raise TypeError("definition must be a WorkerDefinition")
-        if not _WORKER_ID.fullmatch(definition.worker_id):
+        if not isinstance(definition.worker_id, str) or not _WORKER_ID.fullmatch(definition.worker_id):
             raise ValueError("invalid worker_id")
-        if not definition.name.strip() or len(definition.name) > 100:
-            raise ValueError("worker name must be non-empty and at most 100 characters")
-        if definition.role not in _ALLOWED_ROLES:
+        if not isinstance(definition.name, str) or not definition.name.strip() or len(definition.name) > 100:
+            raise ValueError("worker name must be a non-empty string of at most 100 characters")
+        if not isinstance(definition.role, str) or definition.role not in _ALLOWED_ROLES:
             raise ValueError("unsupported worker role")
         if not callable(handler):
             raise TypeError("a trusted callable handler is required")
         if definition.worker_id in self._workers:
             raise ValueError("worker already registered")
-        if not definition.task_types:
+        if not isinstance(definition.task_types, (tuple, list)) or not definition.task_types:
             raise ValueError("at least one task type is required")
+        if any(not isinstance(item, str) or not _TASK_TYPE.fullmatch(item)
+               for item in definition.task_types):
+            raise ValueError("invalid task type")
         if len(set(definition.task_types)) != len(definition.task_types):
             raise ValueError("duplicate task types in worker definition")
-        for task_type in definition.task_types:
-            if not isinstance(task_type, str) or not _TASK_TYPE.fullmatch(task_type):
-                raise ValueError("invalid task type")
             if task_type in self._task_routes:
                 raise ValueError("task type already has a registered worker")
+        if not isinstance(definition.capabilities, (tuple, list)):
+            raise ValueError("capabilities must be a tuple or list")
         if any(not isinstance(item, str) or not item.strip() or len(item) > 80
                for item in definition.capabilities):
             raise ValueError("capabilities must be non-empty strings of at most 80 characters")
