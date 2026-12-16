@@ -74,7 +74,6 @@ def test_service_reports_dispatch_errors_without_exposing_error_text(tmp_path):
         initial_error_backoff_seconds=0.01,
         max_error_backoff_seconds=0.02,
     )
-    # The error loop remains stoppable and records only the exception type.
     original = service.run_once
     calls = {"count": 0}
 
@@ -120,3 +119,60 @@ def test_default_model_worker_runs_ai_task_in_mock_mode(tmp_path, monkeypatch):
     assert job["result"]["status"] == "completed"
     assert job["result"]["is_mock"] is True
     assert job["result"]["summary"].startswith("[MOCK:mock]")
+
+
+def test_default_worker_routes_explicit_ollama_tasks_to_local_gateway(tmp_path, monkeypatch):
+    class FakeOllamaGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True,
+                "text": "Local model completed the task.",
+                "provider": "ollama",
+                "model": "test-local-model",
+                "is_mock": False,
+            }
+
+    import worker_service
+    fake_gateway = FakeOllamaGateway()
+    monkeypatch.setattr(worker_service, "OllamaGateway", lambda: fake_gateway)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "ollama-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "ollama-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "ollama-test-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "ollama")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="ollama-background-task",
+        task_type="ai.task",
+        objective="Summarize the local project",
+        preferred_provider="ollama",
+    )
+    service.dispatcher.queue.enqueue(
+        "ai.task",
+        {"task_request": request.to_dict()},
+        idempotency_key=request.task_id,
+    )
+
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "ollama"
+    assert job["result"]["is_mock"] is False
+    assert fake_gateway.calls[0]["provider"] == "ollama"
+    assert fake_gateway.calls[0]["prompt"] == request.objective
+
+
+def test_default_worker_rejects_unknown_provider_without_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "bad-provider.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "unknown-provider")
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="not a supported provider"):
+        build_default_service()
