@@ -18,6 +18,7 @@ from model_gateway import ModelGateway
 from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 from task_queue import SQLiteTaskQueue
 from worker_runtime import WorkerDispatcher
+from institutional_continuity import InstitutionalContinuity
 
 
 def _clean_text(value: str | None) -> str:
@@ -805,11 +806,43 @@ class GeoLinkOrchestrator:
             if worker_dispatcher.queue is not task_queue:
                 raise ValueError("worker_dispatcher must use the orchestrator task_queue")
         self.worker_dispatcher = worker_dispatcher
+        # Continuity is initialized lazily so existing deployments and tests do not
+        # create local state until the application explicitly requests a briefing.
+        self.continuity: InstitutionalContinuity | None = None
 
         self.planner = PlannerAgent(self.gateway)
         self.researcher = ResearchAgent(self.gateway, search_helper=self.search_helper)
         self.coder = CoderAgent(self.gateway)
         self.security_reviewer = SecurityReviewerAgent(self.gateway)
+
+    def get_continuity_briefing(self, *, max_strategy_items: int = 40, max_events: int = 30) -> str:
+        """Load the institutional handoff for a session without granting action permissions."""
+        if self.continuity is None:
+            self.continuity = InstitutionalContinuity()
+        return self.continuity.build_handoff(
+            max_strategy_items=max_strategy_items,
+            max_events=max_events,
+        )
+
+    def record_continuity_event(
+        self,
+        category: str,
+        title: str,
+        detail: str,
+        *,
+        status: str,
+        evidence: str | None = None,
+    ) -> dict[str, Any]:
+        """Append a continuity event; verified status requires an evidence reference."""
+        if self.continuity is None:
+            self.continuity = InstitutionalContinuity()
+        return self.continuity.record_event(
+            category,
+            title,
+            detail,
+            status=status,
+            evidence=evidence,
+        )
 
     def enqueue_background_task(
         self,
