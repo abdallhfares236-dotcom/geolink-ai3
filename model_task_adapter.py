@@ -46,7 +46,7 @@ def create_model_task_handler(
         raise ValueError("default_provider must be a non-empty string")
     if not isinstance(allow_paid_calls, bool):
         raise ValueError("allow_paid_calls must be a boolean")
-    if default_provider.strip().lower() not in {"mock", "local"} and not allow_paid_calls:
+    if default_provider.strip().lower() not in {"mock", "local", "ollama"} and not allow_paid_calls:
         raise ValueError("paid default providers require allow_paid_calls=True")
     if not isinstance(system_prompt, str):
         raise ValueError("system_prompt must be a string")
