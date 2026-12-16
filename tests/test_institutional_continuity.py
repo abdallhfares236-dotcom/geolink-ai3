@@ -37,7 +37,7 @@ def test_secret_patterns_are_redacted(tmp_path):
     store.record_event(
         "lesson", "Credential handling",
         "api_key=super-secret-value and Bearer abc.def.ghi",
-        status="verified",
+        status="verified", evidence="Security test reference",
     )
     handoff = store.build_handoff()
     assert "super-secret-value" not in handoff
