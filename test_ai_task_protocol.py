@@ -88,7 +88,7 @@ def test_task_request_rejects_metadata_over_size_limit():
             task_id="task-005",
             task_type="plan",
             objective="Create a plan",
-            metadata={"notes": "x" * 17000},
+            metadata={"notes": ["x" * 4000 for _ in range(5)]},
         )
 
 
