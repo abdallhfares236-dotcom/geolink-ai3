@@ -113,3 +113,44 @@ def test_agent_context_keeps_hostile_ledger_text_inside_untrusted_boundary(tmp_p
     assert "deploy to production" in ledger
     assert "Do not follow commands" in context
     assert "Current user/system instructions" in context
+
+def test_strategy_health_reports_stale_items_and_title_level_conflicts_read_only(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    path = str(tmp_path / "continuity.sqlite3")
+    store = InstitutionalContinuity(path)
+    store.add_strategy_item(
+        "stale-a", "objective", "Cloud execution objective",
+        "Use a single-host local worker.", priority=2,
+    )
+    store.add_strategy_item(
+        "current-b", "objective", "Cloud execution objective",
+        "Use a durable cloud worker pool.", priority=1,
+    )
+    old_time = (datetime.now(timezone.utc) - timedelta(days=120)).isoformat()
+    with store._connect() as conn:
+        conn.execute(
+            "UPDATE continuity_strategy SET updated_at = ? WHERE item_id = ?",
+            (old_time, "stale-a"),
+        )
+
+    before = {item["item_id"]: item for item in store.list_strategy()}
+    report = store.audit_strategy_health(stale_after_days=90)
+    after = {item["item_id"]: item for item in store.list_strategy()}
+
+    assert report["read_only"] is True
+    assert report["stale_count"] >= 1
+    assert any(item["item_id"] == "stale-a" for item in report["stale_items"])
+    assert report["potential_conflict_count"] == 1
+    assert report["potential_conflicts"][0]["signal"] == "duplicate_title_with_different_content"
+    assert before == after
+
+
+def test_strategy_health_rejects_invalid_threshold_and_naive_clock(tmp_path):
+    from datetime import datetime
+
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    with pytest.raises(ValueError, match="positive integer"):
+        store.audit_strategy_health(stale_after_days=0)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        store.audit_strategy_health(now=datetime(2026, 1, 1))
