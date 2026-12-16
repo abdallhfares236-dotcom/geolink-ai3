@@ -7,6 +7,7 @@ live handlers must be trusted, reviewed functions with their own resource limits
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 import hashlib
 import json
 import re
@@ -25,6 +26,23 @@ _PERMISSION_BY_ROLE = {
 _SECRET_KEY = re.compile(r"(secret|token|password|api[_-]?key|authorization|cookie)", re.I)
 _NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
 _MAX_INPUT_BYTES = 64 * 1024
+_MAX_RESULT_BYTES = 64 * 1024
+
+
+def _freeze_schema(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_schema(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_schema(item) for item in value)
+    return value
+
+
+def _thaw_schema(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _thaw_schema(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thaw_schema(item) for item in value]
+    return value
 
 
 @dataclass(frozen=True)
@@ -60,8 +78,12 @@ class ToolRegistry:
             raise ValueError("invalid tool name")
         if definition.name in self._tools:
             raise ValueError("tool already registered")
-        if not definition.description.strip():
+        if not isinstance(definition.description, str) or not definition.description.strip():
             raise ValueError("tool description is required")
+        if not isinstance(definition.requires_approval, bool) or not isinstance(definition.idempotent, bool):
+            raise ValueError("tool approval and idempotency flags must be booleans")
+        if handler is not None and not callable(handler):
+            raise TypeError("handler must be callable")
         if definition.permission not in {
             "read", "plan", "execute_safe", "verify", "run_sandbox",
             "propose_change", "approve_sensitive",
@@ -81,6 +103,12 @@ class ToolRegistry:
         if not isinstance(schema.get("additionalProperties", False), bool):
             raise ValueError("additionalProperties must be a boolean")
         supported_types = {"string", "integer", "number", "boolean", "object", "array", "null"}
+        try:
+            schema_bytes = json.dumps(schema, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            raise ValueError("input_schema must contain only finite JSON-compatible values") from None
+        if len(schema_bytes) > _MAX_INPUT_BYTES:
+            raise ValueError("input_schema exceeds configured size limit")
         for key, rule in properties.items():
             if not isinstance(key, str) or not isinstance(rule, Mapping):
                 raise ValueError("each property must have an object rule")
@@ -94,7 +122,15 @@ class ToolRegistry:
                 raise ValueError("maxLength must be a non-negative integer")
             if "enum" in rule and not isinstance(rule["enum"], list):
                 raise ValueError("enum must be a list")
-        self._tools[definition.name] = RegisteredTool(definition, handler)
+        frozen_definition = ToolDefinition(
+            name=definition.name,
+            description=definition.description,
+            input_schema=_freeze_schema(schema),
+            permission=definition.permission,
+            requires_approval=definition.requires_approval,
+            idempotent=definition.idempotent,
+        )
+        self._tools[definition.name] = RegisteredTool(frozen_definition, handler)
 
     def get(self, name: str) -> Optional[RegisteredTool]:
         return self._tools.get(name)
@@ -107,7 +143,7 @@ class ToolRegistry:
                 "permission": item.definition.permission,
                 "requires_approval": item.definition.requires_approval,
                 "idempotent": item.definition.idempotent,
-                "input_schema": dict(item.definition.input_schema),
+                "input_schema": _thaw_schema(item.definition.input_schema),
                 "has_handler": item.handler is not None,
             }
             for item in self._tools.values()
@@ -148,7 +184,8 @@ class ToolExecutionEngine:
 
     @staticmethod
     def _has_permission(role: str, permission: str) -> bool:
-        return permission in _PERMISSION_BY_ROLE.get(role, _PERMISSION_BY_ROLE["general"])
+        # Unknown roles fail closed; they never inherit the general role.
+        return role in _PERMISSION_BY_ROLE and permission in _PERMISSION_BY_ROLE[role]
 
     @staticmethod
     def _matches_type(value: Any, expected: str) -> bool:
@@ -236,6 +273,10 @@ class ToolExecutionEngine:
         approved: bool = False,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if not isinstance(tool_name, str) or not isinstance(actor_role, str):
+            return {"ok": False, "status": "denied", "error": "هوية الأداة أو الدور غير صالحة."}
+        if not isinstance(approved, bool):
+            return {"ok": False, "status": "invalid", "error": "قيمة الموافقة يجب أن تكون منطقية صريحة."}
         args = arguments if arguments is not None else {}
         try:
             registered = self.router.resolve(tool_name)
@@ -258,11 +299,11 @@ class ToolExecutionEngine:
             return {"ok": False, "status": "approval_required", "error": "تتطلب الأداة موافقة بشرية صريحة."}
 
         key = None
-        if idempotency_key:
-            if not definition.idempotent:
-                return {"ok": False, "status": "invalid", "error": "الأداة لا تعلن دعم idempotency."}
+        if idempotency_key is not None:
             if not isinstance(idempotency_key, str) or not (1 <= len(idempotency_key) <= 128):
                 return {"ok": False, "status": "invalid", "error": "مفتاح idempotency غير صالح."}
+            if not definition.idempotent:
+                return {"ok": False, "status": "invalid", "error": "الأداة لا تعلن دعم idempotency."}
             key = hashlib.sha256(f"{tool_name}:{idempotency_key}".encode()).hexdigest()
             if key in self._idempotency:
                 self._record(actor_role, tool_name, "replayed", {"idempotency": True})
@@ -295,6 +336,15 @@ class ToolExecutionEngine:
         if elapsed > self.max_runtime_sec:
             self._record(actor_role, tool_name, "timeout_exceeded", {"elapsed_sec": round(elapsed, 3)})
             return {"ok": False, "status": "timeout_exceeded", "error": "تجاوز التنفيذ حد الزمن بعد عودة المنفذ."}
+
+        try:
+            result_bytes = json.dumps(result_value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            self._record(actor_role, tool_name, "failed", {"reason": "non_json_result"})
+            return {"ok": False, "status": "failed", "error": "أعاد المنفذ نتيجة غير قابلة للتسلسل."}
+        if len(result_bytes) > _MAX_RESULT_BYTES:
+            self._record(actor_role, tool_name, "failed", {"reason": "result_too_large"})
+            return {"ok": False, "status": "failed", "error": "تجاوزت نتيجة الأداة الحد الأقصى للحجم."}
 
         result = {"ok": True, "status": "completed", "result": result_value}
         self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)})

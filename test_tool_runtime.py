@@ -137,3 +137,62 @@ def test_registration_rejects_malformed_property_rules():
     }
     with pytest.raises(ValueError):
         registry.register(definition(input_schema=malformed))
+
+
+
+def test_unknown_role_fails_closed_instead_of_inheriting_general_permissions():
+    registry = ToolRegistry()
+    registry.register(definition(permission="read"), handler=lambda **kwargs: "secret")
+    result = ToolExecutionEngine(registry, mode="live").execute(
+        "demo.echo", {"message": "hello"}, actor_role="unknown-role"
+    )
+    assert result["status"] == "denied"
+
+
+def test_approval_requires_an_actual_boolean_not_truthy_text():
+    calls = []
+    registry = ToolRegistry()
+    registry.register(definition(requires_approval=True), handler=lambda **kwargs: calls.append(kwargs))
+    result = ToolExecutionEngine(registry, mode="live").execute(
+        "demo.echo", {"message": "hello"}, approved="yes"
+    )
+    assert result["status"] == "invalid"
+    assert calls == []
+
+
+def test_empty_idempotency_key_is_rejected_when_supplied():
+    registry = ToolRegistry()
+    registry.register(definition(idempotent=True), handler=lambda **kwargs: "done")
+    result = ToolExecutionEngine(registry, mode="live").execute(
+        "demo.echo", {"message": "hello"}, idempotency_key=""
+    )
+    assert result["status"] == "invalid"
+
+
+def test_registered_schema_is_defensively_frozen():
+    schema = {
+        "type": "object",
+        "properties": {"message": {"type": "string", "maxLength": 40}},
+        "required": ["message"],
+        "additionalProperties": False,
+    }
+    registry = ToolRegistry()
+    registry.register(definition(input_schema=schema))
+    schema["properties"]["message"]["maxLength"] = 1
+    assert registry.get("demo.echo").definition.input_schema["properties"]["message"]["maxLength"] == 40
+    with pytest.raises(TypeError):
+        registry.get("demo.echo").definition.input_schema["properties"]["message"]["maxLength"] = 1
+
+
+@pytest.mark.parametrize("result_value", [
+    {"value": object()},
+    {"value": float("nan")},
+    {"value": "x" * (64 * 1024 + 1)},
+])
+def test_live_tool_results_must_be_finite_json_and_bounded(result_value):
+    registry = ToolRegistry()
+    registry.register(definition(), handler=lambda **kwargs: result_value)
+    result = ToolExecutionEngine(registry, mode="live").execute(
+        "demo.echo", {"message": "hello"}
+    )
+    assert result["status"] == "failed"

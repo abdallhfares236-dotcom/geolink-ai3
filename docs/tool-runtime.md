@@ -68,3 +68,21 @@ assert result["status"] == "simulated"
 ## Verification
 
 The offline test suite covers registration, mock behavior, unknown-tool denial, permission and approval gates, schema validation, idempotency replay, redaction, and the orchestrator bridge. GitHub Actions is the authoritative test result for the branch. Live-mode tests use only harmless in-process test handlers; they do not establish sandbox security.
+
+
+## Additional hardening
+
+The registry snapshots and recursively freezes the declared input schema at
+registration time. Later mutation of the caller's original schema cannot change
+the registered contract. The schema returned by `list_tools()` is a detached,
+JSON-compatible copy.
+
+Unknown roles fail closed; they do not inherit the general role's permissions.
+The approval argument must be an actual boolean, so truthy strings cannot act as
+approval. A supplied idempotency key must be a non-empty string even when the
+caller passes an empty value.
+
+Live handler results must be finite JSON-compatible data and are capped at
+64 KiB before being returned or cached. This protects the orchestration boundary
+from unserializable and oversized result objects. These checks do not sandbox
+the handler or impose a hard execution timeout.
