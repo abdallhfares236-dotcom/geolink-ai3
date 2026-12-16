@@ -893,7 +893,7 @@ class GeoLinkOrchestrator:
                 seen_ids.add(safe_id)
 
             status = job.get("status")
-            if status not in allowed_statuses:
+            if not isinstance(status, str) or status not in allowed_statuses:
                 anomalies.append({"type": "unknown_status", "job_id": safe_id})
                 continue
             counts[status] += 1
