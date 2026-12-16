@@ -243,16 +243,16 @@ class SkillRegistry:
             marker = "__GEOLINK_SKILL_RESULT__"
             harness = (
                 source
-                + "\\nimport json as __geolink_internal_json\\n"
+                + "\nimport json as __geolink_internal_json\n"
                 + "__geolink_internal_args = __geolink_internal_json.loads("
                 + repr(args_json)
-                + ")\\n"
+                + ")\n"
                 + "__geolink_internal_result = "
                 + func_name
-                + "(**__geolink_internal_args)\\n"
+                + "(**__geolink_internal_args)\n"
                 + "print("
                 + repr(marker)
-                + " + __geolink_internal_json.dumps(__geolink_internal_result, ensure_ascii=False, allow_nan=False))\\n"
+                + " + __geolink_internal_json.dumps(__geolink_internal_result, ensure_ascii=False, allow_nan=False))\n"
             )
             try:
                 result = self.sandbox_runner.run_python(harness)
