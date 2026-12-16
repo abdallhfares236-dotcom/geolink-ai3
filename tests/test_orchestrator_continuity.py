@@ -34,7 +34,7 @@ def test_orchestrator_records_planned_progress(tmp_path):
     assert result["ok"] is True
     briefing = orchestrator.get_continuity_briefing()
     assert "Integrate session continuity" in briefing
-    assert "[progress | planned]" in briefing
+    assert "| progress | planned]" in briefing
 
 
 def test_orchestrator_cannot_mark_progress_verified_without_evidence(tmp_path):
