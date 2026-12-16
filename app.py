@@ -13,6 +13,7 @@ from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
 from task_queue import SQLiteTaskQueue
+from institutional_continuity import InstitutionalContinuity
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -65,6 +66,7 @@ registry = SkillRegistry(
 )
 evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = SQLiteTaskQueue(os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
+continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
@@ -508,6 +510,44 @@ with st.sidebar:
                         actor_role=current_chat.get("role", "general"),
                     )
                     st.rerun()
+
+
+    st.markdown("#### ذاكرة المؤسسة والاستمرارية")
+    with st.expander("لوحة الاستمرارية المؤسسية", expanded=False):
+        strategy_items = continuity_store.list_strategy()
+        continuity_events = continuity_store.list_events(limit=8)
+        verified_count = sum(1 for item in continuity_events if item["status"] == "verified")
+        planned_count = sum(1 for item in continuity_events if item["status"] == "planned")
+        blocked_count = sum(1 for item in continuity_events if item["status"] == "blocked")
+        metric_cols = st.columns(3)
+        metric_cols[0].metric("موثق", verified_count)
+        metric_cols[1].metric("مخطط", planned_count)
+        metric_cols[2].metric("متعثر", blocked_count)
+
+        st.caption("الأهداف والاستراتيجية النشطة")
+        for item in strategy_items[:8]:
+            status_label = {"active": "نشط", "planned": "مرشح / مخطط", "paused": "متوقف", "retired": "متقاعد"}.get(item["status"], item["status"])
+            st.markdown(f"**{item['title']}**")
+            st.caption(f"{status_label} · أولوية {item['priority']} · {item['content'][:220]}")
+
+        st.divider()
+        st.caption("آخر أحداث المؤسسة")
+        if not continuity_events:
+            st.info("لم تُسجل أحداث عمل بعد. الخطط الاستراتيجية لا تُحسب إنجازات.")
+        for event in continuity_events:
+            status_label = {"verified": "متحقق بالدليل", "planned": "مخطط", "blocked": "متعثر", "rejected": "مرفوض", "superseded": "مستبدل"}.get(event["status"], event["status"])
+            st.markdown(f"**{event['title']}** · {status_label}")
+            st.caption(f"{event['category']} · {event['created_at']} · {event['detail'][:220]}")
+            if event.get("evidence"):
+                st.caption(f"الدليل: {event['evidence']}")
+
+        st.download_button(
+            "تصدير ملخص تسليم المؤسسة",
+            data=continuity_store.build_handoff(),
+            file_name="geolink-institutional-handoff.md",
+            mime="text/markdown",
+            use_container_width=True,
+        )
 
 # --- منطقة المحادثة الرئيسية ---
 st.header(current_chat.get("title", "محادثة جديدة"))
