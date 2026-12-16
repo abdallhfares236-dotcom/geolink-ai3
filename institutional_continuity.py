@@ -190,6 +190,21 @@ class InstitutionalContinuity:
                 raise ValueError(
                     "Verified events require an HTTPS evidence URL and a recognized evidence_type"
                 )
+        if status == "verified" and evidence_type_clean == "github_actions_run":
+            source_parts = (source_ref_clean or "").rsplit("@", 1)
+            evidence_path = (urlparse(evidence_clean).path if evidence_clean else "").strip("/")
+            if (
+                len(source_parts) != 2
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source_parts[0])
+                or not re.fullmatch(r"[0-9a-f]{40}", source_parts[1])
+                or not re.fullmatch(
+                    re.escape(source_parts[0]) + r"/actions/runs/[1-9][0-9]*",
+                    evidence_path,
+                )
+            ):
+                raise ValueError(
+                    "GitHub Actions evidence requires a matching repository/run URL and repository@commit source_ref"
+                )
         verified_at = _now() if status == "verified" else None
         title_clean, detail_clean = _clean(title, 240), _clean(detail, 6000)
         if not title_clean or not detail_clean:
