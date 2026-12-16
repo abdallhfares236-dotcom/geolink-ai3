@@ -239,7 +239,10 @@ class SQLiteTaskQueue:
         error: str,
         *,
         retry_delay_seconds: float = 0,
+        retryable: bool = True,
     ) -> dict[str, Any]:
+        if not isinstance(retryable, bool):
+            raise ValueError("retryable must be a boolean")
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -253,7 +256,7 @@ class SQLiteTaskQueue:
             if row is None:
                 conn.rollback()
                 raise LeaseError("worker does not own a valid lease for this job")
-            retry = row["attempts"] < row["max_attempts"]
+            retry = retryable and row["attempts"] < row["max_attempts"]
             status = "queued" if retry else "failed"
             conn.execute(
                 """
