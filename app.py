@@ -513,6 +513,12 @@ with st.sidebar:
                         output=res["answer"],
                         actor_role=current_chat.get("role", "general"),
                     )
+                    continuity_store.record_event(
+                        "progress",
+                        "Long-running task step produced an agent response",
+                        "A step result was persisted. This is recorded as progress, not independent verification.",
+                        status="planned",
+                    )
                     st.rerun()
 
 
