@@ -505,7 +505,7 @@ with st.sidebar:
                         step_prompt,
                         mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
                         role=current_chat.get("role", "general"),
-                        context_note=st.session_state.get("agent_continuity_context", ""),
+                        context_note=continuity_store.build_agent_context(),
                     )
                     store.mark_step_result(
                         job["id"],
@@ -691,7 +691,7 @@ if user_prompt:
                     effective_prompt,
                     mode=current_chat.get("mode", "متكيف"),
                     role=current_chat.get("role", "general"),
-                    context_note=st.session_state.get("agent_continuity_context", ""),
+                    context_note=continuity_store.build_agent_context(),
                 )
 
             answer = out["answer"]
@@ -709,3 +709,9 @@ if user_prompt:
 
         current_chat["messages"].append(assistant_msg)
         store.save_chat(current_chat)
+        continuity_store.record_event(
+            "progress",
+            "Interactive agent response persisted",
+            "The assistant response and trace were saved to chat history. This is progress, not independent verification.",
+            status="planned",
+        )
