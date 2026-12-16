@@ -143,3 +143,25 @@ def test_dispatcher_redacts_secrets_from_worker_errors(tmp_path):
     assert "very-secret-value" not in result["error"]
     assert "api_key=[REDACTED]" in result["error"]
     assert "very-secret-value" not in result["job"]["last_error"]
+
+
+def test_dispatcher_does_not_retry_explicit_permanent_worker_errors(tmp_path):
+    queue = make_queue(tmp_path)
+
+    class PermanentFailure(Exception):
+        retryable = False
+
+    def invalid_request(payload, context):
+        raise PermanentFailure("task.invalid_request")
+
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition("validator-1", "Validator", "tester", ("validate",)),
+        invalid_request,
+    )
+    created = queue.enqueue("validate", {"bad": True}, max_attempts=5)
+    result = WorkerDispatcher(queue, registry).dispatch_once("runtime-validator")
+
+    assert result["status"] == "failed"
+    assert queue.get(created["job"]["id"])["attempts"] == 1
+    assert queue.claim_next("runtime-validator-2") is None
