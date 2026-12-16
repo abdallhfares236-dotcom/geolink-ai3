@@ -23,8 +23,8 @@ EVENT_STATUSES = {"verified", "planned", "blocked", "rejected", "superseded"}
 STRATEGY_STATUSES = {"active", "planned", "paused", "retired"}
 
 _SECRET_PATTERNS = (
-    re.compile(r"(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\\s*[:=]\\s*[^\\s,;]+"),
-    re.compile(r"(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*"),
+    re.compile(r"(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+"),
+    re.compile(r"(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*"),
 )
 
 
@@ -34,10 +34,10 @@ def _now() -> str:
 
 def _clean(value: Any, limit: int = 4000) -> str:
     text = str(value or "")
-    text = re.sub(r"[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]", " ", text)
-    text = re.sub(r"\\s+", " ", text).strip()
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub(r"\\1=[REDACTED]" if pattern.pattern.startswith("(?i)(api") else "Bearer [REDACTED]", text)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = _SECRET_PATTERNS[0].sub(lambda match: f"{match.group(1)}=[REDACTED]", text)
+    text = _SECRET_PATTERNS[1].sub("Bearer [REDACTED]", text)
     return text[:limit]
 
 
@@ -132,6 +132,9 @@ class InstitutionalContinuity:
     ) -> dict[str, Any]:
         if category not in EVENT_CATEGORIES or status not in EVENT_STATUSES:
             raise ValueError("Invalid event category or status")
+        evidence_clean = _clean(evidence, 1000) or None
+        if status == "verified" and not evidence_clean:
+            raise ValueError("Verified events require an evidence reference")
         title_clean, detail_clean = _clean(title, 240), _clean(detail, 6000)
         if not title_clean or not detail_clean:
             raise ValueError("title and detail are required")
@@ -141,8 +144,7 @@ class InstitutionalContinuity:
                 INSERT INTO continuity_events
                     (category, title, detail, status, evidence, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (category, title_clean, detail_clean, status,
-                  _clean(evidence, 1000) or None, created_at))
+            """, (category, title_clean, detail_clean, status, evidence_clean, created_at))
             event_id = int(cursor.lastrowid)
         return {"ok": True, "event_id": event_id, "created_at": created_at}
 
@@ -198,7 +200,7 @@ class InstitutionalContinuity:
             "- This ledger does not authorize repository writes, deployments, spending, or policy changes.",
             "- Ask for explicit human approval before consequential external actions.",
         ])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     def list_events(self, limit: int = 50) -> list[dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 200))
