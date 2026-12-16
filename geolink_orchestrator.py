@@ -868,6 +868,54 @@ class GeoLinkOrchestrator:
             if isinstance(job, dict)
         ]
 
+    def get_task_queue_reconciliation(self, *, limit: int = 100, now: float | None = None) -> dict[str, Any]:
+        """Inspect queue consistency without claiming, changing, or retrying jobs.
+
+        The report intentionally contains metadata only; payloads, results,
+        worker identities, and error messages never leave the queue adapter.
+        A completed queue job is not proof that its business outcome is correct.
+        """
+        checked_at = time.time() if now is None else float(now)
+        jobs = self.get_task_queue_snapshot(limit=limit)
+        allowed_statuses = {"queued", "running", "completed", "failed"}
+        counts = {status: 0 for status in sorted(allowed_statuses)}
+        anomalies: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        for job in jobs:
+            job_id = job.get("id")
+            safe_id = job_id if isinstance(job_id, str) and job_id else None
+            if safe_id is None:
+                anomalies.append({"type": "missing_job_id", "job_id": None})
+            elif safe_id in seen_ids:
+                anomalies.append({"type": "duplicate_job_id", "job_id": safe_id})
+            else:
+                seen_ids.add(safe_id)
+
+            status = job.get("status")
+            if status not in allowed_statuses:
+                anomalies.append({"type": "unknown_status", "job_id": safe_id})
+                continue
+            counts[status] += 1
+
+            lease_until = job.get("lease_until")
+            if status == "running":
+                if isinstance(lease_until, bool) or not isinstance(lease_until, (int, float)):
+                    anomalies.append({"type": "running_without_valid_lease", "job_id": safe_id})
+                elif float(lease_until) <= checked_at:
+                    anomalies.append({"type": "stale_lease", "job_id": safe_id})
+            elif lease_until is not None:
+                anomalies.append({"type": "unexpected_lease_metadata", "job_id": safe_id})
+
+        return {
+            "read_only": True,
+            "checked_at": checked_at,
+            "job_count": len(jobs),
+            "status_counts": counts,
+            "anomaly_count": len(anomalies),
+            "anomalies": anomalies,
+        }
+
     def get_continuity_briefing(self, *, max_strategy_items: int = 40, max_events: int = 30) -> str:
         """Load the institutional handoff for a session without granting action permissions."""
         if self.continuity is None:
