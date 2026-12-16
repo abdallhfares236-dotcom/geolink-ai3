@@ -97,6 +97,16 @@ class ToolAuditStore:
             raise ValueError("event status is invalid")
         if not isinstance(details, Mapping):
             raise ValueError("event details must be a mapping")
+        # Validate and bound the caller's complete payload BEFORE redaction or
+        # truncation. Otherwise a huge value could be silently shortened and
+        # bypass the storage contract.
+        try:
+            raw_encoded = json.dumps(details, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError):
+            raise ValueError("event details must be finite JSON data") from None
+        if len(raw_encoded.encode("utf-8")) > _MAX_DETAILS_BYTES:
+            raise ValueError("event details exceed the storage limit")
+
         clean_details = _redact(details)
         try:
             encoded = json.dumps(clean_details, ensure_ascii=False, allow_nan=False)
