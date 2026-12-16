@@ -39,7 +39,7 @@ dispatcher.dispatch_once("runtime-1")
 
 ## Execution behavior
 
-- Only the trusted handler created by application code calls `ModelGateway.generate()`.
+- Only the trusted handler created by application code calls `ModelGateway.generate()`. Paid providers are blocked by default: the handler defaults to `mock`, and a worker must be configured with `allow_paid_calls=True` before a task can invoke Gemini, OpenAI, Groq, or DeepSeek. This flag is trusted deployment configuration, never task-payload input.
 - The task payload supplies the objective and optional preferred provider; it cannot
   override the system prompt, API key, provider base URL, or arbitrary gateway options.
 - The request task type must match the registered worker route.
@@ -50,9 +50,7 @@ dispatcher.dispatch_once("runtime-1")
 - A supplied budget is rejected with `task.budget_enforcement_unavailable`: the
   current gateway has no reliable cost estimator or hard spend enforcement. No
   paid work should be submitted with a budget until that capability exists.
-- If no API key is configured, the existing gateway returns a mock response. The
-  result explicitly records `is_mock=True`; it must not be represented as a real
-  provider execution.
+- In the default no-cost configuration, tasks run through `mock` and the result explicitly records `is_mock=True`; it must not be represented as a real provider execution. Paid model calls require explicit worker configuration and provider credentials stored outside the queue.
 
 ## Security and current limits
 
