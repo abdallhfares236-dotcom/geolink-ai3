@@ -37,6 +37,35 @@ class OllamaGateway:
             raise ValueError("Ollama endpoint port is invalid") from exc
         return parsed.hostname, port
 
+    def inspect(self) -> dict[str, object]:
+        """Read local Ollama model tags; never starts a service or downloads weights."""
+        connection = http.client.HTTPConnection(self._host, self._port, timeout=min(self.timeout, 10.0))
+        try:
+            connection.request("GET", "/api/tags", headers={"Accept": "application/json"})
+            response = connection.getresponse()
+            raw = response.read(self.max_response_bytes + 1)
+            if len(raw) > self.max_response_bytes:
+                return {"available": False, "models": [], "error": "response_too_large"}
+            if response.status != 200:
+                return {"available": False, "models": [], "error": f"http_{response.status}"}
+            data = json.loads(raw.decode("utf-8"))
+            raw_models = data.get("models") if isinstance(data, dict) else None
+            if not isinstance(raw_models, list):
+                return {"available": False, "models": [], "error": "invalid_response"}
+            models: list[str] = []
+            for item in raw_models[:100]:
+                if isinstance(item, dict):
+                    name = item.get("name")
+                    if isinstance(name, str) and name.strip():
+                        models.append(name[:200])
+            return {"available": True, "models": models, "model_count": len(models)}
+        except (OSError, http.client.HTTPException, TimeoutError):
+            return {"available": False, "models": [], "error": "service_unreachable"}
+        except (ValueError, TypeError):
+            return {"available": False, "models": [], "error": "invalid_response"}
+        finally:
+            connection.close()
+
     def generate(self, *, prompt: str, system_prompt: str = "", provider: str = "ollama",
                  temperature: float = 0.2, model_name: str | None = None,
                  timeout: float | None = None, **_ignored: object) -> dict[str, object]:

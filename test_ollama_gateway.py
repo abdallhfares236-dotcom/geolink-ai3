@@ -7,13 +7,15 @@ from ollama_gateway import OllamaGateway
 
 class FakeResponse:
     status = 200
-    def read(self, limit):
-        return json.dumps({
+    def __init__(self, payload=None):
+        self.payload = payload or {
             "model": "llama3.2",
             "message": {"content": "Local model response"},
             "prompt_eval_count": 11,
             "eval_count": 7,
-        }).encode()
+        }
+    def read(self, limit):
+        return json.dumps(self.payload).encode()[:limit]
 
 
 class FakeConnection:
@@ -25,7 +27,7 @@ class FakeConnection:
     def request(self, *args, **kwargs):
         self.request_args = (args, kwargs)
     def getresponse(self):
-        return FakeResponse()
+        return FakeResponse({"models": [{"name": "llama3.2"}, {"name": "qwen2.5:latest"}]})
     def close(self):
         pass
 
@@ -43,6 +45,19 @@ def test_ollama_gateway_calls_only_loopback_and_normalizes_usage(monkeypatch):
     assert result["total_tokens"] == 18
     assert FakeConnection.last.host == "127.0.0.1"
     assert FakeConnection.last.request_args[0][1] == "/api/chat"
+
+
+def test_ollama_gateway_inspects_only_local_tags_endpoint(monkeypatch):
+    import ollama_gateway
+    monkeypatch.setattr(ollama_gateway.http.client, "HTTPConnection", FakeConnection)
+    result = OllamaGateway().inspect()
+    assert result == {
+        "available": True,
+        "models": ["llama3.2", "qwen2.5:latest"],
+        "model_count": 2,
+    }
+    assert FakeConnection.last.request_args[0] == ("GET", "/api/tags")
+    assert FakeConnection.last.host == "127.0.0.1"
 
 
 @pytest.mark.parametrize("url", [
