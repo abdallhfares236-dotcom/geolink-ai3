@@ -15,7 +15,7 @@ class FakeSandbox:
         return self.result
 
 
-def make_registry(tmp_path, runner):
+def make_registry(tmp_path, runner, approval_service=None):
     return SkillRegistry(
         skills_dir=str(tmp_path / "skills"),
         registry_file=str(tmp_path / "state" / "skills.json"),
@@ -23,6 +23,7 @@ def make_registry(tmp_path, runner):
         sandbox_registry_file=str(tmp_path / "state" / "staged.json"),
         governance=GovernanceManager(str(tmp_path / "state" / "governance")),
         sandbox_runner=runner,
+        approval_service=approval_service,
     )
 
 
@@ -141,3 +142,78 @@ def test_sandbox_skill_proxy_rejects_variadic_signatures(tmp_path):
     path = registry.skills_dir / "variadic.py"
     path.write_text("def calculate(*args):\n    return 1\n", encoding="utf-8")
     assert registry._load_callable_from_file(path, "calculate") is None
+
+
+def test_skill_promotion_request_uses_durable_store_and_is_deduplicated(tmp_path):
+    runner = FakeSandbox()
+    registry = make_registry(tmp_path, runner)
+    assert registry.stage_skill("example", "calculate", "def calculate():\n    return 7")["ok"]
+    first = registry.request_staged_skill_approval("example", actor_role="coder")
+    second = registry.request_staged_skill_approval("example", actor_role="coder")
+    assert first["ok"] is True
+    assert first["status"] == "pending"
+    assert second["request_id"] == first["request_id"]
+    assert registry.list_skill_approval_requests(status="pending")[0]["request_id"] == first["request_id"]
+    assert registry.decide_skill_approval(first["request_id"], decision="approve")["status"] == "identity_provider_unavailable"
+
+
+def test_legacy_approval_flag_cannot_bypass_durable_skill_approval(tmp_path):
+    runner = FakeSandbox()
+    registry = make_registry(tmp_path, runner)
+    assert registry.stage_skill("example", "calculate", "def calculate():\n    return 7")["ok"]
+    result = registry.promote_staged_skill(
+        "example", actor_role="coder", require_human_approval=False,
+    )
+    assert result["status"] == "pending"
+    assert registry.list_skills() == []
+
+
+def test_approved_unchanged_skill_promotes_once_through_durable_approval(tmp_path):
+    from approval_service import AuthenticatedApprovalService
+    from approval_store import ApprovalStore
+
+    runner = FakeSandbox()
+    store = ApprovalStore(str(tmp_path / "state" / "approvals.sqlite3"))
+    service = AuthenticatedApprovalService(
+        store,
+        principal_provider=lambda: {
+            "authenticated": True, "subject": "human-admin", "role": "admin",
+        },
+    )
+    registry = make_registry(tmp_path, runner, approval_service=service)
+    assert registry.stage_skill("example", "calculate", "def calculate():\n    return 7")["ok"]
+    request = registry.request_staged_skill_approval("example", actor_role="coder")
+    assert registry.decide_skill_approval(request["request_id"], decision="approve")["status"] == "approved"
+    promoted = registry.promote_staged_skill(
+        "example", actor_role="coder", approval_request_id=request["request_id"],
+    )
+    assert promoted["ok"] is True
+    assert [item["name"] for item in registry.list_skills()] == ["example"]
+    assert store.get_request(request["request_id"])["status"] == "consumed"
+
+
+def test_changed_skill_content_cannot_consume_durable_approval(tmp_path):
+    from approval_service import AuthenticatedApprovalService
+    from approval_store import ApprovalStore
+
+    runner = FakeSandbox()
+    store = ApprovalStore(str(tmp_path / "state" / "approvals.sqlite3"))
+    service = AuthenticatedApprovalService(
+        store,
+        principal_provider=lambda: {
+            "authenticated": True, "subject": "human-admin", "role": "admin",
+        },
+    )
+    registry = make_registry(tmp_path, runner, approval_service=service)
+    assert registry.stage_skill("example", "calculate", "def calculate():\n    return 7")["ok"]
+    request = registry.request_staged_skill_approval("example", actor_role="coder")
+    assert registry.decide_skill_approval(request["request_id"], decision="approve")["status"] == "approved"
+    (registry.sandbox_dir / "example.py").write_text(
+        "def calculate():\n    return 99\n", encoding="utf-8",
+    )
+    result = registry.promote_staged_skill(
+        "example", actor_role="coder", approval_request_id=request["request_id"],
+    )
+    assert result["status"] == "content_changed"
+    assert store.get_request(request["request_id"])["status"] == "approved"
+    assert registry.list_skills() == []

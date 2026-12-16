@@ -327,7 +327,7 @@ with st.sidebar:
     # --- الحوكمة والموافقات البشرية وسجل التدقيق ---
     st.markdown("---")
     st.markdown("#### الحوكمة والموافقات البشرية")
-    pending_approvals = governance.list_approvals(status="pending")
+    pending_approvals = registry.list_skill_approval_requests(status="pending")
     with st.expander(f"طلبات الموافقة المعلقة ({len(pending_approvals)})", expanded=bool(pending_approvals)):
         if not pending_approvals:
             st.caption("لا توجد طلبات موافقة معلقة حالياً.")
@@ -338,8 +338,16 @@ with st.sidebar:
                 "النقر على الواجهة كإثبات هوية بشرية."
             )
         for req in pending_approvals[:10]:
-            st.markdown(f"**`{req.get('action')}` → `{req.get('target')}`**")
-            st.caption(req.get("reason", ""))
+            st.markdown(f"**ترقية مهارة → `{req.get('request_id')}`**")
+            st.caption(
+                f"المهارة مقدمة من الدور `{req.get('actor_role')}` | "
+                f"تنتهي: `{req.get('expires_at')}`"
+            )
+        if pending_approvals and not registry.approval_service.is_configured:
+            st.warning(
+                "طلبات الاعتماد محفوظة في SQLite، لكن قرارات الاعتماد متوقفة "
+                "حتى ربط مزود هوية موثوق. لا توجد أزرار اعتماد وهمية."
+            )
 
     with st.expander("سجل التدقيق (Audit Log)", expanded=False):
         for ev in governance.list_audit_events(limit=12):
@@ -355,6 +363,8 @@ with st.sidebar:
         with st.expander(f"مهارات في بيئة العزل ({len(staged_list)})", expanded=False):
             for stg in staged_list:
                 st.write(f"`{stg.get('name')}` — ناجحة: `{stg.get('sandbox_passed')}`")
+                if stg.get("approval_request_id"):
+                    st.caption(f"طلب الاعتماد الدائم: `{stg.get('approval_request_id')}`")
                 if stg.get("sandbox_passed"):
                     if st.button(f"طلب ترقية {stg['name']}", key=f"prom_{stg['name']}", use_container_width=True):
                         registry.promote_staged_skill(
