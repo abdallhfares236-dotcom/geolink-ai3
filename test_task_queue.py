@@ -93,3 +93,26 @@ def test_claim_next_can_filter_supported_task_types(tmp_path):
 
     assert claimed["id"] == supported["job"]["id"]
     assert queue.get(unsupported["job"]["id"])["status"] == "queued"
+
+
+def test_non_retryable_failure_marks_job_failed_immediately(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("validate", {"request": "invalid"}, max_attempts=5)
+    claimed = queue.claim_next("validator-1")
+    failed = queue.fail(
+        created["job"]["id"],
+        "validator-1",
+        "permanent validation failure",
+        retryable=False,
+    )
+    assert failed["status"] == "failed"
+    assert failed["attempts"] == 1
+    assert queue.claim_next("validator-2") is None
+
+
+def test_fail_rejects_non_boolean_retryable_flag(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("validate", {"request": "invalid"})
+    queue.claim_next("validator-1")
+    with pytest.raises(ValueError, match="retryable must be a boolean"):
+        queue.fail(created["job"]["id"], "validator-1", "bad flag", retryable="no")
