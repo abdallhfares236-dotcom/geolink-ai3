@@ -10,6 +10,7 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 
 STRATEGY_CATEGORIES = {
@@ -20,6 +21,7 @@ EVENT_CATEGORIES = {
     "progress", "decision", "verification", "blocker", "handoff", "lesson",
 }
 EVENT_STATUSES = {"verified", "planned", "blocked", "rejected", "superseded"}
+EVIDENCE_TYPES = {"github_actions_run", "test_report", "human_review", "external_reference"}
 STRATEGY_STATUSES = {"active", "planned", "paused", "retired"}
 
 BASELINE_STRATEGY = (
@@ -118,6 +120,15 @@ class InstitutionalContinuity:
                     created_at TEXT NOT NULL
                 )
             """)
+            # Forward-only additive migration for databases created by earlier versions.
+            event_columns = {row["name"] for row in conn.execute("PRAGMA table_info(continuity_events)")}
+            for column, definition in (
+                ("evidence_type", "TEXT"),
+                ("source_ref", "TEXT"),
+                ("verified_at", "TEXT"),
+            ):
+                if column not in event_columns:
+                    conn.execute(f"ALTER TABLE continuity_events ADD COLUMN {column} {definition}")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_continuity_events_created "
                 "ON continuity_events(event_id DESC)"
@@ -159,12 +170,27 @@ class InstitutionalContinuity:
     def record_event(
         self, category: str, title: str, detail: str, *,
         status: str, evidence: str | None = None,
+        evidence_type: str | None = None, source_ref: str | None = None,
     ) -> dict[str, Any]:
         if category not in EVENT_CATEGORIES or status not in EVENT_STATUSES:
             raise ValueError("Invalid event category or status")
         evidence_clean = _clean(evidence, 1000) or None
-        if status == "verified" and not evidence_clean:
-            raise ValueError("Verified events require an evidence reference")
+        evidence_type_clean = _clean(evidence_type, 80) or None
+        source_ref_clean = _clean(source_ref, 500) or None
+        if status == "verified":
+            parsed = urlparse(evidence_clean or "")
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or not evidence_type_clean
+                or evidence_type_clean not in EVIDENCE_TYPES
+            ):
+                raise ValueError(
+                    "Verified events require an HTTPS evidence URL and a recognized evidence_type"
+                )
+        verified_at = _now() if status == "verified" else None
         title_clean, detail_clean = _clean(title, 240), _clean(detail, 6000)
         if not title_clean or not detail_clean:
             raise ValueError("title and detail are required")
@@ -172,9 +198,12 @@ class InstitutionalContinuity:
         with self._connect() as conn:
             cursor = conn.execute("""
                 INSERT INTO continuity_events
-                    (category, title, detail, status, evidence, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (category, title_clean, detail_clean, status, evidence_clean, created_at))
+                    (category, title, detail, status, evidence, evidence_type, source_ref, verified_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                category, title_clean, detail_clean, status, evidence_clean,
+                evidence_type_clean, source_ref_clean, verified_at, created_at,
+            ))
             event_id = int(cursor.lastrowid)
         return {"ok": True, "event_id": event_id, "created_at": created_at}
 
@@ -191,7 +220,7 @@ class InstitutionalContinuity:
                 LIMIT ?
             """, (strategy_limit,)).fetchall()
             events = conn.execute("""
-                SELECT category, title, detail, status, evidence, created_at
+                SELECT category, title, detail, status, evidence, evidence_type, source_ref, verified_at, created_at
                 FROM continuity_events
                 ORDER BY event_id DESC LIMIT ?
             """, (event_limit,)).fetchall()
@@ -221,6 +250,12 @@ class InstitutionalContinuity:
             )
             if event["evidence"]:
                 lines.append(f"  Evidence: {event['evidence']}")
+            if event["evidence_type"] or event["source_ref"] or event["verified_at"]:
+                lines.append(
+                    f"  Provenance: type={event['evidence_type'] or 'unspecified'}; "
+                    f"source={event['source_ref'] or 'unspecified'}; "
+                    f"verified_at={event['verified_at'] or 'not verified'}"
+                )
         lines.extend([
             "",
             "## Operating rules",
@@ -320,7 +355,8 @@ class InstitutionalContinuity:
         safe_limit = max(1, min(int(limit), 200))
         with self._connect() as conn:
             rows = conn.execute("""
-                SELECT event_id, category, title, detail, status, evidence, created_at
+                SELECT event_id, category, title, detail, status, evidence,
+                       evidence_type, source_ref, verified_at, created_at
                 FROM continuity_events ORDER BY event_id DESC LIMIT ?
             """, (safe_limit,)).fetchall()
         return [dict(row) for row in rows]
