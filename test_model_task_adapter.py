@@ -58,7 +58,7 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
 
 def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
-    handler = create_model_task_handler(gateway, default_provider="mock")
+    handler = create_model_task_handler(gateway, default_provider="mock", allow_paid_calls=True)
     handler(make_payload(preferred_provider="deepseek"), context=None)
     assert gateway.calls[0]["provider"] == "deepseek"
 
@@ -198,3 +198,27 @@ def test_permanent_provider_failure_is_not_marked_retryable():
     with pytest.raises(ModelTaskExecutionError) as exc:
         handler(make_payload(), context=None)
     assert exc.value.retryable is False
+
+
+def test_paid_provider_is_blocked_without_explicit_worker_configuration():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, default_provider="mock")
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="gemini"), context=None)
+    assert exc.value.error_code == "model.paid_provider_not_authorized"
+    assert exc.value.retryable is False
+    assert gateway.calls == []
+
+
+def test_paid_default_provider_requires_explicit_authorization():
+    with pytest.raises(ValueError, match="allow_paid_calls"):
+        create_model_task_handler(FakeGateway(), default_provider="gemini")
+    handler = create_model_task_handler(
+        FakeGateway(), default_provider="gemini", allow_paid_calls=True
+    )
+    assert callable(handler)
+
+
+def test_paid_call_authorization_flag_must_be_boolean():
+    with pytest.raises(ValueError, match="allow_paid_calls"):
+        create_model_task_handler(FakeGateway(), allow_paid_calls="yes")
