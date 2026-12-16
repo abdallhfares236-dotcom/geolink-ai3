@@ -526,6 +526,7 @@ with st.sidebar:
     with st.expander("لوحة الاستمرارية المؤسسية", expanded=False):
         strategy_items = continuity_store.list_strategy()
         continuity_events = continuity_store.list_events(limit=8)
+        strategy_health = continuity_store.audit_strategy_health(stale_after_days=90)
         queue_jobs = background_queue.list_jobs(limit=20)
         queue_counts = {
             status: sum(1 for job in queue_jobs if job.get("status") == status)
@@ -560,6 +561,21 @@ with st.sidebar:
         metric_cols[0].metric("موثق", verified_count)
         metric_cols[1].metric("مخطط", planned_count)
         metric_cols[2].metric("متعثر", blocked_count)
+
+        health_cols = st.columns(3)
+        health_cols[0].metric("عناصر الاستراتيجية", strategy_health["strategy_item_count"])
+        health_cols[1].metric("تحتاج مراجعة حداثة", strategy_health["stale_count"])
+        health_cols[2].metric("إشارات تعارض محتملة", strategy_health["potential_conflict_count"])
+        if strategy_health["stale_items"]:
+            with st.expander("عناصر قديمة تحتاج مراجعة"):
+                for item in strategy_health["stale_items"][:10]:
+                    st.caption(f"{item['title']} · آخر تحديث: {item['updated_at']}")
+        if strategy_health["potential_conflicts"]:
+            with st.expander("عناوين متكررة بمحتوى مختلف — إشارات وليست تعارضات مؤكدة"):
+                for item in strategy_health["potential_conflicts"][:10]:
+                    st.caption(f"{item['normalized_title']} · العناصر: {', '.join(item['item_ids'])}")
+        if strategy_health["invalid_timestamp_count"]:
+            st.warning(f"توجد {strategy_health['invalid_timestamp_count']} طوابع زمنية غير صالحة؛ يلزم فحصها.")
 
         st.caption("الأهداف والاستراتيجية النشطة")
         for item in strategy_items[:8]:
