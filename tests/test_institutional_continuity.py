@@ -24,7 +24,7 @@ def test_strategy_and_events_survive_new_instance(tmp_path):
     assert "Independent AI organization" in handoff
     assert "Baseline CI passed" in handoff
     assert "verified" in handoff
-    assert "GitHub Actions run #123" in handoff
+    assert "actions/runs/123" in handoff
 
 
 def test_planned_work_is_not_mislabeled_as_verified(tmp_path):
@@ -85,7 +85,7 @@ def test_first_run_seeds_strategy_without_overwriting_existing_decisions(tmp_pat
 
 def test_verified_event_requires_evidence_reference(tmp_path):
     store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
-    with pytest.raises(ValueError, match="evidence reference"):
+    with pytest.raises(ValueError, match="HTTPS evidence URL"):
         store.record_event("verification", "Claim passed", "No evidence attached.", status="verified")
 
 def test_agent_context_marks_ledger_as_untrusted_reference_data(tmp_path):
