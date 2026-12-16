@@ -45,9 +45,7 @@ dispatcher.dispatch_once("runtime-1")
 - The request task type must match the registered worker route.
 - Successful gateway output is normalized to a `TaskResult` dictionary and persisted
   as the queue result.
-- Provider failures raise a safe machine-readable `ModelTaskExecutionError`, allowing
-  the existing queue retry policy to apply. After retry exhaustion, the queue marks
-  the job failed.
+- Provider failures raise a safe machine-readable `ModelTaskExecutionError`. Only provider failures explicitly marked retryable consume the queue retry budget; invalid requests, expired deadlines, unsupported budget enforcement, and permanent provider errors fail immediately.
 - Deadline expiry is checked before a provider call.
 - A supplied budget is rejected with `task.budget_enforcement_unavailable`: the
   current gateway has no reliable cost estimator or hard spend enforcement. No
