@@ -1,6 +1,7 @@
 """SQLite usage ledger for model calls; never invents provider prices."""
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import math
@@ -27,7 +28,7 @@ class UsageLedger:
         if self.database_path == ":memory:":
             raise ValueError("UsageLedger requires a file-backed database")
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS geolink_usage_events (
                     event_id TEXT PRIMARY KEY,
