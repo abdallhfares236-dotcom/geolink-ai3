@@ -916,6 +916,12 @@ class GeoLinkOrchestrator:
             "anomalies": anomalies,
         }
 
+    def get_continuity_health_report(self, *, stale_after_days: int = 90) -> dict[str, Any]:
+        """Return a read-only strategy health report; signals are not confirmed conflicts."""
+        if self.continuity is None:
+            self.continuity = InstitutionalContinuity()
+        return self.continuity.audit_strategy_health(stale_after_days=stale_after_days)
+
     def get_continuity_briefing(self, *, max_strategy_items: int = 40, max_events: int = 30) -> str:
         """Load the institutional handoff for a session without granting action permissions."""
         if self.continuity is None:
