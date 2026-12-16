@@ -116,3 +116,52 @@ def test_orchestrator_snapshot_reads_real_queue_without_payload_or_result(tmp_pa
     assert "payload" not in snapshot[0]
     assert "result" not in snapshot[0]
     assert "idempotency_key" not in snapshot[0]
+
+
+def test_orchestrator_records_ci_as_verified_only_for_matching_success(tmp_path):
+    orchestrator = _orchestrator_with_store(tmp_path)
+    commit = "a" * 40
+    run = {
+        "id": 456,
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": commit,
+        "html_url": "https://github.com/abdallhfares236-dotcom/geolink-ai3/actions/runs/456",
+        "repository": {"full_name": "abdallhfares236-dotcom/geolink-ai3"},
+    }
+
+    result = orchestrator.record_github_actions_verification(
+        run,
+        expected_repository="abdallhfares236-dotcom/geolink-ai3",
+        expected_commit_sha=commit,
+    )
+
+    assert result["verified"] is True
+    event = orchestrator.continuity.list_events(limit=1)[0]
+    assert event["status"] == "verified"
+    assert event["evidence"] == run["html_url"]
+
+
+def test_orchestrator_records_mismatched_ci_as_blocked(tmp_path):
+    orchestrator = _orchestrator_with_store(tmp_path)
+    commit = "a" * 40
+    run = {
+        "id": 457,
+        "status": "completed",
+        "conclusion": "failure",
+        "head_sha": commit,
+        "html_url": "https://github.com/abdallhfares236-dotcom/geolink-ai3/actions/runs/457",
+        "repository": {"full_name": "abdallhfares236-dotcom/geolink-ai3"},
+    }
+
+    result = orchestrator.record_github_actions_verification(
+        run,
+        expected_repository="abdallhfares236-dotcom/geolink-ai3",
+        expected_commit_sha=commit,
+    )
+
+    assert result["verified"] is False
+    event = orchestrator.continuity.list_events(limit=1)[0]
+    assert event["status"] == "blocked"
+    assert "run_not_successful" in event["detail"]
+    assert event["evidence"] is None
