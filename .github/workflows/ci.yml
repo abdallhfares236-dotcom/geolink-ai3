@@ -5,6 +5,7 @@ on:
     branches:
       - recovery/phase-0-1-baseline
       - feature/economic-intelligence-engine
+      - feature/institutional-continuity-system
   pull_request:
     branches:
       - main
