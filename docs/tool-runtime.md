@@ -101,3 +101,27 @@ result reports `audit_persisted: false` and an audit warning. The side effect
 may already have happened; this condition must be reconciled from the durable
 `started` event and any external system's own state. SQLite remains a
 single-host store, not a distributed audit service.
+
+
+## Durable human approval workflow
+
+Sensitive live tools require an `ApprovalStore` configured on the execution
+engine. A caller creates a pending request with `engine.request_approval(...,
+requested_by=<trusted-identity-id>)`. A trusted application service then
+calls `approval_store.decide(request_id, decision="approve"|"reject",
+decided_by=<authenticated-human-id>, decided_role="admin")`. The requester
+cannot approve their own request.
+
+Execution supplies the same `actor_id` and `approval_request_id`. The store
+checks the exact tool name, actor role, requester identity, canonical argument
+digest, and canonical tool-definition/schema digest. Approval expires (default
+15 minutes; maximum seven days), and consumption is an atomic single-use
+SQLite transaction. Changed arguments or tool contracts fail closed. The
+legacy `approved=True` argument is not an authorization credential.
+
+**Authentication boundary:** this module does not authenticate humans, issue
+sessions, provide a UI, or verify identity-provider tokens. The deployment
+must authenticate the caller before allowing `decide` and must protect the
+SQLite database and its host. The `admin` role check is an application-level
+guard, not proof of identity. SQLite is single-host; this is not a distributed
+approval service. Mock mode remains non-effectful and does not consume approvals.

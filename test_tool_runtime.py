@@ -52,14 +52,14 @@ def test_unknown_tools_are_denied():
     assert result["status"] == "denied"
 
 
-def test_sensitive_tool_requires_explicit_approval():
+def test_sensitive_tool_rejects_legacy_boolean_approval():
+    calls = []
     registry = ToolRegistry()
-    registry.register(definition(requires_approval=True), handler=lambda **kwargs: "done")
+    registry.register(definition(requires_approval=True), handler=lambda **kwargs: calls.append(kwargs) or "done")
     engine = ToolExecutionEngine(registry, mode="live")
-    denied = engine.execute("demo.echo", {"message": "hello"})
-    assert denied["status"] == "approval_required"
-    allowed = engine.execute("demo.echo", {"message": "hello"}, approved=True)
-    assert allowed["status"] == "completed"
+    denied = engine.execute("demo.echo", {"message": "hello"}, approved=True)
+    assert denied["status"] == "approval_unavailable"
+    assert calls == []
 
 
 def test_role_permission_is_enforced():
@@ -268,3 +268,178 @@ def test_durable_audit_store_rejects_invalid_or_oversized_events(tmp_path):
         store.record({**base, "timestamp": float("nan")})
     with pytest.raises(ValueError):
         store.record({**base, "details": {"note": "x" * (20 * 1024)}})
+
+
+
+def test_durable_approval_binds_identity_arguments_and_definition(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    calls = []
+    registry = ToolRegistry()
+    registry.register(
+        definition(requires_approval=True),
+        handler=lambda **kwargs: calls.append(kwargs) or {"done": True},
+    )
+    engine = ToolExecutionEngine(registry, mode="live", approval_store=store)
+    requested = engine.request_approval(
+        "demo.echo", {"message": "hello"}, actor_role="general",
+        requested_by="agent-7",
+    )
+    assert requested["status"] == "pending"
+    assert store.decide(
+        requested["request_id"], decision="approve", decided_by="human-1",
+        decided_role="admin",
+    )["status"] == "approved"
+
+    changed_args = engine.execute(
+        "demo.echo", {"message": "changed"}, actor_role="general",
+        actor_id="agent-7", approval_request_id=requested["request_id"],
+    )
+    assert changed_args["status"] == "approval_binding_mismatch"
+    assert calls == []
+
+    allowed = engine.execute(
+        "demo.echo", {"message": "hello"}, actor_role="general",
+        actor_id="agent-7", approval_request_id=requested["request_id"],
+    )
+    assert allowed["status"] == "completed"
+    assert calls == [{"message": "hello"}]
+    replay = engine.execute(
+        "demo.echo", {"message": "hello"}, actor_role="general",
+        actor_id="agent-7", approval_request_id=requested["request_id"],
+    )
+    assert replay["status"] == "approval_consumed"
+    assert len(calls) == 1
+
+
+def test_approval_requires_admin_and_separation_of_duties(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    request = store.create_request(
+        tool_name="demo.echo", actor_role="general", requested_by="agent-1",
+        arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1},
+    )
+    denied_role = store.decide(
+        request["request_id"], decision="approve", decided_by="human-2",
+        decided_role="general",
+    )
+    self_approval = store.decide(
+        request["request_id"], decision="approve", decided_by="agent-1",
+        decided_role="admin",
+    )
+    assert denied_role["status"] == "denied"
+    assert self_approval["status"] == "self_approval_denied"
+    assert store.get_request(request["request_id"])["status"] == "pending"
+
+
+def test_approval_expires_and_cannot_be_consumed(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    request = store.create_request(
+        tool_name="demo.echo", actor_role="general", requested_by="agent-1",
+        arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1},
+        ttl_seconds=5, now=100.0,
+    )
+    expired = store.decide(
+        request["request_id"], decision="approve", decided_by="human-1",
+        decided_role="admin", now=105.0,
+    )
+    assert expired["status"] == "expired"
+    assert store.get_request(request["request_id"])["status"] == "expired"
+
+
+def test_approval_survives_reopen_and_rejects_changed_tool_contract(tmp_path):
+    from approval_store import ApprovalStore
+
+    path = str(tmp_path / "approvals.sqlite3")
+    store = ApprovalStore(path)
+    request = store.create_request(
+        tool_name="demo.echo", actor_role="general", requested_by="agent-1",
+        arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1},
+    )
+    store.decide(
+        request["request_id"], decision="approve", decided_by="human-1",
+        decided_role="admin",
+    )
+    reopened = ApprovalStore(path)
+    mismatch = reopened.consume(
+        request["request_id"], tool_name="demo.echo", actor_role="general",
+        actor_id="agent-1", arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 2},
+    )
+    assert mismatch["status"] == "binding_mismatch"
+    valid = reopened.consume(
+        request["request_id"], tool_name="demo.echo", actor_role="general",
+        actor_id="agent-1", arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1},
+    )
+    assert valid["status"] == "consumed"
+    assert reopened.consume(
+        request["request_id"], tool_name="demo.echo", actor_role="general",
+        actor_id="agent-1", arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1},
+    )["status"] == "consumed"
+
+
+def test_approval_rejects_unknown_and_invalid_ttl(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    assert store.decide(
+        "unknown-id", decision="approve", decided_by="human-1",
+        decided_role="admin",
+    )["status"] == "not_found"
+    with pytest.raises(ValueError):
+        store.create_request(
+            tool_name="demo.echo", actor_role="general", requested_by="agent-1",
+            arguments={}, definition={}, ttl_seconds=0,
+        )
+
+
+def test_approved_request_expires_before_consumption(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    request = store.create_request(
+        tool_name="demo.echo", actor_role="general", requested_by="agent-1",
+        arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1},
+        ttl_seconds=5, now=100.0,
+    )
+    assert store.decide(
+        request["request_id"], decision="approve", decided_by="human-1",
+        decided_role="admin", now=101.0,
+    )["status"] == "approved"
+    expired = store.consume(
+        request["request_id"], tool_name="demo.echo", actor_role="general",
+        actor_id="agent-1", arguments={"message": "x"},
+        definition={"name": "demo.echo", "version": 1}, now=105.0,
+    )
+    assert expired["status"] == "expired"
+    assert store.get_request(request["request_id"])["status"] == "expired"
+
+
+def test_legacy_boolean_cannot_bypass_configured_approval_store(tmp_path):
+    from approval_store import ApprovalStore
+
+    calls = []
+    registry = ToolRegistry()
+    registry.register(
+        definition(requires_approval=True),
+        handler=lambda **kwargs: calls.append(kwargs) or "done",
+    )
+    engine = ToolExecutionEngine(
+        registry, mode="live",
+        approval_store=ApprovalStore(str(tmp_path / "approvals.sqlite3")),
+    )
+    result = engine.execute(
+        "demo.echo", {"message": "hello"}, approved=True, actor_id="agent-1",
+    )
+    assert result["status"] == "approval_required"
+    assert calls == []

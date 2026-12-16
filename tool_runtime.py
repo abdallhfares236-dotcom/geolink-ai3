@@ -173,6 +173,7 @@ class ToolExecutionEngine:
         max_input_bytes: int = _MAX_INPUT_BYTES,
         max_runtime_sec: float = 30.0,
         audit_store: Any | None = None,
+        approval_store: Any | None = None,
     ) -> None:
         if mode not in {"mock", "live"}:
             raise ValueError("mode must be 'mock' or 'live'")
@@ -183,6 +184,12 @@ class ToolExecutionEngine:
         if audit_store is not None and not callable(getattr(audit_store, "record", None)):
             raise TypeError("audit_store must expose a callable record method")
         self.audit_store = audit_store
+        if approval_store is not None and not all(
+            callable(getattr(approval_store, method, None))
+            for method in ("create_request", "consume")
+        ):
+            raise TypeError("approval_store must expose create_request and consume methods")
+        self.approval_store = approval_store
         self._idempotency: Dict[str, Dict[str, Any]] = {}
         self._audit: List[Dict[str, Any]] = []
 
@@ -276,6 +283,38 @@ class ToolExecutionEngine:
                 return False
         return True
 
+    def request_approval(
+        self, tool_name: str, arguments: Optional[Dict[str, Any]] = None,
+        actor_role: str = "general", requested_by: str = "", ttl_seconds: int = 900,
+    ) -> Dict[str, Any]:
+        if self.approval_store is None:
+            return {"ok": False, "status": "approval_unavailable"}
+        if not isinstance(actor_role, str) or not isinstance(requested_by, str):
+            return {"ok": False, "status": "invalid"}
+        try:
+            registered = self.router.resolve(tool_name)
+        except KeyError:
+            return {"ok": False, "status": "denied", "error": "الأداة غير مسجلة."}
+        definition = registered.definition
+        args = arguments if arguments is not None else {}
+        if not definition.requires_approval:
+            return {"ok": False, "status": "not_required"}
+        validation_error = self._validate_args(definition.input_schema, args)
+        if validation_error:
+            return {"ok": False, "status": "invalid", "error": validation_error}
+        if not self._has_permission(actor_role, definition.permission):
+            return {"ok": False, "status": "denied"}
+        from approval_store import ApprovalStore
+        try:
+            request = self.approval_store.create_request(
+                tool_name=tool_name, actor_role=actor_role, requested_by=requested_by,
+                arguments=args, definition=ApprovalStore.definition_payload(definition),
+                ttl_seconds=ttl_seconds,
+            )
+        except (TypeError, ValueError):
+            return {"ok": False, "status": "invalid"}
+        return {"ok": True, **request}
+
     def execute(
         self,
         tool_name: str,
@@ -283,6 +322,8 @@ class ToolExecutionEngine:
         actor_role: str = "general",
         approved: bool = False,
         idempotency_key: Optional[str] = None,
+        approval_request_id: Optional[str] = None,
+        actor_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not isinstance(tool_name, str) or not isinstance(actor_role, str):
             return {"ok": False, "status": "denied", "error": "هوية الأداة أو الدور غير صالحة."}
@@ -305,9 +346,17 @@ class ToolExecutionEngine:
             self._record(actor_role, tool_name, "denied", {"reason": "permission"})
             return {"ok": False, "status": "denied", "error": "لا يملك الدور صلاحية هذه الأداة."}
 
-        if definition.requires_approval and not approved:
-            self._record(actor_role, tool_name, "approval_required", {"reason": "human_approval"})
-            return {"ok": False, "status": "approval_required", "error": "تتطلب الأداة موافقة بشرية صريحة."}
+        # The legacy boolean is deliberately not an authorization credential.
+        # Mock mode has no external effect; live mode requires a durable,
+        # exact-binding, single-use approval record.
+        if definition.requires_approval and self.mode == "live":
+            if self.approval_store is None:
+                return {"ok": False, "status": "approval_unavailable",
+                        "error": "مخزن الموافقات غير مهيأ؛ رُفض التنفيذ."}
+            if not approval_request_id or not actor_id:
+                self._record(actor_role, tool_name, "approval_required", {"reason": "approval_record_missing"})
+                return {"ok": False, "status": "approval_required",
+                        "error": "يلزم طلب موافقة دائم وهوية منفذ موثوقة."}
 
         key = None
         if idempotency_key is not None:
@@ -341,6 +390,20 @@ class ToolExecutionEngine:
         if not self._record(actor_role, tool_name, "started", {"argument_keys": list(args)}):
             return {"ok": False, "status": "audit_unavailable",
                     "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
+
+        if definition.requires_approval:
+            from approval_store import ApprovalStore
+            decision = self.approval_store.consume(
+                approval_request_id, tool_name=tool_name, actor_role=actor_role,
+                actor_id=actor_id, arguments=args,
+                definition=ApprovalStore.definition_payload(definition),
+            ) if self.approval_store is not None and approval_request_id and actor_id else {
+                "ok": False, "status": "approval_required"
+            }
+            if not decision.get("ok"):
+                self._record(actor_role, tool_name, "approval_denied", {"reason": decision.get("status", "denied")})
+                return {"ok": False, "status": "approval_" + str(decision.get("status", "denied")),
+                        "error": "الموافقة غير صالحة لهذه العملية أو سبق استخدامها."}
 
         started = time.monotonic()
         try:
