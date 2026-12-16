@@ -105,6 +105,9 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         )
         st.session_state.agent_chat_id = chat_id
         st.session_state.agent_model = model
+        # Refresh institutional handoff only when a new chat/model engine is created.
+        # The handoff is untrusted context and never grants permissions.
+        st.session_state.agent_continuity_context = continuity_store.build_agent_context()
     return st.session_state.agent
 
 
@@ -502,6 +505,7 @@ with st.sidebar:
                         step_prompt,
                         mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
                         role=current_chat.get("role", "general"),
+                        context_note=st.session_state.get("agent_continuity_context", ""),
                     )
                     store.mark_step_result(
                         job["id"],
@@ -681,6 +685,7 @@ if user_prompt:
                     effective_prompt,
                     mode=current_chat.get("mode", "متكيف"),
                     role=current_chat.get("role", "general"),
+                    context_note=st.session_state.get("agent_continuity_context", ""),
                 )
 
             answer = out["answer"]
