@@ -29,6 +29,7 @@ def create_model_task_handler(
         "Do not claim external actions or artifact creation unless they were actually performed."
     ),
     temperature: float = 0.2,
+    allow_paid_calls: bool = False,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Create a trusted WorkerDispatcher handler backed by the existing ModelGateway.
 
@@ -40,6 +41,10 @@ def create_model_task_handler(
         raise TypeError("gateway must expose a callable generate method")
     if not isinstance(default_provider, str) or not default_provider.strip():
         raise ValueError("default_provider must be a non-empty string")
+    if not isinstance(allow_paid_calls, bool):
+        raise ValueError("allow_paid_calls must be a boolean")
+    if default_provider.strip().lower() not in {"mock", "local"} and not allow_paid_calls:
+        raise ValueError("paid default providers require allow_paid_calls=True")
     if not isinstance(system_prompt, str):
         raise ValueError("system_prompt must be a string")
     if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
@@ -67,7 +72,9 @@ def create_model_task_handler(
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
-        provider = request.preferred_provider or default_provider
+        provider = (request.preferred_provider or default_provider).lower()
+        if provider not in {"mock", "local"} and not allow_paid_calls:
+            raise ModelTaskExecutionError("model.paid_provider_not_authorized")
         response = gateway.generate(
             prompt=request.objective,
             system_prompt=system_prompt,
