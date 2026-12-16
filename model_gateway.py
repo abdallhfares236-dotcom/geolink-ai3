@@ -141,6 +141,33 @@ class ModelGateway:
             return "".join(str(item.get("text") or "") for item in content if isinstance(item, dict))
         return ""
 
+    @staticmethod
+    def _extract_usage(provider: str, payload: dict[str, Any]) -> dict[str, int]:
+        """Normalize only documented token counters; absent counters stay absent."""
+        usage = payload.get("usageMetadata") if provider == "gemini" else payload.get("usage")
+        if not isinstance(usage, dict):
+            return {}
+        if provider == "gemini":
+            names = {
+                "input_tokens": "promptTokenCount",
+                "output_tokens": "candidatesTokenCount",
+                "total_tokens": "totalTokenCount",
+            }
+        else:
+            names = {
+                "input_tokens": "prompt_tokens",
+                "output_tokens": "completion_tokens",
+                "total_tokens": "total_tokens",
+            }
+        result: dict[str, int] = {}
+        for target, source in names.items():
+            value = usage.get(source)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                result[target] = value
+        if "total_tokens" not in result and "input_tokens" in result and "output_tokens" in result:
+            result["total_tokens"] = result["input_tokens"] + result["output_tokens"]
+        return result
+
     def _request_provider(self, *, provider: str, api_key: str, prompt: str,
                           system_prompt: str, model_name: str | None,
                           temperature: float, timeout: float) -> dict[str, Any]:
@@ -194,10 +221,11 @@ class ModelGateway:
             text = self._extract_text(provider, data)
             if not text.strip():
                 return {"ok": False, "error": "أعاد مزود النموذج استجابة بلا نص.", "retryable": False}
+            usage = self._extract_usage(provider, data)
             return {
                 "ok": True, "text": text, "provider": provider, "model": model,
                 "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-                "is_mock": False,
+                "is_mock": False, **usage,
             }
         except urllib.error.HTTPError as exc:
             retryable = exc.code in (408, 429, 500, 502, 503, 504)
