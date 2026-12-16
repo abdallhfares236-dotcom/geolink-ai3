@@ -93,3 +93,26 @@ def test_orchestrator_queue_snapshot_is_empty_without_queue(tmp_path):
     orchestrator = _orchestrator_with_store(tmp_path)
 
     assert orchestrator.get_task_queue_snapshot() == []
+
+
+def test_orchestrator_snapshot_reads_real_queue_without_payload_or_result(tmp_path):
+    from task_queue import SQLiteTaskQueue
+
+    queue = SQLiteTaskQueue(str(tmp_path / "jobs.sqlite3"))
+    queued = queue.enqueue(
+        "research",
+        {"prompt": "private task payload"},
+        idempotency_key="continuity-test-job",
+    )
+    orchestrator = _orchestrator_with_store(tmp_path)
+    orchestrator.task_queue = queue
+
+    snapshot = orchestrator.get_task_queue_snapshot(limit=10)
+
+    assert len(snapshot) == 1
+    assert snapshot[0]["id"] == queued["id"]
+    assert snapshot[0]["task_type"] == "research"
+    assert snapshot[0]["status"] == "queued"
+    assert "payload" not in snapshot[0]
+    assert "result" not in snapshot[0]
+    assert "idempotency_key" not in snapshot[0]
