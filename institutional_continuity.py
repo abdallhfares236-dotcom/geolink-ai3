@@ -276,7 +276,7 @@ class InstitutionalContinuity:
         for item in items:
             if item.get("status") == "retired":
                 continue
-            title_key = re.sub(r"\\s+", " ", str(item.get("title") or "")).strip().casefold()
+            title_key = re.sub(r"\s+", " ", str(item.get("title") or "")).strip().casefold()
             by_title.setdefault(title_key, []).append(item)
             try:
                 updated = datetime.fromisoformat(str(item.get("updated_at")))
