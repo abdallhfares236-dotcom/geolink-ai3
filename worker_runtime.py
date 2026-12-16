@@ -71,6 +71,7 @@ class WorkerRegistry:
             raise ValueError("invalid task type")
         if len(set(definition.task_types)) != len(definition.task_types):
             raise ValueError("duplicate task types in worker definition")
+        for task_type in definition.task_types:
             if task_type in self._task_routes:
                 raise ValueError("task type already has a registered worker")
         if not isinstance(definition.capabilities, (tuple, list)):
