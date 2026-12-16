@@ -61,7 +61,7 @@ def _clean(value: Any, limit: int = 4000) -> str:
 
 
 class InstitutionalContinuity:
-    """Append-only work ledger plus a versioned strategic register.
+    """Append-only work ledger plus a maintained strategic register.
 
     The default database lives under state/, not in source control. Use a persistent
     volume in deployments. SQLite is intentionally a single-host starter backend.
