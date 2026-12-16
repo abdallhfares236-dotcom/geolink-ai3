@@ -30,6 +30,7 @@ def create_model_task_handler(
     ),
     temperature: float = 0.2,
     allow_paid_calls: bool = False,
+    usage_ledger: Any | None = None,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Create a trusted WorkerDispatcher handler backed by the existing ModelGateway.
 
@@ -37,6 +38,8 @@ def create_model_task_handler(
     API keys are resolved only by ModelGateway from its configured environment;
     they are never read from or accepted through task payloads.
     """
+    if usage_ledger is not None and not callable(getattr(usage_ledger, "record", None)):
+        raise TypeError("usage_ledger must expose a callable record method")
     if not callable(getattr(gateway, "generate", None)):
         raise TypeError("gateway must expose a callable generate method")
     if not isinstance(default_provider, str) or not default_provider.strip():
@@ -84,6 +87,19 @@ def create_model_task_handler(
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True
             raise ModelTaskExecutionError("model.provider_failed", retryable=retryable)
+
+        if usage_ledger is not None:
+            usage_ledger.record(
+                event_id=request.task_id,
+                task_id=request.task_id,
+                provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
+                model=response.get("model") if isinstance(response.get("model"), str) else None,
+                input_tokens=response.get("input_tokens"),
+                output_tokens=response.get("output_tokens"),
+                total_tokens=response.get("total_tokens"),
+                latency_ms=response.get("total_latency_ms", response.get("latency_ms")),
+                is_mock=response.get("is_mock") is True,
+            )
 
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
