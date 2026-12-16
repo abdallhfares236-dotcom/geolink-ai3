@@ -174,10 +174,14 @@ class WorkerDispatcher:
             return {"status": "completed", "job": completed}
         except Exception as exc:
             error = self._safe_error(exc)
+            retryable = getattr(exc, "retryable", True)
+            if not isinstance(retryable, bool):
+                retryable = True
             failed = self.queue.fail(
                 job["id"],
                 runtime_worker_id,
                 error,
                 retry_delay_seconds=retry_delay_seconds,
+                retryable=retryable,
             )
             return {"status": failed["status"], "job": failed, "error": error}
