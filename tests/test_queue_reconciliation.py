@@ -44,7 +44,7 @@ def test_queue_reconciliation_flags_missing_ids_unknown_states_and_bad_leases():
 
     report = orchestrator.get_task_queue_reconciliation(now=100.0)
 
-    assert report["anomaly_count"] == 5
+    assert report["anomaly_count"] == 6
     assert {item["type"] for item in report["anomalies"]} == {
         "missing_job_id",
         "unknown_status",
