@@ -19,6 +19,7 @@ from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 from task_queue import SQLiteTaskQueue
 from worker_runtime import WorkerDispatcher
 from institutional_continuity import InstitutionalContinuity
+from evidence_verifier import verify_github_actions_run
 
 
 def _clean_text(value: str | None) -> str:
@@ -814,6 +815,36 @@ class GeoLinkOrchestrator:
         self.researcher = ResearchAgent(self.gateway, search_helper=self.search_helper)
         self.coder = CoderAgent(self.gateway)
         self.security_reviewer = SecurityReviewerAgent(self.gateway)
+
+    def record_github_actions_verification(
+        self,
+        run: dict[str, Any],
+        *,
+        expected_repository: str,
+        expected_commit_sha: str,
+    ) -> dict[str, Any]:
+        """Record CI as verified only when trusted run metadata matches the exact commit."""
+        result = verify_github_actions_run(
+            run,
+            expected_repository=expected_repository,
+            expected_commit_sha=expected_commit_sha,
+        )
+        if result["verified"]:
+            self.record_continuity_event(
+                "verification",
+                f"GitHub Actions passed for {expected_commit_sha[:12]}",
+                "A completed successful GitHub Actions run matched the expected repository and commit.",
+                status="verified",
+                evidence=result["evidence_url"],
+            )
+        else:
+            self.record_continuity_event(
+                "verification",
+                f"GitHub Actions not verified for {expected_commit_sha[:12]}",
+                f"CI evidence was not accepted: {result['reason']}.",
+                status="blocked",
+            )
+        return result
 
     def get_task_queue_snapshot(self, *, limit: int = 50) -> list[dict[str, Any]]:
         """Return a read-only, secret-minimized view of durable queue metadata.
