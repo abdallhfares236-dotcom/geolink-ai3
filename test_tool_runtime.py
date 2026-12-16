@@ -196,3 +196,75 @@ def test_live_tool_results_must_be_finite_json_and_bounded(result_value):
         "demo.echo", {"message": "hello"}
     )
     assert result["status"] == "failed"
+
+
+
+def test_live_execution_persists_audit_events_and_reads_them_back(tmp_path):
+    from tool_audit_store import ToolAuditStore
+
+    store = ToolAuditStore(str(tmp_path / "audit.sqlite3"))
+    registry = ToolRegistry()
+    registry.register(definition(), handler=lambda **kwargs: {"echo": kwargs["message"]})
+    engine = ToolExecutionEngine(registry, mode="live", audit_store=store)
+    result = engine.execute("demo.echo", {"message": "hello"})
+    assert result["status"] == "completed"
+    assert result["audit_persisted"] is True
+    events = store.list_events()
+    assert [event["status"] for event in events] == ["completed", "started"]
+    assert events[0]["tool"] == "demo.echo"
+
+
+def test_live_execution_fails_closed_when_durable_audit_cannot_record_start():
+    class BrokenAuditStore:
+        def record(self, event):
+            raise OSError("disk unavailable")
+
+    calls = []
+    registry = ToolRegistry()
+    registry.register(definition(), handler=lambda **kwargs: calls.append(kwargs) or "done")
+    result = ToolExecutionEngine(
+        registry, mode="live", audit_store=BrokenAuditStore()
+    ).execute("demo.echo", {"message": "hello"})
+    assert result["status"] == "audit_unavailable"
+    assert calls == []
+
+
+def test_durable_audit_store_redacts_secrets_and_survives_reopen(tmp_path):
+    from tool_audit_store import ToolAuditStore
+
+    path = str(tmp_path / "audit.sqlite3")
+    store = ToolAuditStore(path)
+    store.record({
+        "timestamp": 123.0,
+        "actor_role": "admin",
+        "tool": "demo.echo",
+        "status": "completed",
+        "details": {
+            "api_key": "must-not-persist",
+            "nested": {"authorization": "Bearer private"},
+            "safe": "kept",
+        },
+    })
+    reopened = ToolAuditStore(path)
+    event = reopened.list_events()[0]
+    assert event["details"]["api_key"] == "[REDACTED]"
+    assert event["details"]["nested"]["authorization"] == "[REDACTED]"
+    assert event["details"]["safe"] == "kept"
+    assert "must-not-persist" not in str(event)
+
+
+def test_durable_audit_store_rejects_invalid_or_oversized_events(tmp_path):
+    from tool_audit_store import ToolAuditStore
+
+    store = ToolAuditStore(str(tmp_path / "audit.sqlite3"))
+    base = {
+        "timestamp": 1.0,
+        "actor_role": "admin",
+        "tool": "demo.echo",
+        "status": "completed",
+        "details": {},
+    }
+    with pytest.raises(ValueError):
+        store.record({**base, "timestamp": float("nan")})
+    with pytest.raises(ValueError):
+        store.record({**base, "details": {"note": "x" * (20 * 1024)}})

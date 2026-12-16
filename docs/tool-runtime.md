@@ -86,3 +86,18 @@ Live handler results must be finite JSON-compatible data and are capped at
 64 KiB before being returned or cached. This protects the orchestration boundary
 from unserializable and oversized result objects. These checks do not sandbox
 the handler or impose a hard execution timeout.
+
+
+## Durable audit storage
+
+For deployments that need audit history across process restarts, configure a
+`ToolAuditStore` and pass it to `ToolExecutionEngine(audit_store=...)`.
+The SQLite store keeps bounded, redacted event details and never receives raw
+tool argument values. Before invoking a live handler, the engine must persist a
+`started` event; if that write fails, it refuses to invoke the handler.
+
+If the handler has already completed but writing the final event fails, the
+result reports `audit_persisted: false` and an audit warning. The side effect
+may already have happened; this condition must be reconciled from the durable
+`started` event and any external system's own state. SQLite remains a
+single-host store, not a distributed audit service.

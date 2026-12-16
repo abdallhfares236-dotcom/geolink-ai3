@@ -172,6 +172,7 @@ class ToolExecutionEngine:
         mode: str = "mock",
         max_input_bytes: int = _MAX_INPUT_BYTES,
         max_runtime_sec: float = 30.0,
+        audit_store: Any | None = None,
     ) -> None:
         if mode not in {"mock", "live"}:
             raise ValueError("mode must be 'mock' or 'live'")
@@ -179,6 +180,9 @@ class ToolExecutionEngine:
         self.mode = mode
         self.max_input_bytes = max(1, min(int(max_input_bytes), _MAX_INPUT_BYTES))
         self.max_runtime_sec = max(0.1, min(float(max_runtime_sec), 300.0))
+        if audit_store is not None and not callable(getattr(audit_store, "record", None)):
+            raise TypeError("audit_store must expose a callable record method")
+        self.audit_store = audit_store
         self._idempotency: Dict[str, Dict[str, Any]] = {}
         self._audit: List[Dict[str, Any]] = []
 
@@ -255,15 +259,22 @@ class ToolExecutionEngine:
             return value
         return "[unsupported]"
 
-    def _record(self, actor: str, tool: str, status: str, details: Dict[str, Any]) -> None:
-        self._audit.append({
+    def _record(self, actor: str, tool: str, status: str, details: Dict[str, Any]) -> bool:
+        event = {
             "timestamp": time.time(),
             "actor_role": actor,
             "tool": tool,
             "status": status,
             "details": self._redact(details),
-        })
+        }
+        self._audit.append(event)
         self._audit = self._audit[-2000:]
+        if self.audit_store is not None:
+            try:
+                self.audit_store.record(event)
+            except Exception:
+                return False
+        return True
 
     def execute(
         self,
@@ -325,6 +336,12 @@ class ToolExecutionEngine:
             self._record(actor_role, tool_name, "unavailable", {"reason": "no_handler"})
             return {"ok": False, "status": "unavailable", "error": "لا يوجد منفذ موثوق مسجل لهذه الأداة."}
 
+        # Persist the intent before a live side effect. If durable audit is
+        # configured but unavailable, fail closed and do not invoke the handler.
+        if not self._record(actor_role, tool_name, "started", {"argument_keys": list(args)}):
+            return {"ok": False, "status": "audit_unavailable",
+                    "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
+
         started = time.monotonic()
         try:
             result_value = registered.handler(**args)
@@ -347,11 +364,19 @@ class ToolExecutionEngine:
             return {"ok": False, "status": "failed", "error": "تجاوزت نتيجة الأداة الحد الأقصى للحجم."}
 
         result = {"ok": True, "status": "completed", "result": result_value}
-        self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)})
         if key:
             self._idempotency[key] = dict(result)
+        if not self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)}):
+            # The handler has already returned successfully; report that fact
+            # while explicitly exposing the audit persistence gap.
+            result["audit_persisted"] = False
+            result["audit_warning"] = "تعذر حفظ حدث اكتمال التنفيذ."
+        elif self.audit_store is not None:
+            result["audit_persisted"] = True
         return result
 
     def list_audit_events(self, limit: int = 50) -> List[Dict[str, Any]]:
         safe_limit = max(1, min(int(limit or 50), 500))
+        if self.audit_store is not None and callable(getattr(self.audit_store, "list_events", None)):
+            return self.audit_store.list_events(safe_limit)
         return list(reversed(self._audit[-safe_limit:]))
