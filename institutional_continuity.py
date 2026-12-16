@@ -22,6 +22,25 @@ EVENT_CATEGORIES = {
 EVENT_STATUSES = {"verified", "planned", "blocked", "rejected", "superseded"}
 STRATEGY_STATUSES = {"active", "planned", "paused", "retired"}
 
+BASELINE_STRATEGY = (
+    ("institution-vision", "vision", "GeoLink independent AI organization",
+     "Build a governed, cloud-capable AI institution combining multi-model intelligence, agent teams, engineering, research, and products.", 1, "active"),
+    ("target-architecture", "architecture", "Twelve logical systems",
+     "Governance, orchestration, agent teams, model gateway, universal integrations, execution, institutional memory, project management, evaluation, controlled evolution, security, and cloud foundation. Start as a modular monolith.", 1, "active"),
+    ("safe-evolution", "principle", "Evidence-based controlled evolution",
+     "Propose changes, isolate experiments, test and evaluate, review security, obtain required human approval, then release gradually with rollback.", 1, "active"),
+    ("human-authority", "constraint", "Human approval remains authoritative",
+     "Memory and agents provide context but cannot grant permissions, approve consequential actions, deploy, spend, or change security policy.", 1, "active"),
+    ("economic-growth", "objective", "Economic-first capability growth",
+     "Start with affordable infrastructure and provider diversity. Do not train a huge foundation model from scratch as an initial step.", 2, "active"),
+    ("current-repository-scope", "constraint", "Preserve the existing GeoLink AI3 work",
+     "Work only in abdallhfares236-dotcom/geolink-ai3. Keep main protected; use isolated feature branches and reviewed pull requests.", 1, "active"),
+    ("current-priorities", "priority", "Operational foundation before advanced research",
+     "Prioritize continuity, provider-neutral model routing, secure tool execution, durable workflows, agent coordination, evaluation, and cloud persistence.", 1, "active"),
+    ("candidate-technology-stack", "technology", "Candidate technology stack",
+     "Python, FastAPI, PostgreSQL, Redis or a durable queue, pgvector or Qdrant, Docker, OpenTelemetry, and model adapters are candidates for evaluation, not blanket adoption decisions.", 3, "planned"),
+)
+
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+"),
     re.compile(r"(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*"),
@@ -54,6 +73,17 @@ class InstitutionalContinuity:
             raise ValueError("A file-backed database is required for durable continuity")
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
+        self._seed_baseline()
+
+    def _seed_baseline(self) -> None:
+        """Insert the institution's starter strategy without overwriting later decisions."""
+        now = _now()
+        with self._connect() as conn:
+            conn.executemany("""
+                INSERT OR IGNORE INTO continuity_strategy
+                    (item_id, category, title, content, priority, status, source_ref, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+            """, [(*item, now) for item in BASELINE_STRATEGY])
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.database_path, timeout=10.0)
