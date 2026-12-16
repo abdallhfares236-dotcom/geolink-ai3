@@ -14,8 +14,9 @@ from ai_task_protocol import TaskRequest, TaskResult, validate_task_request
 class ModelTaskExecutionError(RuntimeError):
     """Safe, machine-readable failure raised for queue retry/failure handling."""
 
-    def __init__(self, error_code: str) -> None:
+    def __init__(self, error_code: str, *, retryable: bool = False) -> None:
         self.error_code = error_code
+        self.retryable = retryable
         super().__init__(error_code)
 
 
@@ -46,12 +47,15 @@ def create_model_task_handler(
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload, dict) or set(payload) != {"task_request"}:
-            raise ValueError("payload must contain only task_request")
-        request = validate_task_request(payload["task_request"])
+            raise ModelTaskExecutionError("task.invalid_payload")
+        try:
+            request = validate_task_request(payload["task_request"])
+        except (TypeError, ValueError):
+            raise ModelTaskExecutionError("task.invalid_request") from None
         definition = getattr(context, "definition", None)
         registered_types = getattr(definition, "task_types", None)
         if registered_types is not None and request.task_type not in registered_types:
-            raise ValueError("task_request task_type does not match the registered worker route")
+            raise ModelTaskExecutionError("task.worker_route_mismatch")
 
         # ModelGateway has no cost estimator or enforceable spend ceiling yet.
         # Refuse budgeted work instead of silently pretending to enforce a budget.
@@ -71,7 +75,8 @@ def create_model_task_handler(
             temperature=temperature,
         )
         if not isinstance(response, dict) or response.get("ok") is not True:
-            raise ModelTaskExecutionError("model.provider_failed")
+            retryable = isinstance(response, dict) and response.get("retryable") is True
+            raise ModelTaskExecutionError("model.provider_failed", retryable=retryable)
 
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
