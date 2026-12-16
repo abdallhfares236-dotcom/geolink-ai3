@@ -238,3 +238,28 @@ class SandboxRunner:
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             return {"status": "unavailable", "error": type(exc).__name__,
                     "backend": "bubblewrap"}
+
+
+class SandboxWorkerError(RuntimeError):
+    """Permanent sandbox task failure; unsafe fallback/retry is not permitted."""
+
+    retryable = False
+
+
+def create_sandbox_worker_handler(runner: Any):
+    """Create an explicit WorkerDispatcher adapter for {source: str} payloads."""
+    if not callable(getattr(runner, "run_python", None)):
+        raise TypeError("runner must expose a callable run_python method")
+
+    def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict) or set(payload) != {"source"}:
+            raise SandboxWorkerError("sandbox.invalid_payload")
+        if not isinstance(payload["source"], str):
+            raise SandboxWorkerError("sandbox.invalid_source")
+        result = runner.run_python(payload["source"])
+        if not isinstance(result, dict) or result.get("status") != "completed":
+            status = result.get("status", "invalid_result") if isinstance(result, dict) else "invalid_result"
+            raise SandboxWorkerError("sandbox." + str(status)[:80])
+        return result
+
+    return handle

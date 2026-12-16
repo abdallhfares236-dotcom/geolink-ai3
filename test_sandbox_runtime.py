@@ -55,3 +55,41 @@ def test_sandbox_rejects_invalid_unicode_source():
     runner = SandboxRunner()
     result = runner.run_python(chr(0xD800))
     assert result == {"status": "invalid", "error": "source_must_be_valid_utf8"}
+
+
+def test_sandbox_worker_adapter_executes_only_source_payload():
+    from sandbox_runtime import create_sandbox_worker_handler
+
+    class FakeRunner:
+        def run_python(self, source):
+            return {"status": "completed", "stdout": source}
+
+    handler = create_sandbox_worker_handler(FakeRunner())
+    assert handler({"source": "print('safe')"}, None) == {
+        "status": "completed", "stdout": "print('safe')"
+    }
+
+
+def test_sandbox_worker_adapter_rejects_extra_payload_fields():
+    from sandbox_runtime import SandboxWorkerError, create_sandbox_worker_handler
+
+    class FakeRunner:
+        def run_python(self, source):
+            raise AssertionError("must not run")
+
+    handler = create_sandbox_worker_handler(FakeRunner())
+    with pytest.raises(SandboxWorkerError, match="invalid_payload"):
+        handler({"source": "print(1)", "env": {"SECRET": "value"}}, None)
+
+
+def test_sandbox_worker_adapter_marks_unavailable_as_permanent_failure():
+    from sandbox_runtime import SandboxWorkerError, create_sandbox_worker_handler
+
+    class FakeRunner:
+        def run_python(self, source):
+            return {"status": "unavailable", "error": "bwrap_not_installed"}
+
+    handler = create_sandbox_worker_handler(FakeRunner())
+    with pytest.raises(SandboxWorkerError, match="sandbox.unavailable") as exc:
+        handler({"source": "print(1)"}, None)
+    assert exc.value.retryable is False

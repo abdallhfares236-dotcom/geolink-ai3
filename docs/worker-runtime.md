@@ -56,9 +56,14 @@ isolated mode, process-group termination, bounded source/output, and POSIX
 resource limits. It never falls back to an in-process handler or a plain
 subprocess when Bubblewrap is unavailable.
 
-This is an optional primitive, not yet wired into `WorkerDispatcher`. Its
-`inspect()` method checks prerequisites; call `probe()` to run a harmless
-isolated program and verify that user namespaces are actually permitted. Runtime
+This is an optional primitive with an explicit
+`create_sandbox_worker_handler(runner)` adapter for `WorkerDispatcher`.
+Register that adapter only for a dedicated task type such as
+`sandbox.python`; it accepts exactly one `source` field and treats unavailable,
+timeout, and other sandbox failures as permanent rather than retrying through
+an unsafe fallback. It is not auto-registered. Its `inspect()` method checks
+prerequisites; call `probe()` to run a harmless isolated program and verify
+that user namespaces are actually permitted. Runtime
 mounts are intentionally limited to the Python installation and system library
 directories, not the user's home or project directories. Additional project
 inputs must be explicitly staged into the temporary workspace. The sandbox
