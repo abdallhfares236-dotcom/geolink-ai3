@@ -61,3 +61,20 @@ def test_empty_store_returns_safe_handoff(tmp_path):
     assert "No strategic items" in handoff
     assert "No work events" in handoff
     assert "does not authorize repository writes" in handoff
+
+
+def test_first_run_seeds_strategy_without_overwriting_existing_decisions(tmp_path):
+    path = str(tmp_path / "continuity.sqlite3")
+    store = InstitutionalContinuity(path)
+    items = {item["item_id"]: item for item in store.list_strategy()}
+    assert "institution-vision" in items
+    assert "current-priorities" in items
+    assert items["candidate-technology-stack"]["status"] == "planned"
+
+    store.add_strategy_item(
+        "institution-vision", "vision", "Updated vision",
+        "A reviewed strategic update.", priority=1,
+    )
+    restored = InstitutionalContinuity(path)
+    updated = {item["item_id"]: item for item in restored.list_strategy()}
+    assert updated["institution-vision"]["title"] == "Updated vision"
