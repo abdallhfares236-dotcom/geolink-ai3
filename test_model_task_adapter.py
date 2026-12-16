@@ -143,7 +143,7 @@ def test_model_task_handler_runs_through_real_queue_and_worker_dispatcher(tmp_pa
         create_model_task_handler(gateway),
     )
     dispatcher = WorkerDispatcher(queue, registry)
-    created = queue.enqueue("research.web", make_payload()["task_request"])
+    created = queue.enqueue("research.web", make_payload())
 
     dispatched = dispatcher.dispatch_once("runtime-model-worker")
     assert dispatched["status"] == "completed"
