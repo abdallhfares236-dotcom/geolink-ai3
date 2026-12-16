@@ -50,3 +50,18 @@ def test_rejects_non_finite_latency(tmp_path):
 def test_requires_file_backed_database():
     with pytest.raises(ValueError):
         UsageLedger(":memory:")
+
+def test_usage_persists_after_connection_closes_and_ledger_reopens(tmp_path):
+    database = str(tmp_path / "usage.sqlite3")
+    first_ledger = UsageLedger(database)
+    first_ledger.record(
+        event_id="persistent-event", task_id="persistent-task",
+        provider="gemini", input_tokens=9, output_tokens=6,
+    )
+
+    reopened_ledger = UsageLedger(database)
+    summary = reopened_ledger.summary()
+    assert summary["calls"] == 1
+    assert summary["input_tokens"] == 9
+    assert summary["output_tokens"] == 6
+    assert summary["total_tokens"] == 15
