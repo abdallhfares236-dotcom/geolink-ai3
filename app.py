@@ -516,6 +516,33 @@ with st.sidebar:
     with st.expander("لوحة الاستمرارية المؤسسية", expanded=False):
         strategy_items = continuity_store.list_strategy()
         continuity_events = continuity_store.list_events(limit=8)
+        queue_jobs = background_queue.list_jobs(limit=20)
+        queue_counts = {
+            status: sum(1 for job in queue_jobs if job.get("status") == status)
+            for status in ("queued", "running", "completed", "failed")
+        }
+        st.caption("حالة طابور التنفيذ الدائم — بيانات وصفية فقط")
+        queue_cols = st.columns(4)
+        for column, status, label in zip(
+            queue_cols,
+            ("queued", "running", "completed", "failed"),
+            ("في الانتظار", "قيد التنفيذ", "مكتملة", "فاشلة"),
+        ):
+            column.metric(label, queue_counts[status])
+        if queue_jobs:
+            safe_queue_rows = [
+                {
+                    "المعرّف": job.get("id"),
+                    "النوع": job.get("task_type"),
+                    "الحالة": job.get("status"),
+                    "المحاولات": f"{job.get('attempts', 0)}/{job.get('max_attempts', 0)}",
+                    "آخر تحديث": job.get("updated_at"),
+                }
+                for job in queue_jobs
+            ]
+            st.dataframe(safe_queue_rows, use_container_width=True, hide_index=True)
+        else:
+            st.info("لا توجد مهام محفوظة في طابور التنفيذ بعد.")
         verified_count = sum(1 for item in continuity_events if item["status"] == "verified")
         planned_count = sum(1 for item in continuity_events if item["status"] == "planned")
         blocked_count = sum(1 for item in continuity_events if item["status"] == "blocked")
