@@ -1,0 +1,85 @@
+"""Adapter between validated GeoLink task contracts and ModelGateway.
+
+The returned handler is a trusted application callable. It accepts only a serialized
+TaskRequest envelope and never executes code from the task payload.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from ai_task_protocol import TaskRequest, TaskResult, validate_task_request
+
+
+class ModelTaskExecutionError(RuntimeError):
+    """Safe, machine-readable failure raised for queue retry/failure handling."""
+
+    def __init__(self, error_code: str) -> None:
+        self.error_code = error_code
+        super().__init__(error_code)
+
+
+def create_model_task_handler(
+    gateway: Any,
+    *,
+    default_provider: str = "mock",
+    system_prompt: str = (
+        "You are a GeoLink AI task worker. Complete the requested objective clearly. "
+        "Do not claim external actions or artifact creation unless they were actually performed."
+    ),
+    temperature: float = 0.2,
+) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
+    """Create a trusted WorkerDispatcher handler backed by the existing ModelGateway.
+
+    The queue payload shape is {"task_request": TaskRequest.to_dict()}.
+    API keys are resolved only by ModelGateway from its configured environment;
+    they are never read from or accepted through task payloads.
+    """
+    if not callable(getattr(gateway, "generate", None)):
+        raise TypeError("gateway must expose a callable generate method")
+    if not isinstance(default_provider, str) or not default_provider.strip():
+        raise ValueError("default_provider must be a non-empty string")
+    if not isinstance(system_prompt, str):
+        raise ValueError("system_prompt must be a string")
+    if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+        raise ValueError("temperature must be numeric")
+
+    def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict) or set(payload) != {"task_request"}:
+            raise ValueError("payload must contain only task_request")
+        request = validate_task_request(payload["task_request"])
+
+        # ModelGateway has no cost estimator or enforceable spend ceiling yet.
+        # Refuse budgeted work instead of silently pretending to enforce a budget.
+        if request.budget is not None:
+            raise ModelTaskExecutionError("task.budget_enforcement_unavailable")
+
+        if request.deadline is not None:
+            deadline = datetime.fromisoformat(request.deadline.replace("Z", "+00:00"))
+            if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ModelTaskExecutionError("task.deadline_exceeded")
+
+        provider = request.preferred_provider or default_provider
+        response = gateway.generate(
+            prompt=request.objective,
+            system_prompt=system_prompt,
+            provider=provider,
+            temperature=temperature,
+        )
+        if not isinstance(response, dict) or response.get("ok") is not True:
+            raise ModelTaskExecutionError("model.provider_failed")
+
+        text = response.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ModelTaskExecutionError("model.empty_response")
+
+        result = TaskResult(
+            task_id=request.task_id,
+            status="completed",
+            summary=text[:4000],
+            provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
+            is_mock=response.get("is_mock") is True,
+        )
+        return result.to_dict()
+
+    return handle
