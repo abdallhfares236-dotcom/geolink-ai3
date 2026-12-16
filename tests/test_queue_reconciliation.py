@@ -37,13 +37,14 @@ def test_queue_reconciliation_flags_missing_ids_unknown_states_and_bad_leases():
     orchestrator = _orchestrator([
         {"status": "running", "lease_until": None},
         {"id": "x1", "status": "mystery", "lease_until": None},
+        {"id": "x-unhashable", "status": {"unexpected": "object"}, "lease_until": None},
         {"id": "r2", "status": "running", "lease_until": "later"},
         {"id": "q2", "status": "queued", "lease_until": 200.0},
     ])
 
     report = orchestrator.get_task_queue_reconciliation(now=100.0)
 
-    assert report["anomaly_count"] == 4
+    assert report["anomaly_count"] == 5
     assert {item["type"] for item in report["anomalies"]} == {
         "missing_job_id",
         "unknown_status",
