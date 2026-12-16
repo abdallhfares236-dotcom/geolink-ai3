@@ -48,7 +48,7 @@ class UsageLedger:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_task ON geolink_usage_events(task_id)")
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.database_path, timeout=10.0)
+        conn = sqlite3.connect(self.database_path, timeout=10.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 10000")
         return conn
