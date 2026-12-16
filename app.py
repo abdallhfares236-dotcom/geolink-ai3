@@ -593,6 +593,12 @@ with st.sidebar:
             st.caption(f"{event['category']} · {event['created_at']} · {event['detail'][:220]}")
             if event.get("evidence"):
                 st.caption(f"الدليل: {event['evidence']}")
+            if event.get("evidence_type") or event.get("source_ref"):
+                st.caption(
+                    f"نوع الدليل: {event.get('evidence_type') or 'غير محدد'} · "
+                    f"المصدر: {event.get('source_ref') or 'غير محدد'} · "
+                    f"وقت التحقق: {event.get('verified_at') or 'غير موثق'}"
+                )
 
         st.download_button(
             "تصدير ملخص تسليم المؤسسة",
