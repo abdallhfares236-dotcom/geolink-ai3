@@ -11,7 +11,7 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
     "coder": {"read", "plan", "execute_safe", "propose_change", "run_sandbox"},
     "ui_builder": {"read", "plan", "execute_safe", "propose_change"},
     "tester": {"read", "plan", "execute_safe", "verify", "run_sandbox"},
-    "admin": {"read", "plan", "execute_safe", "verify", "run_sandbox", "propose_change", "approve_sensitive"},
+    "admin": {"read", "plan", "execute_safe", "verify", "run_sandbox", "propose_change"},
 }
 
 SENSITIVE_ACTIONS: set[str] = {
@@ -30,7 +30,10 @@ class GovernanceManager:
     عبر ملفات JSON خفيفة ضمن workspace_data.
     """
 
-    def __init__(self, base_dir: str = "workspace_data"):
+    def __init__(self, base_dir: str = "workspace_data", approval_authorizer=None):
+        if approval_authorizer is not None and not callable(approval_authorizer):
+            raise TypeError("approval_authorizer must be callable")
+        self.approval_authorizer = approval_authorizer
         self.base_path = Path(base_dir)
         self.base_path.mkdir(parents=True, exist_ok=True)
         self.audit_file = self.base_path / "audit_log.json"
@@ -68,9 +71,15 @@ class GovernanceManager:
         tmp_path.replace(path)
 
     def has_permission(self, role: str, permission: str) -> bool:
-        clean_role = (role or "general").strip()
-        allowed = ROLE_PERMISSIONS.get(clean_role, ROLE_PERMISSIONS["general"])
-        return permission in allowed
+        # Agent-supplied role labels are not proof of identity. Sensitive
+        # approval must pass through the separately authenticated authorizer.
+        if not isinstance(role, str) or not isinstance(permission, str):
+            return False
+        clean_role = role.strip()
+        if not clean_role or permission == "approve_sensitive":
+            return False
+        allowed = ROLE_PERMISSIONS.get(clean_role)
+        return allowed is not None and permission in allowed
 
     def is_sensitive_action(self, action: str) -> bool:
         return (action or "").strip() in SENSITIVE_ACTIONS
@@ -115,6 +124,7 @@ class GovernanceManager:
         requested_by_role: str,
         reason: str,
         payload: Optional[Dict[str, Any]] = None,
+        requested_by_identity: str = "",
     ) -> Dict[str, Any]:
         store = self._read_json(self.approvals_file, {"requests": []})
         requests: List[Dict[str, Any]] = (
@@ -129,6 +139,7 @@ class GovernanceManager:
             "action": (action or "").strip(),
             "target": str(target or ""),
             "requested_by_role": (requested_by_role or "general").strip(),
+            "requested_by_identity": requested_by_identity.strip() if isinstance(requested_by_identity, str) else "",
             "reason": str(reason or "").strip(),
             "payload": payload if isinstance(payload, dict) else {},
             "decided_by": None,
@@ -152,14 +163,34 @@ class GovernanceManager:
         self,
         approval_id: str,
         approved: bool,
-        decided_by: str = "human_operator",
+        decided_by: str = "",
         note: str = "",
+        approver_role: str = "",
     ) -> Optional[Dict[str, Any]]:
+        if not isinstance(approved, bool):
+            raise ValueError("approved must be a boolean")
+        if not isinstance(decided_by, str) or not decided_by.strip():
+            raise PermissionError("an authenticated approver identity is required")
+        if approver_role != "admin" or not callable(self.approval_authorizer):
+            raise PermissionError("an authenticated admin approval service is not configured")
+        try:
+            authorized = self.approval_authorizer(decided_by, approver_role) is True
+        except Exception:
+            authorized = False
+        if not authorized:
+            raise PermissionError("approver identity was not authenticated")
         store = self._read_json(self.approvals_file, {"requests": []})
         requests = store.get("requests") if isinstance(store.get("requests"), list) else []
 
         for req in requests:
             if req.get("id") == approval_id:
+                if req.get("status") != "pending":
+                    return None
+                requester = req.get("requested_by_identity")
+                if not isinstance(requester, str) or not requester.strip():
+                    raise PermissionError("legacy approval request has no authenticated requester identity")
+                if requester == decided_by:
+                    raise PermissionError("self-approval is not allowed")
                 req["status"] = "approved" if approved else "rejected"
                 req["updated_at"] = self._now_iso()
                 req["decided_by"] = decided_by
@@ -167,7 +198,7 @@ class GovernanceManager:
                 self._write_json(self.approvals_file, store)
 
                 self.log_audit(
-                    actor_role="admin",
+                    actor_role=approver_role,
                     action=req.get("action", ""),
                     status=req["status"],
                     target=req.get("target", ""),

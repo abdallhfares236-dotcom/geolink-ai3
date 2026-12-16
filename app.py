@@ -331,23 +331,15 @@ with st.sidebar:
     with st.expander(f"طلبات الموافقة المعلقة ({len(pending_approvals)})", expanded=bool(pending_approvals)):
         if not pending_approvals:
             st.caption("لا توجد طلبات موافقة معلقة حالياً.")
+        else:
+            st.info(
+                "عرض الطلبات متاح، لكن اعتمادها أو رفضها معطّل حتى ربط "
+                "مزود هوية ومصادقة إدارية موثوق. لا تُعامل تسمية الدور أو "
+                "النقر على الواجهة كإثبات هوية بشرية."
+            )
         for req in pending_approvals[:10]:
             st.markdown(f"**`{req.get('action')}` → `{req.get('target')}`**")
             st.caption(req.get("reason", ""))
-            c_app, c_rej = st.columns(2)
-            if c_app.button("اعتماد", key=f"app_{req['id']}", use_container_width=True):
-                governance.resolve_approval(req["id"], approved=True, decided_by="human_operator")
-                if req.get("action") == "promote_skill" and req.get("target"):
-                    registry.promote_staged_skill(
-                        req["target"],
-                        actor_role="admin",
-                        require_human_approval=False,
-                        approval_note="معتمد بشرياً من الواجهة",
-                    )
-                st.rerun()
-            if c_rej.button("رفض", key=f"rej_{req['id']}", use_container_width=True):
-                governance.resolve_approval(req["id"], approved=False, decided_by="human_operator")
-                st.rerun()
 
     with st.expander("سجل التدقيق (Audit Log)", expanded=False):
         for ev in governance.list_audit_events(limit=12):
