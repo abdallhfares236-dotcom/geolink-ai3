@@ -78,3 +78,9 @@ def test_first_run_seeds_strategy_without_overwriting_existing_decisions(tmp_pat
     restored = InstitutionalContinuity(path)
     updated = {item["item_id"]: item for item in restored.list_strategy()}
     assert updated["institution-vision"]["title"] == "Updated vision"
+
+
+def test_verified_event_requires_evidence_reference(tmp_path):
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    with pytest.raises(ValueError, match="evidence reference"):
+        store.record_event("verification", "Claim passed", "No evidence attached.", status="verified")
