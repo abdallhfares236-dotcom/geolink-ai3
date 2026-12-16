@@ -822,10 +822,11 @@ class GeoLinkOrchestrator:
         excluded because they may contain user data or operational secrets.
         Queue completion is not equivalent to independent task verification.
         """
-        if self.task_queue is None:
+        queue = getattr(self, "task_queue", None)
+        if queue is None:
             return []
         safe_limit = max(1, min(int(limit), 200))
-        jobs = self.task_queue.list_jobs(limit=safe_limit)
+        jobs = queue.list_jobs(limit=safe_limit)
         fields = (
             "id", "task_type", "status", "attempts", "max_attempts",
             "available_at", "lease_until", "created_at", "updated_at",
