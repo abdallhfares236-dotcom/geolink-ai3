@@ -12,7 +12,10 @@ def test_strategy_and_events_survive_new_instance(tmp_path):
     store.record_event(
         "verification", "Baseline CI passed",
         "Offline test suite completed successfully.",
-        status="verified", evidence="GitHub Actions run #123",
+        status="verified",
+        evidence="https://github.com/example/project/actions/runs/123",
+        evidence_type="github_actions_run",
+        source_ref="example/project@0123456789abcdef0123456789abcdef01234567",
     )
 
     restored = InstitutionalContinuity(path)
@@ -37,7 +40,7 @@ def test_secret_patterns_are_redacted(tmp_path):
     store.record_event(
         "lesson", "Credential handling",
         "api_key=super-secret-value and Bearer abc.def.ghi",
-        status="verified", evidence="Security test reference",
+        status="planned",
     )
     handoff = store.build_handoff()
     assert "super-secret-value" not in handoff
@@ -168,3 +171,53 @@ def test_orchestrator_exposes_read_only_continuity_health_report(tmp_path):
     assert report["read_only"] is True
     assert report["stale_after_days"] == 30
     assert "potential_conflicts" in report
+
+
+
+def test_verified_events_require_https_evidence_and_record_provenance(tmp_path):
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    with pytest.raises(ValueError, match="HTTPS evidence URL"):
+        store.record_event(
+            "verification", "Unsubstantiated claim", "No canonical evidence.",
+            status="verified", evidence="CI passed",
+            evidence_type="github_actions_run",
+        )
+
+    result = store.record_event(
+        "verification", "CI passed", "Trusted run metadata matched the target commit.",
+        status="verified",
+        evidence="https://github.com/example/project/actions/runs/123",
+        evidence_type="github_actions_run",
+        source_ref="example/project@0123456789abcdef0123456789abcdef01234567",
+    )
+    event = store.list_events(limit=1)[0]
+    assert result["ok"] is True
+    assert event["evidence_type"] == "github_actions_run"
+    assert event["source_ref"].endswith("0123456789abcdef0123456789abcdef01234567")
+    assert event["verified_at"]
+
+
+def test_existing_continuity_database_gets_additive_provenance_migration(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "legacy.sqlite3")
+    with sqlite3.connect(path) as conn:
+        conn.execute("""
+            CREATE TABLE continuity_strategy (
+                item_id TEXT PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
+                content TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 3,
+                status TEXT NOT NULL, source_ref TEXT, updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE continuity_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
+                status TEXT NOT NULL, evidence TEXT, created_at TEXT NOT NULL
+            )
+        """)
+
+    store = InstitutionalContinuity(path)
+    with store._connect() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(continuity_events)")}
+    assert {"evidence_type", "source_ref", "verified_at"} <= columns
