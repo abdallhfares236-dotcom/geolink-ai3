@@ -1,0 +1,63 @@
+from institutional_continuity import InstitutionalContinuity
+import pytest
+
+
+def test_strategy_and_events_survive_new_instance(tmp_path):
+    path = str(tmp_path / "continuity.sqlite3")
+    store = InstitutionalContinuity(path)
+    store.add_strategy_item(
+        "vision", "vision", "Independent AI organization",
+        "Build progressively with governed autonomy.", priority=1,
+    )
+    store.record_event(
+        "verification", "Baseline CI passed",
+        "Offline test suite completed successfully.",
+        status="verified", evidence="GitHub Actions run #123",
+    )
+
+    restored = InstitutionalContinuity(path)
+    handoff = restored.build_handoff()
+
+    assert "Independent AI organization" in handoff
+    assert "Baseline CI passed" in handoff
+    assert "verified" in handoff
+    assert "GitHub Actions run #123" in handoff
+
+
+def test_planned_work_is_not_mislabeled_as_verified(tmp_path):
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    store.record_event("progress", "Add evidence verifier", "Design drafted.", status="planned")
+    handoff = store.build_handoff()
+    assert "[progress | planned]" in handoff
+    assert "[progress | verified]" not in handoff
+
+
+def test_secret_patterns_are_redacted(tmp_path):
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    store.record_event(
+        "lesson", "Credential handling",
+        "api_key=super-secret-value and Bearer abc.def.ghi",
+        status="verified",
+    )
+    handoff = store.build_handoff()
+    assert "super-secret-value" not in handoff
+    assert "abc.def.ghi" not in handoff
+    assert "[REDACTED]" in handoff
+
+
+def test_invalid_categories_status_and_priority_are_rejected(tmp_path):
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    with pytest.raises(ValueError):
+        store.record_event("unknown", "Title", "Detail", status="verified")
+    with pytest.raises(ValueError):
+        store.record_event("progress", "Title", "Detail", status="done")
+    with pytest.raises(ValueError):
+        store.add_strategy_item("bad", "vision", "Title", "Content", priority=9)
+
+
+def test_empty_store_returns_safe_handoff(tmp_path):
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    handoff = store.build_handoff()
+    assert "No strategic items" in handoff
+    assert "No work events" in handoff
+    assert "does not authorize repository writes" in handoff
