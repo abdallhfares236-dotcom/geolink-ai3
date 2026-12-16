@@ -33,7 +33,7 @@ def make_payload(**overrides):
 
 def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
     gateway = FakeGateway()
-    handler = create_model_task_handler(gateway, default_provider="gemini")
+    handler = create_model_task_handler(gateway, default_provider="gemini", allow_paid_calls=True)
     result = handler(make_payload(), context=None)
 
     assert result == {
