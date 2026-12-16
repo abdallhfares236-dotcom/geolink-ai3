@@ -93,3 +93,53 @@ def test_sandbox_worker_adapter_marks_unavailable_as_permanent_failure():
     with pytest.raises(SandboxWorkerError, match="sandbox.unavailable") as exc:
         handler({"source": "print(1)"}, None)
     assert exc.value.retryable is False
+
+
+def test_sandbox_adapter_dispatches_through_durable_worker_queue(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+    from sandbox_runtime import create_sandbox_worker_handler
+
+    class FakeRunner:
+        def run_python(self, source):
+            return {"status": "completed", "stdout": "executed:" + source}
+
+    queue = SQLiteTaskQueue(str(tmp_path / "sandbox-jobs.sqlite3"))
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "sandbox-1", "Isolated Python", "coder", ("sandbox.python",),
+        ),
+        create_sandbox_worker_handler(FakeRunner()),
+    )
+    created = queue.enqueue("sandbox.python", {"source": "print(7)"})
+    result = WorkerDispatcher(queue, registry).dispatch_once("sandbox-host")
+
+    assert result["status"] == "completed"
+    assert result["job"]["result"]["stdout"] == "executed:print(7)"
+    assert queue.get(created["job"]["id"])["status"] == "completed"
+
+
+def test_unavailable_sandbox_worker_fails_closed_without_retry(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+    from sandbox_runtime import create_sandbox_worker_handler
+
+    class MissingSandbox:
+        def run_python(self, source):
+            return {"status": "unavailable", "error": "bwrap_not_installed"}
+
+    queue = SQLiteTaskQueue(str(tmp_path / "sandbox-failure.sqlite3"))
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "sandbox-2", "Isolated Python", "coder", ("sandbox.python",),
+        ),
+        create_sandbox_worker_handler(MissingSandbox()),
+    )
+    created = queue.enqueue("sandbox.python", {"source": "print(7)"}, max_attempts=5)
+    result = WorkerDispatcher(queue, registry).dispatch_once("sandbox-host")
+
+    assert result["status"] == "failed"
+    assert queue.get(created["job"]["id"])["attempts"] == 1
+    assert queue.claim_next("another-worker", task_types=["sandbox.python"]) is None
