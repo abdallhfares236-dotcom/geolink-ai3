@@ -50,14 +50,16 @@ class ModelPrice:
 class PriceCatalog:
     """Collection of dated, source-backed model rates."""
     def __init__(self, prices: Iterable[ModelPrice] = ()) -> None:
-        self._prices: dict[tuple[str, str], ModelPrice] = {}
+        self._prices: list[ModelPrice] = []
         for price in prices:
             if not isinstance(price, ModelPrice):
                 raise EconomicIntelligenceError("catalog entries must be ModelPrice instances")
-            key = (price.provider.lower(), price.model)
-            if key in self._prices:
-                raise EconomicIntelligenceError(f"duplicate pricing entry: {key[0]}/{key[1]}")
-            self._prices[key] = price
+            key = (price.provider.lower(), price.model, price.effective_from)
+            if any((p.provider.lower(), p.model, p.effective_from) == key for p in self._prices):
+                raise EconomicIntelligenceError(
+                    f"duplicate pricing entry for {key[0]}/{key[1]} effective {key[2]}"
+                )
+            self._prices.append(price)
 
     @classmethod
     def from_json(cls, path: str | Path) -> "PriceCatalog":
@@ -89,9 +91,9 @@ class PriceCatalog:
     def get(self, provider: str, model: str, *, on_date: date | None = None) -> ModelPrice:
         if not isinstance(provider, str) or not isinstance(model, str):
             raise PriceUnavailableError("provider and model are required")
-        candidates = [p for (name, exact_model), p in self._prices.items()
-                      if name == provider.lower() and exact_model == model and p.verified
-                      and (on_date is None or p.effective_from <= on_date)]
+        candidates = [p for p in self._prices
+                      if p.provider.lower() == provider.lower() and p.model == model
+                      and p.verified and (on_date is None or p.effective_from <= on_date)]
         if not candidates:
             raise PriceUnavailableError(f"no verified price for {provider}/{model}")
         return max(candidates, key=lambda p: p.effective_from)
