@@ -44,3 +44,23 @@ The example handler is a trusted, application-defined mock. Provider integration
 ## Orchestrator integration
 
 The orchestrator accepts an optional `worker_dispatcher` alongside an explicitly configured `task_queue`. It validates that both components share the exact same queue instance. Call `dispatch_background_task(worker_id)` to claim and process at most one supported task. If no dispatcher is configured, dispatch fails closed with a clear runtime error; the orchestrator never creates a queue or worker registry implicitly.
+
+
+## Bubblewrap sandbox primitive
+
+`sandbox_runtime.py` provides an optional `SandboxRunner` for standalone Python
+source. It refuses to run unless the host is Linux and Bubblewrap is installed.
+It uses user/mount/network/PID namespaces through `--unshare-all`, read-only
+runtime mounts, a temporary writable workspace, a cleared environment, Python
+isolated mode, process-group termination, bounded source/output, and POSIX
+resource limits. It never falls back to an in-process handler or a plain
+subprocess when Bubblewrap is unavailable.
+
+This is an optional primitive, not yet wired into `WorkerDispatcher`. Its
+`inspect()` method checks prerequisites; call `probe()` to run a harmless
+isolated program and verify that user namespaces are actually permitted. Runtime
+mounts are intentionally limited to the Python installation and system library
+directories, not the user's home or project directories. Additional project
+inputs must be explicitly staged into the temporary workspace. The sandbox
+does not make a compromised host safe, and its security depends on the host
+kernel, Bubblewrap configuration, and deployment policy.

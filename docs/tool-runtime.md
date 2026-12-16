@@ -18,7 +18,7 @@ The tool runtime provides a small, explicit boundary between GeoLink orchestrati
 
 ## Permissions and approvals
 
-Roles are currently an internal allow-list in `tool_runtime.py`. A tool declares one permission. Tools marked `requires_approval=True` require the caller to pass `approved=True`. This is a basic in-process gate, not yet a complete identity, policy, or human-approval service. The caller must not accept an arbitrary model-generated approval flag as human consent.
+Roles are currently an internal allow-list in `tool_runtime.py`. A tool declares one permission. Tools marked `requires_approval=True` require a durable approval record for live execution. The legacy `approved=True` argument is not an authorization credential. The caller must not accept an arbitrary model-generated approval flag as human consent.
 
 ## Input validation and audit
 
