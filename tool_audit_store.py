@@ -1,6 +1,7 @@
 """Durable, redacted SQLite audit events for GeoLink tool execution."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 import re
@@ -42,7 +43,7 @@ class ToolAuditStore:
             raise ValueError("ToolAuditStore requires a durable file path")
         self.database_path = database_path
         Path(database_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS geolink_tool_audit_events (
                     event_id TEXT PRIMARY KEY,
@@ -64,6 +65,18 @@ class ToolAuditStore:
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database_path, timeout=10.0)
+
+    @contextmanager
+    def _connection(self):
+        conn = self._connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def record(self, event: Mapping[str, Any]) -> str:
         if not isinstance(event, Mapping):
@@ -92,7 +105,7 @@ class ToolAuditStore:
         if len(encoded.encode("utf-8")) > _MAX_DETAILS_BYTES:
             raise ValueError("event details exceed the storage limit")
         event_id = str(uuid4())
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """INSERT INTO geolink_tool_audit_events
                    (event_id, timestamp, actor_role, tool, status, details_json)
@@ -105,7 +118,7 @@ class ToolAuditStore:
         if isinstance(limit, bool) or not isinstance(limit, int):
             raise ValueError("limit must be an integer")
         safe_limit = max(1, min(limit, 500))
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """SELECT timestamp, actor_role, tool, status, details_json
                    FROM geolink_tool_audit_events
