@@ -127,3 +127,53 @@ def test_factory_validates_gateway_and_configuration():
         create_model_task_handler(FakeGateway(), default_provider="")
     with pytest.raises(ValueError, match="system_prompt"):
         create_model_task_handler(FakeGateway(), system_prompt=[])
+
+
+def test_model_task_handler_runs_through_real_queue_and_worker_dispatcher(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    queue = SQLiteTaskQueue(str(tmp_path / "model-worker.sqlite3"))
+    gateway = FakeGateway()
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "model-worker-1", "Model worker", "general", ("research.web",), (), "mock"
+        ),
+        create_model_task_handler(gateway),
+    )
+    dispatcher = WorkerDispatcher(queue, registry)
+    created = queue.enqueue("research.web", make_payload()["task_request"])
+
+    dispatched = dispatcher.dispatch_once("runtime-model-worker")
+    assert dispatched["status"] == "completed"
+    assert dispatched["job"]["id"] == created["job"]["id"]
+    assert dispatched["job"]["result"]["task_id"] == "task-100"
+    assert dispatched["job"]["result"]["status"] == "completed"
+    assert queue.get(created["job"]["id"])["status"] == "completed"
+
+
+def test_model_task_handler_rejects_queue_route_mismatch(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    queue = SQLiteTaskQueue(str(tmp_path / "model-worker-mismatch.sqlite3"))
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "model-worker-2", "Model worker", "general", ("research.web",), (), "mock"
+        ),
+        create_model_task_handler(FakeGateway()),
+    )
+    created = queue.enqueue(
+        "research.web",
+        {"task_request": TaskRequest(
+            task_id="task-101",
+            task_type="code.python",
+            objective="Attempt to route to another task type",
+        ).to_dict()},
+        max_attempts=1,
+    )
+    result = WorkerDispatcher(queue, registry).dispatch_once("runtime-mismatch")
+    assert result["status"] == "failed"
+    assert queue.get(created["job"]["id"])["status"] == "failed"
