@@ -40,7 +40,7 @@ def test_orchestrator_records_planned_progress(tmp_path):
 def test_orchestrator_cannot_mark_progress_verified_without_evidence(tmp_path):
     orchestrator = _orchestrator_with_store(tmp_path)
 
-    with pytest.raises(ValueError, match="evidence reference"):
+    with pytest.raises(ValueError, match="HTTPS evidence URL"):
         orchestrator.record_continuity_event(
             "verification",
             "Claim CI passed",
