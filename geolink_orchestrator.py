@@ -815,6 +815,27 @@ class GeoLinkOrchestrator:
         self.coder = CoderAgent(self.gateway)
         self.security_reviewer = SecurityReviewerAgent(self.gateway)
 
+    def get_task_queue_snapshot(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Return a read-only, secret-minimized view of durable queue metadata.
+
+        Payloads, results, worker identities, and error strings are deliberately
+        excluded because they may contain user data or operational secrets.
+        Queue completion is not equivalent to independent task verification.
+        """
+        if self.task_queue is None:
+            return []
+        safe_limit = max(1, min(int(limit), 200))
+        jobs = self.task_queue.list_jobs(limit=safe_limit)
+        fields = (
+            "id", "task_type", "status", "attempts", "max_attempts",
+            "available_at", "lease_until", "created_at", "updated_at",
+        )
+        return [
+            {key: job.get(key) for key in fields}
+            for job in jobs
+            if isinstance(job, dict)
+        ]
+
     def get_continuity_briefing(self, *, max_strategy_items: int = 40, max_events: int = 30) -> str:
         """Load the institutional handoff for a session without granting action permissions."""
         if self.continuity is None:
