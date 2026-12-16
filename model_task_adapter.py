@@ -48,6 +48,10 @@ def create_model_task_handler(
         if not isinstance(payload, dict) or set(payload) != {"task_request"}:
             raise ValueError("payload must contain only task_request")
         request = validate_task_request(payload["task_request"])
+        definition = getattr(context, "definition", None)
+        registered_types = getattr(definition, "task_types", None)
+        if registered_types is not None and request.task_type not in registered_types:
+            raise ValueError("task_request task_type does not match the registered worker route")
 
         # ModelGateway has no cost estimator or enforceable spend ceiling yet.
         # Refuse budgeted work instead of silently pretending to enforce a budget.
