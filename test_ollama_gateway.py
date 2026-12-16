@@ -27,14 +27,6 @@ class FakeConnection:
     def request(self, *args, **kwargs):
         self.request_args = (args, kwargs)
     def getresponse(self):
-        method, path = self.request_args[0][:2]
-        if method == "POST" and path == "/api/chat":
-            return FakeResponse({
-                "model": "llama3.2",
-                "message": {"content": "Local model response"},
-                "prompt_eval_count": 11,
-                "eval_count": 7,
-            })
         return FakeResponse({"models": [{"name": "llama3.2"}, {"name": "qwen2.5:latest"}]})
     def close(self):
         pass

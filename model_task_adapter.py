@@ -76,7 +76,7 @@ def create_model_task_handler(
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
         provider = (request.preferred_provider or default_provider).lower()
-        if provider not in {"mock", "local"} and not allow_paid_calls:
+        if provider not in {"mock", "local", "ollama"} and not allow_paid_calls:
             raise ModelTaskExecutionError("model.paid_provider_not_authorized")
         response = gateway.generate(
             prompt=request.objective,

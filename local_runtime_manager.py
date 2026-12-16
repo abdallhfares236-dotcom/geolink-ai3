@@ -57,15 +57,12 @@ class LocalRuntimeManager:
             }
         else:
             result = self.ollama_gateway.inspect()
-            raw_models = result.get("models", []) if isinstance(result, dict) else []
-            models = [name[:200] for name in raw_models
-                      if isinstance(name, str) and name.strip()][:100] if isinstance(raw_models, list) else []
-            raw_error = result.get("error") if isinstance(result, dict) else "invalid_gateway_result"
             ollama = {
                 "checked": True,
-                "available": isinstance(result, dict) and result.get("available") is True,
-                "models": models,
-                "error": raw_error[:120] if isinstance(raw_error, str) else "invalid_gateway_result",
+                "available": bool(result.get("available")) if isinstance(result, dict) else False,
+                "models": result.get("models", [])[:100] if isinstance(result, dict)
+                          and isinstance(result.get("models", []), list) else [],
+                "error": result.get("error") if isinstance(result, dict) else "invalid_gateway_result",
             }
 
         return {
