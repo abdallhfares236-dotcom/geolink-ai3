@@ -836,6 +836,8 @@ class GeoLinkOrchestrator:
                 "A completed successful GitHub Actions run matched the expected repository and commit.",
                 status="verified",
                 evidence=result["evidence_url"],
+                evidence_type="github_actions_run",
+                source_ref=f"{expected_repository}@{expected_commit_sha}",
             )
         else:
             self.record_continuity_event(
@@ -939,6 +941,8 @@ class GeoLinkOrchestrator:
         *,
         status: str,
         evidence: str | None = None,
+        evidence_type: str | None = None,
+        source_ref: str | None = None,
     ) -> dict[str, Any]:
         """Append a continuity event; verified status requires an evidence reference."""
         if self.continuity is None:
@@ -949,6 +953,8 @@ class GeoLinkOrchestrator:
             detail,
             status=status,
             evidence=evidence,
+            evidence_type=evidence_type,
+            source_ref=source_ref,
         )
 
     def enqueue_background_task(
