@@ -69,7 +69,8 @@ class SandboxRunner:
         if not os.path.isabs(self.python_executable) or not os.path.isfile(self.python_executable):
             return {"available": False, "backend": "bubblewrap", "reason": "python_runtime_unavailable"}
         return {"available": True, "backend": "bubblewrap", "reason": None,
-                "network_isolation": True, "filesystem_policy": "read-only runtime mounts + writable temporary workspace"}
+                "network_isolation": "requires_probe",
+                "filesystem_policy": "read-only runtime mounts + writable temporary workspace"}
 
     def probe(self) -> dict[str, Any]:
         """Run a harmless probe to verify Bubblewrap namespaces on this host."""
