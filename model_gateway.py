@@ -218,13 +218,51 @@ class ModelGateway:
         """توليد موحد يعيد قاموساً ثابت البنية، مع Mock افتراضي عند غياب المفتاح."""
         import time
 
-        selected = (provider or "gemini").strip().lower()
+        # Validate the public request contract before selecting a provider or touching the network.
+        if not isinstance(provider, str) or not provider.strip():
+            return {"ok": False, "error": "يجب تحديد اسم مزود صالح.", "provider": None,
+                    "attempts": 0, "retryable": False}
+        selected = provider.strip().lower()
+        if not isinstance(prompt, str) or not prompt.strip():
+            return {"ok": False, "error": "يجب أن يكون prompt نصاً غير فارغ.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if not isinstance(system_prompt, str):
+            return {"ok": False, "error": "يجب أن يكون system_prompt نصاً.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if model_name is not None and (
+            not isinstance(model_name, str) or not model_name.strip()
+            or len(model_name) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in model_name)
+        ):
+            return {"ok": False, "error": "اسم النموذج غير صالح.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            return {"ok": False, "error": "temperature يجب أن تكون رقماً بين 0 و2.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        import math
+        if not math.isfinite(float(temperature)):
+            return {"ok": False, "error": "temperature يجب أن تكون قيمة رقمية منتهية.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        requested_timeout = timeout if timeout is not None else request_timeout
+        if requested_timeout is not None and (
+            isinstance(requested_timeout, bool)
+            or not isinstance(requested_timeout, (int, float))
+            or not math.isfinite(float(requested_timeout))
+        ):
+            return {"ok": False, "error": "timeout يجب أن يكون رقماً منتهياً.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if max_retries is not None and (
+            not isinstance(max_retries, int) or isinstance(max_retries, bool)
+            or not 1 <= max_retries <= 5
+        ):
+            return {"ok": False, "error": "max_retries يجب أن يكون عدداً صحيحاً بين 1 و5.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+
         if selected in ("mock", "local", "offline"):
             return {"ok": True, "text": f"[MOCK:{selected}] {prompt}", "provider": selected,
                     "model": model_name or "mock-model", "attempts": 0, "is_mock": True}
         if selected not in self.PROVIDER_DEFAULTS:
             return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
-                    "provider": selected, "attempts": 0}
+                    "provider": selected, "attempts": 0, "retryable": False}
 
         _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]
         if base_url is not None:
@@ -248,8 +286,8 @@ class ModelGateway:
                 "notice": "لم يُضبط مفتاح API؛ استُخدم وضع المحاكاة المحلي.",
             }
 
-        safe_timeout = max(3.0, min(float(timeout or request_timeout or self.default_timeout), 60.0))
-        attempts_limit = max(1, min(int(max_retries or self.default_max_retries), 5))
+        safe_timeout = max(3.0, min(float(requested_timeout if requested_timeout is not None else self.default_timeout), 60.0))
+        attempts_limit = max(1, min(max_retries if max_retries is not None else self.default_max_retries, 5))
         started = time.perf_counter()
         last: dict[str, Any] = {}
         for attempt in range(1, attempts_limit + 1):
