@@ -249,6 +249,73 @@ class InstitutionalContinuity:
             "[END INSTITUTIONAL CONTEXT]"
         )
 
+    def audit_strategy_health(
+        self,
+        *,
+        stale_after_days: int = 90,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Read-only audit for stale strategy entries and title-level conflicts.
+
+        A title-level conflict is only a deterministic duplicate-title signal with
+        differing content; it is not a claim of semantic contradiction.
+        """
+        if isinstance(stale_after_days, bool) or not isinstance(stale_after_days, int) or stale_after_days < 1:
+            raise ValueError("stale_after_days must be a positive integer")
+        checked_at = now or datetime.now(timezone.utc)
+        if checked_at.tzinfo is None:
+            raise ValueError("now must be timezone-aware")
+        checked_at = checked_at.astimezone(timezone.utc)
+        cutoff = checked_at.timestamp() - (stale_after_days * 86400)
+
+        items = self.list_strategy()
+        stale_items: list[dict[str, Any]] = []
+        by_title: dict[str, list[dict[str, Any]]] = {}
+        invalid_timestamps: list[str] = []
+
+        for item in items:
+            if item.get("status") == "retired":
+                continue
+            title_key = re.sub(r"\\s+", " ", str(item.get("title") or "")).strip().casefold()
+            by_title.setdefault(title_key, []).append(item)
+            try:
+                updated = datetime.fromisoformat(str(item.get("updated_at")))
+                if updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=timezone.utc)
+                if updated.timestamp() < cutoff:
+                    stale_items.append({
+                        "item_id": item.get("item_id"),
+                        "title": item.get("title"),
+                        "status": item.get("status"),
+                        "updated_at": item.get("updated_at"),
+                    })
+            except (TypeError, ValueError, OverflowError):
+                invalid_timestamps.append(str(item.get("item_id") or ""))
+
+        potential_conflicts = []
+        for title, group in by_title.items():
+            distinct_contents = {str(item.get("content") or "").strip() for item in group}
+            if title and len(group) > 1 and len(distinct_contents) > 1:
+                potential_conflicts.append({
+                    "normalized_title": title,
+                    "item_ids": [item.get("item_id") for item in group],
+                    "statuses": [item.get("status") for item in group],
+                    "signal": "duplicate_title_with_different_content",
+                })
+
+        return {
+            "read_only": True,
+            "checked_at": checked_at.isoformat(),
+            "stale_after_days": stale_after_days,
+            "strategy_item_count": len(items),
+            "stale_count": len(stale_items),
+            "stale_items": stale_items,
+            "potential_conflict_count": len(potential_conflicts),
+            "potential_conflicts": potential_conflicts,
+            "invalid_timestamp_count": len(invalid_timestamps),
+            "invalid_timestamp_item_ids": invalid_timestamps,
+        }
+
     def list_events(self, limit: int = 50) -> list[dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 200))
         with self._connect() as conn:
