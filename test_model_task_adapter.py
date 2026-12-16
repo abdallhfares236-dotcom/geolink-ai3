@@ -74,8 +74,10 @@ def test_task_request_controls_only_objective_and_provider_not_system_prompt():
 def test_handler_rejects_extra_payload_fields_before_gateway_call():
     gateway = FakeGateway()
     handler = create_model_task_handler(gateway)
-    with pytest.raises(ValueError, match="only task_request"):
+    with pytest.raises(ModelTaskExecutionError) as exc:
         handler({**make_payload(), "api_key": "secret"}, context=None)
+    assert exc.value.error_code == "task.invalid_payload"
+    assert exc.value.retryable is False
     assert gateway.calls == []
 
 
@@ -177,3 +179,22 @@ def test_model_task_handler_rejects_queue_route_mismatch(tmp_path):
     result = WorkerDispatcher(queue, registry).dispatch_once("runtime-mismatch")
     assert result["status"] == "failed"
     assert queue.get(created["job"]["id"])["status"] == "failed"
+
+
+def test_transient_provider_failure_is_marked_retryable():
+    handler = create_model_task_handler(
+        FakeGateway({"ok": False, "retryable": True, "error": "temporary network failure"})
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.retryable is True
+
+
+def test_permanent_provider_failure_is_not_marked_retryable():
+    handler = create_model_task_handler(
+        FakeGateway({"ok": False, "retryable": False, "error": "invalid request"})
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.retryable is False
