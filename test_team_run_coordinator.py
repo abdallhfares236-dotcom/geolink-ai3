@@ -86,7 +86,7 @@ def test_failed_step_blocks_downstream_steps(tmp_path):
     result = coordinator.refresh("core-team", "run-1")
     assert result["steps"][0]["status"] == "failed"
     assert result["steps"][1]["status"] == "blocked"
-    assert result["steps"][2]["status"] == "waiting"
+    assert result["steps"][2]["status"] == "blocked"
     assert len(queue.list_jobs()) == 1
 
 
