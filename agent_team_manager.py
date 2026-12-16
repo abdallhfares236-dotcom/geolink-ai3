@@ -65,6 +65,9 @@ class AgentTeamManager:
             raise ValueError("description must be a string of at most 500 characters")
         if not isinstance(definition.worker_ids, (tuple, list)) or not definition.worker_ids:
             raise ValueError("a team must contain at least one registered worker")
+        if any(not isinstance(worker_id, str) or not worker_id.strip()
+               for worker_id in definition.worker_ids):
+            raise ValueError("worker ids must be non-empty strings")
         if len(set(definition.worker_ids)) != len(definition.worker_ids):
             raise ValueError("duplicate worker ids in team")
         if definition.team_id in self._teams:
@@ -89,6 +92,8 @@ class AgentTeamManager:
     def create_plan(
         self, team_id: str, run_id: str, steps: Iterable[TeamPlanStep]
     ) -> TeamPlan:
+        if not isinstance(team_id, str):
+            raise ValueError("team_id must be a string")
         team = self._teams.get(team_id)
         if team is None:
             raise ValueError("team is not registered")
@@ -110,19 +115,24 @@ class AgentTeamManager:
                 raise ValueError("step payload must be a JSON object")
             if not isinstance(step.depends_on, (tuple, list)):
                 raise ValueError("depends_on must be a tuple or list")
+            if any(not isinstance(dep, str) or not _STEP_ID.fullmatch(dep)
+                   for dep in step.depends_on):
+                raise ValueError("dependencies must be valid step id strings")
             if len(set(step.depends_on)) != len(step.depends_on):
                 raise ValueError("duplicate dependencies")
             if step.step_id in step.depends_on:
                 raise ValueError("a step cannot depend on itself")
             if any(dep not in known for dep in step.depends_on):
                 raise ValueError("dependencies must refer to earlier steps in this plan")
+            if not isinstance(step.worker_id, str) or not step.worker_id:
+                raise ValueError("worker_id is required")
             if step.worker_id not in team.worker_ids:
                 raise ValueError("step worker is not a member of this team")
+            if not isinstance(step.task_type, str) or not step.task_type.strip():
+                raise ValueError("task_type is required")
             registered = self.workers.get(step.worker_id)
             if registered is None or step.task_type not in registered.definition.task_types:
                 raise ValueError("worker is not registered for the requested task type")
-            if not isinstance(step.task_type, str) or not step.task_type.strip():
-                raise ValueError("task_type is required")
             known.add(step.step_id)
 
         return TeamPlan(team_id=team_id, run_id=run_id, steps=plan_steps)
@@ -134,12 +144,23 @@ class AgentTeamManager:
         completed_step_ids: Iterable[str] = (),
         max_attempts: int = 3,
     ) -> list[dict[str, Any]]:
-        if not isinstance(plan, TeamPlan) or self._teams.get(plan.team_id) is None:
+        if not isinstance(plan, TeamPlan) or not isinstance(plan.team_id, str):
             raise ValueError("plan must belong to a registered team")
-        completed = set(completed_step_ids)
-        plan_ids = {step.step_id for step in plan.steps}
+        # Revalidate plans at the queue boundary; callers may construct TeamPlan directly.
+        plan = self.create_plan(plan.team_id, plan.run_id, plan.steps)
+        if isinstance(completed_step_ids, (str, bytes)):
+            raise ValueError("completed_step_ids must be an iterable of step ids")
+        completed_items = tuple(completed_step_ids)
+        if any(not isinstance(item, str) for item in completed_items):
+            raise ValueError("completed_step_ids must contain only strings")
+        completed = set(completed_items)
+        plan_by_id = {step.step_id: step for step in plan.steps}
+        plan_ids = set(plan_by_id)
         if not completed.issubset(plan_ids):
             raise ValueError("completed_step_ids contains steps outside this plan")
+        if any(not set(plan_by_id[step_id].depends_on).issubset(completed)
+               for step_id in completed):
+            raise ValueError("completed steps must include all of their dependencies")
 
         enqueued: list[dict[str, Any]] = []
         for step in plan.steps:
