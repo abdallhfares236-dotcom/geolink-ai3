@@ -1,7 +1,8 @@
 """Continuously poll GeoLink's durable queue from a dedicated worker process.
 
 Run with `python -m worker_service`. The default worker uses the mock model
-provider and performs no paid provider calls.
+provider and performs no paid provider calls. Ollama can be selected explicitly
+for a worker running on the same host as its loopback Ollama service.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from typing import Any
 
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from ollama_gateway import OllamaGateway
 from task_queue import SQLiteTaskQueue
 from usage_ledger import UsageLedger
 from worker_runtime import (
@@ -123,7 +125,7 @@ class WorkerService:
 
 
 def build_default_service() -> WorkerService:
-    """Build a safe default model-task worker; paid providers require explicit opt-in."""
+    """Build a safe worker; paid providers require explicit opt-in."""
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
@@ -132,10 +134,19 @@ def build_default_service() -> WorkerService:
         "1", "true", "yes",
     }
 
+    # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
+    # endpoints and never falls back to a paid/cloud provider when unavailable.
+    if provider == "ollama":
+        gateway: Any = OllamaGateway()
+    elif provider in {"mock", "local", "offline"} or provider in ModelGateway.PROVIDER_DEFAULTS:
+        gateway = ModelGateway()
+    else:
+        raise ValueError("GEOLINK_WORKER_PROVIDER is not a supported provider")
+
     queue = SQLiteTaskQueue(database_path)
     registry = WorkerRegistry()
     handler = create_model_task_handler(
-        ModelGateway(),
+        gateway,
         default_provider=provider,
         allow_paid_calls=allow_paid,
         usage_ledger=UsageLedger(usage_path),
