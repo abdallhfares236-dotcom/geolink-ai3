@@ -125,3 +125,53 @@ def test_gateway_accepts_only_canonical_provider_origin(monkeypatch):
 
     assert result["ok"] is True
     assert result["text"] == "SAFE"
+
+
+
+def test_gateway_rejects_invalid_request_contract_without_network(monkeypatch):
+    calls = {"count": 0}
+
+    def forbidden_urlopen(*args, **kwargs):
+        calls["count"] += 1
+        raise AssertionError("invalid requests must be rejected before network access")
+
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden_urlopen)
+    gateway = ModelGateway()
+    invalid_calls = [
+        {"prompt": ""},
+        {"prompt": "ping", "provider": None},
+        {"prompt": "ping", "temperature": float("nan")},
+        {"prompt": "ping", "temperature": True},
+        {"prompt": "ping", "timeout": float("inf")},
+        {"prompt": "ping", "max_retries": 0},
+        {"prompt": "ping", "max_retries": True},
+        {"prompt": "ping", "model_name": "  "},
+        {"prompt": "ping", "system_prompt": []},
+    ]
+
+    for kwargs in invalid_calls:
+        result = gateway.generate(**kwargs)
+        assert result["ok"] is False
+        assert result["attempts"] == 0
+        assert result["retryable"] is False
+
+    assert calls["count"] == 0
+
+
+def test_gateway_clamps_valid_numeric_ranges(monkeypatch):
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda request, timeout=25.0: FakeResponse(
+            {"candidates": [{"content": {"parts": [{"text": "VALID"}]}}]}
+        ),
+    )
+    gateway = ModelGateway(default_timeout=5, backoff_base=0)
+    result = gateway.generate(
+        prompt="ping", provider="gemini", api_key="TEST_KEY",
+        temperature=2.5, timeout=100, max_retries=1,
+    )
+
+    assert result["ok"] is True
+    assert result["text"] == "VALID"
+    assert result["attempts"] == 1
