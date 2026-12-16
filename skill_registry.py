@@ -655,6 +655,7 @@ class SkillRegistry:
             return {"ok": False, "status": "content_invalid",
                     "error": "تعذر التحقق من ملف المهارة."}
 
+        staged_file = Path(staged.get("sandbox_file_path", ""))
         arguments, definition = self._skill_approval_binding(clean_skill, staged)
         consumed = self.approval_service.consume(
             approval_request_id,
