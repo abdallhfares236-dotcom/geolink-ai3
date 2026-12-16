@@ -28,8 +28,8 @@ def test_planned_work_is_not_mislabeled_as_verified(tmp_path):
     store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
     store.record_event("progress", "Add evidence verifier", "Design drafted.", status="planned")
     handoff = store.build_handoff()
-    assert "[progress | planned]" in handoff
-    assert "[progress | verified]" not in handoff
+    assert "| progress | planned]" in handoff
+    assert "| progress | verified]" not in handoff
 
 
 def test_secret_patterns_are_redacted(tmp_path):
@@ -55,11 +55,11 @@ def test_invalid_categories_status_and_priority_are_rejected(tmp_path):
         store.add_strategy_item("bad", "vision", "Title", "Content", priority=9)
 
 
-def test_empty_store_returns_safe_handoff(tmp_path):
+def test_first_run_handoff_contains_seeded_strategy_and_no_work_events(tmp_path):
     store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
     handoff = store.build_handoff()
-    assert "No strategic items" in handoff
-    assert "No work events" in handoff
+    assert "GeoLink independent AI organization" in handoff
+    assert "No work events have been recorded yet" in handoff
     assert "does not authorize repository writes" in handoff
 
 
