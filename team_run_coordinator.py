@@ -5,7 +5,6 @@ completion flags are never accepted as evidence that a plan step has completed.
 """
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import sqlite3
 import time
@@ -33,6 +32,7 @@ class TeamRunCoordinator:
         conn = sqlite3.connect(self.database_path, timeout=10.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 10000")
+        conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
     def _initialize(self) -> None:
@@ -188,7 +188,7 @@ class TeamRunCoordinator:
                 continue
             failed_dependencies = [
                 dep for dep in step.depends_on
-                if job_states.get(dep, {}).get("status") in {"failed", "missing"}
+                if job_states.get(dep, {}).get("status") in {"failed", "missing", "blocked"}
             ]
             if failed_dependencies:
                 job_states[step.step_id] = {
@@ -210,7 +210,7 @@ class TeamRunCoordinator:
             run_status = "running"
         elif any(status == "queued" for status in statuses):
             run_status = "queued"
-        elif any(status == "blocked" for status in statuses):
+        elif any(status in {"blocked", "missing"} for status in statuses):
             run_status = "blocked"
         else:
             run_status = "pending"
