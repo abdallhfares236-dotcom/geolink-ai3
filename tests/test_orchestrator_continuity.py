@@ -47,3 +47,49 @@ def test_orchestrator_cannot_mark_progress_verified_without_evidence(tmp_path):
             "This claim has no attached evidence.",
             status="verified",
         )
+
+
+def test_orchestrator_exposes_only_safe_task_queue_metadata(tmp_path):
+    class FakeQueue:
+        def list_jobs(self, limit=100):
+            return [{
+                "id": "job-123",
+                "task_type": "research",
+                "status": "completed",
+                "attempts": 2,
+                "max_attempts": 3,
+                "available_at": 100.0,
+                "lease_until": None,
+                "created_at": 90.0,
+                "updated_at": 110.0,
+                "payload": {"prompt": "private user content"},
+                "result": {"answer": "private result"},
+                "lease_owner": "worker-secret-name",
+                "last_error": "sensitive internal detail",
+            }]
+
+    orchestrator = _orchestrator_with_store(tmp_path)
+    orchestrator.task_queue = FakeQueue()
+
+    snapshot = orchestrator.get_task_queue_snapshot()
+
+    assert snapshot == [{
+        "id": "job-123",
+        "task_type": "research",
+        "status": "completed",
+        "attempts": 2,
+        "max_attempts": 3,
+        "available_at": 100.0,
+        "lease_until": None,
+        "created_at": 90.0,
+        "updated_at": 110.0,
+    }]
+    assert "payload" not in snapshot[0]
+    assert "result" not in snapshot[0]
+    assert "lease_owner" not in snapshot[0]
+
+
+def test_orchestrator_queue_snapshot_is_empty_without_queue(tmp_path):
+    orchestrator = _orchestrator_with_store(tmp_path)
+
+    assert orchestrator.get_task_queue_snapshot() == []
