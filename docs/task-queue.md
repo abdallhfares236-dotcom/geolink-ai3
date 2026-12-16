@@ -23,7 +23,7 @@ A worker claims a queued task and receives a time-limited lease. The worker must
 - This is a single-host SQLite design, not a multi-region/distributed queue. Do not place the database on an unreliable network filesystem.
 - Queue payloads and results are stored as ordinary JSON on disk. Never store API keys, passwords, access tokens, or other secrets in them.
 - The queue does not execute tasks, provide a sandbox, or guarantee exactly-once external side effects. Workers must make external operations idempotent and reconcile outcomes after crashes.
-- There is no automatic heartbeat thread; long-running workers must call `heartbeat` themselves before the lease expires.
+- `WorkerDispatcher` renews leases automatically while its trusted handler is active. Direct users of `SQLiteTaskQueue.claim_next()` remain responsible for calling `heartbeat()` themselves.
 
 ## Minimal use
 

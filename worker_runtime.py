@@ -6,10 +6,12 @@ never imports, evaluates, or executes code stored in a task payload or generated
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import re
+import threading
 from typing import Any, Callable
 
-from task_queue import SQLiteTaskQueue
+from task_queue import LeaseError, SQLiteTaskQueue
 
 
 _WORKER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -142,13 +144,20 @@ class WorkerDispatcher:
     ) -> dict[str, Any]:
         if not isinstance(runtime_worker_id, str) or not runtime_worker_id.strip():
             raise ValueError("runtime_worker_id is required")
+        try:
+            requested_lease = float(lease_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("lease_seconds must be a finite number") from exc
+        if isinstance(lease_seconds, bool) or not math.isfinite(requested_lease):
+            raise ValueError("lease_seconds must be a finite number")
+        effective_lease = max(1.0, min(requested_lease, 3600.0))
         supported = self.registry.task_types
         if not supported:
             return {"status": "idle", "reason": "no_registered_workers"}
 
         job = self.queue.claim_next(
             runtime_worker_id,
-            lease_seconds=lease_seconds,
+            lease_seconds=effective_lease,
             task_types=supported,
         )
         if job is None:
@@ -164,24 +173,66 @@ class WorkerDispatcher:
             job_id=job["id"],
             runtime_worker_id=runtime_worker_id,
             definition=registered.definition,
-            heartbeat=lambda seconds=lease_seconds: self.queue.heartbeat(
+            heartbeat=lambda seconds=effective_lease: self.queue.heartbeat(
                 job["id"], runtime_worker_id, lease_seconds=seconds
             ),
         )
+        # Keep the lease alive while a trusted handler is working. If this process
+        # dies, the daemon thread dies with it and the queue can reclaim the job
+        # after the last lease expires.
+        stop_heartbeat = threading.Event()
+        heartbeat_interval = max(0.1, effective_lease / 3.0)
+
+        def renew_lease() -> None:
+            while not stop_heartbeat.wait(heartbeat_interval):
+                if not self.queue.heartbeat(
+                    job["id"], runtime_worker_id, lease_seconds=effective_lease
+                ):
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=renew_lease,
+            name=f"geolink-lease-{job['id'][:8]}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
         try:
-            result = registered.handler(job["payload"], context)
-            completed = self.queue.complete(job["id"], runtime_worker_id, result)
-            return {"status": "completed", "job": completed}
-        except Exception as exc:
-            error = self._safe_error(exc)
-            retryable = getattr(exc, "retryable", True)
-            if not isinstance(retryable, bool):
-                retryable = True
-            failed = self.queue.fail(
-                job["id"],
-                runtime_worker_id,
-                error,
-                retry_delay_seconds=retry_delay_seconds,
-                retryable=retryable,
-            )
-            return {"status": failed["status"], "job": failed, "error": error}
+            try:
+                result = registered.handler(job["payload"], context)
+            except Exception as exc:
+                error = self._safe_error(exc)
+                retryable = getattr(exc, "retryable", True)
+                if not isinstance(retryable, bool):
+                    retryable = True
+                failed = self.queue.fail(
+                    job["id"],
+                    runtime_worker_id,
+                    error,
+                    retry_delay_seconds=retry_delay_seconds,
+                    retryable=retryable,
+                )
+                return {"status": failed["status"], "job": failed, "error": error}
+            try:
+                completed = self.queue.complete(job["id"], runtime_worker_id, result)
+                return {"status": "completed", "job": completed}
+            except LeaseError as exc:
+                # Never try to fail/requeue a job after its lease has been lost:
+                # another worker may already own the retry.
+                return {
+                    "status": "lease_lost",
+                    "job_id": job["id"],
+                    "error": self._safe_error(exc),
+                }
+            except Exception as exc:
+                error = self._safe_error(exc)
+                failed = self.queue.fail(
+                    job["id"],
+                    runtime_worker_id,
+                    error,
+                    retry_delay_seconds=retry_delay_seconds,
+                    retryable=True,
+                )
+                return {"status": failed["status"], "job": failed, "error": error}
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=max(1.0, heartbeat_interval * 2.0))

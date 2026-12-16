@@ -12,7 +12,7 @@
 - Unknown task types are not claimed; they remain queued until a matching worker is registered.
 - Worker handlers run in the current Python process. They are trusted application code, **not sandboxed**. Do not register model-generated or user-supplied code as a handler.
 - The first version does not provide OS-level isolation, process supervision, network restrictions, or hard execution timeouts. A future live execution layer must use a separate process/container/remote worker with resource and network controls.
-- The queue's lease and heartbeat rules still apply. Long-running handlers must call `context.heartbeat()` periodically.
+- The dispatcher automatically renews the queue lease in a lightweight background thread while a handler is running. Handlers may still call `context.heartbeat()` for explicit progress checkpoints. If the worker process exits, the renewal thread exits too and the queue can reclaim the job after lease expiry.
 - Results and errors are stored in the SQLite queue. Do not place credentials or secrets in task payloads or returned results.
 
 ## Components

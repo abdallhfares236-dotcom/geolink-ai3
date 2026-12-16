@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from task_queue import SQLiteTaskQueue
@@ -165,3 +167,28 @@ def test_dispatcher_does_not_retry_explicit_permanent_worker_errors(tmp_path):
     assert result["status"] == "failed"
     assert queue.get(created["job"]["id"])["attempts"] == 1
     assert queue.claim_next("runtime-validator-2") is None
+
+
+
+def test_dispatcher_renews_lease_automatically_for_long_running_handler(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+
+    def slow_handler(payload, context):
+        # Longer than the minimum one-second lease. The dispatcher must renew it
+        # without requiring every handler to implement its own heartbeat loop.
+        time.sleep(1.35)
+        return {"finished": True}
+
+    registry.register(
+        WorkerDefinition("long-worker", "Long worker", "general", ("long.task",)),
+        slow_handler,
+    )
+    created = queue.enqueue("long.task", {"goal": "run beyond initial lease"})
+    result = WorkerDispatcher(queue, registry).dispatch_once(
+        "long-runtime", lease_seconds=1
+    )
+
+    assert result["status"] == "completed"
+    assert result["job"]["id"] == created["job"]["id"]
+    assert result["job"]["result"] == {"finished": True}
