@@ -236,6 +236,30 @@ class ApprovalStore:
                 return {"ok": False, "status": "replayed"}
         return {"ok": True, "status": "consumed", "request_id": request_id}
 
+    def list_requests(
+        self, *, status: str | None = None, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List bounded approval metadata without exposing argument or definition digests."""
+        allowed_statuses = {"pending", "approved", "rejected", "expired", "consumed"}
+        if status is not None and status not in allowed_statuses:
+            raise ValueError("invalid approval status")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        fields = (
+            "request_id,tool_name,actor_role,requested_by,status,requested_at,"
+            "expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at"
+        )
+        query = f"SELECT {fields} FROM geolink_tool_approvals"
+        params: tuple[Any, ...] = ()
+        if status is not None:
+            query += " WHERE status=?"
+            params = (status,)
+        query += " ORDER BY requested_at DESC LIMIT ?"
+        params += (limit,)
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
+
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         with self._connection() as conn:
             row = conn.execute(
