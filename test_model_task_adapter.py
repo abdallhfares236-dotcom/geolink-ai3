@@ -222,3 +222,11 @@ def test_paid_default_provider_requires_explicit_authorization():
 def test_paid_call_authorization_flag_must_be_boolean():
     with pytest.raises(ValueError, match="allow_paid_calls"):
         create_model_task_handler(FakeGateway(), allow_paid_calls="yes")
+
+
+def test_ollama_is_allowed_without_paid_provider_authorization():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, default_provider="mock")
+    result = handler(make_payload(preferred_provider="ollama"), context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "ollama"
