@@ -89,17 +89,21 @@ def create_model_task_handler(
             raise ModelTaskExecutionError("model.provider_failed", retryable=retryable)
 
         if usage_ledger is not None:
-            usage_ledger.record(
-                event_id=request.task_id,
-                task_id=request.task_id,
-                provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
-                model=response.get("model") if isinstance(response.get("model"), str) else None,
-                input_tokens=response.get("input_tokens"),
-                output_tokens=response.get("output_tokens"),
-                total_tokens=response.get("total_tokens"),
-                latency_ms=response.get("total_latency_ms", response.get("latency_ms")),
-                is_mock=response.get("is_mock") is True,
-            )
+            try:
+                usage_ledger.record(
+                    event_id=request.task_id,
+                    task_id=request.task_id,
+                    provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
+                    model=response.get("model") if isinstance(response.get("model"), str) else None,
+                    input_tokens=response.get("input_tokens"),
+                    output_tokens=response.get("output_tokens"),
+                    total_tokens=response.get("total_tokens"),
+                    latency_ms=response.get("total_latency_ms", response.get("latency_ms")),
+                    is_mock=response.get("is_mock") is True,
+                )
+            except Exception:
+                # Never retry a possibly billable provider call because accounting failed.
+                raise ModelTaskExecutionError("usage.ledger_write_failed") from None
 
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
