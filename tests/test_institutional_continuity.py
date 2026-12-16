@@ -196,6 +196,15 @@ def test_verified_events_require_https_evidence_and_record_provenance(tmp_path):
     assert event["source_ref"].endswith("0123456789abcdef0123456789abcdef01234567")
     assert event["verified_at"]
 
+    with pytest.raises(ValueError, match="matching repository/run URL"):
+        store.record_event(
+            "verification", "Mismatched provenance", "Repository in URL differs.",
+            status="verified",
+            evidence="https://github.com/other/project/actions/runs/123",
+            evidence_type="github_actions_run",
+            source_ref="example/project@0123456789abcdef0123456789abcdef01234567",
+        )
+
 
 def test_existing_continuity_database_gets_additive_provenance_migration(tmp_path):
     import sqlite3
@@ -216,8 +225,18 @@ def test_existing_continuity_database_gets_additive_provenance_migration(tmp_pat
                 status TEXT NOT NULL, evidence TEXT, created_at TEXT NOT NULL
             )
         """)
+        conn.execute(
+            "INSERT INTO continuity_events (category, title, detail, status, evidence, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("lesson", "Legacy event", "Preserve old rows.", "planned", None, "2026-01-01T00:00:00+00:00"),
+        )
 
     store = InstitutionalContinuity(path)
     with store._connect() as conn:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(continuity_events)")}
     assert {"evidence_type", "source_ref", "verified_at"} <= columns
+    legacy = store.list_events(limit=1)[0]
+    assert legacy["title"] == "Legacy event"
+    assert legacy["status"] == "planned"
+    assert legacy["evidence_type"] is None
+    assert legacy["verified_at"] is None
