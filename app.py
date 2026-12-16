@@ -4,6 +4,7 @@ from pathlib import Path
 import streamlit as st
 
 from agent_engine import GeoLinkAgentEngine
+from background_task_service import recent_background_jobs, submit_background_task
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from math_engine import MATH_TOOLS
@@ -11,6 +12,7 @@ from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
+from task_queue import SQLiteTaskQueue
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -62,6 +64,7 @@ registry = SkillRegistry(
     governance=governance,
 )
 evolution = EvolutionManager(registry=registry, governance=governance)
+background_queue = SQLiteTaskQueue(os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
@@ -416,6 +419,32 @@ with st.sidebar:
                 st.session_state.pop("agent", None)
             st.rerun()
 
+    # --- طابور التنفيذ الخلفي المرتبط بالعامل المستقل ---
+    st.markdown("---")
+    st.markdown("#### طابور التنفيذ الخلفي")
+    if st.button("↻ تحديث حالة المهام الخلفية", key="refresh_background_jobs", use_container_width=True):
+        st.rerun()
+    background_jobs = recent_background_jobs(background_queue, limit=8)
+    if not background_jobs:
+        st.caption("لا توجد مهام خلفية مسجلة بعد.")
+    else:
+        for bg_job in background_jobs:
+            status_labels = {
+                "queued": "في قائمة الانتظار",
+                "running": "قيد التنفيذ",
+                "completed": "مكتملة",
+                "failed": "فشلت",
+            }
+            status_label = status_labels.get(bg_job.get("status"), bg_job.get("status"))
+            with st.expander(f"{status_label} · {bg_job.get('objective') or bg_job.get('id')}"):
+                st.caption(f"معرّف المهمة: `{bg_job.get('id')}` | المحاولات: `{bg_job.get('attempts')}`")
+                if bg_job.get("summary"):
+                    if bg_job.get("is_mock") is True:
+                        st.info("هذه نتيجة محاكاة وليست استدلالاً من نموذج ذكاء اصطناعي.")
+                    st.write(bg_job["summary"])
+                if bg_job.get("last_error"):
+                    st.warning(bg_job["last_error"])
+
     # --- مهام طويلة الأمد (Durable Execution) ---
     st.markdown("---")
     st.markdown("#### مهام طويلة الأمد")
@@ -516,6 +545,7 @@ if uploaded_file is not None:
     if uploaded_is_image:
         st.image(temp_file_path, caption=f"معاينة الصورة المرفقة: {uploaded_file.name}")
 
+background_mode = st.checkbox("إرسال الرسالة إلى العامل الخلفي لتنفيذها لاحقاً", value=False)
 user_prompt = st.chat_input("اسأل GeoLink AI أو اطلب صورة أو أرفق ملفاً...")
 
 if user_prompt:
@@ -537,7 +567,29 @@ if user_prompt:
         st.markdown(user_prompt)
         _render_images_from_message(user_msg)
 
-    if no_gemini_mode:
+    if background_mode:
+        if temp_file_path:
+            answer = "لم تُرسل المهمة: المرفقات المحلية غير متاحة للعامل الخلفي بعد. أزل المرفق أو استخدم المعالجة الفورية."
+            assistant_msg = {"role": "assistant", "content": answer}
+        else:
+            try:
+                queued = submit_background_task(
+                    background_queue,
+                    user_prompt,
+                    mode=current_chat.get("mode", "متكيف"),
+                    role=current_chat.get("role", "general"),
+                )
+                job = queued["job"]
+                answer = "تم تسجيل طلبك في طابور التنفيذ الخلفي. معرّف المهمة: `" + job["id"] + "`. هذه رسالة تأكيد تسجيل فقط؛ ستظهر النتيجة عند تحديث حالة المهام بعد أن يعالجها العامل."
+                assistant_msg = {"role": "assistant", "content": answer}
+            except Exception as exc:
+                answer = f"تعذر تسجيل المهمة الخلفية ({type(exc).__name__})."
+                assistant_msg = {"role": "assistant", "content": answer}
+        with st.chat_message("assistant"):
+            st.markdown(answer)
+        current_chat["messages"].append(assistant_msg)
+        store.save_chat(current_chat)
+    elif no_gemini_mode:
         with st.chat_message("assistant"):
             answer, trace, gen_img = _run_no_gemini_mode(user_prompt, temp_file_path)
             assistant_msg = {"role": "assistant", "content": answer, "trace": trace}
