@@ -154,3 +154,17 @@ def test_strategy_health_rejects_invalid_threshold_and_naive_clock(tmp_path):
         store.audit_strategy_health(stale_after_days=0)
     with pytest.raises(ValueError, match="timezone-aware"):
         store.audit_strategy_health(now=datetime(2026, 1, 1))
+
+
+def test_orchestrator_exposes_read_only_continuity_health_report(tmp_path):
+    from geolink_orchestrator import GeoLinkOrchestrator
+
+    store = InstitutionalContinuity(str(tmp_path / "continuity.sqlite3"))
+    orchestrator = GeoLinkOrchestrator.__new__(GeoLinkOrchestrator)
+    orchestrator.continuity = store
+
+    report = orchestrator.get_continuity_health_report(stale_after_days=30)
+
+    assert report["read_only"] is True
+    assert report["stale_after_days"] == 30
+    assert "potential_conflicts" in report
