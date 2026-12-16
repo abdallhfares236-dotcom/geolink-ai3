@@ -10,7 +10,7 @@ A task moves through:
 
 `queued → running → completed`
 
-A worker claims a queued task and receives a time-limited lease. The worker must complete, fail, or periodically heartbeat the lease. If a worker disappears, another worker can reclaim the task after lease expiry. Failed tasks return to the queue while attempts remain; after the configured attempt limit they become failed.
+A worker claims a queued task and receives a time-limited lease. The worker must complete, fail, or periodically heartbeat the lease. If a worker disappears, another worker can reclaim the task after lease expiry. Failed tasks return to the queue while attempts remain; after the configured attempt limit they become failed. A worker may also explicitly mark a permanent validation or configuration error as non-retryable; such a job becomes failed immediately without consuming the remaining retry budget.
 
 ## Guarantees and boundaries
 
