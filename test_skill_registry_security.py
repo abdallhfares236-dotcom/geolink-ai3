@@ -114,3 +114,30 @@ def test_sandbox_unavailability_never_passes_an_expected_failure_case(tmp_path):
     assert result["ok"] is False
     assert result["status"] == "sandbox_failed"
     assert registry.list_staged_skills() == []
+
+
+def test_sandbox_skill_proxy_preserves_model_tool_signature(tmp_path):
+    import inspect
+
+    runner = FakeSandbox()
+    registry = make_registry(tmp_path, runner)
+    path = registry.skills_dir / "typed_skill.py"
+    path.write_text(
+        "def calculate(amount: int, label: str = 'ok'):\n    return amount\n",
+        encoding="utf-8",
+    )
+    proxy = registry._load_callable_from_file(path, "calculate")
+    assert proxy is not None
+    signature = inspect.signature(proxy)
+    assert signature.parameters["amount"].annotation is int
+    assert signature.parameters["amount"].default is inspect.Parameter.empty
+    assert signature.parameters["label"].annotation is str
+    assert signature.parameters["label"].default == "ok"
+
+
+def test_sandbox_skill_proxy_rejects_variadic_signatures(tmp_path):
+    runner = FakeSandbox()
+    registry = make_registry(tmp_path, runner)
+    path = registry.skills_dir / "variadic.py"
+    path.write_text("def calculate(*args):\n    return 1\n", encoding="utf-8")
+    assert registry._load_callable_from_file(path, "calculate") is None

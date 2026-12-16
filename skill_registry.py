@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import inspect
 import json
 import re
 import time
@@ -220,6 +221,63 @@ class SkillRegistry:
 
         return {"ok": True, "functions": defined_functions}
 
+    @staticmethod
+    def _signature_from_source(source: str, func_name: str) -> Optional[inspect.Signature]:
+        """Recover a safe tool signature from AST without importing or evaluating the skill."""
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return None
+        target = next(
+            (node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and node.name == func_name),
+            None,
+        )
+        if target is None or target.args.posonlyargs or target.args.vararg or target.args.kwarg:
+            return None
+
+        type_map = {"str": str, "int": int, "float": float, "bool": bool,
+                    "dict": dict, "list": list}
+        def annotation_for(node: ast.expr | None) -> Any:
+            if isinstance(node, ast.Name):
+                return type_map.get(node.id, inspect.Parameter.empty)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return type_map.get(node.value, inspect.Parameter.empty)
+            return inspect.Parameter.empty
+
+        def default_for(node: ast.expr | None) -> Any:
+            if node is None:
+                return inspect.Parameter.empty
+            try:
+                return ast.literal_eval(node)
+            except (ValueError, TypeError):
+                return None
+
+        parameters = []
+        positional = target.args.args
+        defaults_offset = len(positional) - len(target.args.defaults)
+        for index, arg in enumerate(positional):
+            default_node = (
+                target.args.defaults[index - defaults_offset]
+                if index >= defaults_offset else None
+            )
+            parameters.append(inspect.Parameter(
+                arg.arg, inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                default=default_for(default_node),
+                annotation=annotation_for(arg.annotation),
+            ))
+        for arg, default_node in zip(target.args.kwonlyargs, target.args.kw_defaults):
+            parameters.append(inspect.Parameter(
+                arg.arg, inspect.Parameter.KEYWORD_ONLY,
+                default=default_for(default_node),
+                annotation=annotation_for(arg.annotation),
+            ))
+        try:
+            return inspect.Signature(parameters)
+        except ValueError:
+            return None
+
     def _load_callable_from_file(self, file_path: Path, func_name: str) -> Optional[Callable[..., Any]]:
         """Build a callable proxy; untrusted skill code is never imported in this process."""
         if not isinstance(func_name, str) or not func_name.isidentifier() or not file_path.is_file():
@@ -234,6 +292,9 @@ class SkillRegistry:
             return None
         scan = self.scan_code(source, func_name)
         if not scan.get("ok"):
+            return None
+        signature = self._signature_from_source(source, func_name)
+        if signature is None:
             return None
 
         def invoke(**kwargs: Any) -> Any:
@@ -280,6 +341,12 @@ class SkillRegistry:
 
         invoke.__name__ = func_name
         invoke.__doc__ = f"Sandboxed GeoLink skill: {resolved.name}"
+        invoke.__signature__ = signature
+        invoke.__annotations__ = {
+            parameter.name: parameter.annotation
+            for parameter in signature.parameters.values()
+            if parameter.annotation is not inspect.Parameter.empty
+        }
         return invoke
 
     def run_sandbox_simulation(
