@@ -71,3 +71,12 @@ At handoff:
 - **GICS-4:** multi-agent continuity service with scoped memory views and audit trails.
 
 Do not duplicate the task queue or replace existing project memory. GICS links to them by IDs and evidence references.
+
+
+## Evidence provenance
+
+Continuity events now retain additive provenance metadata: `evidence_type`, `source_ref`, and `verified_at`. Existing SQLite databases receive these columns through a forward-only additive migration.
+
+A `verified` event requires an HTTPS evidence URL and a recognized evidence type. This validates the reference shape, not the truth of the underlying claim. Trusted callers must independently verify the source before recording the event; GitHub Actions verification additionally matches the exact repository, commit SHA, completed status, and successful conclusion. Plans and unverified observations must remain non-verified.
+
+The dashboard and handoff expose provenance metadata so reviewers can trace what was checked and when. Legacy events remain readable; their new provenance fields are null and must not be interpreted as verified provenance.
