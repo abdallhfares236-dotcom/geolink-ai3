@@ -13,7 +13,7 @@ import re
 from typing import Any, Mapping
 
 
-_ALLOWED_PROVIDERS = {"gemini", "openai", "groq", "deepseek", "mock", "local"}
+_ALLOWED_PROVIDERS = {"gemini", "openai", "groq", "deepseek", "ollama", "mock", "local"}
 _REQUEST_STATUSES = {"queued", "running", "completed", "failed", "blocked"}
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
 _TASK_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{1,99}$")
