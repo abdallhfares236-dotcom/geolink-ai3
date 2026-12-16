@@ -60,7 +60,10 @@ def test_service_waits_when_idle_and_can_be_stopped_by_handler(tmp_path):
 
 
 def test_service_reports_dispatch_errors_without_exposing_error_text(tmp_path):
-    class BrokenDispatcher:
+    class BrokenDispatcher(WorkerDispatcher):
+        def __init__(self):
+            pass
+
         def dispatch_once(self, worker_id):
             raise RuntimeError("token=do-not-log-this")
 
