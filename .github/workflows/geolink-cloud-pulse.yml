@@ -36,11 +36,7 @@ jobs:
           python -m pip install -r requirements.txt pytest
 
       - name: Compile Python modules
-        run: python -m compileall -q -x 'geolink_autonomous_night_shift\\.py
-
-      - name: Run automated tests
-        run: python -m pytest -q
- .
+        run: python -m compileall -q -x 'geolink_autonomous_night_shift\.py$' .
 
       - name: Run automated tests
         run: python -m pytest -q
