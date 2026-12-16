@@ -56,6 +56,10 @@ FORBIDDEN_CALLS = {
 }
 
 
+class SandboxExecutionError(RuntimeError):
+    """The isolation boundary failed; this must never count as an expected skill failure."""
+
+
 class SkillRegistry:
     """
     سجل مركزي لإدارة المهارات المكيّفة، وفحصها أمنياً، واختبارها في بيئة معزولة (Sandbox)،
@@ -257,22 +261,22 @@ class SkillRegistry:
             try:
                 result = self.sandbox_runner.run_python(harness)
             except Exception as exc:
-                raise RuntimeError("isolated skill execution failed") from exc
+                raise SandboxExecutionError("isolated skill execution failed") from exc
             if not isinstance(result, dict) or result.get("status") != "completed":
-                raise RuntimeError("isolated skill execution is unavailable or failed")
+                raise SandboxExecutionError("isolated skill execution is unavailable or failed")
             output = result.get("stdout")
             if not isinstance(output, str):
-                raise RuntimeError("isolated skill returned no valid result")
+                raise SandboxExecutionError("isolated skill returned no valid result")
             encoded_result = next(
                 (line[len(marker):] for line in reversed(output.splitlines()) if line.startswith(marker)),
                 None,
             )
             if encoded_result is None:
-                raise RuntimeError("isolated skill returned no structured result")
+                raise SandboxExecutionError("isolated skill returned no structured result")
             try:
                 return json.loads(encoded_result)
             except (TypeError, ValueError) as exc:
-                raise RuntimeError("isolated skill returned invalid JSON") from exc
+                raise SandboxExecutionError("isolated skill returned invalid JSON") from exc
 
         invoke.__name__ = func_name
         invoke.__doc__ = f"Sandboxed GeoLink skill: {resolved.name}"
@@ -315,7 +319,10 @@ class SkillRegistry:
                 )
             except Exception as exc:
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                passed = bool(expect_ok) is False
+                passed = (
+                    False if isinstance(exc, SandboxExecutionError)
+                    else bool(expect_ok) is False
+                )
                 if not passed:
                     all_passed = False
                 results.append(

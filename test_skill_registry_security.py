@@ -1,5 +1,3 @@
-import json
-
 from governance import GovernanceManager
 from skill_registry import SkillRegistry
 
@@ -104,3 +102,15 @@ def test_legacy_register_api_only_stages_and_never_activates(tmp_path):
     assert result["ok"] is True
     assert result["status"] == "staged_for_review"
     assert registry.list_skills() == []
+
+
+def test_sandbox_unavailability_never_passes_an_expected_failure_case(tmp_path):
+    runner = FakeSandbox({"status": "unavailable", "error": "bwrap_not_installed"})
+    registry = make_registry(tmp_path, runner)
+    result = registry.stage_skill(
+        "expected_failure", "calculate", "def calculate():\\n    return 7",
+        test_cases=[{"name": "expected-error", "args": {}, "expect_ok": False}],
+    )
+    assert result["ok"] is False
+    assert result["status"] == "sandbox_failed"
+    assert registry.list_staged_skills() == []
