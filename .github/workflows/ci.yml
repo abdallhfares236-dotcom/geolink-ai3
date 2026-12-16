@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - recovery/phase-0-1-baseline
+      - feature/economic-intelligence-engine
   pull_request:
     branches:
       - main
