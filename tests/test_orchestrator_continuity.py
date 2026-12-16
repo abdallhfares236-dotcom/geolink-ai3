@@ -140,6 +140,9 @@ def test_orchestrator_records_ci_as_verified_only_for_matching_success(tmp_path)
     event = orchestrator.continuity.list_events(limit=1)[0]
     assert event["status"] == "verified"
     assert event["evidence"] == run["html_url"]
+    assert event["evidence_type"] == "github_actions_run"
+    assert event["source_ref"] == f"abdallhfares236-dotcom/geolink-ai3@{commit}"
+    assert event["verified_at"]
 
 
 def test_orchestrator_records_mismatched_ci_as_blocked(tmp_path):
