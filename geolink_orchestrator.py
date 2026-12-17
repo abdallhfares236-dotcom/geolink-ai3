@@ -1141,13 +1141,21 @@ class GeoLinkOrchestrator:
             learning_engine=self.learning_engine,
             fast_mode=fast_mode,
         )
+        # Explicit provider credentials/configuration are provider-scoped.
+        # Pin routing to the requested provider rather than sending one provider's
+        # API key or endpoint to a different provider.
+        if api_key or base_url or model_name:
+            routed_provider = str(provider or "gemini").strip().lower()
+            routing_info = dict(routing_info or {})
+            routing_info["routing_override"] = "explicit_provider_configuration"
+            routing_info["selected_provider"] = routed_provider
 
         def _rem() -> float:
             return max(5.0, max_cycle_budget - (time.time() - cycle_start))
 
         planner_report = self.planner.run(
             goal=goal,
-            provider=provider,
+            provider=routed_provider,
             api_key=api_key,
             base_url=base_url,
             model_name=model_name,
@@ -1159,7 +1167,7 @@ class GeoLinkOrchestrator:
         research_report = self.researcher.run(
             goal=goal,
             context_snapshot=context_snapshot,
-            provider=provider,
+            provider=routed_provider,
             api_key=api_key,
             base_url=base_url,
             model_name=model_name,
