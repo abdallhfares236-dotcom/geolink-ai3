@@ -405,3 +405,28 @@ def test_agent_workers_route_tasks_to_different_approved_models(tmp_path):
     assert dispatcher.dispatch_once("runtime-host")["status"] == "completed"
     assert dispatcher.dispatch_once("runtime-host")["status"] == "completed"
     assert [call["provider"] for call in gateway.calls] == ["gemini", "deepseek"]
+
+
+def test_public_context_marker_cannot_forge_budget_resolved_approval():
+    from types import SimpleNamespace
+
+    gateway = FakeGateway()
+    calls = []
+    approval = TrustedProviderApproval(
+        "forged-approval", "task-100", "untrusted-context",
+        frozenset({"gemini"}), True,
+    )
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=lambda request: calls.append(request.task_id) or None,
+        provider_registry=registry,
+    )
+    forged_context = SimpleNamespace(
+        _geolink_approval_resolved=True,
+        _geolink_approval=approval,
+    )
+    with pytest.raises(ModelTaskExecutionError):
+        handler(make_payload(preferred_provider="gemini"), forged_context)
+    assert calls == ["task-100"]
+    assert gateway.calls == []
