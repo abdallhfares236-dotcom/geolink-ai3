@@ -82,3 +82,11 @@ with patch.dict(os.environ, {"GROQ_API_KEY": "GROQ_TEST_KEY"}, clear=False):
         assert out_fb["text"] == "OK_FROM_GROQ_FALLBACK"
 
 print("ALL GATEWAY TESTS PASSED SUCCESSFULLY")
+
+
+def test_gateway_retry_and_fallback_smoke() -> None:
+    assert gw is not None
+    assert call_counter["n"] == 3
+    assert out["ok"] is True
+    assert out_fb["ok"] is True
+    assert out_fb["provider"] == "groq"

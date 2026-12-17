@@ -1,6 +1,10 @@
 name: GeoLink Cloud Pulse
 
 on:
+  push:
+    branches:
+      - main
+      - fix/main-cloud-pulse-ref-integrity
   workflow_dispatch:
   schedule:
     - cron: "17 */6 * * *"
@@ -9,19 +13,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: geolink-cloud-pulse
+  group: geolink-cloud-pulse-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   repository-health:
-    name: Recovery branch health check
+    name: Triggered ref health check
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Check out the active development branch
+      - name: Check out the triggering ref
         uses: actions/checkout@v7
-        with:
-          ref: recovery/phase-0-1-baseline
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -36,7 +38,7 @@ jobs:
           python -m pip install -r requirements.txt pytest
 
       - name: Compile Python modules
-        run: python -m compileall -q -x 'geolink_autonomous_night_shift\.py$' .
+        run: python -m compileall -q .
 
       - name: Run automated tests
         run: python -m pytest -q
