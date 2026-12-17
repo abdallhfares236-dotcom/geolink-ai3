@@ -78,10 +78,17 @@ class SQLiteTaskQueue:
             )
 
     @staticmethod
-    def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    def _decode(
+        row: sqlite3.Row | None,
+        *,
+        include_lease_token: bool = False,
+    ) -> dict[str, Any] | None:
         if row is None:
             return None
         item = dict(row)
+        lease_token = item.pop("lease_token", None)
+        if include_lease_token:
+            item["lease_token"] = lease_token
         item["payload"] = json.loads(item.pop("payload_json"))
         result = item.pop("result_json")
         item["result"] = json.loads(result) if result is not None else None
@@ -200,11 +207,13 @@ class SQLiteTaskQueue:
             )
             claimed = conn.execute("SELECT * FROM geolink_jobs WHERE id=?", (row["id"],)).fetchone()
             conn.commit()
-        return self._decode(claimed)
+        return self._decode(claimed, include_lease_token=True)
 
     @staticmethod
     def _validate_lease_token(lease_token: str | None) -> None:
-        if lease_token is not None and (
+        if lease_token is None:
+            raise LeaseError("a fencing lease_token is required for lease operations")
+        if (
             not isinstance(lease_token, str) or not lease_token.strip()
             or len(lease_token) > 120
         ):
