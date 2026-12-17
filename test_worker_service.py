@@ -254,3 +254,39 @@ def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_pat
     assert stats["jobs_completed"] == 1
     assert job["result"]["provider"] == "gemini"
     assert fake.calls[0]["provider"] == "gemini"
+
+
+def test_mock_default_worker_routes_ollama_task_to_local_adapter(tmp_path, monkeypatch):
+    class FakeOllamaGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "Local-only Ollama response",
+                "provider": "ollama", "is_mock": False,
+            }
+
+    import worker_service
+    local_gateway = FakeOllamaGateway()
+    monkeypatch.setattr(worker_service, "OllamaGateway", lambda: local_gateway)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "mock-ollama-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "mock-ollama-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "mock-default-ollama-task-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="ollama-from-mock-worker", task_type="ai.task",
+        objective="Use local model only", preferred_provider="ollama",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "ollama"
+    assert local_gateway.calls[0]["provider"] == "ollama"
