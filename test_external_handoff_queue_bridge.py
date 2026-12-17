@@ -109,6 +109,36 @@ def test_duplicate_submit_does_not_create_another_job(tmp_path):
     assert len(queue.list_jobs()) == 1
 
 
+def test_dispatched_duplicate_fails_closed_if_original_queue_job_is_missing(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+    envelope = make_envelope()
+    first = bridge.submit(envelope, authenticated_actor_id="external-actor")
+    assert first["handoff"]["state"] == "dispatched"
+
+    queue.get_by_idempotency_key = lambda key: None
+
+    with pytest.raises(HandoffConflict, match="manual reconciliation is required"):
+        bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    assert len(queue.list_jobs()) == 1
+
+
+def test_dispatched_duplicate_rechecks_authorization(tmp_path):
+    access = {"allowed": True}
+    bridge, store, queue = make_bridge(
+        tmp_path, authorize=lambda actor, task: access["allowed"]
+    )
+    envelope = make_envelope()
+    bridge.submit(envelope, authenticated_actor_id="external-actor")
+    access["allowed"] = False
+
+    with pytest.raises(ExternalHandoffAuthorizationError, match="no longer valid"):
+        bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    assert store.get("corr-one")["state"] == "dispatched"
+    assert len(queue.list_jobs()) == 1
+
+
 def test_authentication_denial_blocks_handoff_without_queueing(tmp_path):
     bridge, store, queue = make_bridge(tmp_path, authenticate=lambda actor: False)
 
