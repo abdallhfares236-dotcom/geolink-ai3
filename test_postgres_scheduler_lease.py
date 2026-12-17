@@ -1,0 +1,94 @@
+"""PostgreSQL scheduler lease tests use an isolated disposable schema."""
+import os
+import threading
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from postgres_scheduler_lease import PostgreSQLSchedulerLeaseStore
+
+
+@pytest.fixture
+def scheduler_leases():
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    schema = "geolink_scheduler_test_" + uuid.uuid4().hex[:12]
+    parsed = make_url(url)
+    if parsed.drivername in {"postgresql", "postgres"}:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    admin = create_engine(parsed, future=True)
+    with admin.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped = parsed.set(query=query)
+    store = PostgreSQLSchedulerLeaseStore(scoped.render_as_string(hide_password=False))
+    try:
+        yield store
+    finally:
+        store.close()
+        with admin.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def test_scheduler_lease_has_single_active_owner(scheduler_leases):
+    first = scheduler_leases.acquire("planner", "host-a", lease_seconds=60)
+    assert first is not None
+    assert first["fencing_generation"] == 1
+    assert scheduler_leases.acquire("planner", "host-b", lease_seconds=60) is None
+    assert scheduler_leases.is_current("planner", "host-a", 1)
+
+
+def test_scheduler_lease_renew_and_release_require_owner_and_generation(scheduler_leases):
+    lease = scheduler_leases.acquire("planner", "host-a", lease_seconds=60)
+    assert lease is not None
+    assert scheduler_leases.renew("planner", "host-b", lease["fencing_generation"]) is None
+    renewed = scheduler_leases.renew("planner", "host-a", lease["fencing_generation"], lease_seconds=90)
+    assert renewed is not None
+    assert scheduler_leases.release("planner", "host-b", lease["fencing_generation"]) is False
+    assert scheduler_leases.release("planner", "host-a", lease["fencing_generation"]) is True
+    assert not scheduler_leases.is_current("planner", "host-a", lease["fencing_generation"])
+
+
+def test_reacquire_increments_fencing_generation(scheduler_leases):
+    first = scheduler_leases.acquire("planner", "host-a", lease_seconds=60)
+    assert first is not None
+    assert scheduler_leases.release("planner", "host-a", first["fencing_generation"])
+    second = scheduler_leases.acquire("planner", "host-b", lease_seconds=60)
+    assert second is not None
+    assert second["fencing_generation"] == first["fencing_generation"] + 1
+    assert scheduler_leases.renew("planner", "host-a", first["fencing_generation"]) is None
+
+
+def test_concurrent_scheduler_acquisition_grants_one_owner(scheduler_leases):
+    barrier = threading.Barrier(8)
+    outcomes = []
+    lock = threading.Lock()
+
+    def contender(index):
+        barrier.wait()
+        result = scheduler_leases.acquire("planner", f"host-{index}", lease_seconds=60)
+        with lock:
+            outcomes.append(result)
+
+    threads = [threading.Thread(target=contender, args=(i,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    winners = [item for item in outcomes if item is not None]
+    assert len(winners) == 1
+    assert len({item["fencing_generation"] for item in winners}) == 1
+
+
+def test_scheduler_lease_validates_identifiers_and_generation(scheduler_leases):
+    with pytest.raises(ValueError):
+        scheduler_leases.acquire("../planner", "host-a")
+    with pytest.raises(ValueError):
+        scheduler_leases.acquire("planner", "host-a", lease_seconds=float("nan"))
+    with pytest.raises(ValueError):
+        scheduler_leases.is_current("planner", "host-a", 0)
