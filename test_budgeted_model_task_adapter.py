@@ -33,9 +33,9 @@ def payload(**changes):
     return {"task_request": request}
 
 
-def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None):
+def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None, ledger_class=BudgetLedger):
     gateway = gateway or FakeGateway()
-    ledger = BudgetLedger(str(tmp_path / "budgeted.sqlite3"))
+    ledger = ledger_class(str(tmp_path / "budgeted.sqlite3"))
     ledger.configure_budget(
         scope_type="project", scope_id="project-budget-1",
         limit_minor=1000, currency="USD", policy_ref="policy-1",
@@ -169,3 +169,17 @@ def test_missing_explicit_provider_is_blocked_before_wrapped_default_can_run(tmp
         handler(payload(preferred_provider=None), context=None)
     assert exc.value.error_code == "task.explicit_provider_required"
     assert gateway.calls == []
+
+
+def test_database_failure_during_post_call_settlement_is_non_retryable(tmp_path):
+    class BrokenSettleLedger(BudgetLedger):
+        def settle(self, *args, **kwargs):
+            raise OSError("simulated storage failure")
+
+    handler, ledger, gateway = dependencies(tmp_path, ledger_class=BrokenSettleLedger)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(), context=None)
+    assert exc.value.error_code == "budget.settlement_pending"
+    assert exc.value.retryable is False
+    assert len(gateway.calls) == 1
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 100
