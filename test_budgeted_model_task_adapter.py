@@ -46,7 +46,7 @@ def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None):
     )
     approval = TrustedProviderApproval(
         "approval-budget-1", "task-budget-1", "operator-1",
-        frozenset({"gemini"}), True,
+        frozenset({"gemini", "mock", "ollama", "local", "offline"}), True,
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     inner = create_model_task_handler(
