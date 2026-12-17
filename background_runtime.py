@@ -75,7 +75,18 @@ class BackgroundRuntime:
     def _run_component(self, name: str, service: Any) -> None:
         try:
             result = service.run_forever()
-            safe_result = result if isinstance(result, dict) else {"result_type": type(result).__name__}
+            safe_fields = {
+                "status", "cycles", "processed_goals", "completed_goals",
+                "blocked_goals", "errors", "worker_id", "jobs_completed",
+                "jobs_failed", "jobs_lease_lost", "idle_polls",
+                "dispatch_errors", "processed_tasks", "duration_seconds",
+            }
+            safe_result = (
+                {key: value for key, value in result.items()
+                 if key in safe_fields and isinstance(value, (str, int, float, bool, type(None)))}
+                if isinstance(result, dict)
+                else {"result_type": type(result).__name__}
+            )
             with self._lock:
                 self._results[name] = safe_result
                 unexpected = not self._stop_event.is_set()
@@ -160,8 +171,8 @@ class BackgroundRuntime:
             if thread.is_alive():
                 thread.join(timeout=0.05)
 
-        worker_thread = self._threads["worker"]
-        if not worker_thread.is_alive():
+        all_threads_stopped = not any(thread.is_alive() for thread in self._threads.values())
+        if all_threads_stopped:
             close = getattr(self.worker_service, "close", None)
             if callable(close):
                 try:
