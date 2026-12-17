@@ -53,3 +53,9 @@ invent an identity provider or grant access.
 A successful submit can therefore be consumed by the same `WorkerService`
 instance without manually copying jobs between queues. Status refresh still
 requires the original authenticated actor and current authorization.
+
+Concurrent submissions using the same idempotency key converge on the same
+queue record: lifecycle compare-and-swap conflicts are re-read, and the winning
+queue job is verified before returning it. This protects submission
+idempotency; it does not promise exactly-once execution or make external
+side-effects transactional.
