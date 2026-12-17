@@ -249,9 +249,28 @@ def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_pat
 
     from worker_service import build_default_service
     service = build_default_service()
+    ledger = BudgetLedger(str(tmp_path / "approved-budget.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="approved-project",
+        limit_minor=500, currency="USD", policy_ref="approved-policy",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="paid-approved-task",
+        limit_minor=300, currency="USD", policy_ref="approved-policy",
+    )
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "approved-quote",
+        },
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 80, "settlement_ref": "approved-settlement",
+        },
+    )
     request = TaskRequest(
         task_id="paid-approved-task", task_type="ai.task",
         objective="Use the approved test adapter", preferred_provider="gemini",
+        project_id="approved-project",
     )
     service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
     stats = service.run_forever(max_tasks=1)
