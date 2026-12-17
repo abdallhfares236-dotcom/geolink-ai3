@@ -305,3 +305,18 @@ def test_paid_provider_ambiguous_failure_is_never_retryable():
         handler(make_payload(preferred_provider="deepseek"), context=None)
     assert exc.value.error_code == "model.provider_failed"
     assert exc.value.retryable is False
+
+
+def test_trusted_provider_approval_is_bound_to_exact_task_id():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-task-bound", "another-task", "operator-1", frozenset({"gemini"}), True
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="gemini"), context=None)
+    assert exc.value.error_code == "model.provider_approval_task_mismatch"
+    assert gateway.calls == []
