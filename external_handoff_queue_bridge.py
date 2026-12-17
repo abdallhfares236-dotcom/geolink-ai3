@@ -283,7 +283,10 @@ class ExternalHandoffQueueBridge:
                 raise
             existing_job = self._existing_verified_job(parsed)
             return {
-                "ok": True, "enqueued": False,
+                "ok": True,
+                # The queue insertion may have succeeded in this call even if
+                # another submit won the handoff journal compare-and-swap.
+                "enqueued": bool(queued.get("created")),
                 "handoff": record, "job": existing_job,
             }
         return {
