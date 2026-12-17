@@ -25,7 +25,8 @@ def create_budgeted_model_task_handler(
     *,
     ledger: BudgetLedger,
     provider_registry: ProviderRegistry,
-    trusted_approval: TrustedProviderApproval,
+    trusted_approval: TrustedProviderApproval | None = None,
+    trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
     quote_resolver: QuoteResolver,
     settlement_resolver: SettlementResolver,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
@@ -40,8 +41,14 @@ def create_budgeted_model_task_handler(
         raise TypeError("ledger must be a BudgetLedger")
     if not isinstance(provider_registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
-    if not isinstance(trusted_approval, TrustedProviderApproval):
+    if trusted_approval is not None and trusted_approval_resolver is not None:
+        raise ValueError("supply trusted_approval or trusted_approval_resolver, not both")
+    if trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("trusted task approval or an approval resolver is required")
+    if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
         raise TypeError("trusted_approval must be a TrustedProviderApproval")
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
     if not callable(quote_resolver) or not callable(settlement_resolver):
         raise TypeError("trusted quote and settlement resolvers are required")
 
@@ -57,13 +64,21 @@ def create_budgeted_model_task_handler(
         if request.preferred_provider is None:
             raise ModelTaskExecutionError("task.explicit_provider_required")
         provider = request.preferred_provider.strip().lower()
-        if request.task_id != trusted_approval.task_id:
+        approval = trusted_approval
+        if trusted_approval_resolver is not None:
+            try:
+                approval = trusted_approval_resolver(request)
+            except Exception:
+                raise ModelTaskExecutionError("model.provider_approval_unavailable") from None
+        if not isinstance(approval, TrustedProviderApproval):
+            raise ModelTaskExecutionError("model.provider_approval_missing")
+        if request.task_id != approval.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         try:
             selected = provider_registry.select(
                 provider,
-                allowed_providers=trusted_approval.allowed_providers,
-                allow_paid_calls=trusted_approval.allow_paid_calls,
+                allowed_providers=approval.allowed_providers,
+                allow_paid_calls=approval.allow_paid_calls,
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
@@ -72,7 +87,7 @@ def create_budgeted_model_task_handler(
         if not selected.requires_credential:
             return handler(payload, context)
 
-        if not trusted_approval.allow_paid_calls or provider not in trusted_approval.allowed_providers:
+        if not approval.allow_paid_calls or provider not in approval.allowed_providers:
             raise ModelTaskExecutionError("model.paid_provider_not_authorized")
         if not request.project_id:
             raise ModelTaskExecutionError("budget.project_scope_required")
