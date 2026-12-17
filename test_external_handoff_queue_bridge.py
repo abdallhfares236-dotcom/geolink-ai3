@@ -98,7 +98,7 @@ def test_authentication_denial_blocks_handoff_without_queueing(tmp_path):
     with pytest.raises(ExternalHandoffAuthorizationError, match="authentication denied"):
         bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
 
-    with pytest.raises(Exception, match="authentication denied"):
+    with pytest.raises(Exception, match="not found"):
         store.get("corr-one")
     assert queue.list_jobs() == []
 
