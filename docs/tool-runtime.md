@@ -24,7 +24,7 @@ Roles are currently an internal allow-list in `tool_runtime.py`. A tool declares
 
 The registry rejects malformed object schemas and the engine validates JSON-compatible object arguments, required keys, property types, simple string limits/enums, numeric bounds, and maximum serialized input size. This is a deliberately small schema subset, not full JSON Schema.
 
-Audit events are held in process memory and are bounded to the most recent 2,000 entries. Secret-like keys are redacted; raw argument values are not intentionally written to audit events. This is not durable audit storage.
+In-memory audit events are bounded to the most recent 2,000 entries and are diagnostic only. Live execution now requires a configured durable audit store: the engine persists the `started` event before invoking a handler and fails closed if the store is missing or cannot record it. Secret-like keys are redacted; raw argument values are not intentionally written to audit events. Mock mode remains usable without a durable audit store.
 
 Idempotency results are cached in process memory only. They do not survive restarts and are not safe as a distributed exactly-once mechanism.
 
