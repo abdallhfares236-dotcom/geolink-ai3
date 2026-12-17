@@ -9,6 +9,7 @@ on:
       - feature/safe-institutional-hardening-2026-12-17
       - feature/persistent-memory-and-autonomy-phase-2
       - feature/distributed-agent-coordination-phase-3
+      - feature/bounded-parallel-coordination-phase-3
   pull_request:
     branches:
       - main
