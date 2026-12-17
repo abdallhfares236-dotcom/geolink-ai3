@@ -230,7 +230,7 @@ def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
     second = wrapped(second_payload, context=None)
     assert first["status"] == second["status"] == "completed"
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 160
-    assert set(approvals) == {"task-budget-1", "task-budget-2"}
+    assert approvals == ["task-budget-1", "task-budget-2"]
 
 
 def test_dynamic_approval_resolver_allows_local_mock_without_reservation(tmp_path):
