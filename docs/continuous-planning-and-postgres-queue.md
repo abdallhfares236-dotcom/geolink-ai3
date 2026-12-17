@@ -19,7 +19,7 @@
 - `SQLiteTaskQueue` يبقى خيار التطوير المحلي على مضيف واحد، وليس طابوراً موزعاً.
 - `PostgreSQLTaskQueue` يستخدم معاملات PostgreSQL و`FOR UPDATE SKIP LOCKED` لتوزيع المطالبات بين العمال، ومفتاح idempotency فريداً، وlease token fencing، ومهل ملكية، وتحديثات ذرية للحالات.
 - عند إعادة استخدام مفتاح idempotency بمحتوى مختلف، يرفض PostgreSQL العملية.
-- يتطلب PostgreSQL 15+ موصى به، وSQLAlchemy 2، وpsycopg 3. لا توجد أسرار أو عناوين اتصال داخل payloads.
+- يتطلب PostgreSQL، وSQLAlchemy 2، وpsycopg 3. لا توجد أسرار أو عناوين اتصال داخل payloads.
 
 إعداد عامل PostgreSQL:
 
