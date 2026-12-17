@@ -17,6 +17,10 @@ def test_repository_registry_is_structurally_valid():
     assert report["counts"]["layers"] == 12
     assert report["counts"]["capabilities"] == 20
     assert report["capability_states"] == {"designed": 20}
+    assert report["coverage"] == {
+        "systems_without_capability_record": [],
+        "systems_with_capability_record": 20,
+    }
 
 
 def test_unknown_dependency_is_rejected():
@@ -71,3 +75,52 @@ def test_verified_capability_requires_operational_assessment():
 def test_invalid_yaml_or_missing_registry_file_is_reported(tmp_path):
     with pytest.raises(RegistryError, match="file not found"):
         load_registry(tmp_path)
+
+
+def test_dependency_cannot_reference_itself():
+    documents = deepcopy(load_registry(ROOT))
+    documents["dependencies"]["critical_dependencies"][0]["depends_on"].append(
+        documents["dependencies"]["critical_dependencies"][0]["system"]
+    )
+    with pytest.raises(RegistryError, match="cannot depend on itself"):
+        validate_registry(documents)
+
+
+def test_duplicate_dependency_edge_is_rejected():
+    documents = deepcopy(load_registry(ROOT))
+    dependencies = documents["dependencies"]["critical_dependencies"][0]["depends_on"]
+    dependencies.append(dependencies[0])
+    with pytest.raises(RegistryError, match="duplicate edge"):
+        validate_registry(documents)
+
+
+def test_duplicate_dependency_declaration_is_rejected():
+    documents = deepcopy(load_registry(ROOT))
+    documents["dependencies"]["critical_dependencies"].append(
+        deepcopy(documents["dependencies"]["critical_dependencies"][0])
+    )
+    with pytest.raises(RegistryError, match="duplicate declaration"):
+        validate_registry(documents)
+
+
+def test_unknown_capability_state_is_rejected():
+    documents = deepcopy(load_registry(ROOT))
+    documents["capabilities"]["capabilities"][0]["state"] = "magically_complete"
+    with pytest.raises(RegistryError, match="unknown state"):
+        validate_registry(documents)
+
+
+def test_boolean_registry_version_is_not_accepted_as_integer_one():
+    documents = deepcopy(load_registry(ROOT))
+    documents["systems"]["version"] = True
+    with pytest.raises(RegistryError, match="version must equal integer 1"):
+        validate_registry(documents)
+
+
+def test_unhashable_dependency_reference_is_reported_not_crashed():
+    documents = deepcopy(load_registry(ROOT))
+    documents["dependencies"]["critical_dependencies"][0]["depends_on"].append(
+        {"unexpected": "mapping"}
+    )
+    with pytest.raises(RegistryError, match="unknown system"):
+        validate_registry(documents)
