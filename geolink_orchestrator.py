@@ -15,6 +15,11 @@ from geolink_learning_engine import ExperienceRecord, GeoLinkLearningEngine
 from github_self_evolver import GitHubSelfEvolver
 from memory_store import GeoLinkMemoryStore
 from model_gateway import ModelGateway
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+from task_queue import SQLiteTaskQueue
+from worker_runtime import WorkerDispatcher
+from institutional_continuity import InstitutionalContinuity
+from evidence_verifier import verify_github_actions_run
 
 
 def _clean_text(value: str | None) -> str:
@@ -769,6 +774,10 @@ class GeoLinkOrchestrator:
         evolver: GitHubSelfEvolver | None = None,
         learning_engine: GeoLinkLearningEngine | None = None,
         search_helper: LiveWebSearchHelper | None = None,
+        tool_registry: ToolRegistry | None = None,
+        tool_engine: ToolExecutionEngine | None = None,
+        task_queue: SQLiteTaskQueue | None = None,
+        worker_dispatcher: WorkerDispatcher | None = None,
     ) -> None:
         self.gateway = gateway or ModelGateway()
         self.memory = memory or GeoLinkMemoryStore()
@@ -779,10 +788,240 @@ class GeoLinkOrchestrator:
         )
         self.search_helper = search_helper or LiveWebSearchHelper()
 
+        # Tool execution is deliberately MOCK-first; live handlers require
+        # an explicitly supplied engine configured by trusted application code.
+        if tool_engine is not None and tool_registry is None:
+            tool_registry = tool_engine.router.registry
+        self.tool_registry = tool_registry or ToolRegistry()
+        if tool_engine is not None and tool_engine.router.registry is not self.tool_registry:
+            raise ValueError("tool_engine and tool_registry must use the same registry")
+        self.tool_engine = tool_engine or ToolExecutionEngine(
+            self.tool_registry,
+            mode="mock",
+        )
+        # Queue persistence and worker dispatch are opt-in.
+        self.task_queue = task_queue
+        if worker_dispatcher is not None:
+            if task_queue is None:
+                raise ValueError("worker_dispatcher requires an explicitly configured task_queue")
+            if worker_dispatcher.queue is not task_queue:
+                raise ValueError("worker_dispatcher must use the orchestrator task_queue")
+        self.worker_dispatcher = worker_dispatcher
+        # Continuity is initialized lazily so existing deployments and tests do not
+        # create local state until the application explicitly requests a briefing.
+        self.continuity: InstitutionalContinuity | None = None
+
         self.planner = PlannerAgent(self.gateway)
         self.researcher = ResearchAgent(self.gateway, search_helper=self.search_helper)
         self.coder = CoderAgent(self.gateway)
         self.security_reviewer = SecurityReviewerAgent(self.gateway)
+
+    def record_github_actions_verification(
+        self,
+        run: dict[str, Any],
+        *,
+        expected_repository: str,
+        expected_commit_sha: str,
+    ) -> dict[str, Any]:
+        """Record CI as verified only when trusted run metadata matches the exact commit."""
+        result = verify_github_actions_run(
+            run,
+            expected_repository=expected_repository,
+            expected_commit_sha=expected_commit_sha,
+        )
+        if result["verified"]:
+            self.record_continuity_event(
+                "verification",
+                f"GitHub Actions passed for {expected_commit_sha[:12]}",
+                "A completed successful GitHub Actions run matched the expected repository and commit.",
+                status="verified",
+                evidence=result["evidence_url"],
+                evidence_type="github_actions_run",
+                source_ref=f"{expected_repository}@{expected_commit_sha}",
+            )
+        else:
+            self.record_continuity_event(
+                "verification",
+                f"GitHub Actions not verified for {expected_commit_sha[:12]}",
+                f"CI evidence was not accepted: {result['reason']}.",
+                status="blocked",
+            )
+        return result
+
+    def get_task_queue_snapshot(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Return a read-only, secret-minimized view of durable queue metadata.
+
+        Payloads, results, worker identities, and error strings are deliberately
+        excluded because they may contain user data or operational secrets.
+        Queue completion is not equivalent to independent task verification.
+        """
+        queue = getattr(self, "task_queue", None)
+        if queue is None:
+            return []
+        safe_limit = max(1, min(int(limit), 200))
+        jobs = queue.list_jobs(limit=safe_limit)
+        fields = (
+            "id", "task_type", "status", "attempts", "max_attempts",
+            "available_at", "lease_until", "created_at", "updated_at",
+        )
+        return [
+            {key: job.get(key) for key in fields}
+            for job in jobs
+            if isinstance(job, dict)
+        ]
+
+    def get_task_queue_reconciliation(self, *, limit: int = 100, now: float | None = None) -> dict[str, Any]:
+        """Inspect queue consistency without claiming, changing, or retrying jobs.
+
+        The report intentionally contains metadata only; payloads, results,
+        worker identities, and error messages never leave the queue adapter.
+        A completed queue job is not proof that its business outcome is correct.
+        """
+        checked_at = time.time() if now is None else float(now)
+        jobs = self.get_task_queue_snapshot(limit=limit)
+        allowed_statuses = {"queued", "running", "completed", "failed"}
+        counts = {status: 0 for status in sorted(allowed_statuses)}
+        anomalies: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        for job in jobs:
+            job_id = job.get("id")
+            safe_id = job_id if isinstance(job_id, str) and job_id else None
+            if safe_id is None:
+                anomalies.append({"type": "missing_job_id", "job_id": None})
+            elif safe_id in seen_ids:
+                anomalies.append({"type": "duplicate_job_id", "job_id": safe_id})
+            else:
+                seen_ids.add(safe_id)
+
+            status = job.get("status")
+            if not isinstance(status, str) or status not in allowed_statuses:
+                anomalies.append({"type": "unknown_status", "job_id": safe_id})
+                continue
+            counts[status] += 1
+
+            lease_until = job.get("lease_until")
+            if status == "running":
+                if isinstance(lease_until, bool) or not isinstance(lease_until, (int, float)):
+                    anomalies.append({"type": "running_without_valid_lease", "job_id": safe_id})
+                elif float(lease_until) <= checked_at:
+                    anomalies.append({"type": "stale_lease", "job_id": safe_id})
+            elif lease_until is not None:
+                anomalies.append({"type": "unexpected_lease_metadata", "job_id": safe_id})
+
+        return {
+            "read_only": True,
+            "checked_at": checked_at,
+            "job_count": len(jobs),
+            "status_counts": counts,
+            "anomaly_count": len(anomalies),
+            "anomalies": anomalies,
+        }
+
+    def get_continuity_health_report(self, *, stale_after_days: int = 90) -> dict[str, Any]:
+        """Return a read-only strategy health report; signals are not confirmed conflicts."""
+        if self.continuity is None:
+            self.continuity = InstitutionalContinuity()
+        return self.continuity.audit_strategy_health(stale_after_days=stale_after_days)
+
+    def get_continuity_briefing(self, *, max_strategy_items: int = 40, max_events: int = 30) -> str:
+        """Load the institutional handoff for a session without granting action permissions."""
+        if self.continuity is None:
+            self.continuity = InstitutionalContinuity()
+        return self.continuity.build_handoff(
+            max_strategy_items=max_strategy_items,
+            max_events=max_events,
+        )
+
+    def record_continuity_event(
+        self,
+        category: str,
+        title: str,
+        detail: str,
+        *,
+        status: str,
+        evidence: str | None = None,
+        evidence_type: str | None = None,
+        source_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Append a continuity event; verified status requires an evidence reference."""
+        if self.continuity is None:
+            self.continuity = InstitutionalContinuity()
+        return self.continuity.record_event(
+            category,
+            title,
+            detail,
+            status=status,
+            evidence=evidence,
+            evidence_type=evidence_type,
+            source_ref=source_ref,
+        )
+
+    def enqueue_background_task(
+        self,
+        task_type: str,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+        max_attempts: int = 3,
+    ) -> dict[str, Any]:
+        """Persist a background task when a queue was explicitly configured."""
+        if self.task_queue is None:
+            raise RuntimeError("No persistent task queue is configured")
+        return self.task_queue.enqueue(
+            task_type,
+            payload,
+            idempotency_key=idempotency_key,
+            max_attempts=max_attempts,
+        )
+
+    def claim_background_task(
+        self,
+        worker_id: str,
+        lease_seconds: float = 60.0,
+    ) -> dict[str, Any] | None:
+        """Claim one queued task for an external worker; this does not execute it."""
+        if self.task_queue is None:
+            raise RuntimeError("No persistent task queue is configured")
+        return self.task_queue.claim_next(worker_id, lease_seconds=lease_seconds)
+
+    def dispatch_background_task(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: float = 60.0,
+        retry_delay_seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        """Dispatch one queued job through explicitly registered trusted workers."""
+        if self.worker_dispatcher is None:
+            raise RuntimeError("No trusted worker dispatcher is configured")
+        return self.worker_dispatcher.dispatch_once(
+            worker_id,
+            lease_seconds=lease_seconds,
+            retry_delay_seconds=retry_delay_seconds,
+        )
+
+    def list_registered_tools(self) -> list[dict[str, Any]]:
+        """Return metadata for tools explicitly registered with GeoLink."""
+        return self.tool_registry.list_tools()
+
+    def execute_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        actor_role: str = "general",
+        approved: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Route a tool call through the governed, MOCK-first execution engine."""
+        return self.tool_engine.execute(
+            tool_name,
+            arguments,
+            actor_role=actor_role,
+            approved=approved,
+            idempotency_key=idempotency_key,
+        )
 
     def spawn_specialist_agent(self, domain: str, goal: str) -> dict[str, Any]:
         """توليد وكيل فرعي متخصص وتسجيله في محرك التعلّم والذاكرة."""
@@ -869,7 +1108,7 @@ class GeoLinkOrchestrator:
         api_key: str | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
-        auto_commit: bool = True,
+        auto_commit: bool = False,
         fast_mode: bool = True,
         request_timeout: float = 25.0,
     ) -> dict[str, Any]:
@@ -902,13 +1141,21 @@ class GeoLinkOrchestrator:
             learning_engine=self.learning_engine,
             fast_mode=fast_mode,
         )
+        # Explicit provider credentials/configuration are provider-scoped.
+        # Pin routing to the requested provider rather than sending one provider's
+        # API key or endpoint to a different provider.
+        if api_key or base_url or model_name:
+            routed_provider = str(provider or "gemini").strip().lower()
+            routing_info = dict(routing_info or {})
+            routing_info["routing_override"] = "explicit_provider_configuration"
+            routing_info["selected_provider"] = routed_provider
 
         def _rem() -> float:
             return max(5.0, max_cycle_budget - (time.time() - cycle_start))
 
         planner_report = self.planner.run(
             goal=goal,
-            provider=provider,
+            provider=routed_provider,
             api_key=api_key,
             base_url=base_url,
             model_name=model_name,
@@ -920,7 +1167,7 @@ class GeoLinkOrchestrator:
         research_report = self.researcher.run(
             goal=goal,
             context_snapshot=context_snapshot,
-            provider=provider,
+            provider=routed_provider,
             api_key=api_key,
             base_url=base_url,
             model_name=model_name,
@@ -1142,7 +1389,7 @@ class GeoLinkOrchestrator:
         api_key: str | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
-        auto_commit: bool = True,
+        auto_commit: bool = False,
         fast_mode: bool = True,
         request_timeout: float = 25.0,
         max_total_seconds: float = 110.0,

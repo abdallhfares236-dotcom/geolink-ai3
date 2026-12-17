@@ -1,0 +1,46 @@
+services:
+  geolink-web:
+    build: .
+    image: geolink-ai3:latest
+    container_name: geolink-web
+    restart: unless-stopped
+    init: true
+    ports:
+      - "8501:8501"
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
+    volumes:
+      - geolink_workspace:/app/workspace_data
+      - geolink_skills:/app/custom_skills
+      - geolink_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  geolink-worker:
+    image: geolink-ai3:latest
+    build: .
+    container_name: geolink-worker
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "worker_service"]
+    environment:
+      GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
+      GEOLINK_USAGE_DB_PATH: /app/data/geolink_usage.sqlite3
+      GEOLINK_WORKER_ID: geolink-model-worker
+      GEOLINK_WORKER_PROVIDER: ${GEOLINK_WORKER_PROVIDER:-mock}
+      GEOLINK_ALLOW_PAID_CALLS: "false"
+    volumes:
+      - geolink_data:/app/data
+    depends_on:
+      geolink-web:
+        condition: service_healthy
+
+volumes:
+  geolink_workspace:
+  geolink_skills:
+  geolink_data:

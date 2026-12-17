@@ -86,14 +86,11 @@ class EvolutionManager:
         status = "rejected_in_sandbox"
         if sandbox_ok:
             status = "awaiting_human_approval"
-            approval_req = self.governance.request_human_approval(
-                action="promote_skill",
-                target=staged_info.get("name", skill_name),
-                requested_by_role=actor_role,
-                reason=rationale.strip()
-                or f"اعتماد مقترح تطوير المهارة '{staged_info.get('name', skill_name)}' بعد نجاح العزل.",
-                payload={"skill_name": staged_info.get("name", skill_name), "score": score},
+            approval_req = self.registry.request_staged_skill_approval(
+                staged_info.get("name", skill_name), actor_role=actor_role,
             )
+            if not approval_req.get("ok"):
+                status = "approval_unavailable"
 
         proposal: Dict[str, Any] = {
             "id": uuid4().hex[:10],
@@ -112,7 +109,7 @@ class EvolutionManager:
                 "total_cases": sim.get("total_cases", 0),
             },
             "error": stage_res.get("error"),
-            "approval_id": approval_req.get("id") if approval_req else None,
+            "approval_id": approval_req.get("request_id") if approval_req and approval_req.get("ok") else None,
         }
 
         items = self._load_proposals()

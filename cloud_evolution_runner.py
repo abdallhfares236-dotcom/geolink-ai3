@@ -25,6 +25,7 @@ from geolink_math_and_hypotheses import (
     select_optimal_provider_ucb1,
 )
 from memory_store import GeoLinkMemoryStore
+from model_gateway import ModelGateway
 
 
 def run_cloud_evolution_pipeline() -> dict[str, Any]:
@@ -43,7 +44,10 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
 
     # 1. اختيار المزود الأمثل رياضياً عبر خوارزمية UCB1
     provider_stats = store.get_provider_stats(prefer_remote=False)
-    ucb_decision = select_optimal_provider_ucb1(provider_stats)
+    ucb_decision = select_optimal_provider_ucb1(
+        provider_stats,
+        allowed_providers=ModelGateway.PROVIDER_DEFAULTS.keys(),
+    )
     selected_provider = ucb_decision["selected_provider"]
 
     # 2. التحقق الرياضي من الفرضيات الأساسية والإضافية وتحديث ثقتها في الذاكرة
@@ -65,18 +69,58 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     )
     cycles = int(budget_plan.get("recommended_cycles", cycles))
 
+    dry_run = os.getenv("EVOLUTION_DRY_RUN", "false").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    if dry_run:
+        evaluator = AgentReadinessEvaluator(
+            "GeoLink-Cloud-Agent", list(SKILL_REGISTRY.keys())
+        )
+        readiness = evaluator.evaluate_readiness()
+        duration_ms = int(round((time.perf_counter() - start_ts) * 1000))
+        summary_payload = {
+            "ok": bool(hyp_report.get("ok")) and bool(ext_hyp_report.get("ok")),
+            "status": "dry_run",
+            "mode": "cloud_autonomous_cron",
+            "model_calls_enabled": False,
+            "auto_commit": False,
+            "goal": goal,
+            "cycles_planned": cycles,
+            "adaptive_budget": budget_plan,
+            "selected_provider": selected_provider,
+            "ucb1_scores": ucb_decision.get("scores", {}),
+            "hypotheses_verified": bool(
+                hyp_report.get("ok", False) and ext_hyp_report.get("ok", False)
+            ),
+            "readiness_score": readiness.get("readiness_score", 0.0),
+            "registered_skills_count": len(SKILL_REGISTRY),
+            "duration_ms": duration_ms,
+        }
+        store.sync_training_log(
+            log_payload=summary_payload,
+            skills_added=[
+                {"name": name, "file": "geolink_evolved_skills.py"}
+                for name in SKILL_REGISTRY.keys()
+            ],
+            sync_github=False,
+        )
+        print(json.dumps(summary_payload, ensure_ascii=False, indent=2))
+        return summary_payload
+
     # 4. محاولة ربط المنسّق الكامل إن وجد في المستودع
-    orchestrator = None
     try:
         from geolink_orchestrator import GeoLinkOrchestrator  # type: ignore
+        import continuous_learning_commands  # type: ignore  # noqa: F401
 
-        try:
-            import continuous_learning_commands  # type: ignore  # noqa: F401
-        except ImportError:
-            pass
         orchestrator = GeoLinkOrchestrator()
-    except Exception:
-        orchestrator = None
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "blocked",
+            "stage": "orchestrator_initialization",
+            "error": f"{type(exc).__name__}: {exc}",
+            "selected_provider": selected_provider,
+        }
 
     # 5. تنفيذ جولة التطوير والتدريب عبر واجهة المحادثة الموحدة
     chat_result = chat_geolink_nightly_evolution(
@@ -84,6 +128,8 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
         orchestrator=orchestrator,
         memory_store=store,
         auto_commit=False,
+        provider=selected_provider,
+        cycles=cycles,
     )
 
     # 6. حساب زخم التطور الأسي (EMA) وتحديث سجل التدريب الشامل
@@ -97,6 +143,8 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
 
     duration_ms = int(round((time.perf_counter() - start_ts) * 1000))
     summary_payload = {
+        "ok": bool(chat_result.get("ok")) and bool(hyp_report.get("ok")) and bool(ext_hyp_report.get("ok")),
+        "status": "completed" if bool(chat_result.get("ok")) else "partial_or_failed",
         "mode": "cloud_autonomous_cron",
         "goal": goal,
         "cycles_executed": cycles,

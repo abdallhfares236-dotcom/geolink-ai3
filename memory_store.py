@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any
+from uuid import uuid4
 
 from github_self_evolver import GitHubSelfEvolver
 
@@ -110,11 +112,23 @@ class GeoLinkMemoryStore:
         return self._default_state()
 
     def _save_local(self, state: dict[str, Any]) -> None:
+        """Persist a complete JSON snapshot with an atomic same-filesystem replace."""
         self.local_path.parent.mkdir(parents=True, exist_ok=True)
-        self.local_path.write_text(
-            json.dumps(state, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+        serialized = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
+        temporary_path = self.local_path.with_name(
+            f".{self.local_path.name}.{uuid4().hex}.tmp"
         )
+        try:
+            with temporary_path.open("w", encoding="utf-8") as handle:
+                handle.write(serialized)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary_path, self.local_path)
+        finally:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def save(self, state: dict[str, Any], sync_github: bool = True) -> dict[str, Any]:
         """حفظ الذاكرة محلياً ومزامنتها مع GitHub بأمان."""
@@ -401,7 +415,7 @@ class GeoLinkMemoryStore:
         ]
 
         run_entry = {
-            "run_id": f"run_{len(state['run_history']) + 1:04d}",
+            "run_id": f"run_{uuid4().hex}",
             "timestamp_utc": now,
             "goal": clean_goal,
             "target_file": clean_file,

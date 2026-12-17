@@ -1,0 +1,118 @@
+import pytest
+
+from task_queue import LeaseError, SQLiteTaskQueue
+
+
+def make_queue(tmp_path):
+    return SQLiteTaskQueue(str(tmp_path / "jobs.sqlite3"))
+
+
+def test_enqueue_is_persistent_and_idempotent(tmp_path):
+    path = str(tmp_path / "jobs.sqlite3")
+    queue = SQLiteTaskQueue(path)
+    first = queue.enqueue("research", {"topic": "agents"}, idempotency_key="req-1")
+    second = queue.enqueue("research", {"topic": "different"}, idempotency_key="req-1")
+
+    assert first["created"] is True
+    assert second["created"] is False
+    assert second["job"]["id"] == first["job"]["id"]
+    assert SQLiteTaskQueue(path).get(first["job"]["id"])["payload"] == {"topic": "agents"}
+
+
+def test_claim_complete_and_worker_lease_enforcement(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("build", {"project": "GeoLink"})
+    job_id = created["job"]["id"]
+
+    claimed = queue.claim_next("worker-a", lease_seconds=30)
+    assert claimed["id"] == job_id
+    assert claimed["status"] == "running"
+    assert claimed["attempts"] == 1
+    assert queue.claim_next("worker-b") is None
+
+    with pytest.raises(LeaseError):
+        queue.complete(job_id, "worker-b", {"ok": True})
+
+    completed = queue.complete(job_id, "worker-a", {"ok": True})
+    assert completed["status"] == "completed"
+    assert completed["result"] == {"ok": True}
+
+
+def test_failed_job_can_be_retried_until_attempt_limit(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("test", {"suite": "offline"}, max_attempts=2)
+    job_id = created["job"]["id"]
+
+    first = queue.claim_next("worker-a")
+    failed_once = queue.fail(job_id, "worker-a", "temporary provider error")
+    assert failed_once["status"] == "queued"
+    assert failed_once["attempts"] == 1
+
+    second = queue.claim_next("worker-b")
+    assert second["attempts"] == 2
+    failed_twice = queue.fail(job_id, "worker-b", "persistent error")
+    assert failed_twice["status"] == "failed"
+    assert failed_twice["last_error"] == "persistent error"
+
+
+def test_expired_lease_can_be_reclaimed(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("long-task", {"step": 1})
+    job_id = created["job"]["id"]
+    queue.claim_next("worker-a", lease_seconds=1)
+
+    # Move the lease into the past to make the test deterministic and fast.
+    import sqlite3
+    with sqlite3.connect(queue.database_path) as conn:
+        conn.execute("UPDATE geolink_jobs SET lease_until=0 WHERE id=?", (job_id,))
+
+    reclaimed = queue.claim_next("worker-b", lease_seconds=30)
+    assert reclaimed["id"] == job_id
+    assert reclaimed["lease_owner"] == "worker-b"
+    assert reclaimed["attempts"] == 2
+
+    with pytest.raises(LeaseError):
+        queue.complete(job_id, "worker-a", {"stale": True})
+
+
+def test_payload_must_be_json_compatible_and_bounded(tmp_path):
+    queue = SQLiteTaskQueue(str(tmp_path / "jobs.sqlite3"), max_payload_bytes=1024)
+    with pytest.raises(ValueError):
+        queue.enqueue("bad", {"value": object()})
+    with pytest.raises(ValueError):
+        queue.enqueue("large", {"value": "x" * 2000})
+
+
+
+def test_claim_next_can_filter_supported_task_types(tmp_path):
+    queue = make_queue(tmp_path)
+    unsupported = queue.enqueue("deploy", {"target": "production"})
+    supported = queue.enqueue("research", {"topic": "worker routing"})
+
+    claimed = queue.claim_next("research-worker", task_types=("research",))
+
+    assert claimed["id"] == supported["job"]["id"]
+    assert queue.get(unsupported["job"]["id"])["status"] == "queued"
+
+
+def test_non_retryable_failure_marks_job_failed_immediately(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("validate", {"request": "invalid"}, max_attempts=5)
+    claimed = queue.claim_next("validator-1")
+    failed = queue.fail(
+        created["job"]["id"],
+        "validator-1",
+        "permanent validation failure",
+        retryable=False,
+    )
+    assert failed["status"] == "failed"
+    assert failed["attempts"] == 1
+    assert queue.claim_next("validator-2") is None
+
+
+def test_fail_rejects_non_boolean_retryable_flag(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("validate", {"request": "invalid"})
+    queue.claim_next("validator-1")
+    with pytest.raises(ValueError, match="retryable must be a boolean"):
+        queue.fail(created["job"]["id"], "validator-1", "bad flag", retryable="no")

@@ -1,5 +1,6 @@
 import ast
-import importlib.util
+import hashlib
+import inspect
 import json
 import re
 import time
@@ -7,7 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from approval_service import AuthenticatedApprovalService
+from approval_store import ApprovalStore
 from governance import GovernanceManager
+from sandbox_runtime import SandboxRunner
 
 AGENT_ROLES: tuple[str, ...] = (
     "general",
@@ -55,6 +59,10 @@ FORBIDDEN_CALLS = {
 }
 
 
+class SandboxExecutionError(RuntimeError):
+    """The isolation boundary failed; this must never count as an expected skill failure."""
+
+
 class SkillRegistry:
     """
     سجل مركزي لإدارة المهارات المكيّفة، وفحصها أمنياً، واختبارها في بيئة معزولة (Sandbox)،
@@ -68,6 +76,8 @@ class SkillRegistry:
         sandbox_dir: str = "workspace_data/sandbox_skills",
         sandbox_registry_file: str = "workspace_data/sandbox_registry.json",
         governance: Optional[GovernanceManager] = None,
+        sandbox_runner: Any = None,
+        approval_service: Any = None,
     ):
         self.skills_dir = Path(skills_dir)
         self.registry_file = Path(registry_file)
@@ -80,6 +90,15 @@ class SkillRegistry:
         self.sandbox_registry_file.parent.mkdir(parents=True, exist_ok=True)
 
         self.governance = governance or GovernanceManager(base_dir=str(self.registry_file.parent))
+        self.sandbox_runner = sandbox_runner if sandbox_runner is not None else SandboxRunner()
+        if approval_service is None:
+            approval_db = self.registry_file.parent / "approvals.sqlite3"
+            approval_service = AuthenticatedApprovalService(ApprovalStore(str(approval_db)))
+        if not callable(getattr(approval_service, "request", None)) or not callable(
+            getattr(approval_service, "decide", None)
+        ) or not callable(getattr(approval_service, "consume", None)):
+            raise TypeError("approval_service must expose request, decide and consume")
+        self.approval_service = approval_service
 
         if not self.registry_file.exists():
             self._save_registry_to(self.registry_file, [])
@@ -213,17 +232,133 @@ class SkillRegistry:
 
         return {"ok": True, "functions": defined_functions}
 
+    @staticmethod
+    def _signature_from_source(source: str, func_name: str) -> Optional[inspect.Signature]:
+        """Recover a safe tool signature from AST without importing or evaluating the skill."""
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return None
+        target = next(
+            (node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and node.name == func_name),
+            None,
+        )
+        if target is None or target.args.posonlyargs or target.args.vararg or target.args.kwarg:
+            return None
+
+        type_map = {"str": str, "int": int, "float": float, "bool": bool,
+                    "dict": dict, "list": list}
+        def annotation_for(node: ast.expr | None) -> Any:
+            if isinstance(node, ast.Name):
+                return type_map.get(node.id, inspect.Parameter.empty)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return type_map.get(node.value, inspect.Parameter.empty)
+            return inspect.Parameter.empty
+
+        def default_for(node: ast.expr | None) -> Any:
+            if node is None:
+                return inspect.Parameter.empty
+            try:
+                return ast.literal_eval(node)
+            except (ValueError, TypeError):
+                return None
+
+        parameters = []
+        positional = target.args.args
+        defaults_offset = len(positional) - len(target.args.defaults)
+        for index, arg in enumerate(positional):
+            default_node = (
+                target.args.defaults[index - defaults_offset]
+                if index >= defaults_offset else None
+            )
+            parameters.append(inspect.Parameter(
+                arg.arg, inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                default=default_for(default_node),
+                annotation=annotation_for(arg.annotation),
+            ))
+        for arg, default_node in zip(target.args.kwonlyargs, target.args.kw_defaults):
+            parameters.append(inspect.Parameter(
+                arg.arg, inspect.Parameter.KEYWORD_ONLY,
+                default=default_for(default_node),
+                annotation=annotation_for(arg.annotation),
+            ))
+        try:
+            return inspect.Signature(parameters)
+        except ValueError:
+            return None
+
     def _load_callable_from_file(self, file_path: Path, func_name: str) -> Optional[Callable[..., Any]]:
-        if not file_path.exists():
+        """Build a callable proxy; untrusted skill code is never imported in this process."""
+        if not isinstance(func_name, str) or not func_name.isidentifier() or not file_path.is_file():
             return None
-        module_name = f"geolink_skill_{self._sanitize_name(file_path.stem)}_{abs(hash(str(file_path))) % 100000}"
-        spec = importlib.util.spec_from_file_location(module_name, str(file_path))
-        if spec is None or spec.loader is None:
+        try:
+            resolved = file_path.resolve(strict=True)
+            allowed_roots = (self.skills_dir.resolve(), self.sandbox_dir.resolve())
+            if not any(resolved.is_relative_to(root) for root in allowed_roots):
+                return None
+            source = resolved.read_text(encoding="utf-8")
+        except (OSError, UnicodeError, RuntimeError):
             return None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        fn = getattr(module, func_name, None)
-        return fn if callable(fn) else None
+        scan = self.scan_code(source, func_name)
+        if not scan.get("ok"):
+            return None
+        signature = self._signature_from_source(source, func_name)
+        if signature is None:
+            return None
+
+        def invoke(**kwargs: Any) -> Any:
+            try:
+                args_json = json.dumps(kwargs, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                if len(args_json.encode("utf-8")) > 16 * 1024:
+                    raise ValueError("skill arguments exceed the size limit")
+            except (TypeError, ValueError, UnicodeEncodeError) as exc:
+                raise ValueError("skill arguments must be bounded finite JSON") from exc
+
+            marker = "__GEOLINK_SKILL_RESULT__"
+            harness = (
+                source
+                + "\nimport json as __geolink_internal_json\n"
+                + "__geolink_internal_args = __geolink_internal_json.loads("
+                + repr(args_json)
+                + ")\n"
+                + "__geolink_internal_result = "
+                + func_name
+                + "(**__geolink_internal_args)\n"
+                + "print("
+                + repr(marker)
+                + " + __geolink_internal_json.dumps(__geolink_internal_result, ensure_ascii=False, allow_nan=False))\n"
+            )
+            try:
+                result = self.sandbox_runner.run_python(harness)
+            except Exception as exc:
+                raise SandboxExecutionError("isolated skill execution failed") from exc
+            if not isinstance(result, dict) or result.get("status") != "completed":
+                raise SandboxExecutionError("isolated skill execution is unavailable or failed")
+            output = result.get("stdout")
+            if not isinstance(output, str):
+                raise SandboxExecutionError("isolated skill returned no valid result")
+            encoded_result = next(
+                (line[len(marker):] for line in reversed(output.splitlines()) if line.startswith(marker)),
+                None,
+            )
+            if encoded_result is None:
+                raise SandboxExecutionError("isolated skill returned no structured result")
+            try:
+                return json.loads(encoded_result)
+            except (TypeError, ValueError) as exc:
+                raise SandboxExecutionError("isolated skill returned invalid JSON") from exc
+
+        invoke.__name__ = func_name
+        invoke.__doc__ = f"Sandboxed GeoLink skill: {resolved.name}"
+        invoke.__signature__ = signature
+        invoke.__annotations__ = {
+            parameter.name: parameter.annotation
+            for parameter in signature.parameters.values()
+            if parameter.annotation is not inspect.Parameter.empty
+        }
+        return invoke
 
     def run_sandbox_simulation(
         self,
@@ -262,7 +397,10 @@ class SkillRegistry:
                 )
             except Exception as exc:
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                passed = bool(expect_ok) is False
+                passed = (
+                    False if isinstance(exc, SandboxExecutionError)
+                    else bool(expect_ok) is False
+                )
                 if not passed:
                     all_passed = False
                 results.append(
@@ -326,9 +464,22 @@ class SkillRegistry:
             staged_file.unlink(missing_ok=True)
             return {"ok": False, "error": f"فشل تحميل أو محاكاة المهارة في العزل: {exc}"}
 
+        if not sim_report.get("passed"):
+            staged_file.unlink(missing_ok=True)
+            self.governance.log_audit(
+                actor_role=actor_role, action="stage_skill",
+                status="sandbox_failed", target=clean_skill,
+                details={"passed_cases": sim_report.get("passed_cases"),
+                         "total_cases": sim_report.get("total_cases")},
+            )
+            return {"ok": False, "status": "sandbox_failed",
+                    "error": "لم تجتز المهارة التنفيذ المعزول والاختبارات؛ لم تُسجّل كمهارة مرحلية.",
+                    "simulation": sim_report}
+
         source_eval = self.evaluate_source(source=source, license_name=license_name)
         staged_entry: Dict[str, Any] = {
             "name": clean_skill,
+            "sha256": hashlib.sha256(staged_file.read_bytes()).hexdigest(),
             "func_name": clean_func,
             "sandbox_file_path": str(staged_file),
             "roles": assigned_roles,
@@ -361,12 +512,105 @@ class SkillRegistry:
         """يعيد المهارات الموجودة في بيئة الاختبار المعزولة (Sandbox)."""
         return self._load_sandbox_registry()
 
+    def _read_verified_staged_code(self, staged: Dict[str, Any]) -> str:
+        staged_file = Path(staged.get("sandbox_file_path", ""))
+        if not staged_file.is_file():
+            raise FileNotFoundError("staged skill file is missing")
+        resolved = staged_file.resolve(strict=True)
+        if not resolved.is_relative_to(self.sandbox_dir.resolve()):
+            raise ValueError("staged skill path escapes sandbox directory")
+        code_bytes = resolved.read_bytes()
+        digest = hashlib.sha256(code_bytes).hexdigest()
+        if not isinstance(staged.get("sha256"), str) or digest != staged["sha256"]:
+            raise ValueError("staged skill content changed")
+        code_text = code_bytes.decode("utf-8")
+        if not self.scan_code(code_text, staged.get("func_name", "")).get("ok"):
+            raise ValueError("staged skill content failed validation")
+        return code_text
+
+    @staticmethod
+    def _skill_approval_binding(
+        skill_name: str, staged: Dict[str, Any],
+    ) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        arguments = {
+            "skill_name": skill_name,
+            "sha256": staged["sha256"],
+        }
+        definition = {
+            "name": "skill.promote",
+            "version": 1,
+            "func_name": staged.get("func_name", ""),
+            "roles": staged.get("roles") or ["general"],
+            "description": staged.get("description") or "",
+            "source_evaluation": staged.get("source_evaluation") or {},
+        }
+        return arguments, definition
+
+    def request_staged_skill_approval(
+        self, skill_name: str, actor_role: str = "coder",
+    ) -> Dict[str, Any]:
+        clean_skill = self._sanitize_name(skill_name)
+        staged_items = self._load_sandbox_registry()
+        staged = next((it for it in staged_items if it.get("name") == clean_skill), None)
+        if not staged or not staged.get("sandbox_passed"):
+            return {"ok": False, "status": "not_eligible"}
+        try:
+            self._read_verified_staged_code(staged)
+        except (OSError, UnicodeError, RuntimeError, ValueError):
+            return {"ok": False, "status": "content_invalid"}
+
+        existing_id = staged.get("approval_request_id")
+        if isinstance(existing_id, str):
+            existing = self.approval_service.store.get_request(existing_id)
+            if (
+                existing
+                and existing.get("tool_name") == "skill.promote"
+                and existing.get("actor_role") == actor_role
+                and existing.get("requested_by") == "geolink:skill-registry"
+                and existing.get("status") in {"pending", "approved"}
+            ):
+                return {"ok": True, "status": existing["status"], "request_id": existing_id}
+
+        arguments, definition = self._skill_approval_binding(clean_skill, staged)
+        try:
+            request = self.approval_service.request(
+                tool_name="skill.promote",
+                actor_role=actor_role,
+                requested_by="geolink:skill-registry",
+                arguments=arguments,
+                definition=definition,
+                ttl_seconds=900,
+            )
+        except (TypeError, ValueError, OSError):
+            return {"ok": False, "status": "approval_store_unavailable"}
+
+        staged["approval_request_id"] = request["request_id"]
+        self._save_sandbox_registry(staged_items)
+        return {"ok": True, "status": "pending", "request_id": request["request_id"]}
+
+    def decide_skill_approval(
+        self, request_id: str, *, decision: str, reason: str = "",
+    ) -> Dict[str, Any]:
+        request = self.approval_service.store.get_request(request_id)
+        if not request or request.get("tool_name") != "skill.promote":
+            return {"ok": False, "status": "not_found"}
+        return self.approval_service.decide(request_id, decision=decision, reason=reason)
+
+    def list_skill_approval_requests(
+        self, *, status: str | None = None, limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        return [
+            item for item in self.approval_service.list_requests(status=status, limit=limit)
+            if item.get("tool_name") == "skill.promote"
+        ]
+
     def promote_staged_skill(
         self,
         skill_name: str,
         actor_role: str = "admin",
         require_human_approval: bool = True,
         approval_note: str = "",
+        approval_request_id: str | None = None,
     ) -> Dict[str, Any]:
         """
         يرقّي مهارة مختبرة في بيئة العزل إلى السجل المعتمد بعد التحقق من نجاح المحاكاة
@@ -384,27 +628,48 @@ class SkillRegistry:
                 "error": "لا يمكن ترقية مهارة لم تجتز اختبارات بيئة العزل (sandbox_passed=False).",
             }
 
-        if require_human_approval and not self.governance.has_permission(actor_role, "approve_sensitive"):
-            req = self.governance.request_human_approval(
-                action="promote_skill",
-                target=clean_skill,
-                requested_by_role=actor_role,
-                reason=approval_note or f"طلب ترقية المهارة '{clean_skill}' من Sandbox إلى السجل المعتمد.",
-                payload={"skill": staged},
+        if not approval_request_id:
+            existing_id = staged.get("approval_request_id")
+            existing = (
+                self.approval_service.store.get_request(existing_id)
+                if isinstance(existing_id, str) else None
             )
-            return {
-                "ok": False,
-                "status": "pending_approval",
-                "approval_request": req,
-                "error": "الترقية تتطلب موافقة بشرية أو صلاحية admin.",
-            }
+            if existing and existing.get("status") == "approved":
+                approval_request_id = existing_id
+            else:
+                request = self.request_staged_skill_approval(clean_skill, actor_role=actor_role)
+                return {
+                    "ok": False,
+                    "status": request.get("status", "approval_unavailable"),
+                    "approval_request": request,
+                    "error": "تم تسجيل طلب اعتماد دائم؛ لا تُفعّل المهارة قبل اعتماد موثوق.",
+                }
+
+        try:
+            code_text = self._read_verified_staged_code(staged)
+        except ValueError as exc:
+            status = "content_changed" if "changed" in str(exc) else "content_invalid"
+            return {"ok": False, "status": status,
+                    "error": "تغير محتوى المهارة أو فشل التحقق النهائي منها."}
+        except (OSError, UnicodeError, RuntimeError):
+            return {"ok": False, "status": "content_invalid",
+                    "error": "تعذر التحقق من ملف المهارة."}
 
         staged_file = Path(staged.get("sandbox_file_path", ""))
-        if not staged_file.exists():
-            return {"ok": False, "error": "ملف المهارة في بيئة العزل مفقود."}
+        arguments, definition = self._skill_approval_binding(clean_skill, staged)
+        consumed = self.approval_service.consume(
+            approval_request_id,
+            tool_name="skill.promote",
+            actor_role=actor_role,
+            actor_id="geolink:skill-registry",
+            arguments=arguments,
+            definition=definition,
+        )
+        if not consumed.get("ok"):
+            return {"ok": False, "status": "approval_" + str(consumed.get("status", "denied")),
+                    "error": "الموافقة غير صالحة لهذه النسخة أو انتهت أو استُخدمت سابقاً."}
 
         target_file = self.skills_dir / f"{clean_skill}.py"
-        code_text = staged_file.read_text(encoding="utf-8")
         target_file.write_text(code_text, encoding="utf-8")
 
         entry: Dict[str, Any] = {
@@ -451,90 +716,22 @@ class SkillRegistry:
         actor_role: str = "coder",
         require_approval_if_exists: bool = True,
     ) -> Dict[str, Any]:
-        """يفحص المهارة ويختبرها، ثم يعتمدها ويحفظها في السجل مع تسجيل التدقيق والحوكمة."""
-        clean_skill = self._sanitize_name(skill_name)
-        clean_func = (func_name or "").strip()
-        assigned_roles = self._normalize_roles(roles)
-
-        existing_items = self._load_registry()
-        already_exists = any(it.get("name") == clean_skill for it in existing_items)
-
-        if (
-            already_exists
-            and require_approval_if_exists
-            and not self.governance.has_permission(actor_role, "approve_sensitive")
-        ):
-            req = self.governance.request_human_approval(
-                action="modify_skill",
-                target=clean_skill,
-                requested_by_role=actor_role,
-                reason=f"محاولة تعديل مهارة معتمدة مسبقاً '{clean_skill}'.",
-                payload={"func_name": clean_func, "roles": assigned_roles},
-            )
-            return {
-                "ok": False,
-                "status": "pending_approval",
-                "approval_request": req,
-                "error": "تعديل مهارة معتمدة مسبقاً يتطلب موافقة بشرية أو صلاحية admin.",
-            }
-
-        scan_res = self.scan_code(python_code, clean_func)
-        if not scan_res.get("ok"):
-            self.governance.log_audit(
-                actor_role=actor_role,
-                action="register_skill",
-                status="rejected_scan",
-                target=clean_skill,
-                details={"error": scan_res.get("error")},
-            )
-            return {"ok": False, "error": scan_res.get("error", "فشل فحص الكود.")}
-
-        target_file = self.skills_dir / f"{clean_skill}.py"
-        try:
-            target_file.write_text(python_code.strip() + "\n", encoding="utf-8")
-            callable_fn = self._load_callable_from_file(target_file, clean_func)
-            if callable_fn is None:
-                target_file.unlink(missing_ok=True)
-                return {"ok": False, "error": f"تعذر تحميل الدالة '{clean_func}'."}
-
-            if isinstance(test_args, dict):
-                test_out = callable_fn(**test_args)
-                if isinstance(test_out, dict) and test_out.get("ok") is False:
-                    target_file.unlink(missing_ok=True)
-                    return {
-                        "ok": False,
-                        "error": f"فشل اختبار المهارة بمدخلات الاختبار: {test_out.get('error')}",
-                    }
-        except Exception as exc:
-            target_file.unlink(missing_ok=True)
-            return {"ok": False, "error": f"فشل اختبار أو تحميل المهارة: {exc}"}
-
-        source_eval = self.evaluate_source(source=source, license_name=license_name)
-        entry: Dict[str, Any] = {
-            "name": clean_skill,
-            "func_name": clean_func,
-            "file_path": str(target_file),
-            "roles": assigned_roles,
-            "description": description.strip(),
-            "verified": True,
-            "source_evaluation": source_eval,
-            "updated_at": self._now_iso(),
-        }
-
-        items = [it for it in existing_items if it.get("name") != clean_skill]
-        items.append(entry)
-        self._save_registry(items)
-
-        self.governance.log_audit(
+        """Stage a skill for isolated testing; never activate generated code directly."""
+        cases = [{"name": "register_skill_check", "args": test_args or {}, "expect_ok": True}]
+        result = self.stage_skill(
+            skill_name=skill_name,
+            func_name=func_name,
+            python_code=python_code,
+            roles=roles,
+            description=description,
+            source=source,
+            license_name=license_name,
+            test_cases=cases,
             actor_role=actor_role,
-            action="modify_skill" if already_exists else "register_skill",
-            status="ok",
-            target=clean_skill,
-            details={"func_name": clean_func, "roles": assigned_roles},
-            requires_approval=already_exists,
         )
-
-        return {"ok": True, "skill": entry}
+        if result.get("ok"):
+            result["status"] = "staged_for_review"
+        return result
 
     def list_skills(self, role: Optional[str] = None) -> List[Dict[str, Any]]:
         """يعيد المهارات المسجلة، ويمكن تصفيتها حسب الدور."""

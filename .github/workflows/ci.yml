@@ -1,0 +1,39 @@
+name: GeoLink AI - Baseline CI
+
+on:
+  push:
+    branches:
+      - recovery/phase-0-1-baseline
+      - feature/economic-intelligence-engine
+      - feature/institutional-continuity-system
+      - feature/safe-institutional-hardening-2026-12-17
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-baseline-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install development requirements
+        run: python -m pip install -r requirements-dev.txt
+      - name: Compile all Python modules
+        run: python -m compileall -q .
+      - name: Run offline test suite
+        run: python -m pytest -q

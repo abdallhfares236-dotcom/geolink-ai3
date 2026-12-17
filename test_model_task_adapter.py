@@ -1,0 +1,232 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from ai_task_protocol import TaskRequest, TaskResult
+from model_task_adapter import ModelTaskExecutionError, create_model_task_handler
+
+
+class FakeGateway:
+    def __init__(self, response=None):
+        self.response = response or {
+            "ok": True,
+            "text": "Completed using the mock model.",
+            "provider": "mock",
+            "is_mock": True,
+        }
+        self.calls = []
+
+    def generate(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.response
+
+
+def make_payload(**overrides):
+    values = {
+        "task_id": "task-100",
+        "task_type": "research.web",
+        "objective": "Review the GeoLink architecture",
+    }
+    values.update(overrides)
+    return {"task_request": TaskRequest(**values).to_dict()}
+
+
+def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, default_provider="gemini", allow_paid_calls=True)
+    result = handler(make_payload(), context=None)
+
+    assert result == {
+        "task_id": "task-100",
+        "status": "completed",
+        "summary": "Completed using the mock model.",
+        "artifacts": [],
+        "provider": "mock",
+        "is_mock": True,
+        "error_code": None,
+    }
+    assert gateway.calls == [{
+        "prompt": "Review the GeoLink architecture",
+        "system_prompt": (
+            "You are a GeoLink AI task worker. Complete the requested objective clearly. "
+            "Do not claim external actions or artifact creation unless they were actually performed."
+        ),
+        "provider": "gemini",
+        "temperature": 0.2,
+    }]
+
+
+def test_preferred_provider_overrides_default_provider():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, default_provider="mock", allow_paid_calls=True)
+    handler(make_payload(preferred_provider="deepseek"), context=None)
+    assert gateway.calls[0]["provider"] == "deepseek"
+
+
+def test_task_request_controls_only_objective_and_provider_not_system_prompt():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, system_prompt="Fixed trusted instruction")
+    payload = make_payload(metadata={"note": "ordinary metadata"})
+    handler(payload, context=None)
+    assert gateway.calls[0]["system_prompt"] == "Fixed trusted instruction"
+
+
+def test_handler_rejects_extra_payload_fields_before_gateway_call():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler({**make_payload(), "api_key": "secret"}, context=None)
+    assert exc.value.error_code == "task.invalid_payload"
+    assert exc.value.retryable is False
+    assert gateway.calls == []
+
+
+def test_handler_rejects_budget_until_gateway_can_enforce_spend():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(budget=0.25), context=None)
+    assert exc.value.error_code == "task.budget_enforcement_unavailable"
+    assert gateway.calls == []
+
+
+def test_handler_rejects_expired_deadline_before_provider_call():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway)
+    expired = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(deadline=expired), context=None)
+    assert exc.value.error_code == "task.deadline_exceeded"
+    assert gateway.calls == []
+
+
+@pytest.mark.parametrize("response,code", [
+    ({"ok": False, "error": "sensitive provider response"}, "model.provider_failed"),
+    ({"ok": True, "text": "   "}, "model.empty_response"),
+    ({"ok": True, "text": 42}, "model.empty_response"),
+    ("not a response", "model.provider_failed"),
+])
+def test_handler_turns_provider_failures_into_safe_retryable_errors(response, code):
+    handler = create_model_task_handler(FakeGateway(response))
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.error_code == code
+    assert "sensitive" not in str(exc.value)
+
+
+def test_handler_bounds_result_summary_to_task_result_contract():
+    gateway = FakeGateway({"ok": True, "text": "x" * 5000, "provider": "mock", "is_mock": True})
+    handler = create_model_task_handler(gateway)
+    result = handler(make_payload(), context=None)
+    assert len(result["summary"]) == 4000
+    TaskResult(**result)
+
+
+def test_factory_validates_gateway_and_configuration():
+    with pytest.raises(TypeError, match="generate"):
+        create_model_task_handler(object())
+    with pytest.raises(ValueError, match="default_provider"):
+        create_model_task_handler(FakeGateway(), default_provider="")
+    with pytest.raises(ValueError, match="system_prompt"):
+        create_model_task_handler(FakeGateway(), system_prompt=[])
+
+
+def test_model_task_handler_runs_through_real_queue_and_worker_dispatcher(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    queue = SQLiteTaskQueue(str(tmp_path / "model-worker.sqlite3"))
+    gateway = FakeGateway()
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "model-worker-1", "Model worker", "general", ("research.web",), (), "mock"
+        ),
+        create_model_task_handler(gateway),
+    )
+    dispatcher = WorkerDispatcher(queue, registry)
+    created = queue.enqueue("research.web", make_payload())
+
+    dispatched = dispatcher.dispatch_once("runtime-model-worker")
+    assert dispatched["status"] == "completed"
+    assert dispatched["job"]["id"] == created["job"]["id"]
+    assert dispatched["job"]["result"]["task_id"] == "task-100"
+    assert dispatched["job"]["result"]["status"] == "completed"
+    assert queue.get(created["job"]["id"])["status"] == "completed"
+
+
+def test_model_task_handler_rejects_queue_route_mismatch(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    queue = SQLiteTaskQueue(str(tmp_path / "model-worker-mismatch.sqlite3"))
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "model-worker-2", "Model worker", "general", ("research.web",), (), "mock"
+        ),
+        create_model_task_handler(FakeGateway()),
+    )
+    created = queue.enqueue(
+        "research.web",
+        {"task_request": TaskRequest(
+            task_id="task-101",
+            task_type="code.python",
+            objective="Attempt to route to another task type",
+        ).to_dict()},
+        max_attempts=1,
+    )
+    result = WorkerDispatcher(queue, registry).dispatch_once("runtime-mismatch")
+    assert result["status"] == "failed"
+    assert queue.get(created["job"]["id"])["status"] == "failed"
+
+
+def test_transient_provider_failure_is_marked_retryable():
+    handler = create_model_task_handler(
+        FakeGateway({"ok": False, "retryable": True, "error": "temporary network failure"})
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.retryable is True
+
+
+def test_permanent_provider_failure_is_not_marked_retryable():
+    handler = create_model_task_handler(
+        FakeGateway({"ok": False, "retryable": False, "error": "invalid request"})
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.retryable is False
+
+
+def test_paid_provider_is_blocked_without_explicit_worker_configuration():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, default_provider="mock")
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="gemini"), context=None)
+    assert exc.value.error_code == "model.paid_provider_not_authorized"
+    assert exc.value.retryable is False
+    assert gateway.calls == []
+
+
+def test_paid_default_provider_requires_explicit_authorization():
+    with pytest.raises(ValueError, match="allow_paid_calls"):
+        create_model_task_handler(FakeGateway(), default_provider="gemini")
+    handler = create_model_task_handler(
+        FakeGateway(), default_provider="gemini", allow_paid_calls=True
+    )
+    assert callable(handler)
+
+
+def test_paid_call_authorization_flag_must_be_boolean():
+    with pytest.raises(ValueError, match="allow_paid_calls"):
+        create_model_task_handler(FakeGateway(), allow_paid_calls="yes")
+
+
+def test_ollama_is_allowed_without_paid_provider_authorization():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway, default_provider="mock")
+    result = handler(make_payload(preferred_provider="ollama"), context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "ollama"

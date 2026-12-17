@@ -356,3 +356,60 @@ EVOLVED_SKILLS = [
     evaluate_multi_stage_verification_gate,
     verify_plan_and_code_reliability,
 ]
+
+# Public registry and compatibility adapters used by cloud_evolution_runner.
+SKILL_REGISTRY = {skill.__name__: skill for skill in EVOLVED_SKILLS}
+
+
+class AgentReadinessEvaluator:
+    """Small deterministic readiness report for the currently registered skills."""
+
+    def __init__(self, agent_name: str, skill_names: List[str]):
+        self.agent_name = str(agent_name or "GeoLink-Agent")
+        self.skill_names = [str(name) for name in skill_names if str(name).strip()]
+
+    def evaluate_readiness(self) -> Dict[str, Any]:
+        count = len(self.skill_names)
+        score = round(min(100.0, count * 25.0), 2)
+        return {
+            "ok": True,
+            "agent_name": self.agent_name,
+            "readiness_score": score,
+            "registered_skills_count": count,
+            "ready": count > 0,
+            "skills": list(self.skill_names),
+        }
+
+
+def chat_geolink_nightly_evolution(
+    user_message: str,
+    orchestrator: Any = None,
+    memory_store: Any = None,
+    auto_commit: bool = False,
+    provider: str = "gemini",
+    cycles: int = 1,
+) -> Dict[str, Any]:
+    """Run one bounded nightly learning cycle through the shared orchestrator."""
+    goal = str(user_message or "").strip()
+    if not goal:
+        return {"ok": False, "error": "A non-empty evolution goal is required."}
+    if orchestrator is None:
+        return {"ok": False, "error": "GeoLinkOrchestrator is unavailable; evolution is blocked."}
+    run_training = getattr(orchestrator, "run_iterative_self_training", None)
+    if not callable(run_training):
+        return {"ok": False, "error": "Orchestrator does not expose run_iterative_self_training."}
+    bounded_cycles = max(1, min(6, int(cycles)))
+    result = run_training(
+        goals=[goal for _ in range(bounded_cycles)],
+        provider=str(provider or "gemini"),
+        auto_commit=bool(auto_commit),
+        max_total_seconds=110.0,
+        max_consecutive_failures=1,
+        spawn_domain_agents=True,
+    )
+    if isinstance(result, dict):
+        result.setdefault("requested_cycles", bounded_cycles)
+        result.setdefault("executed_goals", len(result.get("results") or []))
+    if not isinstance(result, dict):
+        return {"ok": False, "error": "Orchestrator returned an invalid training result."}
+    return result

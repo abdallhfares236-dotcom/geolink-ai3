@@ -48,10 +48,19 @@ def _clean_repo(value: str | None) -> str:
 def _clean_branch(value: str | None) -> str:
     """ضمان أن اسم الفرع صالح ولا يحتوي على فراغات أو مقاطع كود أو روابط."""
     cleaned = _strip_control_chars(value)
-    if not cleaned or " " in cleaned or "=" in cleaned or "http" in cleaned.lower():
-        return "main"
-    if not re.fullmatch(r"[A-Za-z0-9_./-]+", cleaned):
-        return "main"
+    if (
+        not cleaned
+        or " " in cleaned
+        or "=" in cleaned
+        or "http" in cleaned.lower()
+        or cleaned.lower() == "main"
+        or not re.fullmatch(r"[A-Za-z0-9_./-]+", cleaned)
+        or ".." in cleaned
+        or "//" in cleaned
+        or cleaned.startswith("/")
+        or cleaned.endswith(("/", "."))
+    ):
+        return ""
     return cleaned
 
 
@@ -87,7 +96,10 @@ class GitHubSelfEvolver:
             if repo is not None
             else (os.getenv("GITHUB_REPO") or os.getenv("GITHUB_REPOSITORY") or "")
         )
-        env_branch = branch if branch is not None else os.getenv("GITHUB_BRANCH", "main")
+        # Fail closed: autonomous writes default to the dedicated recovery branch, never main.
+        env_branch = branch if branch is not None else os.getenv(
+            "GITHUB_BRANCH", "recovery/phase-0-1-baseline"
+        )
 
         self.token = _clean_token(env_token)
         self.repo = _clean_repo(env_repo)
@@ -98,7 +110,13 @@ class GitHubSelfEvolver:
     @property
     def is_configured(self) -> bool:
         """التحقق من توفر التوكن واسم المستودع بصيغة صحيحة."""
-        return bool(self.token and self.repo and "/" in self.repo and self.branch)
+        return bool(
+            self.token
+            and self.repo
+            and "/" in self.repo
+            and self.branch
+            and self.branch.lower() != "main"
+        )
 
     def _build_url(self, endpoint: str, query_params: dict[str, str] | None = None) -> str:
         """بناء رابط GitHub API مشفّر وخالٍ تماماً من أحرف التحكم."""
