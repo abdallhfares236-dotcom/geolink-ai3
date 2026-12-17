@@ -12,7 +12,6 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
-from uuid import uuid4
 
 from agent_team_manager import AgentTeamManager, TeamPlan, TeamPlanStep
 
@@ -22,6 +21,18 @@ class PlanningError(RuntimeError):
 
 
 PlanBuilder = Callable[[str, dict[str, Any]], Iterable[TeamPlanStep]]
+_SECRET_KEY = re.compile(r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret|authorization|private[_-]?key)", re.IGNORECASE)
+
+
+def _reject_secret_fields(value: Any) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and _SECRET_KEY.search(key):
+                raise PlanningError("plan payload must not contain credential-like fields")
+            _reject_secret_fields(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_secret_fields(item)
 
 
 class ContinuousPlanningEngine:
@@ -87,6 +98,8 @@ class ContinuousPlanningEngine:
 
     @staticmethod
     def _serialize(plan: TeamPlan) -> str:
+        for step in plan.steps:
+            _reject_secret_fields(step.payload)
         data = {
             "team_id": plan.team_id, "run_id": plan.run_id,
             "steps": [{
