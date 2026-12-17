@@ -292,6 +292,13 @@ class ContinuousPlanningEngine:
             conn.commit()
         return self.dispatch_ready(goal_id)
 
+    def advance(self, goal_id: str, builder: PlanBuilder) -> dict[str, Any]:
+        """Refresh queue evidence; automatically create a new revision after a failed step."""
+        current = self.get_goal(goal_id)
+        if any(step["status"] in {"failed", "missing"} for step in current["steps"]):
+            return self.replan(goal_id, builder, reason="automatic recovery after failed or missing queue job")
+        return self.dispatch_ready(goal_id)
+
     def get_goal(self, goal_id: str) -> dict[str, Any]:
         goal_id = self._goal_id(goal_id)
         _, plan, revision = self._active(goal_id)
