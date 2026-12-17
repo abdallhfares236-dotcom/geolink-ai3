@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p data
-          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq ".artifacts | map(select(.expired == false and (.name | startswith(\"geolink-memory-${GITHUB_REF_NAME}-\")))) | sort_by(.created_at) | last | .id // empty")"
+          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired == false and .workflow_run.head_branch == env.GITHUB_REF_NAME and (.name | startswith("geolink-memory-")))) | sort_by(.created_at) | last | .id // empty')"
           if [ -n "${artifact_id}" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > /tmp/geolink-memory.zip
             mkdir -p /tmp/geolink-memory
@@ -95,7 +95,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: geolink-memory-${{ github.ref_name }}-${{ github.run_id }}
+          name: geolink-memory-${{ github.run_id }}
           path: |
             data/platform_memory.sqlite3
             cloud-evolution-report.json
