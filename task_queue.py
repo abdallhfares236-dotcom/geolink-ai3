@@ -324,6 +324,17 @@ class SQLiteTaskQueue:
             row = conn.execute("SELECT * FROM geolink_jobs WHERE id=?", (job_id,)).fetchone()
         return self._decode(row)
 
+    def get_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
+        """Look up a durable job by its stable idempotency key."""
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
+            raise ValueError("idempotency_key must be a non-empty string of at most 200 characters")
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM geolink_jobs WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+        return self._decode(row)
+
     def list_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 500))
         with closing(self._connect()) as conn:
