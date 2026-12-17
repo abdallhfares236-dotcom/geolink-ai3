@@ -269,6 +269,9 @@ class GeoLinkMemoryStore:
         normalized["updated_at"] = _utc_now_iso()
         if self.database_path is not None:
             normalized["_storage_version"] = self._save_sqlite(normalized)
+            if isinstance(state, dict):
+                state["_storage_version"] = normalized["_storage_version"]
+                state["updated_at"] = normalized["updated_at"]
         else:
             self._save_local(normalized)
 
