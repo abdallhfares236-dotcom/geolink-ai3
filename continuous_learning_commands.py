@@ -324,7 +324,7 @@ class ContinuousWebToolLearner:
         api_key: str | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
-        auto_commit: bool = True,
+        auto_commit: bool = False,
         fast_mode: bool = True,
         request_timeout: float = 25.0,
         max_total_seconds: float = 110.0,
