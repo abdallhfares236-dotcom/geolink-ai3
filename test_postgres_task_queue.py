@@ -75,3 +75,18 @@ def test_postgres_skip_locked_claims_distinct_jobs_concurrently(pg_queue):
         thread.join()
     assert len(claimed) == 8
     assert len(set(claimed)) == 8
+
+
+def test_postgres_queue_is_accepted_by_worker_dispatcher(pg_queue):
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition("pg-worker", "PostgreSQL worker", "general", ("work.task",), (), "mock"),
+        lambda payload, context: {"echo": payload["value"]},
+    )
+    created = pg_queue.enqueue("work.task", {"value": "shared queue"})
+    result = WorkerDispatcher(pg_queue, registry).dispatch_once("worker-host")
+    assert result["status"] == "completed"
+    assert result["job"]["id"] == created["job"]["id"]
+    assert result["job"]["result"] == {"echo": "shared queue"}
