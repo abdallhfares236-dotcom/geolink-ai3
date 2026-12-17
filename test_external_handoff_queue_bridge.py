@@ -104,6 +104,8 @@ def test_duplicate_submit_does_not_create_another_job(tmp_path):
     assert first["enqueued"] is True
     assert second["enqueued"] is False
     assert second["handoff"]["state"] == "dispatched"
+    assert second["job"]["id"] == first["job"]["id"]
+    assert second["job"]["status"] == "queued"
     assert len(queue.list_jobs()) == 1
 
 
