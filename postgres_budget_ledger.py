@@ -39,17 +39,23 @@ class PostgreSQLBudgetLedger:
                 currency VARCHAR(3) NOT NULL, limit_minor BIGINT NOT NULL,
                 reserved_minor BIGINT NOT NULL DEFAULT 0, spent_minor BIGINT NOT NULL DEFAULT 0,
                 policy_ref VARCHAR(120) NOT NULL, updated_at TEXT NOT NULL,
-                PRIMARY KEY(scope_type, scope_id))""",
+                PRIMARY KEY(scope_type, scope_id),
+                CHECK(scope_type IN ('project','run')),
+                CHECK(limit_minor >= 0 AND reserved_minor >= 0 AND spent_minor >= 0))""",
             """CREATE TABLE IF NOT EXISTS geolink_budget_reservations (
                 reservation_id VARCHAR(120) PRIMARY KEY, task_id VARCHAR(120) NOT NULL,
                 amount_minor BIGINT NOT NULL, currency VARCHAR(3) NOT NULL,
                 quote_ref VARCHAR(120) NOT NULL, state VARCHAR(24) NOT NULL,
                 actual_minor BIGINT, settlement_ref VARCHAR(120), release_reason VARCHAR(120),
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                CHECK(amount_minor > 0),
+                CHECK(state IN ('reserved','settled','settled_overrun','released')),
+                CHECK(actual_minor IS NULL OR actual_minor >= 0))""",
             """CREATE TABLE IF NOT EXISTS geolink_budget_reservation_scopes (
                 reservation_id VARCHAR(120) NOT NULL REFERENCES geolink_budget_reservations(reservation_id),
                 scope_type VARCHAR(16) NOT NULL, scope_id VARCHAR(120) NOT NULL,
-                PRIMARY KEY(reservation_id, scope_type, scope_id))""",
+                PRIMARY KEY(reservation_id, scope_type, scope_id),
+                CHECK(scope_type IN ('project','run')))""",
             "CREATE INDEX IF NOT EXISTS idx_budget_reservation_state ON geolink_budget_reservations(state)",
         ]
         with self.engine.begin() as conn:
