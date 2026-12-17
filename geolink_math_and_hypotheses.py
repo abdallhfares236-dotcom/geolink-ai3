@@ -38,12 +38,21 @@ def select_optimal_provider_ucb1(
 ) -> dict[str, Any]:
     """Select a provider with UCB1, optionally constrained to a gateway allowlist."""
     stats = provider_stats if isinstance(provider_stats, dict) else {}
+    allowed: set[str] | None = None
     if allowed_providers is not None:
         allowed = {str(name).strip().lower() for name in allowed_providers if str(name).strip()}
         stats = {str(name).strip().lower(): value for name, value in stats.items()
                  if str(name).strip().lower() in allowed}
+    fallback_provider = (
+        "gemini" if allowed is None or "gemini" in allowed
+        else (sorted(allowed)[0] if allowed else "gemini")
+    )
     if not stats:
-        return {"selected_provider": "gemini", "scores": {"gemini": 0.0}, "total_runs": 0}
+        return {
+            "selected_provider": fallback_provider,
+            "scores": {fallback_provider: 0.0},
+            "total_runs": 0,
+        }
 
     total_runs = sum(
         max(0, int(item.get("runs", 0)))
