@@ -1,0 +1,114 @@
+"""Static provider capability registry and fail-closed task routing policy.
+
+This module performs no network calls and never reads or returns credential values.
+Availability means only that a required credential is configured, not that a
+provider endpoint is healthy or reachable.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+import re
+from typing import Iterable
+
+
+_PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+
+
+@dataclass(frozen=True)
+class ProviderCapability:
+    provider_id: str
+    default_model: str
+    transport: str
+    credential_env: tuple[str, ...] = ()
+    local_only: bool = False
+    text_generation: bool = True
+
+    @property
+    def requires_credential(self) -> bool:
+        return bool(self.credential_env)
+
+
+class ProviderPolicyError(ValueError):
+    """Raised when a task's provider request violates its routing policy."""
+
+
+class ProviderRegistry:
+    """Read-only metadata for adapters already implemented by GeoLink."""
+
+    _CAPABILITIES = (
+        ProviderCapability("mock", "mock-model", "in-process"),
+        ProviderCapability("local", "local-model", "in-process", local_only=True),
+        ProviderCapability("offline", "offline-model", "in-process", local_only=True),
+        ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
+        ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
+        ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",)),
+        ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",)),
+        ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",)),
+    )
+
+    def __init__(self, environ=None) -> None:
+        self._environ = os.environ if environ is None else environ
+        self._items = {item.provider_id: item for item in self._CAPABILITIES}
+
+    def get(self, provider_id: str) -> ProviderCapability | None:
+        if not isinstance(provider_id, str):
+            return None
+        return self._items.get(provider_id.strip().lower())
+
+    def list_capabilities(self) -> tuple[ProviderCapability, ...]:
+        return tuple(self._items[key] for key in sorted(self._items))
+
+    def is_configured(self, provider_id: str) -> bool:
+        capability = self.get(provider_id)
+        if capability is None:
+            return False
+        if not capability.requires_credential:
+            return True
+        return any(str(self._environ.get(name, "")).strip() for name in capability.credential_env)
+
+    def select(
+        self,
+        preferred_provider: str | None = None,
+        *,
+        allowed_providers: Iterable[str] | None = None,
+        allow_paid_calls: bool = False,
+    ) -> ProviderCapability:
+        """Resolve one explicit task choice; default safely to mock.
+
+        Paid providers require both an explicit allow_paid_calls=True and an
+        explicit allowlist containing that provider. No silent paid fallback
+        or credential-dependent provider switching is performed.
+        """
+        if not isinstance(allow_paid_calls, bool):
+            raise ProviderPolicyError("allow_paid_calls must be boolean")
+        selected = "mock" if preferred_provider is None else preferred_provider
+        if not isinstance(selected, str) or not selected.strip():
+            raise ProviderPolicyError("preferred provider must be a non-empty string")
+        selected = selected.strip().lower()
+        capability = self.get(selected)
+        if capability is None:
+            raise ProviderPolicyError("provider is not registered")
+
+        allowed: set[str] | None = None
+        if allowed_providers is not None:
+            if isinstance(allowed_providers, (str, bytes)):
+                raise ProviderPolicyError("allowed_providers must be an iterable of provider ids")
+            try:
+                allowed = {str(item).strip().lower() for item in allowed_providers}
+            except TypeError as exc:
+                raise ProviderPolicyError("allowed_providers must be iterable") from exc
+            if any(not _PROVIDER_ID.fullmatch(item) for item in allowed):
+                raise ProviderPolicyError("allowed_providers contains an invalid provider id")
+
+        if capability.requires_credential:
+            if not allow_paid_calls:
+                raise ProviderPolicyError("paid provider calls are not authorized")
+            if allowed is None or selected not in allowed:
+                raise ProviderPolicyError("paid provider must be explicitly allowlisted for this task")
+            if not self.is_configured(selected):
+                raise ProviderPolicyError("provider credentials are not configured")
+        elif allowed is not None and selected not in allowed:
+            raise ProviderPolicyError("provider is not allowlisted for this task")
+
+        return capability
