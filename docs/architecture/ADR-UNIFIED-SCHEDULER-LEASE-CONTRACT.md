@@ -1,116 +1,82 @@
 # ADR: Unified PostgreSQL Scheduler Lease Contract
 
 - Status: Proposed
-- Scope: PR #25 (`feature/postgres-institutional-state-store`) and PR #27 (`feature/postgres-fenced-planner-leases`)
+- Scope: PR #25 (`feature/postgres-institutional-state-store`), PR #27 (`feature/postgres-fenced-planner-leases`), and the continuous-planning integration in PR #22
 - Date: 2026-12-18
-- Safety: Documentation-only decision record; no schema or runtime behavior is changed by this ADR.
+- Safety: This ADR records the current source-level contract and integration decision. It does not authorize merging or production database migration.
 
-## Context
+## Verified current state
 
-The two independent pull requests currently define the same PostgreSQL relation name,
-`geolink_scheduler_leases`, with incompatible schemas.
+The earlier draft of this ADR described two incompatible table schemas. That description is stale.
 
-### PR #25 — institutional state store
+At the inspected PR heads:
 
-`postgres_institutional_state.py` creates:
+- PR #25, `postgres_institutional_state.py` (blob `118712a63f8ac1edafa6089df9302e8343a5f068`), creates `geolink_scheduler_leases` with the canonical columns below.
+- PR #27, `postgres_scheduler_lease.py` (blob `ca7c5456a103dc58e877b7fbb4b70681530d7df3`), creates the same table with the same column names and nullability.
+- PR #27's `lease_until` and `heartbeat_at` are compatibility keys in the returned Python dictionary; they are not database columns.
+- Both implementations use database-clock expiry and advance the fencing generation after an expired lease, including reacquisition by the same owner.
+- PR #25's `publish_revision` validates scheduler owner and fencing generation in the same transaction as the protected plan revision write.
+- PR #22's `ContinuousPlanningEngine` still persists planner metadata in SQLite. Its PostgreSQL queue is a separate execution backend; it does not make planning metadata multi-host safe.
 
-- `scheduler_name VARCHAR(120) PRIMARY KEY`
-- `owner_id VARCHAR(120) NOT NULL`
-- `fencing_generation BIGINT NOT NULL`
-- `lease_expires_at TIMESTAMPTZ NOT NULL`
-- `updated_at TIMESTAMPTZ NOT NULL`
-
-Its lease methods are `acquire_scheduler_lease`,
-`renew_scheduler_lease`, and `release_scheduler_lease`.
-
-### PR #27 — dedicated fenced lease store
-
-`postgres_scheduler_lease.py` creates the same relation name with:
-
-- nullable `owner_id`
-- `fencing_generation BIGINT NOT NULL DEFAULT 0`
-- `lease_until TIMESTAMPTZ`
-- `heartbeat_at TIMESTAMPTZ`
-
-Its public methods are `acquire`, `renew`, `is_current`, and `release`.
-
-Both initializers use `CREATE TABLE IF NOT EXISTS`. That statement does not reconcile
-an existing table's columns. Whichever implementation initializes first can therefore
-leave the other implementation querying columns that do not exist. This is a runtime
-compatibility defect, not merely naming duplication.
-
-## Decision proposed
-
-Adopt one canonical scheduler lease table and one behavioral contract. Prefer the
-institutional state store's table shape because it is already part of the broader
-control-plane persistence boundary and keeps ownership fields non-null.
-
-Canonical relation:
+Canonical table shape currently implemented by both PR #25 and PR #27:
 
 ```sql
 CREATE TABLE geolink_scheduler_leases (
     scheduler_name VARCHAR(120) PRIMARY KEY,
     owner_id VARCHAR(120) NOT NULL,
-    fencing_generation BIGINT NOT NULL CHECK (fencing_generation > 0),
+    fencing_generation BIGINT NOT NULL,
     lease_expires_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CHECK (fencing_generation > 0)
 );
 ```
 
-Canonical semantics:
+## Remaining contract drift
 
-1. All time comparisons and expiry calculations use the PostgreSQL database clock.
-2. Acquiring an absent scheduler creates generation 1.
-3. A different owner cannot acquire an unexpired lease.
-4. Re-acquisition by the same owner while its lease is active preserves its generation
-   and renews expiry; it does not mint a new fencing token.
-5. Acquisition after expiry increments the generation exactly once while holding a
-   row lock. A new owner always receives a strictly greater generation.
-6. Renewal succeeds only for the matching scheduler, owner, generation, and a lease
-   that is still unexpired. It must not revive an expired lease.
-7. Release is conditional on scheduler, owner, and generation. A stale owner cannot
-   release a newer owner's lease.
-8. Every protected planner write validates the current owner and generation in the
-   same database transaction as the write. A separate preflight check is insufficient.
-9. Lease durations have one shared validation policy and one documented maximum;
-   do not silently clamp invalid input in one adapter while rejecting it in another.
-10. A fencing generation is an authority token, not an authentication secret. It must
-    never be accepted from an untrusted task payload as proof of ownership.
+The schema collision is no longer present at the inspected heads, but the implementations are still duplicated and their public contracts are not yet unified:
 
-## Integration plan
+| Concern | PR #25 | PR #27 |
+|---|---|---|
+| Public acquire | `acquire_scheduler_lease(...)` | `acquire(...)` |
+| Public renew | `renew_scheduler_lease(...)` | `renew(...)` |
+| Public release | `release_scheduler_lease(...)` | `release(...)` |
+| Current-owner check | enforced in protected write / lease methods | explicit `is_current(...)` |
+| Lease duration | strict finite 1–300 seconds | finite then silently clamped to 1–3600 seconds |
+| Return shape | institutional state result | canonical fields plus legacy aliases |
 
-1. Keep PR #25 as the owner of the canonical table and its initialization.
-2. Refactor PR #27's adapter to delegate to, wrap, or share the canonical implementation;
-   it must not initialize a second schema under the same table name.
-3. Standardize the adapter methods and result shape. Preserve compatibility wrappers
-   only where callers already depend on the old names.
-4. Add migration logic for databases that may already contain the PR #27 schema:
-   inspect the actual columns first, acquire a migration lock, rename/copy data
-   transactionally, preserve the highest generation, and verify row counts before
-   committing. Never rely on `CREATE TABLE IF NOT EXISTS` as a migration.
-5. Add PostgreSQL integration tests that initialize both adapters in both orders,
-   assert identical schema, and exercise concurrent acquisition, expiry takeover,
-   same-owner renewal, stale renewal, stale release, and protected-write fencing.
-6. Only after those tests pass should the planner service consume the shared lease
-   contract. SQLite remains a single-planner local/development mode until an explicit
-   PostgreSQL planning-store adapter is implemented and tested.
+The duration mismatch is a real behavioral inconsistency. A caller supplying an excessive or too-short lease duration may be rejected by one adapter and silently normalized by the other. This must be standardized before treating the adapters as interchangeable.
+
+## Decision
+
+1. PR #25 remains the owner of institutional goal/revision/event/outbox persistence.
+2. The scheduler lease behavior must have one implementation and one documented contract. PR #27 should become a thin compatibility facade or be refactored to reuse a shared implementation; it must not maintain a second independently evolving lease algorithm.
+3. Preserve existing method names as compatibility wrappers during migration, but make them delegate to the canonical implementation.
+4. Standardize lease duration validation to a strict finite range of 1–300 seconds. Reject invalid values; do not silently clamp.
+5. Keep fencing generations positive and monotonically increasing after every expiry/takeover. Renewal and release must match scheduler, owner, and generation. Renewal must not revive an expired lease.
+6. Every protected state mutation must validate the current owner and generation in the same database transaction as the mutation. A standalone `is_current` check is informational and must never authorize a later write.
+7. Do not introduce a schema migration solely to reconcile the current PR #25/#27 heads: their inspected column layouts already match. If a deployed database is later found with the historical `lease_until`/`heartbeat_at` schema, add a separately reviewed, introspective, transactional migration that preserves the maximum generation and refuses ambiguous data. No deployed database with that historical schema has been established by this source review.
+8. Do not claim multi-host planning until the planner's goals, revisions, events, and scheduler ownership are persisted through one PostgreSQL transaction boundary and the planner service uses it.
+
+## Integration sequence
+
+1. Unify the lease implementation and duration validation; retain tested compatibility wrappers.
+2. Add tests proving both public adapters initialize and operate against the same schema and semantics, regardless of initialization order.
+3. Add PostgreSQL integration tests for concurrent acquisition, expiry takeover, same-owner expiry, stale renew/release, duration boundaries, and stale fenced writes.
+4. Introduce a planning-store protocol implemented by SQLite and PostgreSQL. Keep SQLite as the local single-host implementation.
+5. Adapt the planning engine/service to use the injected planning store rather than directly opening SQLite connections.
+6. Make plan revision publication, append-only event creation, and outbox insertion atomic under the same fencing check. Queue dispatch remains at-least-once; handlers must remain idempotent.
+7. Run the full CI suite, including ephemeral PostgreSQL integration tests, on the exact PR head before proposing any promotion.
 
 ## Acceptance criteria
 
-- Exactly one definition and initializer for `geolink_scheduler_leases`.
-- Both public adapters operate against the same columns and semantics.
-- A stale generation can never publish a plan revision or mutate protected scheduler
-  state, even if the stale process resumes after a pause.
-- Integration tests pass against PostgreSQL, not only mocked connections.
-- Existing SQLite planning behavior remains unchanged during the adapter migration.
-- CI validates the migration path from each previously proposed schema.
+- One authoritative scheduler lease algorithm and one shared duration policy.
+- Both legacy APIs delegate to the same implementation and return documented compatible results.
+- Stale generations cannot publish plan revisions or mutate protected scheduler state.
+- Planner metadata is no longer SQLite-only in the PostgreSQL multi-host mode.
+- PostgreSQL integration tests exercise real transactions and concurrency, not only mocks.
+- SQLite behavior and existing local workflows remain covered and unchanged.
+- CI validates the exact branch head; no production-readiness claim is made from unit tests alone.
 
-## Risks and open questions
+## Operational boundary
 
-- Existing deployed databases may have either schema or no table. The migration must
-  identify the source schema explicitly and refuse ambiguous states rather than
-  guessing.
-- If multiple services need distinct lease namespaces, encode that in
-  `scheduler_name` or an explicit namespace column; do not create parallel tables.
-- The current planner still uses SQLite metadata in its long-running service. A shared
-  scheduler lease alone does not make planner state multi-host safe.
+No production database has been provisioned and no cloud deployment is implied by these PRs. PostgreSQL support in the repository is an implementation and test capability that still requires trusted deployment configuration, backups, migrations, monitoring, and operational ownership before production use.
