@@ -225,6 +225,19 @@ def create_model_worker_handler(
     if not isinstance(definition, WorkerDefinition):
         raise TypeError("definition must be a WorkerDefinition")
     provider = definition.model_provider.strip().lower()
+    budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    budget_configured = all(item is not None for item in budget_dependencies)
+    if any(item is not None for item in budget_dependencies) and not budget_configured:
+        raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+    paid_provider = provider in {"gemini", "openai", "groq", "deepseek"}
+    if (paid_provider or trusted_approval is not None or trusted_approval_resolver is not None) and not budget_configured:
+        raise ValueError("model workers with paid-provider authorization require budget enforcement")
+    if paid_provider and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("paid model workers require trusted task approval")
+    if paid_provider and trusted_approval is not None and (
+        not trusted_approval.allow_paid_calls or provider not in trusted_approval.allowed_providers
+    ):
+        raise ValueError("trusted approval must allow the worker's declared provider")
     registry = provider_registry if provider_registry is not None else ProviderRegistry()
     if not isinstance(registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
