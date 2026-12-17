@@ -97,3 +97,9 @@ def test_provider_router_falls_back_when_no_allowed_history_exists():
     )
     assert result["selected_provider"] == "gemini"
     assert set(result["scores"]) == {"gemini"}
+
+    restricted = select_optimal_provider_ucb1(
+        {}, allowed_providers={"deepseek"}
+    )
+    assert restricted["selected_provider"] == "deepseek"
+    assert set(restricted["scores"]) == {"deepseek"}
