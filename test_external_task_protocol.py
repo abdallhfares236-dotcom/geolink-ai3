@@ -88,3 +88,25 @@ def test_result_rejects_error_on_non_failed_status():
             completed_at="2026-12-17T12:00:00Z", summary="done",
             error={"code": "task.failed", "message": "failed"},
         )
+
+
+@pytest.mark.parametrize("usage", [
+    {"input_tokens": -1}, {"output_tokens": True},
+    {"latency_ms": float("nan")}, {"api_key": "never"},
+    {"provider_payload": {"ok": True}},
+])
+def test_usage_accepts_only_safe_measured_fields(usage):
+    with pytest.raises(ValueError):
+        ExternalTaskResultEnvelope(
+            correlation_id="corr-105", task_id="task-105", status="completed",
+            completed_at="2026-12-17T12:00:00Z", summary="done", usage=usage,
+        )
+
+
+def test_usage_accepts_non_negative_token_counts_and_latency():
+    result = ExternalTaskResultEnvelope(
+        correlation_id="corr-106", task_id="task-106", status="completed",
+        completed_at="2026-12-17T12:00:00Z", summary="done",
+        usage={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "latency_ms": 12.5},
+    )
+    assert result.to_dict()["usage"]["total_tokens"] == 15
