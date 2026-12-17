@@ -34,9 +34,14 @@ def compute_exponential_evolution_velocity(
 def select_optimal_provider_ucb1(
     provider_stats: dict[str, dict[str, Any]] | None,
     exploration: float = math.sqrt(2.0),
+    allowed_providers: Iterable[str] | None = None,
 ) -> dict[str, Any]:
-    """Select a provider with a deterministic UCB1 score from recorded outcomes."""
+    """Select a provider with UCB1, optionally constrained to a gateway allowlist."""
     stats = provider_stats if isinstance(provider_stats, dict) else {}
+    if allowed_providers is not None:
+        allowed = {str(name).strip().lower() for name in allowed_providers if str(name).strip()}
+        stats = {str(name).strip().lower(): value for name, value in stats.items()
+                 if str(name).strip().lower() in allowed}
     if not stats:
         return {"selected_provider": "gemini", "scores": {"gemini": 0.0}, "total_runs": 0}
 
