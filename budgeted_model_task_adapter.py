@@ -20,6 +20,18 @@ QuoteResolver = Callable[[Any, str], Mapping[str, Any]]
 SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
 
 
+class _TrustedApprovalContext:
+    """Pass one resolved approval to the wrapped handler without re-running its resolver."""
+
+    def __init__(self, context: Any, approval: TrustedProviderApproval | None) -> None:
+        self._context = context
+        self._geolink_approval_resolved = True
+        self._geolink_approval = approval
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._context, name)
+
+
 def create_budgeted_model_task_handler(
     handler: Callable[[dict[str, Any], Any], dict[str, Any]],
     *,
@@ -85,8 +97,9 @@ def create_budgeted_model_task_handler(
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
         # Local/mock execution does not need approval or a monetary reservation.
+        resolved_context = _TrustedApprovalContext(context, approval)
         if not selected.requires_credential:
-            return handler(payload, context)
+            return handler(payload, resolved_context)
         if approval is None:
             raise ModelTaskExecutionError("model.provider_approval_missing")
 
@@ -132,7 +145,7 @@ def create_budgeted_model_task_handler(
         # Once the request is sent, any unexpected exception is ambiguous: keep the
         # reservation and make the queue outcome non-retryable to avoid duplicate billing.
         try:
-            result = handler(payload, context)
+            result = handler(payload, resolved_context)
         except ModelTaskExecutionError:
             raise
         except Exception:
