@@ -19,7 +19,7 @@ class ExternalHandoffAuthorizationError(PermissionError):
 
 
 class ExternalHandoffQueueBridge:
-    """Validate, authorize, journal, and enqueue external tasks exactly-once by key.
+    """Validate, authorize, journal, and enqueue external tasks idempotently by key.
 
     This provides idempotent queue submission, not exactly-once execution. The
     worker queue remains single-host SQLite and task handlers must still be
