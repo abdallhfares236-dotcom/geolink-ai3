@@ -87,14 +87,17 @@ def test_schema_validation_rejects_invalid_arguments(arguments):
     assert result["status"] == "invalid"
 
 
-def test_live_execution_and_idempotency_replay():
+def test_live_execution_and_idempotency_replay(tmp_path):
+    from tool_audit_store import ToolAuditStore
+
     calls = []
     registry = ToolRegistry()
     registry.register(
         definition(idempotent=True),
         handler=lambda **kwargs: calls.append(kwargs) or {"echo": kwargs["message"]},
     )
-    engine = ToolExecutionEngine(registry, mode="live")
+    audit = ToolAuditStore(str(tmp_path / "live-audit.sqlite3"))
+    engine = ToolExecutionEngine(registry, mode="live", audit_store=audit)
     first = engine.execute(
         "demo.echo", {"message": "hello"}, idempotency_key="request-1"
     )
@@ -102,8 +105,23 @@ def test_live_execution_and_idempotency_replay():
         "demo.echo", {"message": "hello"}, idempotency_key="request-1"
     )
     assert first["status"] == "completed"
+    assert first["audit_persisted"] is True
     assert second == first
     assert len(calls) == 1
+
+
+def test_live_execution_requires_durable_audit_store():
+    calls = []
+    registry = ToolRegistry()
+    registry.register(
+        definition(),
+        handler=lambda **kwargs: calls.append(kwargs) or {"ok": True},
+    )
+    result = ToolExecutionEngine(registry, mode="live").execute(
+        "demo.echo", {"message": "must-not-run"}
+    )
+    assert result["status"] == "audit_unavailable"
+    assert calls == []
 
 
 def test_redaction_masks_secret_values_in_nested_audit_data():
