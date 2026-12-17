@@ -9,6 +9,7 @@ on:
       - feature/safe-institutional-hardening-2026-12-17
       - feature/persistent-memory-and-autonomy-phase-2
       - feature/distributed-agent-coordination-phase-3
+      - security/live-tool-durable-audit-required-stacked-v1
   pull_request:
     branches:
       - main
