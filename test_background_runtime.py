@@ -1,6 +1,4 @@
 import threading
-import time
-
 import pytest
 
 from background_runtime import BackgroundRuntime, BackgroundRuntimeError
@@ -64,15 +62,19 @@ def test_unexpected_component_failure_stops_the_other_component_without_leaking_
 
 
 def test_runtime_cannot_be_restarted_or_stopped_before_start():
-    runtime = BackgroundRuntime(LoopService(), LoopService())
+    worker = LoopService()
+    planner = LoopService()
+    runtime = BackgroundRuntime(worker, planner, join_timeout_seconds=2)
     with pytest.raises(BackgroundRuntimeError):
         runtime.request_stop()
-    runtime.request_stop = lambda: None
-    # Use a component that exits only after it is asked to stop.
-    runtime.worker_service.request_stop()
-    runtime.planning_service.request_stop()
-    result = runtime.run_forever()
-    assert result["status"] in {"failed", "stopped"}
+
+    runner = threading.Thread(target=runtime.run_forever)
+    runner.start()
+    assert worker.started.wait(1)
+    assert planner.started.wait(1)
+    runtime.request_stop()
+    runner.join(2)
+    assert not runner.is_alive()
     with pytest.raises(BackgroundRuntimeError):
         runtime.run_forever()
 
