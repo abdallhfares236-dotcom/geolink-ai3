@@ -14,6 +14,9 @@ from typing import Any
 
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from budget_ledger import BudgetLedger
+from budgeted_model_task_adapter import create_budgeted_model_task_handler
+from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from task_queue import SQLiteTaskQueue
@@ -125,8 +128,19 @@ class WorkerService:
         return stats
 
 
-def build_default_service() -> WorkerService:
-    """Build a safe worker; paid providers require explicit opt-in."""
+def build_default_service(
+    *,
+    budget_ledger: BudgetLedger | None = None,
+    quote_resolver: Any | None = None,
+    settlement_resolver: Any | None = None,
+) -> WorkerService:
+    """Build a safe worker; paid providers require explicit opt-in.
+
+    Supplying all three budget dependencies enables governed paid execution.
+    The ledger must already contain the relevant project/run budgets, while the
+    resolver callbacks must be trusted application dependencies backed by
+    verified quote and billing sources. No price is inferred from task payloads.
+    """
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
@@ -170,14 +184,34 @@ def build_default_service() -> WorkerService:
 
     queue = SQLiteTaskQueue(database_path)
     registry = WorkerRegistry()
+    budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    if any(item is not None for item in budget_dependencies) and not all(
+        item is not None for item in budget_dependencies
+    ):
+        raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+    if budget_ledger is not None:
+        if trusted_approval is None:
+            raise ValueError("budgeted paid execution requires trusted provider approval")
+
+    provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
         allow_paid_calls=trusted_approval is not None,
         trusted_approval=trusted_approval,
+        provider_registry=provider_registry,
         provider_gateways=provider_gateways,
         usage_ledger=UsageLedger(usage_path),
     )
+    if budget_ledger is not None:
+        handler = create_budgeted_model_task_handler(
+            handler,
+            ledger=budget_ledger,
+            provider_registry=provider_registry,
+            trusted_approval=trusted_approval,
+            quote_resolver=quote_resolver,
+            settlement_resolver=settlement_resolver,
+        )
     registry.register(
         WorkerDefinition(
             worker_id=worker_id,

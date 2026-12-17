@@ -30,3 +30,25 @@ Quote and settlement resolvers are trusted application dependencies; they must u
 verified pricing/billing source and must not read task metadata as authority. The
 adapter is not wired into `build_default_service` by default. Deployment must opt in
 with trusted callbacks and a configured ledger. SQLite remains single-host.
+
+
+## Worker service integration
+
+`build_default_service` accepts three optional trusted dependencies:
+`budget_ledger`, `quote_resolver`, and `settlement_resolver`. Supply all three
+together to enable budget enforcement for paid providers. Supplying only a subset
+fails closed during service construction. The worker also requires the existing
+deployment-injected trusted provider approval and explicit per-task provider choice.
+
+The supplied ledger must already have project and run budget accounts configured
+for each task. The quote resolver must return a verified `amount_minor`, ISO
+currency code, and stable `quote_ref`; the settlement resolver must return the
+verified `actual_minor` and `settlement_ref`. These callbacks are application
+trust boundaries, not values accepted from the task request. No resolver or
+price source is created automatically by the default service.
+
+Without these dependencies, the default service retains its existing safe
+behavior: mock/local execution works as configured, while paid execution still
+requires trusted approval but does not gain budgeted-spend enforcement. Operators
+must not enable paid production execution until verified quote and billing
+resolvers and preconfigured budgets are supplied.
