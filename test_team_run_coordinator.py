@@ -120,3 +120,21 @@ def test_completed_run_is_reported_only_after_every_queue_job_completes(tmp_path
         result = coordinator.refresh("core-team", "run-1")
     assert result["status"] == "completed"
     assert all(step["status"] == "completed" for step in result["steps"])
+
+
+def test_legacy_team_run_coordinator_rejects_non_sqlite_metadata_backend():
+    from agent_team_manager import AgentTeamManager
+    from worker_runtime import WorkerRegistry
+
+    class PortableQueue:
+        def enqueue(self, *args, **kwargs): return {"created": True, "job": {}}
+        def claim_next(self, *args, **kwargs): return None
+        def heartbeat(self, *args, **kwargs): return False
+        def complete(self, *args, **kwargs): return {}
+        def fail(self, *args, **kwargs): return {}
+        def get(self, *args, **kwargs): return None
+        def list_jobs(self, *args, **kwargs): return []
+
+    manager = AgentTeamManager(WorkerRegistry(), PortableQueue())
+    with pytest.raises(TypeError, match="SQLite-only"):
+        TeamRunCoordinator(manager)
