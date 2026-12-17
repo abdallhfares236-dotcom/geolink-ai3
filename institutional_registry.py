@@ -122,45 +122,64 @@ def _check_acyclic(graph: dict[str, set[str]], errors: list[str]) -> None:
 def validate_registry(documents: dict[str, Any]) -> dict[str, Any]:
     """Validate registry schemas, references, dependency direction, and evidence gates."""
     errors: list[str] = []
-    for name, document in documents.items():
-        if document.get("version") != 1:
-            errors.append(f"{name}.version must equal 1")
+    for name in REGISTRY_FILES:
+        document = documents.get(name)
+        if not isinstance(document, dict):
+            errors.append(f"{name} document must be a mapping")
+            continue
+        version = document.get("version")
+        if isinstance(version, bool) or version != 1:
+            errors.append(f"{name}.version must equal integer 1")
 
     sectors = _index(_records(documents.get("sectors", {}), "sectors", "sectors", errors), "sectors", errors)
     systems = _index(_records(documents.get("systems", {}), "systems", "systems", errors), "systems", errors)
     layers = _index(_records(documents.get("layers", {}), "layers", "layers", errors), "layers", errors)
-    state_records = _records(documents.get("states", {}), "states", "states", errors)
-    states = _index(state_records, "states", errors)
+    states = _index(_records(documents.get("states", {}), "states", "states", errors), "states", errors)
     capabilities = _index(
         _records(documents.get("capabilities", {}), "capabilities", "capabilities", errors),
         "capabilities", errors,
     )
 
     graph = {identifier: set() for identifier in systems}
-    dependencies_doc = documents.get("dependencies", {})
-    dependency_records = _records(dependencies_doc, "critical_dependencies", "dependencies", errors)
+    dependency_records = _records(
+        documents.get("dependencies", {}), "critical_dependencies", "dependencies", errors
+    )
+    declared_systems: set[str] = set()
     for index, record in enumerate(dependency_records):
         system = record.get("system")
-        dependencies = record.get("depends_on")
-        if system not in systems:
+        if not isinstance(system, str) or system not in systems:
             errors.append(f"dependencies.critical_dependencies[{index}] references unknown system: {system}")
             continue
+        if system in declared_systems:
+            errors.append(f"dependencies contains duplicate declaration for system: {system}")
+            continue
+        declared_systems.add(system)
+
+        dependencies = record.get("depends_on")
         if not isinstance(dependencies, list):
             errors.append(f"dependencies for {system} must be a list")
             continue
+        seen_dependencies: set[str] = set()
         for dependency in dependencies:
-            if dependency not in systems:
+            if not isinstance(dependency, str) or dependency not in systems:
                 errors.append(f"dependencies for {system} reference unknown system: {dependency}")
-            else:
-                graph[system].add(dependency)
+                continue
+            if dependency == system:
+                errors.append(f"system {system} cannot depend on itself")
+                continue
+            if dependency in seen_dependencies:
+                errors.append(f"dependencies for {system} contain duplicate edge: {dependency}")
+                continue
+            seen_dependencies.add(dependency)
+            graph[system].add(dependency)
     _check_acyclic(graph, errors)
 
     for capability_id, capability in capabilities.items():
         system_id = capability.get("system")
-        state_id = capability.get("state")
-        if system_id not in systems:
+        if not isinstance(system_id, str) or system_id not in systems:
             errors.append(f"capability {capability_id} references unknown system: {system_id}")
-        if state_id not in states:
+        state_id = capability.get("state")
+        if not isinstance(state_id, str) or state_id not in states:
             errors.append(f"capability {capability_id} has unknown state: {state_id}")
             continue
         evidence = capability.get("evidence", {})
@@ -181,6 +200,9 @@ def validate_registry(documents: dict[str, Any]) -> dict[str, Any]:
         raise RegistryError("\n".join(errors))
 
     state_counts = Counter(item.get("state") for item in capabilities.values())
+    systems_without_capability = sorted(set(systems) - {
+        item.get("system") for item in capabilities.values() if isinstance(item.get("system"), str)
+    })
     return {
         "valid": True,
         "registry_version": 1,
@@ -190,6 +212,10 @@ def validate_registry(documents: dict[str, Any]) -> dict[str, Any]:
             "layers": len(layers),
             "dependency_edges": sum(len(items) for items in graph.values()),
             "capabilities": len(capabilities),
+        },
+        "coverage": {
+            "systems_without_capability_record": systems_without_capability,
+            "systems_with_capability_record": len(systems) - len(systems_without_capability),
         },
         "capability_states": dict(sorted(state_counts.items())),
         "capabilities": [
@@ -224,10 +250,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         counts = report["counts"]
+        coverage = report["coverage"]
         print("Institutional registry: VALID")
         print(
             f"Sectors: {counts['sectors']} | Systems: {counts['systems']} | "
             f"Layers: {counts['layers']} | Dependencies: {counts['dependency_edges']}"
+        )
+        print(
+            f"Capability coverage: {coverage['systems_with_capability_record']}/"
+            f"{counts['systems']} systems"
         )
         print(f"Capability states: {report['capability_states'] or 'no capability entries'}")
         print("Note: registry validity proves structural consistency, not runtime capability.")
