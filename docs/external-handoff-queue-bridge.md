@@ -24,7 +24,8 @@ If queue insertion fails, the handoff remains `authorized` and can be retried. I
 
 ## Guarantees and limits
 
-- Duplicate submissions with the same envelope idempotency key do not create a second queue job. Each retry must still present a matching authenticated transport identity.
+- Duplicate submissions with the same envelope idempotency key do not create a second queue job. The bridge verifies that an existing queue record has the expected routed task type and exact safe payload before treating it as a replay.
+- Each retry must still present a matching authenticated transport identity.
 - Reusing a key with different envelope content is rejected by the handoff store.
 - The journal stores only identifiers, state, and a digest; task objective and prompt live in the queue payload, so secure the queue database and backups accordingly.
 - The journal and queue are separate SQLite databases. There is no cross-database atomic transaction and no exactly-once execution guarantee.
