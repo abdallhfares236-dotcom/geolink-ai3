@@ -60,9 +60,10 @@ class PostgreSQLSchedulerLeaseStore:
             isinstance(value, bool)
             or not isinstance(value, (int, float))
             or not math.isfinite(float(value))
+            or not 1 <= float(value) <= 300
         ):
-            raise ValueError("lease_seconds must be finite")
-        return max(1.0, min(float(value), 3600.0))
+            raise ValueError("lease_seconds must be a finite number between 1 and 300")
+        return float(value)
 
     @staticmethod
     def _generation(value: Any) -> int:
