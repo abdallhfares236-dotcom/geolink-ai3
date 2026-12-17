@@ -71,22 +71,24 @@ def create_budgeted_model_task_handler(
                 approval = trusted_approval_resolver(request)
             except Exception:
                 raise ModelTaskExecutionError("model.provider_approval_unavailable") from None
-        if not isinstance(approval, TrustedProviderApproval):
-            raise ModelTaskExecutionError("model.provider_approval_missing")
-        if request.task_id != approval.task_id:
+        if approval is not None and not isinstance(approval, TrustedProviderApproval):
+            raise ModelTaskExecutionError("model.provider_approval_invalid")
+        if approval is not None and request.task_id != approval.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         try:
             selected = provider_registry.select(
                 provider,
-                allowed_providers=approval.allowed_providers,
-                allow_paid_calls=approval.allow_paid_calls,
+                allowed_providers=approval.allowed_providers if approval is not None else None,
+                allow_paid_calls=bool(approval and approval.allow_paid_calls),
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
-        # Local/mock execution does not need a monetary reservation.
+        # Local/mock execution does not need approval or a monetary reservation.
         if not selected.requires_credential:
             return handler(payload, context)
+        if approval is None:
+            raise ModelTaskExecutionError("model.provider_approval_missing")
 
         if not approval.allow_paid_calls or provider not in approval.allowed_providers:
             raise ModelTaskExecutionError("model.paid_provider_not_authorized")
