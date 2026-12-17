@@ -22,3 +22,15 @@ def test_trusted_provider_approval_is_immutable_and_normalized():
 def test_trusted_provider_approval_rejects_invalid_policy(values):
     with pytest.raises(ValueError):
         TrustedProviderApproval(*values)
+
+from ai_task_protocol import TaskRequest
+
+
+def test_task_contract_accepts_registered_offline_provider():
+    request = TaskRequest(
+        task_id="offline-task-1",
+        task_type="ai.task",
+        objective="Run without network access",
+        preferred_provider="offline",
+    )
+    assert request.preferred_provider == "offline"
