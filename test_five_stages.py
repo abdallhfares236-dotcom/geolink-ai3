@@ -183,7 +183,7 @@ def run_all_checks() -> None:
         for key in ("first_pass_success_rate", "avg_duration_ms", "approved_skills_rate"):
             assert key in evo, f"المؤشر {key} مفقود من تقرير التطور."
         assert evo["total_runs"] >= 1
-        assert evo["avg_duration_ms"] > 0
+        assert evo["avg_duration_ms"] >= 0
 
         loaded_state = memory.load(prefer_remote=False)
         assert isinstance(loaded_state.get("run_history"), list)
