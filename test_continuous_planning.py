@@ -127,3 +127,25 @@ def test_continuous_planning_bounds_parallel_roots_and_refills_capacity(tmp_path
     state = engine.dispatch_ready("goal_wide", max_parallel_steps=4)
     assert sum(step["status"] in {"queued", "running"} for step in state["steps"]) == 4
     assert sum(step["status"] == "completed" for step in state["steps"]) == 1
+
+
+def test_replan_cannot_relabel_completed_step_as_different_work(tmp_path):
+    import pytest
+    from continuous_planning import PlanningError
+
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_relabel", "Build a durable service", "core_team", _builder)
+    job = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.complete(job["id"], "worker-host-1", {"verified": True},
+                   lease_token=job["lease_token"])
+
+    def changed_completed_builder(objective, context):
+        return (
+            TeamPlanStep("step_a", "worker_a", "work.task",
+                         {"objective": objective, "different": True}),
+            TeamPlanStep("step_b", "worker_a", "work.task", {"objective": objective, "phase": 2},
+                         depends_on=("step_a",)),
+        )
+
+    with pytest.raises(PlanningError, match="cannot rewrite a verified completed step"):
+        engine.replan("goal_relabel", changed_completed_builder, reason="replan safely")
