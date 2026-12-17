@@ -218,8 +218,10 @@ def create_model_worker_handler(
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Build a specialist model handler whose default model follows its worker definition.
 
-    Paid model execution should pass trusted approval and all three budget dependencies.
-    The handler still checks the request's explicit provider, task-scoped approval,
+    Paid model workers require trusted approval and all three budget dependencies.
+    The budget gate resolves each task approval once and passes that trusted result
+    internally to the wrapped model handler. The handler still checks the request's
+    explicit provider, task-scoped approval,
     registry allowlist, and (when configured) budget reservation/settlement at runtime.
     """
     if not isinstance(definition, WorkerDefinition):
