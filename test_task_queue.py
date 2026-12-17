@@ -116,3 +116,36 @@ def test_fail_rejects_non_boolean_retryable_flag(tmp_path):
     queue.claim_next("validator-1")
     with pytest.raises(ValueError, match="retryable must be a boolean"):
         queue.fail(created["job"]["id"], "validator-1", "bad flag", retryable="no")
+
+
+def test_fencing_token_rejects_stale_same_worker_attempt(tmp_path):
+    import sqlite3
+
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("long-task", {"step": "fenced"})
+    job_id = created["job"]["id"]
+
+    first_claim = queue.claim_next("stable-worker", lease_seconds=30)
+    assert first_claim["lease_token"]
+    with sqlite3.connect(queue.database_path) as conn:
+        conn.execute("UPDATE geolink_jobs SET lease_until=0 WHERE id=?", (job_id,))
+
+    second_claim = queue.claim_next("stable-worker", lease_seconds=30)
+    assert second_claim["lease_token"]
+    assert second_claim["lease_token"] != first_claim["lease_token"]
+
+    assert queue.heartbeat(
+        job_id, "stable-worker", lease_token=first_claim["lease_token"]
+    ) is False
+    with pytest.raises(LeaseError):
+        queue.complete(
+            job_id, "stable-worker", {"stale": True},
+            lease_token=first_claim["lease_token"],
+        )
+
+    completed = queue.complete(
+        job_id, "stable-worker", {"current": True},
+        lease_token=second_claim["lease_token"],
+    )
+    assert completed["status"] == "completed"
+    assert completed["result"] == {"current": True}
