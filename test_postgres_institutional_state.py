@@ -70,10 +70,15 @@ def test_duplicate_goal_id_is_rejected(state_store):
 
 def test_publish_revision_uses_compare_and_swap(state_store):
     create_goal(state_store)
+    lease = state_store.acquire_scheduler_lease(
+        scheduler_name="planner", owner_id="planner-host", lease_seconds=30,
+    )
     result = state_store.publish_revision(
         goal_id="goal-alpha", expected_revision=1, run_id="goal-alpha-r2",
         plan={"steps": [{"step_id": "new"}]}, status="pending",
         event_id="goal-alpha-replanned", details={"reason": "new evidence"},
+        scheduler_name="planner", scheduler_owner_id="planner-host",
+        fencing_generation=lease["fencing_generation"],
     )
     assert result["active_revision"] == 2
     assert result["version"] == 2
@@ -83,6 +88,9 @@ def test_publish_revision_uses_compare_and_swap(state_store):
 
 def test_concurrent_revision_writers_only_one_wins(state_store):
     create_goal(state_store)
+    lease = state_store.acquire_scheduler_lease(
+        scheduler_name="planner", owner_id="planner-host", lease_seconds=30,
+    )
     barrier = threading.Barrier(2)
     outcomes = []
     lock = threading.Lock()
@@ -95,6 +103,8 @@ def test_concurrent_revision_writers_only_one_wins(state_store):
                 run_id=f"goal-alpha-r2-{index}",
                 plan={"steps": [{"step_id": f"step-{index}"}]},
                 status="pending", event_id=f"event-{index}",
+                scheduler_name="planner", scheduler_owner_id="planner-host",
+                fencing_generation=lease["fencing_generation"],
             )
             outcome = "published"
         except InstitutionalStateConflict:
@@ -244,3 +254,28 @@ def test_outbox_claims_are_disjoint_under_concurrency(state_store):
         thread.join(timeout=10)
     assert len(results) == 8
     assert len(set(results)) == 8
+
+
+def test_stale_scheduler_cannot_publish_plan_revision(state_store):
+    create_goal(state_store)
+    old = state_store.acquire_scheduler_lease(
+        scheduler_name="planner", owner_id="old-host", lease_seconds=1,
+    )
+    time.sleep(1.1)
+    current = state_store.acquire_scheduler_lease(
+        scheduler_name="planner", owner_id="new-host", lease_seconds=30,
+    )
+    with pytest.raises(InstitutionalStateConflict, match="lease is missing or stale"):
+        state_store.publish_revision(
+            goal_id="goal-alpha", expected_revision=1, run_id="goal-alpha-stale-r2",
+            plan={"steps": [{"step_id": "stale"}]}, status="pending",
+            event_id="stale-event", scheduler_name="planner",
+            scheduler_owner_id="old-host", fencing_generation=old["fencing_generation"],
+        )
+    result = state_store.publish_revision(
+        goal_id="goal-alpha", expected_revision=1, run_id="goal-alpha-current-r2",
+        plan={"steps": [{"step_id": "current"}]}, status="pending",
+        event_id="current-event", scheduler_name="planner",
+        scheduler_owner_id="new-host", fencing_generation=current["fencing_generation"],
+    )
+    assert result["active_revision"] == 2
