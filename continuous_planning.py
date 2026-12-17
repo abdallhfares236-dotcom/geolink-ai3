@@ -152,6 +152,8 @@ class ContinuousPlanningEngine:
             proposed = tuple(builder(objective.strip(), {"revision": 1, "previous_status": {}}))
             plan = self.manager.create_plan(team_id, run_id, proposed)
             serialized = self._serialize(plan)
+        except PlanningError:
+            raise
         except Exception as exc:
             raise PlanningError(f"initial plan rejected: {type(exc).__name__}") from None
         now = time.time()
