@@ -1,7 +1,9 @@
 """Persistent SQLite task queue with leases and idempotent enqueueing.
 
 This queue stores JSON payloads locally. Do not put credentials or secrets in payloads.
-It is a persistence/coordination primitive, not a sandbox or distributed workflow engine.
+Each claim receives a fencing token; heartbeat/complete/fail require that token.
+Public get/list views do not expose the token. This is not a sandbox or a distributed
+multi-host queue; use a shared transactional backend before scaling across hosts.
 """
 from __future__ import annotations
 
@@ -66,16 +68,29 @@ class SQLiteTaskQueue:
                 "CREATE INDEX IF NOT EXISTS idx_geolink_jobs_ready "
                 "ON geolink_jobs(status, available_at, created_at)"
             )
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(geolink_jobs)").fetchall()
+            }
+            if "lease_token" not in columns:
+                conn.execute("ALTER TABLE geolink_jobs ADD COLUMN lease_token TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_jobs_lease "
                 "ON geolink_jobs(status, lease_until)"
             )
 
     @staticmethod
-    def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    def _decode(
+        row: sqlite3.Row | None,
+        *,
+        include_lease_token: bool = False,
+    ) -> dict[str, Any] | None:
         if row is None:
             return None
         item = dict(row)
+        lease_token = item.pop("lease_token", None)
+        if include_lease_token:
+            item["lease_token"] = lease_token
         item["payload"] = json.loads(item.pop("payload_json"))
         result = item.pop("result_json")
         item["result"] = json.loads(result) if result is not None else None
@@ -110,7 +125,7 @@ class SQLiteTaskQueue:
 
         now = time.time()
         job_id = uuid4().hex
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             if idempotency_key is not None:
                 existing = conn.execute(
@@ -150,12 +165,12 @@ class SQLiteTaskQueue:
             task_types = tuple(dict.fromkeys(item.strip() for item in task_types))
         lease = max(1.0, min(float(lease_seconds), 3600.0))
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 UPDATE geolink_jobs
-                SET status='failed', lease_owner=NULL, lease_until=NULL,
+                SET status='failed', lease_owner=NULL, lease_until=NULL, lease_token=NULL,
                     last_error='worker lease expired; retry limit reached', updated_at=?
                 WHERE status='running' AND lease_until <= ? AND attempts >= max_attempts
                 """,
@@ -182,48 +197,77 @@ class SQLiteTaskQueue:
             if row is None:
                 conn.commit()
                 return None
+            lease_token = uuid4().hex
             conn.execute(
                 """
                 UPDATE geolink_jobs
                 SET status='running', attempts=attempts+1, lease_owner=?,
-                    lease_until=?, updated_at=?
+                    lease_until=?, lease_token=?, updated_at=?
                 WHERE id=?
                 """,
-                (worker_id, now + lease, now, row["id"]),
+                (worker_id, now + lease, lease_token, now, row["id"]),
             )
             claimed = conn.execute("SELECT * FROM geolink_jobs WHERE id=?", (row["id"],)).fetchone()
             conn.commit()
-        return self._decode(claimed)
+        return self._decode(claimed, include_lease_token=True)
 
-    def heartbeat(self, job_id: str, worker_id: str, lease_seconds: float = 60.0) -> bool:
+    @staticmethod
+    def _validate_lease_token(lease_token: str | None) -> None:
+        if lease_token is None:
+            raise LeaseError("a fencing lease_token is required for lease operations")
+        if (
+            not isinstance(lease_token, str) or not lease_token.strip()
+            or len(lease_token) > 120
+        ):
+            raise ValueError("lease_token must be a non-empty string of at most 120 characters")
+
+    def heartbeat(
+        self,
+        job_id: str,
+        worker_id: str,
+        lease_seconds: float = 60.0,
+        *,
+        lease_token: str | None = None,
+    ) -> bool:
+        self._validate_lease_token(lease_token)
         now = time.time()
         lease = max(1.0, min(float(lease_seconds), 3600.0))
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             cur = conn.execute(
                 """
                 UPDATE geolink_jobs SET lease_until=?, updated_at=?
-                WHERE id=? AND status='running' AND lease_owner=? AND lease_until > ?
+                WHERE id=? AND status='running' AND lease_owner=?
+                  AND (? IS NULL OR lease_token=?) AND lease_until > ?
                 """,
-                (now + lease, now, job_id, worker_id, now),
+                (now + lease, now, job_id, worker_id, lease_token, lease_token, now),
             )
             return cur.rowcount == 1
 
-    def complete(self, job_id: str, worker_id: str, result: Any = None) -> dict[str, Any]:
+    def complete(
+        self,
+        job_id: str,
+        worker_id: str,
+        result: Any = None,
+        *,
+        lease_token: str | None = None,
+    ) -> dict[str, Any]:
+        self._validate_lease_token(lease_token)
         try:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible") from exc
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute(
                 """
                 UPDATE geolink_jobs
                 SET status='completed', result_json=?, lease_owner=NULL,
-                    lease_until=NULL, updated_at=?
-                WHERE id=? AND status='running' AND lease_owner=? AND lease_until > ?
+                    lease_until=NULL, lease_token=NULL, updated_at=?
+                WHERE id=? AND status='running' AND lease_owner=?
+                  AND (? IS NULL OR lease_token=?) AND lease_until > ?
                 """,
-                (result_json, now, job_id, worker_id, now),
+                (result_json, now, job_id, worker_id, lease_token, lease_token, now),
             )
             if cur.rowcount != 1:
                 conn.rollback()
@@ -240,18 +284,21 @@ class SQLiteTaskQueue:
         *,
         retry_delay_seconds: float = 0,
         retryable: bool = True,
+        lease_token: str | None = None,
     ) -> dict[str, Any]:
+        self._validate_lease_token(lease_token)
         if not isinstance(retryable, bool):
             raise ValueError("retryable must be a boolean")
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
                 SELECT * FROM geolink_jobs
-                WHERE id=? AND status='running' AND lease_owner=? AND lease_until > ?
+                WHERE id=? AND status='running' AND lease_owner=?
+                  AND (? IS NULL OR lease_token=?) AND lease_until > ?
                 """,
-                (job_id, worker_id, now),
+                (job_id, worker_id, lease_token, lease_token, now),
             ).fetchone()
             if row is None:
                 conn.rollback()
@@ -262,7 +309,7 @@ class SQLiteTaskQueue:
                 """
                 UPDATE geolink_jobs
                 SET status=?, available_at=?, last_error=?, lease_owner=NULL,
-                    lease_until=NULL, updated_at=?
+                    lease_until=NULL, lease_token=NULL, updated_at=?
                 WHERE id=?
                 """,
                 (status, now + max(0.0, float(retry_delay_seconds)),
@@ -273,13 +320,13 @@ class SQLiteTaskQueue:
         return self._decode(updated) or {}
 
     def get(self, job_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT * FROM geolink_jobs WHERE id=?", (job_id,)).fetchone()
         return self._decode(row)
 
     def list_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 500))
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM geolink_jobs ORDER BY created_at DESC LIMIT ?",
                 (safe_limit,),
