@@ -207,10 +207,13 @@ def test_registered_schema_is_defensively_frozen():
     {"value": float("nan")},
     {"value": "x" * (64 * 1024 + 1)},
 ])
-def test_live_tool_results_must_be_finite_json_and_bounded(result_value):
+def test_live_tool_results_must_be_finite_json_and_bounded(result_value, tmp_path):
+    from tool_audit_store import ToolAuditStore
+
     registry = ToolRegistry()
     registry.register(definition(), handler=lambda **kwargs: result_value)
-    result = ToolExecutionEngine(registry, mode="live").execute(
+    audit = ToolAuditStore(str(tmp_path / "audit.sqlite3"))
+    result = ToolExecutionEngine(registry, mode="live", audit_store=audit).execute(
         "demo.echo", {"message": "hello"}
     )
     assert result["status"] == "failed"
@@ -292,14 +295,19 @@ def test_durable_audit_store_rejects_invalid_or_oversized_events(tmp_path):
 def test_durable_approval_binds_identity_arguments_and_definition(tmp_path):
     from approval_store import ApprovalStore
 
+    from tool_audit_store import ToolAuditStore
+
     store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    audit = ToolAuditStore(str(tmp_path / "audit.sqlite3"))
     calls = []
     registry = ToolRegistry()
     registry.register(
         definition(requires_approval=True),
         handler=lambda **kwargs: calls.append(kwargs) or {"done": True},
     )
-    engine = ToolExecutionEngine(registry, mode="live", approval_store=store)
+    engine = ToolExecutionEngine(
+        registry, mode="live", approval_store=store, audit_store=audit,
+    )
     requested = engine.request_approval(
         "demo.echo", {"message": "hello"}, actor_role="general",
         requested_by="agent-7",
