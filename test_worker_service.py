@@ -481,6 +481,11 @@ def test_invalid_budget_backend_fails_before_runtime_database_creation(tmp_path,
     monkeypatch.setenv("GEOLINK_DB_PATH", str(jobs_path))
     monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(usage_path))
     monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
 
     with pytest.raises(TypeError, match="BudgetLedgerBackend"):
         build_default_service(
