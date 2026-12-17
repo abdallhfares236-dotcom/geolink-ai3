@@ -65,6 +65,8 @@ def create_model_task_handler(
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
+        if trusted_approval is not None and trusted_approval.task_id != request.task_id:
+            raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         provider = (request.preferred_provider or default_provider).strip().lower()
         allowed = trusted_approval.allowed_providers if trusted_approval is not None else None
         paid_authorized = bool(trusted_approval and trusted_approval.allow_paid_calls)
