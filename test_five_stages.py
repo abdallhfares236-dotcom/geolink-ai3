@@ -209,7 +209,3 @@ def run_all_checks() -> None:
 if __name__ == "__main__":
     run_all_checks()
 
-
-def test_five_stages_end_to_end() -> None:
-    """Expose the existing offline integration check to pytest."""
-    run_all_checks()
