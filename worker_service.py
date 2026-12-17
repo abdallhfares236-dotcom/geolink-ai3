@@ -168,6 +168,16 @@ def build_default_service(
             allow_paid_calls=True,
         )
 
+    # Validate the complete budget configuration before constructing gateways,
+    # opening SQLite databases, or creating any runtime resources.
+    budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    if any(item is not None for item in budget_dependencies) and not all(
+        item is not None for item in budget_dependencies
+    ):
+        raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+    if budget_ledger is not None and trusted_approval is None:
+        raise ValueError("budgeted paid execution requires trusted provider approval")
+
     # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
     # endpoints and never falls back to a paid/cloud provider when unavailable.
     if provider == "ollama":
@@ -182,17 +192,9 @@ def build_default_service(
     # gateway when the local adapter is selected.
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
+    # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = SQLiteTaskQueue(database_path)
     registry = WorkerRegistry()
-    budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
-    if any(item is not None for item in budget_dependencies) and not all(
-        item is not None for item in budget_dependencies
-    ):
-        raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
-    if budget_ledger is not None:
-        if trusted_approval is None:
-            raise ValueError("budgeted paid execution requires trusted provider approval")
-
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
         gateway,
