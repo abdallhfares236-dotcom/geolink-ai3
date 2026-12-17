@@ -180,6 +180,68 @@ def test_retry_recovers_enqueue_committed_before_handoff_transition(tmp_path):
     assert len(queue.list_jobs()) == 1
 
 
+
+def test_refresh_status_tracks_worker_running_and_completion(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+    envelope = make_envelope()
+    bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    claimed = queue.claim_next("worker-alpha")
+    assert claimed is not None
+    running = bridge.refresh_status(
+        envelope, authenticated_actor_id="external-actor"
+    )
+    assert running["handoff"]["state"] == "running"
+
+    queue.complete(
+        claimed["id"], "worker-alpha",
+        {"status": "completed", "summary": "Task finished"},
+        lease_token=claimed["lease_token"],
+    )
+    completed = bridge.refresh_status(
+        envelope, authenticated_actor_id="external-actor"
+    )
+    assert completed["handoff"]["state"] == "completed"
+    assert [event["to_state"] for event in store.list_events("corr-one")] == [
+        "received", "authorized", "dispatched", "running", "completed"
+    ]
+
+
+def test_refresh_status_can_record_fast_completion_without_observing_running(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+    envelope = make_envelope()
+    bridge.submit(envelope, authenticated_actor_id="external-actor")
+    claimed = queue.claim_next("worker-fast")
+    queue.complete(
+        claimed["id"], "worker-fast",
+        {"status": "completed", "summary": "Fast task"},
+        lease_token=claimed["lease_token"],
+    )
+
+    result = bridge.refresh_status(
+        envelope, authenticated_actor_id="external-actor"
+    )
+    assert result["handoff"]["state"] == "completed"
+    assert [event["to_state"] for event in store.list_events("corr-one")] == [
+        "received", "authorized", "dispatched", "completed"
+    ]
+
+
+def test_refresh_status_requires_authenticated_and_authorized_actor(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+    envelope = make_envelope()
+    bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    with pytest.raises(Exception, match="does not match"):
+        bridge.refresh_status(envelope, authenticated_actor_id="forged-actor")
+
+    denied, _, _ = make_bridge(
+        tmp_path / "denied", authorize=lambda actor, task: False
+    )
+    with pytest.raises(Exception, match="status access is not authorized"):
+        denied.refresh_status(envelope, authenticated_actor_id="external-actor")
+
+
 def test_idempotency_collision_is_rejected(tmp_path):
     bridge, store, queue = make_bridge(tmp_path)
     bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
