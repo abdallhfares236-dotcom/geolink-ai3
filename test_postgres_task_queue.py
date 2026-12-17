@@ -17,10 +17,12 @@ def pg_queue():
     if not url:
         pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
     schema = "geolink_test_" + uuid.uuid4().hex[:12]
-    admin = create_engine(url, future=True)
+    parsed = make_url(url)
+    if parsed.drivername == "postgresql":
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    admin = create_engine(parsed, future=True)
     with admin.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-    parsed = make_url(url)
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query)
