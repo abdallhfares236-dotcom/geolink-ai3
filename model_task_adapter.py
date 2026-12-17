@@ -8,6 +8,27 @@ from ai_task_protocol import TaskRequest, TaskResult, validate_task_request
 from provider_registry import ProviderPolicyError, ProviderRegistry
 from provider_approval import TrustedProviderApproval
 
+_APPROVAL_CONTEXT_TOKEN = object()
+
+
+class _TrustedApprovalContext:
+    """Internal context wrapper carrying a single task-scoped approval resolution."""
+
+    def __init__(self, context: Any, approval: TrustedProviderApproval | None) -> None:
+        self._context = context
+        self._geolink_approval_token = _APPROVAL_CONTEXT_TOKEN
+        self._geolink_approval = approval
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._context, name)
+
+
+def _with_trusted_approval_context(
+    context: Any, approval: TrustedProviderApproval | None
+) -> Any:
+    return _TrustedApprovalContext(context, approval)
+
+
 class ModelTaskExecutionError(RuntimeError):
     """Safe, machine-readable failure raised for queue retry/failure handling."""
     def __init__(self, error_code: str, *, retryable: bool = False) -> None:
@@ -75,12 +96,14 @@ def create_model_task_handler(
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
-        if getattr(context, "_geolink_approval_resolved", False) is True:
+        approval_resolved_by_budget_gate = (
+            getattr(context, "_geolink_approval_token", None) is _APPROVAL_CONTEXT_TOKEN
+        )
+        if approval_resolved_by_budget_gate:
             approval = getattr(context, "_geolink_approval", None)
         else:
             approval = trusted_approval
-        if (getattr(context, "_geolink_approval_resolved", False) is not True
-                and trusted_approval_resolver is not None):
+        if not approval_resolved_by_budget_gate and trusted_approval_resolver is not None:
             try:
                 approval = trusted_approval_resolver(request)
             except Exception:
