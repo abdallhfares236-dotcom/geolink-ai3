@@ -92,3 +92,25 @@ def test_postgres_queue_is_accepted_by_worker_dispatcher(pg_queue):
     assert result["status"] == "completed"
     assert result["job"]["id"] == created["job"]["id"]
     assert result["job"]["result"] == {"echo": "shared queue"}
+
+
+def test_continuous_planner_accepts_postgres_queue_backend(pg_queue, tmp_path):
+    from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
+    from continuous_planning import ContinuousPlanningEngine
+    from worker_runtime import WorkerDefinition, WorkerRegistry
+
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition("planner-worker", "Planner worker", "planner", ("plan.step",), (), "mock"),
+        lambda payload, context: {"ok": True},
+    )
+    manager = AgentTeamManager(workers, pg_queue)
+    manager.register_team(TeamDefinition("planner_team", "Planner team", ("planner-worker",)))
+    engine = ContinuousPlanningEngine(manager, str(tmp_path / "plan-metadata.sqlite3"))
+
+    def builder(objective, context):
+        return (TeamPlanStep("root_step", "planner-worker", "plan.step", {"objective": objective}),)
+
+    state = engine.create_goal("goal_postgres", "Coordinate shared workers", "planner_team", builder)
+    assert state["status"] == "queued"
+    assert len(pg_queue.list_jobs()) == 1
