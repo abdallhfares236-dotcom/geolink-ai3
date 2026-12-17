@@ -106,3 +106,15 @@ The institutional strategy and architecture are maintained separately from runti
 - Machine-readable registries: [sectors](institution/architecture/sectors.yaml), [systems](institution/architecture/systems.yaml), [layers](institution/architecture/layers.yaml), [dependencies](institution/architecture/dependencies.yaml), and [capability states](institution/architecture/capability_states.yaml).
 
 This blueprint is a strategic reference. It does not claim that every listed capability is implemented or operational.
+
+## Institutional Portfolio Control Plane
+
+The institutional control plane combines the architecture registry, capability maturity, critical dependencies, and repository traceability inventory into a deterministic planning snapshot. It reports portfolio priorities, dependency blockers, and a recommended next-action queue without dispatching tasks or changing capability states.
+
+```bash
+python institutional_control_plane.py
+python institutional_control_plane.py --format json
+pytest -q tests/test_institutional_control_plane.py
+```
+
+See [Institutional Control Plane](docs/institution/CONTROL_PLANE.md) for semantics and limitations.

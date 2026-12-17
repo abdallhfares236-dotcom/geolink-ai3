@@ -1,4 +1,4 @@
-name: Institutional Registry and Traceability Validation
+name: Institutional Registry and Control Plane Validation
 
 on:
   push:
@@ -6,11 +6,13 @@ on:
       - feature/institutional-registry-engine-v1
       - feature/institutional-registry-hardening-v1
       - feature/institutional-runtime-traceability-v1
+      - feature/institutional-control-plane-v1
   pull_request:
     branches:
       - docs/institutional-master-blueprint-v1
       - feature/institutional-registry-engine-v1
       - feature/institutional-registry-hardening-v1
+      - feature/institutional-runtime-traceability-v1
   workflow_dispatch:
 
 permissions:
@@ -34,13 +36,15 @@ jobs:
           cache: pip
       - name: Install development requirements
         run: python -m pip install -r requirements-dev.txt
-      - name: Compile institutional validators
+      - name: Compile institutional modules
         run: |
-          python -m py_compile institutional_registry.py institutional_traceability.py
+          python -m py_compile institutional_registry.py institutional_traceability.py institutional_control_plane.py
       - name: Validate institutional architecture registry
         run: python institutional_registry.py --json
       - name: Validate runtime traceability inventory
         run: python institutional_traceability.py --json
+      - name: Build institutional control-plane snapshot
+        run: python institutional_control_plane.py --format json
       - name: Run institutional contract tests
         run: |
-          python -m pytest -q tests/test_institutional_registry.py tests/test_institutional_traceability.py
+          python -m pytest -q tests/test_institutional_registry.py tests/test_institutional_traceability.py tests/test_institutional_control_plane.py
