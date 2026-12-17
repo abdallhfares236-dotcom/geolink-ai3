@@ -106,11 +106,13 @@ class PostgreSQLTaskQueue:
             raise ValueError("payload must contain JSON-compatible values") from exc
         if len(payload_json.encode("utf-8")) > self.max_payload_bytes:
             raise ValueError("payload exceeds configured size limit")
-        now, job_id = time.time(), uuid4().hex
-        values = dict(id=job_id, task_type=task_type.strip(), payload_json=payload_json,
-                      max_attempts=max_attempts, available_at=now + max(0.0, float(delay_seconds)),
-                      idempotency_key=idempotency_key, created_at=now, updated_at=now)
+        job_id = uuid4().hex
         with self.engine.begin() as conn:
+            # Use the database clock so workers on hosts with clock skew agree on leases.
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
+            values = dict(id=job_id, task_type=task_type.strip(), payload_json=payload_json,
+                          max_attempts=max_attempts, available_at=now + max(0.0, float(delay_seconds)),
+                          idempotency_key=idempotency_key, created_at=now, updated_at=now)
             if idempotency_key is None:
                 row = conn.execute(text("""
                     INSERT INTO geolink_jobs
@@ -146,8 +148,8 @@ class PostgreSQLTaskQueue:
             ):
                 raise ValueError("task_types must be a non-empty list of strings")
             task_types = tuple(dict.fromkeys(x.strip() for x in task_types))
-        now = time.time()
         with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             conn.execute(text("""
                 UPDATE geolink_jobs SET status='failed', lease_owner=NULL, lease_until=NULL,
                     lease_token=NULL, last_error='worker lease expired; retry limit reached', updated_at=:now
@@ -180,8 +182,8 @@ class PostgreSQLTaskQueue:
     def heartbeat(self, job_id: str, worker_id: str, lease_seconds: float = 60.0,
                   *, lease_token: str | None = None) -> bool:
         self._validate_token(lease_token)
-        now = time.time()
         with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             result = conn.execute(text("""
                 UPDATE geolink_jobs SET lease_until=:until, updated_at=:now
                 WHERE id=:id AND status='running' AND lease_owner=:owner
@@ -197,8 +199,8 @@ class PostgreSQLTaskQueue:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible") from exc
-        now = time.time()
         with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             row = conn.execute(text("""
                 UPDATE geolink_jobs SET status='completed', result_json=:result,
                     lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
@@ -217,8 +219,8 @@ class PostgreSQLTaskQueue:
             raise ValueError("retryable must be a boolean")
         if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or not math.isfinite(float(retry_delay_seconds)):
             raise ValueError("retry_delay_seconds must be finite")
-        now = time.time()
         with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             row = conn.execute(text("""
                 SELECT attempts,max_attempts FROM geolink_jobs
                 WHERE id=:id AND status='running' AND lease_owner=:owner
