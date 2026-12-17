@@ -253,6 +253,12 @@ class BudgetLedger:
                     (reservation_id,),
                 ).fetchall()
                 for scope in scopes:
+                    account = conn.execute("""
+                        SELECT spent_minor FROM geolink_budget_accounts
+                        WHERE scope_type=? AND scope_id=?
+                    """, (scope["scope_type"], scope["scope_id"])).fetchone()
+                    if account is None or actual_minor > 9_000_000_000_000_000_000 - account["spent_minor"]:
+                        raise BudgetConflict("settlement exceeds the ledger's safe integer range")
                     conn.execute("""
                         UPDATE geolink_budget_accounts
                         SET reserved_minor=reserved_minor-?, spent_minor=spent_minor+?, updated_at=?
