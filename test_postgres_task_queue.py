@@ -114,3 +114,19 @@ def test_continuous_planner_accepts_postgres_queue_backend(pg_queue, tmp_path):
     state = engine.create_goal("goal_postgres", "Coordinate shared workers", "planner_team", builder)
     assert state["status"] == "queued"
     assert len(pg_queue.list_jobs()) == 1
+
+
+def test_postgres_expired_lease_is_reclaimed_with_new_fencing_token(pg_queue):
+    import time
+
+    job = pg_queue.enqueue("work.task", {"value": 1})["job"]
+    stale = pg_queue.claim_next("host-old", lease_seconds=1)
+    time.sleep(1.1)
+    fresh = pg_queue.claim_next("host-new", lease_seconds=30)
+    assert fresh["id"] == job["id"]
+    assert fresh["lease_token"] != stale["lease_token"]
+    with pytest.raises(LeaseError):
+        pg_queue.complete(job["id"], "host-old", {"stale": True},
+                          lease_token=stale["lease_token"])
+    assert pg_queue.complete(job["id"], "host-new", {"fresh": True},
+                              lease_token=fresh["lease_token"])["status"] == "completed"
