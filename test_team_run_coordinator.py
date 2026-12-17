@@ -120,3 +120,53 @@ def test_completed_run_is_reported_only_after_every_queue_job_completes(tmp_path
         result = coordinator.refresh("core-team", "run-1")
     assert result["status"] == "completed"
     assert all(step["status"] == "completed" for step in result["steps"])
+
+
+def test_independent_steps_are_released_in_bounded_parallel_batches(tmp_path):
+    queue, manager, coordinator, _ = setup(tmp_path)
+    plan = manager.create_plan("core-team", "parallel-run", [
+        TeamPlanStep("plan", "planner-1", "plan", {"goal": "design"}),
+        TeamPlanStep("research", "researcher-1", "research", {"topic": "agents"}),
+        TeamPlanStep("review", "reviewer-1", "review", {"artifact": "report"}),
+    ])
+
+    first = coordinator.submit(plan, max_parallel_steps=2)
+    assert [step["status"] for step in first["steps"]] == [
+        "queued", "queued", "pending"
+    ]
+    assert len(queue.list_jobs()) == 2
+
+    complete_job(queue, first["steps"][0]["job_id"])
+    second = coordinator.refresh("core-team", "parallel-run", max_parallel_steps=2)
+
+    assert [step["status"] for step in second["steps"]] == [
+        "completed", "queued", "queued"
+    ]
+    assert len(queue.list_jobs()) == 3
+
+
+def test_running_and_queued_jobs_both_consume_parallel_capacity(tmp_path):
+    queue, manager, coordinator, _ = setup(tmp_path)
+    plan = manager.create_plan("core-team", "capacity-run", [
+        TeamPlanStep("plan", "planner-1", "plan", {"goal": "design"}),
+        TeamPlanStep("research", "researcher-1", "research", {"topic": "agents"}),
+        TeamPlanStep("review", "reviewer-1", "review", {"artifact": "report"}),
+    ])
+
+    first = coordinator.submit(plan, max_parallel_steps=2)
+    claimed = queue.claim_next("capacity-worker", lease_seconds=30)
+    assert claimed is not None
+    assert claimed["id"] == first["steps"][0]["job_id"]
+
+    refreshed = coordinator.refresh("core-team", "capacity-run", max_parallel_steps=2)
+    assert [step["status"] for step in refreshed["steps"]] == [
+        "running", "queued", "pending"
+    ]
+    assert len(queue.list_jobs()) == 2
+
+
+def test_parallel_capacity_rejects_invalid_values(tmp_path):
+    _, _, coordinator, plan = setup(tmp_path)
+    for invalid in (0, -1, 65, True, 1.5, "2"):
+        with pytest.raises(ValueError, match="max_parallel_steps"):
+            coordinator.submit(plan, max_parallel_steps=invalid)
