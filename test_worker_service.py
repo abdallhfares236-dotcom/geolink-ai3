@@ -415,15 +415,16 @@ def test_service_external_handoff_uses_same_registered_queue_and_executes(tmp_pa
     )
 
     assert bridge.task_queue is service.dispatcher.queue is queue
+    envelope = _external_envelope()
     submitted = bridge.submit(
-        _external_envelope(), authenticated_actor_id="external-service-actor"
+        envelope, authenticated_actor_id="external-service-actor"
     )
     assert submitted["enqueued"] is True
     assert submitted["job"]["task_type"] == "service.task"
 
     stats = service.run_forever(max_tasks=1)
     refreshed = bridge.refresh_status(
-        _external_envelope(), authenticated_actor_id="external-service-actor"
+        envelope, authenticated_actor_id="external-service-actor"
     )
 
     assert stats["jobs_completed"] == 1
