@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
@@ -133,7 +134,7 @@ class GeoLinkMemoryStore:
         return conn
 
     def _initialize_sqlite(self) -> None:
-        with self._connect_sqlite() as conn:
+        with closing(self._connect_sqlite()) as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute(
                 """
