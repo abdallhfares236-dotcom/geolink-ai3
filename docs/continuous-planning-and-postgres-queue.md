@@ -47,6 +47,7 @@ GEOLINK_DB_PATH=data/geolink_jobs.sqlite3
 
 - `test_continuous_planning.py` يغطي الجذور والاعتماديات والتوازي المحدود وإعادة التخطيط وحفظ الإنجاز المثبت.
 - `test_model_plan_builder.py` يغطي مخطط JSON المقترح من النموذج ورفض البنى غير الموثوقة.
+- `test_planning_service.py` يغطي دورات التشغيل المتكررة وحدود الإعدادات.
 - `test_postgres_task_queue.py` و`test_postgres_budget_ledger.py` اختبارات تكامل حقيقية؛ تتخطى نفسها ما لم تضبط `GEOLINK_TEST_POSTGRES_URL` على قاعدة اختبار مخصصة قابلة لإنشاء/حذف schema فيها.
 - لا تُعد اختبارات PostgreSQL ناجحة لمجرد أن الاختبارات تخطتها. يلزم تشغيلها على خدمة PostgreSQL فعلية قبل اعتماد التعدد متعدد الخوادم إنتاجياً.
 
