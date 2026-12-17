@@ -151,27 +151,30 @@ class PostgreSQLInstitutionalStateStore:
         conn: Any, *, event_id: str, goal_id: str, revision: int,
         event_type: str, detail_json: str,
     ) -> None:
-        existing = conn.execute(text("""
-            SELECT goal_id,revision,event_type,detail_json
-            FROM geolink_control_plan_events WHERE event_id=:event_id
-        """), {"event_id": event_id}).mappings().first()
-        if existing is not None:
-            if (
-                existing["goal_id"] != goal_id
-                or existing["revision"] != revision
-                or existing["event_type"] != event_type
-                or existing["detail_json"] != json.loads(detail_json)
-            ):
-                raise InstitutionalStateConflict("event_id was reused with different content")
-            return
-        conn.execute(text("""
+        inserted = conn.execute(text("""
             INSERT INTO geolink_control_plan_events
                 (event_id,goal_id,revision,event_type,detail_json)
             VALUES (:event_id,:goal_id,:revision,:event_type,CAST(:detail AS JSONB))
+            ON CONFLICT(event_id) DO NOTHING
+            RETURNING event_id
         """), {
             "event_id": event_id, "goal_id": goal_id, "revision": revision,
             "event_type": event_type, "detail": detail_json,
-        })
+        }).first()
+        if inserted is not None:
+            return
+        # Resolve concurrent idempotent replay after the unique-key conflict.
+        existing = conn.execute(text("""
+            SELECT goal_id,revision,event_type,detail_json
+            FROM geolink_control_plan_events WHERE event_id=:event_id
+        """), {"event_id": event_id}).mappings().one()
+        if (
+            existing["goal_id"] != goal_id
+            or existing["revision"] != revision
+            or existing["event_type"] != event_type
+            or existing["detail_json"] != json.loads(detail_json)
+        ):
+            raise InstitutionalStateConflict("event_id was reused with different content")
 
     def create_goal(
         self, *, goal_id: str, objective: str, team_id: str,
