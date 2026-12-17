@@ -66,17 +66,19 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     cycles = int(budget_plan.get("recommended_cycles", cycles))
 
     # 4. محاولة ربط المنسّق الكامل إن وجد في المستودع
-    orchestrator = None
     try:
         from geolink_orchestrator import GeoLinkOrchestrator  # type: ignore
+        import continuous_learning_commands  # type: ignore  # noqa: F401
 
-        try:
-            import continuous_learning_commands  # type: ignore  # noqa: F401
-        except ImportError:
-            pass
         orchestrator = GeoLinkOrchestrator()
-    except Exception:
-        orchestrator = None
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "blocked",
+            "stage": "orchestrator_initialization",
+            "error": f"{type(exc).__name__}: {exc}",
+            "selected_provider": selected_provider,
+        }
 
     # 5. تنفيذ جولة التطوير والتدريب عبر واجهة المحادثة الموحدة
     chat_result = chat_geolink_nightly_evolution(
@@ -84,6 +86,7 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
         orchestrator=orchestrator,
         memory_store=store,
         auto_commit=False,
+        provider=selected_provider,
     )
 
     # 6. حساب زخم التطور الأسي (EMA) وتحديث سجل التدريب الشامل
@@ -97,6 +100,8 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
 
     duration_ms = int(round((time.perf_counter() - start_ts) * 1000))
     summary_payload = {
+        "ok": bool(chat_result.get("ok")) and bool(hyp_report.get("ok")) and bool(ext_hyp_report.get("ok")),
+        "status": "completed" if bool(chat_result.get("ok")) else "partial_or_failed",
         "mode": "cloud_autonomous_cron",
         "goal": goal,
         "cycles_executed": cycles,
