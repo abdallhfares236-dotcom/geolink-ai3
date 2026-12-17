@@ -341,6 +341,48 @@ class ContinuousPlanningEngine:
         _, plan, revision = self._active(goal_id)
         return self._snapshot(goal_id, plan, revision)
 
+    def list_goals(self, *, include_completed: bool = False, limit: int = 100) -> list[dict[str, Any]]:
+        if not isinstance(include_completed, bool):
+            raise ValueError("include_completed must be a boolean")
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("limit must be an integer")
+        safe_limit = max(1, min(limit, 100))
+        query = """
+            SELECT g.goal_id,g.objective,g.team_id,g.active_revision,g.updated_at,r.status
+            FROM geolink_goals g
+            JOIN geolink_plan_revisions r
+              ON r.goal_id=g.goal_id AND r.revision=g.active_revision
+        """
+        if not include_completed:
+            query += " WHERE r.status <> 'completed'"
+        query += " ORDER BY g.updated_at ASC LIMIT ?"
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query, (safe_limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def advance_all(self, builder: PlanBuilder, *, max_goals: int = 20) -> dict[str, Any]:
+        """Run one bounded planning cycle across active goals; suitable for a scheduler."""
+        if not callable(builder):
+            raise TypeError("builder must be a trusted callable")
+        if isinstance(max_goals, bool) or not isinstance(max_goals, int) or not 1 <= max_goals <= 100:
+            raise ValueError("max_goals must be an integer between 1 and 100")
+        goals = self.list_goals(limit=max_goals)
+        outcomes = []
+        for goal in goals:
+            try:
+                state = self.advance(goal["goal_id"], builder)
+                outcomes.append({"goal_id": goal["goal_id"], "status": state["status"]})
+            except Exception as exc:
+                outcomes.append({"goal_id": goal["goal_id"], "status": "error",
+                                 "error_type": type(exc).__name__})
+        return {
+            "processed": len(outcomes),
+            "completed": sum(item["status"] == "completed" for item in outcomes),
+            "blocked": sum(item["status"] == "blocked" for item in outcomes),
+            "errors": sum(item["status"] == "error" for item in outcomes),
+            "goals": outcomes,
+        }
+
     def list_events(self, goal_id: str, limit: int = 100) -> list[dict[str, Any]]:
         goal_id = self._goal_id(goal_id)
         safe_limit = max(1, min(int(limit), 500))
