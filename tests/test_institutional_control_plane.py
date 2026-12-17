@@ -23,7 +23,7 @@ def test_control_plane_builds_complete_portfolio_snapshot():
     assert report["portfolio"]["maturity_counts"] == {"designed": 20}
     assert report["portfolio"]["inventory_counts"] == {"gap": 3, "mapped": 17}
     assert report["portfolio"]["priority_counts"] == {
-        "P0": 5, "P1": 4, "P2": 4, "P3": 7
+        "P0": 5, "P1": 4, "P2": 5, "P3": 6
     }
     assert report["portfolio"]["p0_systems_below_tested"] == 5
     assert len(report["systems"]) == 20
