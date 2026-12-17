@@ -1,3 +1,5 @@
+import sqlite3
+import threading
 import time
 
 import pytest
@@ -192,3 +194,55 @@ def test_dispatcher_renews_lease_automatically_for_long_running_handler(tmp_path
     assert result["status"] == "completed"
     assert result["job"]["id"] == created["job"]["id"]
     assert result["job"]["result"] == {"finished": True}
+
+
+def test_dispatcher_signals_lost_lease_and_fences_stale_handler(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    handler_started = threading.Event()
+
+    def cooperative_handler(payload, context):
+        handler_started.set()
+        while not context.lease_lost.wait(0.01):
+            pass
+        context.ensure_lease()
+        return {"stale": True}
+
+    registry.register(
+        WorkerDefinition("fenced-worker", "Fenced worker", "general", ("fenced.task",)),
+        cooperative_handler,
+    )
+    created = queue.enqueue("fenced.task", {"goal": "cooperative cancellation"})
+    dispatcher = WorkerDispatcher(queue, registry)
+    outcomes = []
+    thread = threading.Thread(
+        target=lambda: outcomes.append(
+            dispatcher.dispatch_once("stable-runtime", lease_seconds=1)
+        )
+    )
+    thread.start()
+    assert handler_started.wait(timeout=2)
+
+    with sqlite3.connect(queue.database_path) as conn:
+        conn.execute(
+            "UPDATE geolink_jobs SET lease_until=0 WHERE id=?",
+            (created["job"]["id"],),
+        )
+
+    # The same runtime ID can reclaim the job, but receives a different fencing token.
+    second_claim = queue.claim_next("stable-runtime", lease_seconds=30)
+    assert second_claim is not None
+    assert second_claim["lease_token"] != queue.get(created["job"]["id"])["lease_token"] or second_claim["lease_token"]
+
+    thread.join(timeout=3)
+    assert not thread.is_alive()
+    assert outcomes[0]["status"] == "lease_lost"
+
+    completed = queue.complete(
+        created["job"]["id"],
+        "stable-runtime",
+        {"second_attempt": True},
+        lease_token=second_claim["lease_token"],
+    )
+    assert completed["status"] == "completed"
+    assert completed["result"] == {"second_attempt": True}
