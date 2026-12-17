@@ -364,3 +364,44 @@ def test_task_scoped_approval_resolver_fails_closed_on_wrong_task():
         handler(make_payload(preferred_provider="deepseek"), context=None)
     assert exc.value.error_code == "model.provider_approval_task_mismatch"
     assert gateway.calls == []
+
+
+def test_agent_workers_route_tasks_to_different_approved_models(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={
+        "GEMINI_API_KEY": "configured",
+        "DEEPSEEK_API_KEY": "configured",
+    })
+
+    def resolve(request):
+        provider = "gemini" if request.task_type == "research.web" else "deepseek"
+        return TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({provider}), True,
+        )
+
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=resolve, provider_registry=registry,
+    )
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition("research-worker", "Research", "researcher", ("research.web",), (), "gemini"),
+        handler,
+    )
+    workers.register(
+        WorkerDefinition("code-worker", "Code", "coder", ("code.python",), (), "deepseek"),
+        handler,
+    )
+    queue = SQLiteTaskQueue(str(tmp_path / "multi-model-workers.sqlite3"))
+    queue.enqueue("research.web", make_payload(preferred_provider="gemini"))
+    queue.enqueue("code.python", make_payload(
+        task_id="task-200", task_type="code.python", preferred_provider="deepseek"
+    ))
+    dispatcher = WorkerDispatcher(queue, workers)
+    assert dispatcher.dispatch_once("runtime-host")["status"] == "completed"
+    assert dispatcher.dispatch_once("runtime-host")["status"] == "completed"
+    assert [call["provider"] for call in gateway.calls] == ["gemini", "deepseek"]
