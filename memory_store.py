@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 from uuid import uuid4
 
@@ -23,18 +24,47 @@ def _clean_str(value: Any, max_len: int = 300) -> str:
     return cleaned[:max_len]
 
 
+class MemoryStoreError(RuntimeError):
+    """Base error for durable memory persistence failures."""
+
+
+class ConcurrentMemoryUpdateError(MemoryStoreError):
+    """Raised rather than silently overwriting a newer memory snapshot."""
+
+
+class MemoryStoreCorruptionError(MemoryStoreError):
+    """Raised when a persisted memory snapshot cannot be decoded safely."""
+
+
 class GeoLinkMemoryStore:
     """طبقة الذاكرة والتخزين المنظّم لإدارة المشاريع والخطط وسجل دورات التنفيذ والفرضيات والوكلاء."""
 
     def __init__(
         self,
         evolver: GitHubSelfEvolver | None = None,
-        local_path: str = "state/platform_memory.json",
+        local_path: str | None = None,
         repo_path: str = "state/platform_memory.json",
+        database_path: str | None = None,
     ) -> None:
         self.evolver = evolver or GitHubSelfEvolver()
-        self.local_path = Path(local_path)
+        self.local_path = Path(local_path or "state/platform_memory.json")
         self.repo_path = repo_path
+        # Explicit local_path retains the JSON compatibility adapter.
+        # Default production instances use a durable, file-backed SQLite store.
+        self.database_path = (
+            str(database_path)
+            if database_path is not None
+            else (
+                None
+                if local_path is not None
+                else os.getenv("GEOLINK_MEMORY_DB", "data/platform_memory.sqlite3")
+            )
+        )
+        if self.database_path is not None:
+            if self.database_path == ":memory:":
+                raise ValueError("GeoLinkMemoryStore requires a file-backed SQLite database")
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+            self._initialize_sqlite()
 
     def _default_state(self) -> dict[str, Any]:
         return {
@@ -62,6 +92,9 @@ class GeoLinkMemoryStore:
             return base
 
         base["updated_at"] = _clean_str(raw.get("updated_at") or base["updated_at"], 40)
+        storage_version = raw.get("_storage_version")
+        if isinstance(storage_version, int) and not isinstance(storage_version, bool) and storage_version >= 0:
+            base["_storage_version"] = storage_version
         if isinstance(raw.get("projects"), list):
             base["projects"] = raw["projects"][-50:]
         if isinstance(raw.get("run_history"), list):
@@ -90,24 +123,124 @@ class GeoLinkMemoryStore:
         }
         return base
 
+    def _connect_sqlite(self) -> sqlite3.Connection:
+        if self.database_path is None:
+            raise RuntimeError("SQLite backend is not configured")
+        conn = sqlite3.connect(self.database_path, timeout=15.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 15000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def _initialize_sqlite(self) -> None:
+        with self._connect_sqlite() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS geolink_memory_state (
+                    state_id INTEGER PRIMARY KEY CHECK(state_id = 1),
+                    version INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+
+    def _save_sqlite(self, state: dict[str, Any], *, force: bool = False) -> int:
+        normalized = self._normalize_state(state)
+        expected_version = normalized.get("_storage_version", 0)
+        payload = dict(normalized)
+        payload.pop("_storage_version", None)
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+        with self._connect_sqlite() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT version FROM geolink_memory_state WHERE state_id=1"
+            ).fetchone()
+            current_version = int(row["version"]) if row else 0
+            if not force and current_version != expected_version:
+                conn.rollback()
+                raise ConcurrentMemoryUpdateError(
+                    f"Memory changed concurrently (expected version {expected_version}, "
+                    f"found {current_version}); reload before retrying."
+                )
+            new_version = current_version + 1
+            conn.execute(
+                """
+                INSERT INTO geolink_memory_state(state_id, version, payload_json, updated_at)
+                VALUES(1, ?, ?, ?)
+                ON CONFLICT(state_id) DO UPDATE SET
+                    version=excluded.version,
+                    payload_json=excluded.payload_json,
+                    updated_at=excluded.updated_at
+                """,
+                (new_version, serialized, normalized.get("updated_at", _utc_now_iso())),
+            )
+            conn.commit()
+        return new_version
+
+    def _load_sqlite(self) -> dict[str, Any]:
+        with self._connect_sqlite() as conn:
+            row = conn.execute(
+                "SELECT version, payload_json FROM geolink_memory_state WHERE state_id=1"
+            ).fetchone()
+        if row is not None:
+            try:
+                raw = json.loads(row["payload_json"])
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise MemoryStoreCorruptionError(
+                    "SQLite memory snapshot is invalid; refusing to replace it with empty state."
+                ) from exc
+            state = self._normalize_state(raw)
+            state["_storage_version"] = int(row["version"])
+            return state
+
+        # One-time migration from the legacy JSON snapshot, if present.
+        if self.local_path.exists():
+            try:
+                raw = json.loads(self.local_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise MemoryStoreCorruptionError(
+                    f"Legacy memory file is unreadable at {self.local_path}; "
+                    "it was preserved and not overwritten."
+                ) from exc
+            state = self._normalize_state(raw)
+            state["_storage_version"] = 0
+            version = self._save_sqlite(state, force=True)
+            state["_storage_version"] = version
+            return state
+
+        state = self._default_state()
+        state["_storage_version"] = 0
+        return state
+
     def load(self, prefer_remote: bool = True) -> dict[str, Any]:
-        """تحميل حالة الذاكرة من GitHub (إن وجدت) مع الرجوع للتخزين المحلي عند الحاجة."""
+        """Load remote state when requested; otherwise use the configured durable local backend."""
         if prefer_remote and getattr(self.evolver, "is_configured", False):
             try:
                 content, _ = self.evolver.read_file(self.repo_path)
                 if content.strip():
                     state = self._normalize_state(json.loads(content))
-                    self._save_local(state)
+                    if self.database_path is not None:
+                        state["_storage_version"] = self._save_sqlite(state, force=True)
+                    else:
+                        self._save_local(state)
                     return state
             except Exception:
+                # Remote outages may fall back locally; local corruption never silently resets.
                 pass
+
+        if self.database_path is not None:
+            return self._load_sqlite()
 
         if self.local_path.exists():
             try:
                 raw = json.loads(self.local_path.read_text(encoding="utf-8"))
                 return self._normalize_state(raw)
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError) as exc:
+                raise MemoryStoreCorruptionError(
+                    f"Memory file is unreadable at {self.local_path}; refusing to return empty state."
+                ) from exc
 
         return self._default_state()
 
@@ -131,15 +264,20 @@ class GeoLinkMemoryStore:
                 pass
 
     def save(self, state: dict[str, Any], sync_github: bool = True) -> dict[str, Any]:
-        """حفظ الذاكرة محلياً ومزامنتها مع GitHub بأمان."""
+        """Persist a memory snapshot and optionally synchronize its public state to GitHub."""
         normalized = self._normalize_state(state)
         normalized["updated_at"] = _utc_now_iso()
-        self._save_local(normalized)
+        if self.database_path is not None:
+            normalized["_storage_version"] = self._save_sqlite(normalized)
+        else:
+            self._save_local(normalized)
 
         if not sync_github or not getattr(self.evolver, "is_configured", False):
             return {"ok": True, "synced": False}
 
-        serialized = json.dumps(normalized, ensure_ascii=False, indent=2) + "\n"
+        remote_payload = dict(normalized)
+        remote_payload.pop("_storage_version", None)
+        serialized = json.dumps(remote_payload, ensure_ascii=False, indent=2) + "\n"
         res = self.evolver.update_or_create_file(
             file_path=self.repo_path,
             new_content=serialized,
@@ -275,10 +413,8 @@ class GeoLinkMemoryStore:
         }
         notes.append(entry)
         state["episodic_notes"] = notes[-150:]
-        self._save_local(state)
-        if sync_github and getattr(self.evolver, "is_configured", False):
-            return self.save(state, sync_github=True)
-        return {"ok": True, "entry": entry}
+        sync_res = self.save(state, sync_github=sync_github)
+        return {"ok": bool(sync_res.get("ok")), "entry": entry, "sync": sync_res}
 
     def register_sub_agent(
         self, agent_spec: dict[str, Any], sync_github: bool = False
