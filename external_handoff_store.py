@@ -18,7 +18,6 @@ from uuid import uuid4
 from external_task_protocol import ExternalTaskEnvelope, validate_external_task
 
 _STATES = {"received", "authorized", "dispatched", "running", "completed", "failed", "blocked", "cancelled"}
-_TERMINAL = {"completed", "failed", "blocked", "cancelled"}
 _TRANSITIONS = {
     "received": {"authorized", "blocked", "cancelled"},
     "authorized": {"dispatched", "blocked", "cancelled"},
@@ -163,7 +162,8 @@ class ExternalHandoffStore:
         for name, value in (("correlation_id", correlation_id), ("actor_id", actor_id)):
             if not isinstance(value, str) or not _ID.fullmatch(value):
                 raise ValueError(f"{name} must be a valid identifier")
-        if expected_state not in _STATES or to_state not in _STATES:
+        if (not isinstance(expected_state, str) or expected_state not in _STATES
+                or not isinstance(to_state, str) or to_state not in _STATES):
             raise ValueError("unsupported handoff state")
         if to_state not in _TRANSITIONS.get(expected_state, set()):
             raise HandoffConflict("requested handoff state transition is not allowed")
