@@ -147,10 +147,9 @@ def run_all_checks() -> None:
         res = orch.execute_full_cycle(
             goal=cycle_goal,
             provider="gemini",
-            auto_commit=True,
+            auto_commit=False,
             fast_mode=True,
             request_timeout=15.0,
-            auto_commit=False,
         )
         assert res.get("ok") is True, f"فشلت الدورة الكاملة: {res}"
         assert any(
