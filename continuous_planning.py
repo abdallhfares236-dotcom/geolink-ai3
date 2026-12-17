@@ -385,8 +385,10 @@ class ContinuousPlanningEngine:
 
     def list_events(self, goal_id: str, limit: int = 100) -> list[dict[str, Any]]:
         goal_id = self._goal_id(goal_id)
-        safe_limit = max(1, min(int(limit), 500))
-        with self._connect() as conn:
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("limit must be an integer")
+        safe_limit = max(1, min(limit, 500))
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT revision,event_type,detail_json,created_at FROM geolink_plan_events "
                 "WHERE goal_id=? ORDER BY event_id DESC LIMIT ?", (goal_id, safe_limit)
