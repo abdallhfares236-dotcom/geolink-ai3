@@ -149,3 +149,20 @@ def test_replan_cannot_relabel_completed_step_as_different_work(tmp_path):
 
     with pytest.raises(PlanningError, match="cannot rewrite a verified completed step"):
         engine.replan("goal_relabel", changed_completed_builder, reason="replan safely")
+
+
+def test_advance_all_runs_a_bounded_scheduled_cycle(tmp_path):
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_cycle", "Complete scheduled work", "core_team", _builder)
+    first = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.complete(first["id"], "worker-host-1", {"ok": True},
+                   lease_token=first["lease_token"])
+    engine.dispatch_ready("goal_cycle")
+    second = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.complete(second["id"], "worker-host-1", {"ok": True},
+                   lease_token=second["lease_token"])
+
+    cycle = engine.advance_all(_builder, max_goals=10)
+    assert cycle["processed"] == 1
+    assert cycle["completed"] == 1
+    assert engine.list_goals() == []
