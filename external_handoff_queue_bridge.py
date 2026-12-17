@@ -33,20 +33,22 @@ class ExternalHandoffQueueBridge:
         *,
         authenticate: Callable[[str], bool],
         authorize: Callable[[str, Any], bool],
+        route_task_type: Callable[[str], str],
         max_attempts: int = 3,
     ) -> None:
         if not isinstance(handoff_store, ExternalHandoffStore):
             raise TypeError("handoff_store must be an ExternalHandoffStore")
         if not isinstance(task_queue, SQLiteTaskQueue):
             raise TypeError("task_queue must be a SQLiteTaskQueue")
-        if not callable(authenticate) or not callable(authorize):
-            raise TypeError("authenticate and authorize must be callable")
+        if not callable(authenticate) or not callable(authorize) or not callable(route_task_type):
+            raise TypeError("authenticate, authorize, and route_task_type must be callable")
         if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 20:
             raise ValueError("max_attempts must be between 1 and 20")
         self.handoff_store = handoff_store
         self.task_queue = task_queue
         self.authenticate = authenticate
         self.authorize = authorize
+        self.route_task_type = route_task_type
         self.max_attempts = max_attempts
 
     def submit(
@@ -113,8 +115,17 @@ class ExternalHandoffQueueBridge:
                 f"external task authorization is no longer valid; handoff state is {blocked['state']}"
             )
 
+        queue_task_type = self.route_task_type(parsed.request.task_type)
+        if (
+            not isinstance(queue_task_type, str)
+            or not queue_task_type.strip()
+            or len(queue_task_type) > 100
+            or any(not (char.isalnum() or char in "._-") for char in queue_task_type)
+        ):
+            raise ValueError("route_task_type must return a safe registered queue task type")
+
         queued = self.task_queue.enqueue(
-            parsed.request.task_type,
+            queue_task_type,
             {
                 "task_request": parsed.request.to_dict(),
                 "external_handoff": {
