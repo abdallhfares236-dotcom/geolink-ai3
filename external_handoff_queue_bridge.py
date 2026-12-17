@@ -207,15 +207,40 @@ class ExternalHandoffQueueBridge:
                 raise ExternalHandoffAuthorizationError(
                     f"external task authorization denied; handoff state is {blocked['state']}"
                 )
-            record = self.handoff_store.transition(
-                correlation_id,
-                expected_state="received",
-                to_state="authorized",
-                actor_id=actor_id,
-                details={"decision_code": "authorized"},
-            )
-            state = record["state"]
-            authorized_this_call = True
+            try:
+                record = self.handoff_store.transition(
+                    correlation_id,
+                    expected_state="received",
+                    to_state="authorized",
+                    actor_id=actor_id,
+                    details={"decision_code": "authorized"},
+                )
+                state = record["state"]
+                authorized_this_call = True
+            except HandoffConflict:
+                # Another identical submit may have won the compare-and-swap.
+                # Re-read durable state and continue only from a recognized state.
+                record = self.handoff_store.get(correlation_id)
+                state = record["state"]
+                if state == "dispatched":
+                    queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
+                    existing_job = self.task_queue.get_by_idempotency_key(
+                        f"handoff:{parsed.idempotency_key}"
+                    )
+                    if existing_job is None:
+                        raise HandoffConflict(
+                            "dispatched handoff has no matching queue job; manual reconciliation is required"
+                        )
+                    self._verify_queue_job(existing_job, parsed, queue_task_type)
+                    return {
+                        "ok": True, "enqueued": False,
+                        "handoff": record, "job": existing_job,
+                    }
+                if state in {"completed", "failed", "blocked", "cancelled"}:
+                    return {"ok": True, "enqueued": False, "handoff": record, "job": None}
+                if state != "authorized":
+                    raise
+                authorized_this_call = False
 
         if state != "authorized":
             raise HandoffConflict("handoff is not in a dispatchable state")
@@ -243,13 +268,33 @@ class ExternalHandoffQueueBridge:
             max_attempts=self.max_attempts,
         )
         self._verify_queue_job(queued.get("job"), parsed, queue_task_type)
-        record = self.handoff_store.transition(
-            correlation_id,
-            expected_state="authorized",
-            to_state="dispatched",
-            actor_id=actor_id,
-            details={"decision_code": "queue_accepted"},
-        )
+        try:
+            record = self.handoff_store.transition(
+                correlation_id,
+                expected_state="authorized",
+                to_state="dispatched",
+                actor_id=actor_id,
+                details={"decision_code": "queue_accepted"},
+            )
+        except HandoffConflict:
+            # A concurrent submit or status reconciler may have advanced the
+            # journal after the queue's idempotent insert. Verify the exact job
+            # and return the durable winner rather than reporting a false failure.
+            record = self.handoff_store.get(correlation_id)
+            if record["state"] not in {"dispatched", "running", "completed", "failed"}:
+                raise
+            existing_job = self.task_queue.get_by_idempotency_key(
+                f"handoff:{parsed.idempotency_key}"
+            )
+            if existing_job is None:
+                raise HandoffConflict(
+                    "handoff advanced but its queue job is missing; manual reconciliation is required"
+                )
+            self._verify_queue_job(existing_job, parsed, queue_task_type)
+            return {
+                "ok": True, "enqueued": False,
+                "handoff": record, "job": existing_job,
+            }
         return {
             "ok": True,
             "enqueued": bool(queued.get("created")),
