@@ -6,6 +6,7 @@ on:
       - recovery/phase-0-1-baseline
       - feature/economic-intelligence-engine
       - feature/institutional-continuity-system
+      - feature/safe-institutional-hardening-2026-12-17
   pull_request:
     branches:
       - main
