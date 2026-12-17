@@ -7,6 +7,7 @@ truth. Replans create a new immutable revision and carry forward verified comple
 from __future__ import annotations
 
 import json
+from contextlib import closing
 import re
 import sqlite3
 import time
@@ -55,7 +56,7 @@ class ContinuousPlanningEngine:
         return conn
 
     def _initialize(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS geolink_goals (
                     goal_id TEXT PRIMARY KEY, objective TEXT NOT NULL, team_id TEXT NOT NULL,
