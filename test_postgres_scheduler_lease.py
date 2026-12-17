@@ -35,6 +35,24 @@ def scheduler_leases():
         admin.dispose()
 
 
+def test_scheduler_lease_schema_matches_institutional_canonical_contract(scheduler_leases):
+    with scheduler_leases.engine.connect() as conn:
+        columns = conn.execute(text("""
+            SELECT column_name, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema=current_schema()
+              AND table_name='geolink_scheduler_leases'
+        """)).all()
+    observed = {name: nullable for name, nullable in columns}
+    assert set(observed) == {
+        "scheduler_name", "owner_id", "fencing_generation",
+        "lease_expires_at", "updated_at",
+    }
+    assert observed["owner_id"] == "NO"
+    assert observed["lease_expires_at"] == "NO"
+    assert observed["updated_at"] == "NO"
+
+
 def test_scheduler_lease_has_single_active_owner(scheduler_leases):
     first = scheduler_leases.acquire("planner", "host-a", lease_seconds=60)
     assert first is not None
@@ -47,8 +65,11 @@ def test_scheduler_lease_renew_and_release_require_owner_and_generation(schedule
     lease = scheduler_leases.acquire("planner", "host-a", lease_seconds=60)
     assert lease is not None
     assert scheduler_leases.renew("planner", "host-b", lease["fencing_generation"]) is None
-    renewed = scheduler_leases.renew("planner", "host-a", lease["fencing_generation"], lease_seconds=90)
+    renewed = scheduler_leases.renew(
+        "planner", "host-a", lease["fencing_generation"], lease_seconds=90
+    )
     assert renewed is not None
+    assert renewed["lease_expires_at"] == renewed["lease_until"]
     assert scheduler_leases.release("planner", "host-b", lease["fencing_generation"]) is False
     assert scheduler_leases.release("planner", "host-a", lease["fencing_generation"]) is True
     assert not scheduler_leases.is_current("planner", "host-a", lease["fencing_generation"])
@@ -62,6 +83,17 @@ def test_reacquire_increments_fencing_generation(scheduler_leases):
     assert second is not None
     assert second["fencing_generation"] == first["fencing_generation"] + 1
     assert scheduler_leases.renew("planner", "host-a", first["fencing_generation"]) is None
+
+
+def test_same_owner_reacquisition_after_expiry_advances_generation(scheduler_leases):
+    first = scheduler_leases.acquire("planner", "same-host", lease_seconds=1)
+    assert first is not None
+    import time
+    time.sleep(1.1)
+    second = scheduler_leases.acquire("planner", "same-host", lease_seconds=30)
+    assert second is not None
+    assert second["fencing_generation"] == first["fencing_generation"] + 1
+    assert not scheduler_leases.is_current("planner", "same-host", first["fencing_generation"])
 
 
 def test_concurrent_scheduler_acquisition_grants_one_owner(scheduler_leases):
