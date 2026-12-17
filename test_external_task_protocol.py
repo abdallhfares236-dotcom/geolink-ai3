@@ -110,3 +110,16 @@ def test_usage_accepts_non_negative_token_counts_and_latency():
         usage={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "latency_ms": 12.5},
     )
     assert result.to_dict()["usage"]["total_tokens"] == 15
+
+
+def test_artifact_references_reject_path_traversal():
+    with pytest.raises(ValueError):
+        validate_external_task(envelope(input_artifacts=["../../private/key"]))
+
+
+def test_completed_result_requires_summary():
+    with pytest.raises(ValueError):
+        ExternalTaskResultEnvelope(
+            correlation_id="corr-107", task_id="task-107", status="completed",
+            completed_at="2026-12-17T12:00:00Z",
+        )
