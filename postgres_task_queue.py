@@ -1,0 +1,251 @@
+"""PostgreSQL-backed multi-host task queue with SKIP LOCKED claims and fenced leases.
+
+Requires SQLAlchemy 2.x and psycopg 3. The database URL must be supplied by trusted
+deployment configuration (GEOLINK_DATABASE_URL), never by a task payload.
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+
+from task_queue import LeaseError, TaskQueueError
+
+
+class PostgreSQLTaskQueue:
+    """Shared queue for multiple worker hosts; claims are serialized per job row."""
+
+    def __init__(self, database_url: str, max_payload_bytes: int = 256 * 1024,
+                 *, engine: Engine | None = None) -> None:
+        if not isinstance(database_url, str) or not database_url.strip():
+            raise ValueError("a PostgreSQL database URL is required")
+        if not database_url.startswith(("postgresql://", "postgresql+psycopg://")):
+            raise ValueError("PostgreSQLTaskQueue requires a PostgreSQL URL")
+        self.max_payload_bytes = max(1024, min(int(max_payload_bytes), 1024 * 1024))
+        self.engine = engine or create_engine(database_url, pool_pre_ping=True, future=True)
+        self._initialize()
+
+    def _initialize(self) -> None:
+        ddl = """
+        CREATE TABLE IF NOT EXISTS geolink_jobs (
+            id VARCHAR(32) PRIMARY KEY,
+            task_type VARCHAR(100) NOT NULL,
+            payload_json TEXT NOT NULL,
+            status VARCHAR(16) NOT NULL CHECK(status IN ('queued','running','completed','failed')),
+            attempts INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL,
+            available_at DOUBLE PRECISION NOT NULL,
+            lease_owner VARCHAR(120),
+            lease_until DOUBLE PRECISION,
+            lease_token VARCHAR(120),
+            result_json TEXT,
+            last_error VARCHAR(1000),
+            idempotency_key VARCHAR(200) UNIQUE,
+            created_at DOUBLE PRECISION NOT NULL,
+            updated_at DOUBLE PRECISION NOT NULL
+        )
+        """
+        with self.engine.begin() as conn:
+            conn.execute(text(ddl))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_geolink_jobs_ready "
+                "ON geolink_jobs(status, available_at, created_at)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_geolink_jobs_lease "
+                "ON geolink_jobs(status, lease_until)"
+            ))
+
+    @staticmethod
+    def _decode(row: Any, *, include_lease_token: bool = False) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        item = dict(row)
+        token = item.pop("lease_token", None)
+        if include_lease_token:
+            item["lease_token"] = token
+        item["payload"] = json.loads(item.pop("payload_json"))
+        raw_result = item.pop("result_json")
+        item["result"] = json.loads(raw_result) if raw_result is not None else None
+        return item
+
+    @staticmethod
+    def _validate_token(token: str | None) -> None:
+        if not isinstance(token, str) or not token.strip() or len(token) > 120:
+            raise LeaseError("a valid fencing lease_token is required")
+
+    @staticmethod
+    def _lease_seconds(value: float) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise ValueError("lease_seconds must be a finite number")
+        return max(1.0, min(float(value), 3600.0))
+
+    def enqueue(self, task_type: str, payload: dict[str, Any], *, idempotency_key: str | None = None,
+                max_attempts: int = 3, delay_seconds: float = 0) -> dict[str, Any]:
+        if not isinstance(task_type, str) or not task_type.strip() or len(task_type) > 100:
+            raise ValueError("task_type must be a non-empty string of at most 100 characters")
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be a JSON object")
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200
+        ):
+            raise ValueError("invalid idempotency_key")
+        if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 20:
+            raise ValueError("max_attempts must be between 1 and 20")
+        if isinstance(delay_seconds, bool) or not isinstance(delay_seconds, (int, float)) or not math.isfinite(float(delay_seconds)):
+            raise ValueError("delay_seconds must be finite")
+        try:
+            payload_json = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("payload must contain JSON-compatible values") from exc
+        if len(payload_json.encode("utf-8")) > self.max_payload_bytes:
+            raise ValueError("payload exceeds configured size limit")
+        now, job_id = time.time(), uuid4().hex
+        values = dict(id=job_id, task_type=task_type.strip(), payload_json=payload_json,
+                      max_attempts=max_attempts, available_at=now + max(0.0, float(delay_seconds)),
+                      idempotency_key=idempotency_key, created_at=now, updated_at=now)
+        with self.engine.begin() as conn:
+            if idempotency_key is None:
+                row = conn.execute(text("""
+                    INSERT INTO geolink_jobs
+                    (id,task_type,payload_json,status,attempts,max_attempts,available_at,idempotency_key,created_at,updated_at)
+                    VALUES (:id,:task_type,:payload_json,'queued',0,:max_attempts,:available_at,:idempotency_key,:created_at,:updated_at)
+                    RETURNING *
+                """), values).mappings().one()
+                created = True
+            else:
+                row = conn.execute(text("""
+                    INSERT INTO geolink_jobs
+                    (id,task_type,payload_json,status,attempts,max_attempts,available_at,idempotency_key,created_at,updated_at)
+                    VALUES (:id,:task_type,:payload_json,'queued',0,:max_attempts,:available_at,:idempotency_key,:created_at,:updated_at)
+                    ON CONFLICT (idempotency_key) DO NOTHING RETURNING *
+                """), values).mappings().first()
+                created = row is not None
+                if row is None:
+                    row = conn.execute(text(
+                        "SELECT * FROM geolink_jobs WHERE idempotency_key=:key FOR SHARE"
+                    ), {"key": idempotency_key}).mappings().one()
+                    if row["task_type"] != task_type.strip() or row["payload_json"] != payload_json:
+                        raise TaskQueueError("idempotency key was reused with different task content")
+            return {"created": created, "job": self._decode(row)}
+
+    def claim_next(self, worker_id: str, lease_seconds: float = 60.0,
+                   task_types: list[str] | tuple[str, ...] | None = None) -> dict[str, Any] | None:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 120:
+            raise ValueError("worker_id must be a non-empty string of at most 120 characters")
+        lease = self._lease_seconds(lease_seconds)
+        if task_types is not None:
+            if not isinstance(task_types, (list, tuple)) or not task_types or any(
+                not isinstance(x, str) or not x.strip() for x in task_types
+            ):
+                raise ValueError("task_types must be a non-empty list of strings")
+            task_types = tuple(dict.fromkeys(x.strip() for x in task_types))
+        now = time.time()
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                UPDATE geolink_jobs SET status='failed', lease_owner=NULL, lease_until=NULL,
+                    lease_token=NULL, last_error='worker lease expired; retry limit reached', updated_at=:now
+                WHERE status='running' AND lease_until <= :now AND attempts >= max_attempts
+            """), {"now": now})
+            type_clause = ""
+            params: dict[str, Any] = {"now": now}
+            if task_types is not None:
+                type_clause = " AND task_type = ANY(:task_types)"
+                params["task_types"] = list(task_types)
+            row = conn.execute(text(f"""
+                SELECT * FROM geolink_jobs
+                WHERE ((status='queued' AND available_at <= :now)
+                    OR (status='running' AND lease_until <= :now AND attempts < max_attempts))
+                {type_clause}
+                ORDER BY available_at, created_at
+                FOR UPDATE SKIP LOCKED LIMIT 1
+            """), params).mappings().first()
+            if row is None:
+                return None
+            token = uuid4().hex
+            updated = conn.execute(text("""
+                UPDATE geolink_jobs SET status='running', attempts=attempts+1,
+                    lease_owner=:owner, lease_until=:until, lease_token=:token, updated_at=:now
+                WHERE id=:id RETURNING *
+            """), {"owner": worker_id.strip(), "until": now + lease, "token": token,
+                   "now": now, "id": row["id"]}).mappings().one()
+            return self._decode(updated, include_lease_token=True)
+
+    def heartbeat(self, job_id: str, worker_id: str, lease_seconds: float = 60.0,
+                  *, lease_token: str | None = None) -> bool:
+        self._validate_token(lease_token)
+        now = time.time()
+        with self.engine.begin() as conn:
+            result = conn.execute(text("""
+                UPDATE geolink_jobs SET lease_until=:until, updated_at=:now
+                WHERE id=:id AND status='running' AND lease_owner=:owner
+                  AND lease_token=:token AND lease_until > :now
+            """), {"until": now + self._lease_seconds(lease_seconds), "now": now,
+                   "id": job_id, "owner": worker_id, "token": lease_token})
+            return result.rowcount == 1
+
+    def complete(self, job_id: str, worker_id: str, result: Any = None,
+                 *, lease_token: str | None = None) -> dict[str, Any]:
+        self._validate_token(lease_token)
+        try:
+            result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("result must be JSON-compatible") from exc
+        now = time.time()
+        with self.engine.begin() as conn:
+            row = conn.execute(text("""
+                UPDATE geolink_jobs SET status='completed', result_json=:result,
+                    lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
+                WHERE id=:id AND status='running' AND lease_owner=:owner
+                  AND lease_token=:token AND lease_until > :now RETURNING *
+            """), {"result": result_json, "now": now, "id": job_id,
+                   "owner": worker_id, "token": lease_token}).mappings().first()
+            if row is None:
+                raise LeaseError("worker does not own a valid lease for this job")
+            return self._decode(row)
+
+    def fail(self, job_id: str, worker_id: str, error: str, *, retry_delay_seconds: float = 0,
+             retryable: bool = True, lease_token: str | None = None) -> dict[str, Any]:
+        self._validate_token(lease_token)
+        if not isinstance(retryable, bool):
+            raise ValueError("retryable must be a boolean")
+        if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or not math.isfinite(float(retry_delay_seconds)):
+            raise ValueError("retry_delay_seconds must be finite")
+        now = time.time()
+        with self.engine.begin() as conn:
+            row = conn.execute(text("""
+                SELECT attempts,max_attempts FROM geolink_jobs
+                WHERE id=:id AND status='running' AND lease_owner=:owner
+                  AND lease_token=:token AND lease_until > :now FOR UPDATE
+            """), {"id": job_id, "owner": worker_id, "token": lease_token, "now": now}).mappings().first()
+            if row is None:
+                raise LeaseError("worker does not own a valid lease for this job")
+            retry = retryable and row["attempts"] < row["max_attempts"]
+            status = "queued" if retry else "failed"
+            updated = conn.execute(text("""
+                UPDATE geolink_jobs SET status=:status, available_at=:available,
+                    last_error=:error, lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
+                WHERE id=:id RETURNING *
+            """), {"status": status, "available": now + max(0.0, float(retry_delay_seconds)),
+                   "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
+            return self._decode(updated)
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(text("SELECT * FROM geolink_jobs WHERE id=:id"), {"id": job_id}).mappings().first()
+        return self._decode(row)
+
+    def list_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("limit must be an integer")
+        safe = max(1, min(limit, 500))
+        with self.engine.connect() as conn:
+            rows = conn.execute(text(
+                "SELECT * FROM geolink_jobs ORDER BY created_at DESC LIMIT :limit"
+            ), {"limit": safe}).mappings().all()
+        return [self._decode(row) for row in rows]
