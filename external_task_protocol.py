@@ -73,6 +73,31 @@ def _safe_json(value: Any, *, max_bytes: int = 32768) -> Any:
     return json.loads(encoded)
 
 
+def _usage_data(value: Any) -> dict[str, Any]:
+    """Allow only non-secret measured usage fields; never accept arbitrary provider payloads."""
+    if not isinstance(value, Mapping):
+        raise ValueError("usage must be an object")
+    allowed = {"input_tokens", "output_tokens", "total_tokens", "latency_ms"}
+    if set(value) - allowed:
+        raise ValueError("usage contains unsupported fields")
+    result: dict[str, Any] = {}
+    for name in ("input_tokens", "output_tokens", "total_tokens"):
+        item = value.get(name)
+        if item is not None and (not isinstance(item, int) or isinstance(item, bool) or item < 0):
+            raise ValueError(f"{name} must be a non-negative integer or None")
+        if name in value:
+            result[name] = item
+    latency = value.get("latency_ms")
+    if latency is not None and (
+        isinstance(latency, bool) or not isinstance(latency, (int, float))
+        or not math.isfinite(float(latency)) or latency < 0
+    ):
+        raise ValueError("latency_ms must be a finite non-negative number or None")
+    if "latency_ms" in value:
+        result["latency_ms"] = float(latency) if latency is not None else None
+    return result
+
+
 def _refs(values: Any, field_name: str) -> tuple[str, ...]:
     if not isinstance(values, (tuple, list)) or len(values) > 50:
         raise ValueError(f"{field_name} must be a list of at most 50 references")
@@ -163,7 +188,7 @@ class ExternalTaskResultEnvelope:
                 raise ValueError(f"{name} must be a valid identifier")
         if self.schema_version != SCHEMA_VERSION:
             raise ValueError("unsupported external result schema_version")
-        if self.status not in {"completed", "failed", "blocked", "cancelled"}:
+        if not isinstance(self.status, str) or self.status not in {"completed", "failed", "blocked", "cancelled"}:
             raise ValueError("unsupported external result status")
         _timestamp(self.completed_at, "completed_at")
         for name in ("provider_id", "tool_id"):
@@ -173,7 +198,7 @@ class ExternalTaskResultEnvelope:
         if not isinstance(self.summary, str) or len(self.summary) > 4000:
             raise ValueError("summary must be a string of at most 4000 characters")
         object.__setattr__(self, "artifacts", _refs(self.artifacts, "artifacts"))
-        object.__setattr__(self, "usage", _safe_json(dict(self.usage), max_bytes=8192))
+        object.__setattr__(self, "usage", _usage_data(self.usage))
         object.__setattr__(self, "provenance", _safe_json(dict(self.provenance), max_bytes=8192))
         error = self.error
         if isinstance(error, Mapping):
@@ -197,7 +222,7 @@ class ExternalTaskResultEnvelope:
             "tool_id": self.tool_id,
             "summary": self.summary,
             "artifacts": list(self.artifacts),
-            "usage": _safe_json(dict(self.usage), max_bytes=8192),
+            "usage": _usage_data(self.usage),
             "error": asdict(self.error) if self.error is not None else None,
             "provenance": _safe_json(dict(self.provenance), max_bytes=8192),
         }
