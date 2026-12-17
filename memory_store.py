@@ -543,7 +543,7 @@ class GeoLinkMemoryStore:
         functions: list[str] | None = None,
         research_brief: str = "",
         error: str = "",
-        sync_github: bool = True,
+        sync_github: bool = False,
     ) -> dict[str, Any]:
         """تسجيل نتيجة دورة كاملة للمنسّق وتحديث إحصاءات المشاريع والمهارات."""
         state = self.load(prefer_remote=False)
