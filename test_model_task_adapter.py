@@ -321,3 +321,46 @@ def test_trusted_provider_approval_is_bound_to_exact_task_id():
         handler(make_payload(preferred_provider="gemini"), context=None)
     assert exc.value.error_code == "model.provider_approval_task_mismatch"
     assert gateway.calls == []
+
+
+def test_task_scoped_approval_resolver_routes_multiple_tasks_safely():
+    gateway = FakeGateway()
+    issued = []
+
+    def resolve(request):
+        approval = TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"deepseek"}), True,
+        )
+        issued.append(request.task_id)
+        return approval
+
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=resolve,
+        provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
+    )
+    handler(make_payload(preferred_provider="deepseek"), context=None)
+    second = make_payload(task_id="task-200", preferred_provider="deepseek")
+    handler(second, context=None)
+    assert issued == ["task-100", "task-200"]
+    assert [call["provider"] for call in gateway.calls] == ["deepseek", "deepseek"]
+
+
+def test_task_scoped_approval_resolver_fails_closed_on_wrong_task():
+    gateway = FakeGateway()
+
+    def resolve(request):
+        return TrustedProviderApproval(
+            "approval-wrong", "another-task", "policy-service",
+            frozenset({"deepseek"}), True,
+        )
+
+    handler = create_model_task_handler(
+        gateway, allow_paid_calls=True, trusted_approval_resolver=resolve,
+        provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="deepseek"), context=None)
+    assert exc.value.error_code == "model.provider_approval_task_mismatch"
+    assert gateway.calls == []
