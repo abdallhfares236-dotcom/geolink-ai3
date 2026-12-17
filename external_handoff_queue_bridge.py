@@ -49,8 +49,20 @@ class ExternalHandoffQueueBridge:
         self.authorize = authorize
         self.max_attempts = max_attempts
 
-    def submit(self, envelope: ExternalTaskEnvelope | Mapping[str, Any]) -> dict[str, Any]:
+    def submit(
+        self,
+        envelope: ExternalTaskEnvelope | Mapping[str, Any],
+        *,
+        authenticated_actor_id: str,
+    ) -> dict[str, Any]:
         parsed = validate_external_task(envelope)
+        if not isinstance(authenticated_actor_id, str) or not authenticated_actor_id.strip():
+            raise ExternalHandoffAuthorizationError("a trusted authenticated actor identity is required")
+        if authenticated_actor_id != parsed.actor_id:
+            raise ExternalHandoffAuthorizationError("envelope actor does not match authenticated transport identity")
+        if self.authenticate(authenticated_actor_id) is not True:
+            raise ExternalHandoffAuthorizationError("external actor authentication denied")
+
         record = self.handoff_store.receive(parsed)
         correlation_id = parsed.correlation_id
         actor_id = parsed.actor_id
@@ -63,17 +75,6 @@ class ExternalHandoffQueueBridge:
             return {"ok": True, "enqueued": False, "handoff": record, "job": None}
 
         if state == "received":
-            if self.authenticate(actor_id) is not True:
-                blocked = self.handoff_store.transition(
-                    correlation_id,
-                    expected_state="received",
-                    to_state="blocked",
-                    actor_id=actor_id,
-                    details={"reason_code": "authentication_denied"},
-                )
-                raise ExternalHandoffAuthorizationError(
-                    f"external actor authentication denied; handoff state is {blocked['state']}"
-                )
             if self.authorize(actor_id, parsed.request) is not True:
                 blocked = self.handoff_store.transition(
                     correlation_id,
@@ -98,12 +99,9 @@ class ExternalHandoffQueueBridge:
         if state != "authorized":
             raise HandoffConflict("handoff is not in a dispatchable state")
 
-        # Re-check caller authority on retries; an earlier authorization is not
-        # a permanent credential. Exceptions leave the handoff authorized.
-        if not authorized_this_call and (
-            self.authenticate(actor_id) is not True
-            or self.authorize(actor_id, parsed.request) is not True
-        ):
+        # Re-check task authorization on retries. Authentication was already
+        # bound to the trusted transport identity at the start of this call.
+        if not authorized_this_call and self.authorize(actor_id, parsed.request) is not True:
             blocked = self.handoff_store.transition(
                 correlation_id,
                 expected_state="authorized",
