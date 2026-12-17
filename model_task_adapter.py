@@ -75,8 +75,12 @@ def create_model_task_handler(
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
-        approval = trusted_approval
-        if trusted_approval_resolver is not None:
+        if getattr(context, "_geolink_approval_resolved", False) is True:
+            approval = getattr(context, "_geolink_approval", None)
+        else:
+            approval = trusted_approval
+        if (getattr(context, "_geolink_approval_resolved", False) is not True
+                and trusted_approval_resolver is not None):
             try:
                 approval = trusted_approval_resolver(request)
             except Exception:
