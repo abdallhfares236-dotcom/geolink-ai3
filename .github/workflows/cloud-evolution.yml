@@ -95,6 +95,18 @@ jobs:
           set -o pipefail
           python geolink_autonomous_night_shift.py | tee cloud-evolution-report.json
 
+      - name: Checkpoint SQLite memory before archiving
+        if: always()
+        run: |
+          if [ -f data/platform_memory.sqlite3 ]; then
+            python - <<'PY'
+          import sqlite3
+          connection = sqlite3.connect("data/platform_memory.sqlite3", timeout=15)
+          connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+          connection.close()
+          PY
+          fi
+
       - name: Preserve cloud memory and run report
         if: always()
         uses: actions/upload-artifact@v7.0.2
