@@ -71,7 +71,7 @@ def test_actual_overrun_is_recorded_without_hiding_budget_breach(tmp_path):
     settled = ledger.settle("reservation-1", actual_minor=450, settlement_ref="provider-bill-2")
     assert settled["state"] == "settled_overrun"
     assert ledger.summary(scope_type="run", scope_id="run-1")["over_budget"] is False
-    reserve(ledger, reservation_id="reservation-2", amount=200)
+    reserve(ledger, reservation_id="reservation-2", amount=150)
     over = ledger.settle("reservation-2", actual_minor=250, settlement_ref="provider-bill-3")
     assert over["state"] == "settled_overrun"
     assert ledger.summary(scope_type="run", scope_id="run-1")["over_budget"] is True
