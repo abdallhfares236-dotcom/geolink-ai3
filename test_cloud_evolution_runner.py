@@ -75,3 +75,25 @@ def test_nightly_adapter_forwards_provider_and_disables_commit_by_default():
     assert fake.kwargs["auto_commit"] is False
     assert fake.kwargs["goals"] == ["test goal", "test goal", "test goal"]
     assert result["requested_cycles"] == 3
+
+
+def test_provider_router_respects_gateway_allowlist():
+    result = select_optimal_provider_ucb1(
+        {
+            "unknown": {"runs": 100, "successes": 100},
+            "gemini": {"runs": 2, "successes": 1},
+            "deepseek": {"runs": 3, "successes": 2},
+        },
+        allowed_providers={"gemini", "deepseek"},
+    )
+    assert "unknown" not in result["scores"]
+    assert set(result["scores"]) == {"gemini", "deepseek"}
+
+
+def test_provider_router_falls_back_when_no_allowed_history_exists():
+    result = select_optimal_provider_ucb1(
+        {"unknown": {"runs": 100, "successes": 100}},
+        allowed_providers={"gemini", "openai", "groq", "deepseek"},
+    )
+    assert result["selected_provider"] == "gemini"
+    assert set(result["scores"]) == {"gemini"}
