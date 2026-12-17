@@ -496,3 +496,33 @@ def test_invalid_budget_backend_fails_before_runtime_database_creation(tmp_path,
         )
     assert not jobs_path.exists()
     assert not usage_path.exists()
+
+
+def test_worker_service_closes_injected_budget_backend(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    class ClosableLedger:
+        def __init__(self):
+            self.closed = 0
+        def configure_budget(self, **kwargs): pass
+        def reserve(self, **kwargs): pass
+        def settle(self, *args, **kwargs): pass
+        def release(self, *args, **kwargs): pass
+        def summary(self, **kwargs): pass
+        def close(self): self.closed += 1
+
+    ledger = ClosableLedger()
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "close-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "close-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {},
+        settlement_resolver=lambda request, provider, result: {},
+        trusted_approval_resolver=lambda request: None,
+    )
+    service.close()
+    assert ledger.closed == 1
