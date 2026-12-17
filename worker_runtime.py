@@ -11,7 +11,8 @@ import re
 import threading
 from typing import Any, Callable
 
-from task_queue import LeaseError, SQLiteTaskQueue
+from task_queue import LeaseError
+from queue_backend import QueueBackend
 
 
 _WORKER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -124,9 +125,10 @@ class WorkerRegistry:
 class WorkerDispatcher:
     """Claims only supported jobs and invokes their registered trusted handlers."""
 
-    def __init__(self, queue: SQLiteTaskQueue, registry: WorkerRegistry) -> None:
-        if not isinstance(queue, SQLiteTaskQueue):
-            raise TypeError("queue must be a SQLiteTaskQueue")
+    def __init__(self, queue: QueueBackend, registry: WorkerRegistry) -> None:
+        required = ("enqueue", "claim_next", "heartbeat", "complete", "fail", "get", "list_jobs")
+        if any(not callable(getattr(queue, name, None)) for name in required):
+            raise TypeError("queue must implement the QueueBackend contract")
         if not isinstance(registry, WorkerRegistry):
             raise TypeError("registry must be a WorkerRegistry")
         self.queue = queue
