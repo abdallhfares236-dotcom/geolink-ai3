@@ -24,6 +24,7 @@ def create_model_task_handler(
     temperature: float = 0.2, allow_paid_calls: bool = False,
     trusted_approval: TrustedProviderApproval | None = None,
     provider_registry: ProviderRegistry | None = None,
+    provider_gateways: dict[str, Any] | None = None,
     usage_ledger: Any | None = None,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Create a trusted handler. The legacy boolean alone never authorizes paid calls."""
@@ -46,6 +47,10 @@ def create_model_task_handler(
     registry = provider_registry if provider_registry is not None else ProviderRegistry()
     if not isinstance(registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
+    gateways = {} if provider_gateways is None else dict(provider_gateways)
+    if any(not isinstance(key, str) or not callable(getattr(value, "generate", None))
+           for key, value in gateways.items()):
+        raise TypeError("provider_gateways must map provider ids to gateway adapters")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload, dict) or set(payload) != {"task_request"}:
@@ -81,9 +86,11 @@ def create_model_task_handler(
                     else "model.provider_policy_denied")
             raise ModelTaskExecutionError(code) from None
 
-        # Resolve policy and credential presence before any gateway call.
-        response = gateway.generate(prompt=request.objective, system_prompt=system_prompt,
-                                    provider=selected.provider_id, temperature=temperature)
+        # Resolve policy and credential presence before any gateway call. Provider-specific
+        # adapters (notably Ollama) are selected explicitly; no implicit cloud fallback.
+        selected_gateway = gateways.get(selected.provider_id, gateway)
+        response = selected_gateway.generate(prompt=request.objective, system_prompt=system_prompt,
+                                              provider=selected.provider_id, temperature=temperature)
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True
             if selected.requires_credential:
