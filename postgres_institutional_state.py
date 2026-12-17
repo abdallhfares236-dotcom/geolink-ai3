@@ -335,7 +335,7 @@ class PostgreSQLInstitutionalStateStore:
             if current["owner_id"] != owner_id and not current["expired"]:
                 return None
             generation = current["fencing_generation"]
-            if current["owner_id"] != owner_id:
+            if current["expired"]:
                 generation += 1
             conn.execute(text("""
                 UPDATE geolink_scheduler_leases
