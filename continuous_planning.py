@@ -234,12 +234,22 @@ class ContinuousPlanningEngine:
                     {"step_id": s.step_id, **states[s.step_id]} for s in plan.steps
                 ]}
 
-    def dispatch_ready(self, goal_id: str) -> dict[str, Any]:
+    def dispatch_ready(self, goal_id: str, *, max_parallel_steps: int = 4) -> dict[str, Any]:
         goal_id = self._goal_id(goal_id)
+        if (not isinstance(max_parallel_steps, int) or isinstance(max_parallel_steps, bool)
+                or not 1 <= max_parallel_steps <= 64):
+            raise ValueError("max_parallel_steps must be an integer between 1 and 64")
         goal, plan, revision = self._active(goal_id)
         snapshot = self._snapshot(goal_id, plan, revision)
         completed = {x["step_id"] for x in snapshot["steps"] if x["status"] == "completed"}
-        scheduled = self.manager.enqueue_ready_steps(plan, completed_step_ids=completed)
+        already_scheduled = {x["step_id"] for x in snapshot["steps"] if x.get("job_id")}
+        active_count = sum(x["status"] in {"queued", "running"} for x in snapshot["steps"])
+        available_slots = max(0, max_parallel_steps - active_count)
+        scheduled = self.manager.enqueue_ready_steps(
+            plan, completed_step_ids=completed,
+            already_scheduled_step_ids=already_scheduled,
+            max_new_steps=available_slots,
+        ) if available_slots else []
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
