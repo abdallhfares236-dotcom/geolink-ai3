@@ -163,3 +163,17 @@ def test_postgres_budget_ledger_integrates_with_model_task_gate(pg_ledger):
     }}, context=None)
     assert result["status"] == "completed"
     assert pg_ledger.summary(scope_type="project", scope_id="pg-project")["spent_minor"] == 75
+
+
+def test_postgres_budget_release_is_idempotent(pg_ledger):
+    pg_ledger.configure_budget(scope_type="project", scope_id="project-release",
+                               limit_minor=200, currency="USD", policy_ref="policy-release")
+    pg_ledger.reserve(
+        reservation_id="reserve-release", task_id="task-release",
+        scopes={"project": "project-release"}, amount_minor=100,
+        currency="USD", quote_ref="quote-release",
+    )
+    first = pg_ledger.release("reserve-release", reason_code="verified_no_charge")
+    replay = pg_ledger.release("reserve-release", reason_code="verified_no_charge")
+    assert first["state"] == replay["state"] == "released"
+    assert pg_ledger.summary(scope_type="project", scope_id="project-release")["reserved_minor"] == 0
