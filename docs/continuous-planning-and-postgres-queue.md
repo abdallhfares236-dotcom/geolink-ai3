@@ -18,7 +18,7 @@
 - `queue_backend.py` يحدد العقد البنيوي المشترك.
 - `SQLiteTaskQueue` يبقى خيار التطوير المحلي على مضيف واحد، وليس طابوراً موزعاً.
 - `PostgreSQLTaskQueue` يستخدم معاملات PostgreSQL و`FOR UPDATE SKIP LOCKED` لتوزيع المطالبات بين العمال، ومفتاح idempotency فريداً، وlease token fencing، ومهل ملكية محسوبة بساعة قاعدة البيانات، وتحديثات ذرية للحالات.
-- عند إعادة استخدام مفتاح idempotency بمحتوى مختلف، يرفض PostgreSQL العملية.
+- عند إعادة استخدام مفتاح idempotency بمحتوى مختلف، يرفض كلا الطابورين PostgreSQL وSQLite العملية؛ لا يتحول المفتاح نفسه إلى مهمة مختلفة بصمت.
 - يتطلب PostgreSQL، وSQLAlchemy 2، وpsycopg 3. لا توجد أسرار أو عناوين اتصال داخل payloads.
 
 إعداد عامل PostgreSQL:
