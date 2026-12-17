@@ -238,6 +238,7 @@ def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_pat
     monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-test-1")
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-test-1")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "paid-approved-task")
     monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
 
     from worker_service import build_default_service
