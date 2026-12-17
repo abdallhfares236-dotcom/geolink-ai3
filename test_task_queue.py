@@ -149,3 +149,35 @@ def test_fencing_token_rejects_stale_same_worker_attempt(tmp_path):
     )
     assert completed["status"] == "completed"
     assert completed["result"] == {"current": True}
+
+
+def test_existing_queue_schema_migrates_fencing_token_column(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "legacy-jobs.sqlite3")
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE geolink_jobs (
+                id TEXT PRIMARY KEY,
+                task_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL,
+                available_at REAL NOT NULL,
+                lease_owner TEXT,
+                lease_until REAL,
+                result_json TEXT,
+                last_error TEXT,
+                idempotency_key TEXT UNIQUE,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+
+    SQLiteTaskQueue(path)
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(geolink_jobs)")}
+    assert "lease_token" in columns
