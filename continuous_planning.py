@@ -6,7 +6,6 @@ truth. Replans create a new immutable revision and carry forward verified comple
 """
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import re
 import sqlite3
@@ -234,7 +233,12 @@ class ContinuousPlanningEngine:
                     "INSERT OR IGNORE INTO geolink_plan_jobs VALUES(?,?,?,?,?)",
                     (goal_id, revision, item["step_id"], item["job"]["id"], now),
                 )
-            refreshed = self._snapshot(goal_id, plan, revision)
+            conn.commit()
+        # Read queue mappings only after their transaction is committed; a second
+        # connection cannot observe the uncommitted inserts above.
+        refreshed = self._snapshot(goal_id, plan, revision)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "UPDATE geolink_plan_revisions SET status=? WHERE goal_id=? AND revision=?",
                 (refreshed["status"], goal_id, revision),
