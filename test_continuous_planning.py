@@ -1,0 +1,91 @@
+from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
+from continuous_planning import ContinuousPlanningEngine
+from task_queue import SQLiteTaskQueue
+from worker_runtime import WorkerDefinition, WorkerRegistry
+
+
+def _engine(tmp_path):
+    queue = SQLiteTaskQueue(str(tmp_path / "queue.sqlite3"))
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition(
+            worker_id="worker_a", name="Worker A", role="general",
+            task_types=("work.task",), model_provider="mock",
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    manager = AgentTeamManager(workers, queue)
+    manager.register_team(TeamDefinition("core_team", "Core team", ("worker_a",)))
+    engine = ContinuousPlanningEngine(manager, str(tmp_path / "plans.sqlite3"))
+    return queue, engine
+
+
+def _builder(objective, context):
+    return (
+        TeamPlanStep("step_a", "worker_a", "work.task", {"objective": objective}),
+        TeamPlanStep("step_b", "worker_a", "work.task", {"objective": objective, "phase": 2},
+                     depends_on=("step_a",)),
+    )
+
+
+def test_goal_dispatches_only_dependency_roots(tmp_path):
+    queue, engine = _engine(tmp_path)
+    state = engine.create_goal("goal_alpha", "Build a durable service", "core_team", _builder)
+    assert state["status"] == "queued"
+    assert [s["status"] for s in state["steps"]] == ["queued", "waiting"]
+    assert len(queue.list_jobs()) == 1
+
+
+def test_refresh_unlocks_dependents_only_from_completed_queue_record(tmp_path):
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_alpha", "Build a durable service", "core_team", _builder)
+    job = queue.claim_next("worker-host-1", task_types=("work.task",))
+    assert job is not None
+    queue.complete(job["id"], "worker-host-1", {"verified": True},
+                   lease_token=job["lease_token"])
+    state = engine.dispatch_ready("goal_alpha")
+    assert [s["status"] for s in state["steps"]] == ["completed", "queued"]
+    assert len(queue.list_jobs()) == 2
+
+
+def test_advance_replans_after_failure_and_preserves_verified_completion(tmp_path):
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_alpha", "Build a durable service", "core_team", _builder)
+    first = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.complete(first["id"], "worker-host-1", {"verified": True},
+                   lease_token=first["lease_token"])
+    engine.dispatch_ready("goal_alpha")
+    second = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.fail(second["id"], "worker-host-1", "transient failure",
+               retryable=False, lease_token=second["lease_token"])
+
+    def revised_builder(objective, context):
+        assert context["verified_completed_step_ids"] == ["step_a"]
+        return (
+            TeamPlanStep("step_a", "worker_a", "work.task", {"objective": objective}),
+            TeamPlanStep("step_b", "worker_a", "work.task", {"objective": objective, "revised": True},
+                         depends_on=("step_a",)),
+        )
+
+    state = engine.advance("goal_alpha", revised_builder)
+    assert state["revision"] == 2
+    assert state["status"] == "queued"
+    assert [s["status"] for s in state["steps"]] == ["completed", "queued"]
+    assert len(queue.list_jobs()) == 3
+    events = engine.list_events("goal_alpha")
+    assert any(event["event_type"] == "plan_replanned" for event in events)
+
+
+def test_replan_cannot_drop_a_completed_step(tmp_path):
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_alpha", "Build a durable service", "core_team", _builder)
+    first = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.complete(first["id"], "worker-host-1", {"verified": True},
+                   lease_token=first["lease_token"])
+
+    def invalid_builder(objective, context):
+        return (TeamPlanStep("step_b", "worker_a", "work.task", {"objective": objective}),)
+
+    import pytest
+    with pytest.raises(Exception, match="retain every verified completed"):
+        engine.replan("goal_alpha", invalid_builder, reason="recover safely")
