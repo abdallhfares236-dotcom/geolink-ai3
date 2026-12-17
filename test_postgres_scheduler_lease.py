@@ -136,6 +136,16 @@ def test_institutional_lease_compatibility_methods_delegate(scheduler_leases):
         scheduler_name="planner-compat", owner_id="host-a",
         fencing_generation=generation,
     )
+    # A repeated release is harmless while the same generation remains current.
+    assert scheduler_leases.release_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-a",
+        fencing_generation=generation,
+    )
+    replacement = scheduler_leases.acquire_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-b", lease_seconds=30,
+    )
+    assert replacement is not None
+    assert replacement["fencing_generation"] == generation + 1
     assert not scheduler_leases.release_scheduler_lease(
         scheduler_name="planner-compat", owner_id="host-a",
         fencing_generation=generation,
