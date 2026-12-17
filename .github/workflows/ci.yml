@@ -7,6 +7,7 @@ on:
       - feature/economic-intelligence-engine
       - feature/institutional-continuity-system
       - feature/safe-institutional-hardening-2026-12-17
+      - feature/persistent-memory-and-autonomy-phase-2
   pull_request:
     branches:
       - main
@@ -37,3 +38,10 @@ jobs:
         run: python -m compileall -q .
       - name: Run offline test suite
         run: python -m pytest -q
+      - name: Execute guarded cloud evolution dry run
+        env:
+          EVOLUTION_DRY_RUN: "true"
+          EVOLUTION_CYCLES: "2"
+          EVOLUTION_GOAL: "CI cloud evolution integration check"
+          GEOLINK_MEMORY_DB: ${{ runner.temp }}/geolink-memory.sqlite3
+        run: python geolink_autonomous_night_shift.py

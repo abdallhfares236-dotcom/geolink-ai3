@@ -10,6 +10,7 @@ services:
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
+      GEOLINK_MEMORY_DB: /app/data/platform_memory.sqlite3
     volumes:
       - geolink_workspace:/app/workspace_data
       - geolink_skills:/app/custom_skills

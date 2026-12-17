@@ -44,7 +44,7 @@ docker compose version
 ## 3. Deploy the development branch
 
 ```bash
-git clone --branch recovery/phase-0-1-baseline --single-branch https://github.com/abdallhfares236-dotcom/geolink-ai3.git
+git clone --branch main --single-branch https://github.com/abdallhfares236-dotcom/geolink-ai3.git
 cd geolink-ai3
 docker compose up -d --build
 docker compose ps
