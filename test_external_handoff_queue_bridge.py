@@ -111,6 +111,20 @@ def test_duplicate_submit_does_not_create_another_job(tmp_path):
     assert len(queue.list_jobs()) == 1
 
 
+def test_duplicate_submit_returns_original_job_while_worker_is_running(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+    envelope = make_envelope()
+    first = bridge.submit(envelope, authenticated_actor_id="external-actor")
+    claimed = queue.claim_next("replay-test-worker")
+
+    replay = bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    assert replay["enqueued"] is False
+    assert replay["job"]["id"] == first["job"]["id"] == claimed["id"]
+    assert replay["job"]["status"] == "running"
+    assert len(queue.list_jobs()) == 1
+
+
 def test_dispatched_duplicate_fails_closed_if_original_queue_job_is_missing(tmp_path):
     bridge, store, queue = make_bridge(tmp_path)
     envelope = make_envelope()
