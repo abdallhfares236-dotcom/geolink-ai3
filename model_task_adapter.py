@@ -89,8 +89,16 @@ def create_model_task_handler(
         # Resolve policy and credential presence before any gateway call. Provider-specific
         # adapters (notably Ollama) are selected explicitly; no implicit cloud fallback.
         selected_gateway = gateways.get(selected.provider_id, gateway)
-        response = selected_gateway.generate(prompt=request.objective, system_prompt=system_prompt,
-                                              provider=selected.provider_id, temperature=temperature)
+        gateway_args = {
+            "prompt": request.objective,
+            "system_prompt": system_prompt,
+            "provider": selected.provider_id,
+            "temperature": temperature,
+        }
+        if selected.requires_credential:
+            # One HTTP attempt only: a timeout/5xx may be an ambiguous billable outcome.
+            gateway_args["max_retries"] = 1
+        response = selected_gateway.generate(**gateway_args)
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True
             if selected.requires_credential:
