@@ -34,6 +34,17 @@ def load_factory(specification: str) -> Callable[[], BackgroundApplication]:
 
 
 def main() -> int:
+    # Install handlers before importing or constructing the application. A host
+    # shutdown during slow adapter/database initialization must not kill the
+    # process before it can release resources cleanly.
+    stop_requested = threading.Event()
+
+    def request_shutdown(_signum: int, _frame: Any) -> None:
+        stop_requested.set()
+
+    signal.signal(signal.SIGTERM, request_shutdown)
+    signal.signal(signal.SIGINT, request_shutdown)
+
     specification = os.getenv("GEOLINK_BACKGROUND_FACTORY", "").strip()
     if not specification:
         raise RuntimeError("GEOLINK_BACKGROUND_FACTORY is required")
@@ -42,15 +53,15 @@ def main() -> int:
     if not isinstance(app, BackgroundApplication):
         raise TypeError("background factory must return BackgroundApplication")
 
-    stop_requested = threading.Event()
+    if stop_requested.is_set():
+        close = getattr(app.worker_service, "close", None)
+        if callable(close):
+            close()
+        print("GeoLink background application stopped during startup")
+        return 0
+
     failures: list[BaseException] = []
     result: dict[str, Any] = {}
-
-    def request_shutdown(_signum: int, _frame: Any) -> None:
-        stop_requested.set()
-
-    signal.signal(signal.SIGTERM, request_shutdown)
-    signal.signal(signal.SIGINT, request_shutdown)
 
     def run() -> None:
         try:
