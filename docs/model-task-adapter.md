@@ -70,9 +70,12 @@ dispatcher.dispatch_once("runtime-1")
 
 The worker service accepts paid-provider approval only through trusted deployment
 configuration: `GEOLINK_ALLOW_PAID_CALLS=true`, `GEOLINK_PROVIDER_APPROVAL_ID`,
-`GEOLINK_PROVIDER_APPROVED_BY`, and a comma-separated
-`GEOLINK_APPROVED_PROVIDERS` allowlist. Missing any field means no approval is
-constructed and paid calls remain denied. These environment values must be managed
+`GEOLINK_PROVIDER_APPROVED_BY`, `GEOLINK_PROVIDER_APPROVAL_TASK_ID`, and a
+comma-separated `GEOLINK_APPROVED_PROVIDERS` allowlist. The approval is bound to
+that exact task ID; it cannot authorize a different queued task. Missing any field
+means no approval is constructed and paid calls remain denied. These environment values must be managed
 by an authenticated operator/deployment secret manager; they are not user task input.
-This is a deployment-injected approval boundary, not yet a full interactive approval
-workflow or identity provider.
+This is a deployment-injected, single-task approval boundary, not yet a durable
+per-project approval store, interactive approval workflow, or identity provider. The
+long-running default worker should remain in mock/local mode unless an operator
+intentionally scopes an approval to the exact task being dispatched.
