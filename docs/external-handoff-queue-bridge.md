@@ -34,3 +34,22 @@ If queue insertion fails, the handoff remains `authorized` and can be retried. I
 - The bridge also exposes `refresh_status(envelope, authenticated_actor_id=...)`. It looks up the job by its stable idempotency key and reconciles `dispatched/running/completed/failed` handoff states against the worker queue's authoritative record. It can repair the journal if queue insertion committed but the dispatch transition did not. Status reads require the same trusted identity and task authorization checks.
 
 The bridge does not execute tasks, call model providers, or create billing events. A route such as `research.task -> ai.task` must be explicitly configured by the application and should only be used when the selected worker handler supports the request contract.
+
+## Binding the bridge to the running worker service
+
+Applications should prefer `WorkerService.create_external_handoff_bridge(...)`
+over constructing the bridge with an arbitrary queue. The factory binds the
+bridge to the exact `SQLiteTaskQueue` owned by the service dispatcher and
+validates every resolved queue task type against that dispatcher's
+`WorkerRegistry`.
+
+If `task_type_routes` is omitted, the external task type must exactly match a
+registered queue task type. If a mapping is supplied, every external type must
+have an explicit mapping and the mapped type must already be registered.
+Unknown or unregistered routes fail closed. Authentication and project/task
+authorization remain injected by the hosting transport; the factory does not
+invent an identity provider or grant access.
+
+A successful submit can therefore be consumed by the same `WorkerService`
+instance without manually copying jobs between queues. Status refresh still
+requires the original authenticated actor and current authorization.
