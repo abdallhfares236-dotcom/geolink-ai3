@@ -103,3 +103,43 @@ def test_provider_router_falls_back_when_no_allowed_history_exists():
     )
     assert restricted["selected_provider"] == "deepseek"
     assert set(restricted["scores"]) == {"deepseek"}
+
+
+def test_cloud_runner_dry_run_never_initializes_orchestrator(monkeypatch):
+    import cloud_evolution_runner as runner
+
+    class FakeMemoryStore:
+        def __init__(self):
+            self.logged = None
+
+        def load(self, prefer_remote=False):
+            return {"run_history": []}
+
+        def get_provider_stats(self, prefer_remote=False):
+            return {"unknown": {"runs": 20, "successes": 20}}
+
+        def get_evolution_report(self, prefer_remote=False):
+            return {"first_pass_success_rate": 0.5}
+
+        def update_hypotheses_state(self, results, sync_github=False):
+            return {"ok": True}
+
+        def sync_training_log(self, log_payload, skills_added=None, sync_github=False):
+            self.logged = log_payload
+            return {"ok": True}
+
+    fake_store = FakeMemoryStore()
+    monkeypatch.setattr(runner, "GeoLinkMemoryStore", lambda: fake_store)
+    monkeypatch.setenv("EVOLUTION_DRY_RUN", "true")
+    monkeypatch.setenv("EVOLUTION_CYCLES", "2")
+    monkeypatch.setenv("EVOLUTION_GOAL", "offline dry run validation")
+
+    result = runner.run_cloud_evolution_pipeline()
+
+    assert result["ok"] is True
+    assert result["status"] == "dry_run"
+    assert result["model_calls_enabled"] is False
+    assert result["auto_commit"] is False
+    assert result["cycles_planned"] == 2
+    assert result["selected_provider"] in {"gemini", "openai", "groq", "deepseek"}
+    assert fake_store.logged["status"] == "dry_run"
