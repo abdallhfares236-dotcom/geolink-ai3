@@ -244,6 +244,10 @@ class PostgreSQLTaskQueue:
             row = conn.execute(text("SELECT * FROM geolink_jobs WHERE id=:id"), {"id": job_id}).mappings().first()
         return self._decode(row)
 
+    def close(self) -> None:
+        """Dispose pooled PostgreSQL connections when the worker process shuts down."""
+        self.engine.dispose()
+
     def list_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not isinstance(limit, int):
             raise ValueError("limit must be an integer")
