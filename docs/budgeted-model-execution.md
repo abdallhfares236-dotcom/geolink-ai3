@@ -5,7 +5,7 @@ It is an opt-in composition layer; it does not alter default worker behavior.
 
 ## Paid execution sequence
 
-1. Validate the task contract and bind the task to the injected trusted approval.
+1. Validate the task contract, require an explicit provider choice (never inherit an uninspected wrapped-handler default), and bind the task to the injected trusted approval.
 2. Resolve the provider through `ProviderRegistry`; the task cannot grant itself approval.
 3. Require a project scope and a trusted quote resolver result (amount in integer minor
    units, currency, and quote reference).
