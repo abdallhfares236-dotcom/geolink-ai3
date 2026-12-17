@@ -81,3 +81,273 @@ class GeminiGateway:
             contents=contents,
             config=cfg,
         )
+
+
+
+class ModelGateway:
+    """واجهة توافق موحدة لمهام GeoLink؛ تعمل محلياً دون مفاتيح وتدعم مزودات HTTPS المعروفة."""
+
+    PROVIDER_DEFAULTS = {
+        "gemini": ("gemini-2.5-flash", "https://generativelanguage.googleapis.com"),
+        "openai": ("gpt-4o-mini", "https://api.openai.com"),
+        "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
+        "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
+    }
+
+    def __init__(self, default_timeout: float = 25.0, default_max_retries: int = 3,
+                 backoff_base: float = 0.2, max_response_bytes: int = 1_000_000):
+        self.default_timeout = max(3.0, min(float(default_timeout), 60.0))
+        self.default_max_retries = max(1, min(int(default_max_retries), 5))
+        self.backoff_base = max(0.0, min(float(backoff_base), 2.0))
+        self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
+        self.providers = list(self.PROVIDER_DEFAULTS)
+        self.available_providers = list(self.PROVIDER_DEFAULTS)
+        self.clients = {}
+        self.provider_configs = {}
+
+    @staticmethod
+    def _provider_key(provider: str, explicit_key: str | None) -> str:
+        if explicit_key and explicit_key.strip():
+            return explicit_key.strip()
+        env_names = {
+            "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "openai": ("OPENAI_API_KEY",),
+            "groq": ("GROQ_API_KEY",),
+            "deepseek": ("DEEPSEEK_API_KEY",),
+        }
+        for env_name in env_names.get(provider, ()):
+            value = os.getenv(env_name, "").strip()
+            if value:
+                return value
+        return ""
+
+    @staticmethod
+    def _extract_text(provider: str, payload: dict[str, Any]) -> str:
+        if provider == "gemini":
+            candidates = payload.get("candidates") or []
+            if not candidates:
+                return ""
+            content = candidates[0].get("content") or {}
+            parts = content.get("parts") or []
+            return "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+        choices = payload.get("choices") or []
+        if not choices:
+            return ""
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "".join(str(item.get("text") or "") for item in content if isinstance(item, dict))
+        return ""
+
+    @staticmethod
+    def _extract_usage(provider: str, payload: dict[str, Any]) -> dict[str, int]:
+        """Normalize only documented token counters; absent counters stay absent."""
+        usage = payload.get("usageMetadata") if provider == "gemini" else payload.get("usage")
+        if not isinstance(usage, dict):
+            return {}
+        if provider == "gemini":
+            names = {
+                "input_tokens": "promptTokenCount",
+                "output_tokens": "candidatesTokenCount",
+                "total_tokens": "totalTokenCount",
+            }
+        else:
+            names = {
+                "input_tokens": "prompt_tokens",
+                "output_tokens": "completion_tokens",
+                "total_tokens": "total_tokens",
+            }
+        result: dict[str, int] = {}
+        for target, source in names.items():
+            value = usage.get(source)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                result[target] = value
+        if "total_tokens" not in result and "input_tokens" in result and "output_tokens" in result:
+            result["total_tokens"] = result["input_tokens"] + result["output_tokens"]
+        return result
+
+    def _request_provider(self, *, provider: str, api_key: str, prompt: str,
+                          system_prompt: str, model_name: str | None,
+                          temperature: float, timeout: float) -> dict[str, Any]:
+        import json
+        import time
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        default_model, base_url = self.PROVIDER_DEFAULTS[provider]
+        model = (model_name or default_model).strip()
+        if provider == "gemini":
+            query = urllib.parse.urlencode({"key": api_key})
+            url = f"{base_url}/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent?{query}"
+            body: dict[str, Any] = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": max(0.0, min(float(temperature), 2.0))},
+            }
+            if system_prompt:
+                body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+            headers = {"Content-Type": "application/json"}
+        else:
+            url = f"{base_url}/v1/chat/completions"
+            messages = ([{"role": "system", "content": system_prompt}] if system_prompt else [])
+            messages.append({"role": "user", "content": prompt})
+            body = {
+                "model": model, "messages": messages,
+                "temperature": max(0.0, min(float(temperature), 2.0)),
+            }
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+
+        parsed_url = urllib.parse.urlparse(url)
+        allowed_host = urllib.parse.urlparse(base_url).hostname
+        if parsed_url.scheme != "https" or parsed_url.hostname != allowed_host:
+            return {"ok": False, "error": "رفض عنوان مزود غير موثوق.", "retryable": False}
+
+        request = urllib.request.Request(
+            url=url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers=headers, method="POST",
+        )
+        started = time.perf_counter()
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                try:
+                    raw = response.read(self.max_response_bytes + 1)
+                except TypeError:
+                    raw = response.read()
+            if len(raw) > self.max_response_bytes:
+                return {"ok": False, "error": "تجاوز رد النموذج الحد الأقصى المسموح للحجم.", "retryable": False}
+            data = json.loads(raw.decode("utf-8")) if raw else {}
+            text = self._extract_text(provider, data)
+            if not text.strip():
+                return {"ok": False, "error": "أعاد مزود النموذج استجابة بلا نص.", "retryable": False}
+            usage = self._extract_usage(provider, data)
+            return {
+                "ok": True, "text": text, "provider": provider, "model": model,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+                "is_mock": False, **usage,
+            }
+        except urllib.error.HTTPError as exc:
+            retryable = exc.code in (408, 429, 500, 502, 503, 504)
+            return {"ok": False, "error": f"خطأ من مزود النموذج HTTP {exc.code}.",
+                    "status_code": exc.code, "retryable": retryable}
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {"ok": False, "error": f"تعذر الاتصال بمزود النموذج: {type(exc).__name__}.",
+                    "retryable": True}
+        except (ValueError, TypeError) as exc:
+            return {"ok": False, "error": f"تعذر تحليل استجابة مزود النموذج: {type(exc).__name__}.",
+                    "retryable": False}
+
+    def generate(self, *, prompt: str, system_prompt: str = "", provider: str = "gemini",
+                 api_key: str | None = None, base_url: str | None = None,
+                 model_name: str | None = None, temperature: float = 0.2,
+                 timeout: float | None = None, request_timeout: float | None = None,
+                 max_retries: int | None = None) -> dict[str, Any]:
+        """توليد موحد يعيد قاموساً ثابت البنية، مع Mock افتراضي عند غياب المفتاح."""
+        import time
+
+        # Validate the public request contract before selecting a provider or touching the network.
+        if not isinstance(provider, str) or not provider.strip():
+            return {"ok": False, "error": "يجب تحديد اسم مزود صالح.", "provider": None,
+                    "attempts": 0, "retryable": False}
+        selected = provider.strip().lower()
+        if not isinstance(prompt, str) or not prompt.strip():
+            return {"ok": False, "error": "يجب أن يكون prompt نصاً غير فارغ.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if not isinstance(system_prompt, str):
+            return {"ok": False, "error": "يجب أن يكون system_prompt نصاً.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if model_name is not None and (
+            not isinstance(model_name, str) or not model_name.strip()
+            or len(model_name) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in model_name)
+        ):
+            return {"ok": False, "error": "اسم النموذج غير صالح.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            return {"ok": False, "error": "temperature يجب أن تكون رقماً بين 0 و2.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        import math
+        if not math.isfinite(float(temperature)):
+            return {"ok": False, "error": "temperature يجب أن تكون قيمة رقمية منتهية.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        requested_timeout = timeout if timeout is not None else request_timeout
+        if requested_timeout is not None and (
+            isinstance(requested_timeout, bool)
+            or not isinstance(requested_timeout, (int, float))
+            or not math.isfinite(float(requested_timeout))
+        ):
+            return {"ok": False, "error": "timeout يجب أن يكون رقماً منتهياً.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if max_retries is not None and (
+            not isinstance(max_retries, int) or isinstance(max_retries, bool)
+            or not 1 <= max_retries <= 5
+        ):
+            return {"ok": False, "error": "max_retries يجب أن يكون عدداً صحيحاً بين 1 و5.",
+                    "provider": selected, "attempts": 0, "retryable": False}
+
+        if selected in ("mock", "local", "offline"):
+            return {"ok": True, "text": f"[MOCK:{selected}] {prompt}", "provider": selected,
+                    "model": model_name or "mock-model", "attempts": 0, "is_mock": True}
+        if selected not in self.PROVIDER_DEFAULTS:
+            return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
+                    "provider": selected, "attempts": 0, "retryable": False}
+
+        _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]
+        if base_url is not None:
+            supplied = str(base_url).strip().rstrip("/")
+            canonical = canonical_base_url.rstrip("/")
+            if supplied != canonical:
+                return {
+                    "ok": False,
+                    "error": "رُفض عنوان base_url؛ يجب استخدام عنوان المزود الرسمي فقط.",
+                    "provider": selected,
+                    "attempts": 0,
+                    "retryable": False,
+                }
+
+        key = self._provider_key(selected, api_key)
+        if not key:
+            return {
+                "ok": True, "text": f"[MOCK:{selected}] {prompt}", "provider": selected,
+                "model": model_name or self.PROVIDER_DEFAULTS[selected][0],
+                "attempts": 0, "is_mock": True,
+                "notice": "لم يُضبط مفتاح API؛ استُخدم وضع المحاكاة المحلي.",
+            }
+
+        safe_timeout = max(3.0, min(float(requested_timeout if requested_timeout is not None else self.default_timeout), 60.0))
+        attempts_limit = max(1, min(max_retries if max_retries is not None else self.default_max_retries, 5))
+        started = time.perf_counter()
+        last: dict[str, Any] = {}
+        for attempt in range(1, attempts_limit + 1):
+            last = self._request_provider(
+                provider=selected, api_key=key, prompt=str(prompt),
+                system_prompt=str(system_prompt or ""), model_name=model_name,
+                temperature=temperature, timeout=safe_timeout,
+            )
+            if last.get("ok"):
+                last["attempts"] = attempt
+                last["total_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+                return last
+            if not last.get("retryable") or attempt >= attempts_limit:
+                break
+            time.sleep(min(self.backoff_base * (2 ** (attempt - 1)), 1.0))
+
+        groq_key = os.getenv("GROQ_API_KEY", "").strip()
+        if selected == "gemini" and groq_key and last.get("retryable"):
+            fallback = self._request_provider(
+                provider="groq", api_key=groq_key, prompt=str(prompt),
+                system_prompt=str(system_prompt or ""), model_name=None,
+                temperature=temperature, timeout=safe_timeout,
+            )
+            if fallback.get("ok"):
+                fallback["attempts"] = attempts_limit + 1
+                fallback["fallback_from"] = "gemini"
+                fallback["total_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+                return fallback
+
+        return {
+            "ok": False, "error": last.get("error", "فشل استدعاء مزود النموذج."),
+            "provider": selected, "model": model_name or self.PROVIDER_DEFAULTS[selected][0],
+            "attempts": attempts_limit if last else 0,
+            "status_code": last.get("status_code"), "retryable": bool(last.get("retryable")),
+        }
