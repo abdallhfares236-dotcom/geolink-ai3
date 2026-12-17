@@ -25,6 +25,7 @@ from geolink_math_and_hypotheses import (
     select_optimal_provider_ucb1,
 )
 from memory_store import GeoLinkMemoryStore
+from model_gateway import ModelGateway
 
 
 def run_cloud_evolution_pipeline() -> dict[str, Any]:
@@ -43,7 +44,10 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
 
     # 1. اختيار المزود الأمثل رياضياً عبر خوارزمية UCB1
     provider_stats = store.get_provider_stats(prefer_remote=False)
-    ucb_decision = select_optimal_provider_ucb1(provider_stats)
+    ucb_decision = select_optimal_provider_ucb1(
+        provider_stats,
+        allowed_providers=ModelGateway.PROVIDER_DEFAULTS.keys(),
+    )
     selected_provider = ucb_decision["selected_provider"]
 
     # 2. التحقق الرياضي من الفرضيات الأساسية والإضافية وتحديث ثقتها في الذاكرة
