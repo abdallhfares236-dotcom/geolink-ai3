@@ -7,6 +7,7 @@ on:
       - feature/economic-intelligence-engine
       - feature/institutional-continuity-system
       - feature/safe-institutional-hardening-2026-12-17
+      - feature/persistent-memory-and-autonomy-phase-2
   pull_request:
     branches:
       - main
