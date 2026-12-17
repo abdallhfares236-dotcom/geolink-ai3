@@ -1,0 +1,163 @@
+import pytest
+
+from budget_ledger import BudgetLedger
+from budgeted_model_task_adapter import create_budgeted_model_task_handler
+from model_task_adapter import ModelTaskExecutionError, create_model_task_handler
+from provider_approval import TrustedProviderApproval
+from provider_registry import ProviderRegistry
+
+
+class FakeGateway:
+    def __init__(self, response=None, error=None):
+        self.response = response or {
+            "ok": True, "text": "Paid model result", "provider": "gemini",
+            "is_mock": False, "input_tokens": 10, "output_tokens": 5,
+        }
+        self.error = error
+        self.calls = []
+
+    def generate(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def payload(**changes):
+    request = {
+        "task_id": "task-budget-1", "task_type": "research.web",
+        "objective": "Research safely", "project_id": "project-budget-1",
+        "preferred_provider": "gemini",
+    }
+    request.update(changes)
+    return {"task_request": request}
+
+
+def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None):
+    gateway = gateway or FakeGateway()
+    ledger = BudgetLedger(str(tmp_path / "budgeted.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-budget-1",
+        limit_minor=1000, currency="USD", policy_ref="policy-1",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-1",
+        limit_minor=500, currency="USD", policy_ref="policy-1",
+    )
+    approval = TrustedProviderApproval(
+        "approval-budget-1", "task-budget-1", "operator-1",
+        frozenset({"gemini"}), True,
+    )
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", trusted_approval=approval,
+        allow_paid_calls=True, provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval=approval,
+        quote_resolver=quote or (lambda req, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "quote-1",
+        }),
+        settlement_resolver=settlement or (lambda req, provider, result: {
+            "actual_minor": 80, "settlement_ref": "settlement-1",
+        }),
+    )
+    return wrapped, ledger, gateway
+
+
+def test_paid_call_reserves_then_settles_project_and_run_budgets(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    result = handler(payload(), context=None)
+    assert result["status"] == "completed"
+    assert len(gateway.calls) == 1
+    project = ledger.summary(scope_type="project", scope_id="project-budget-1")
+    run = ledger.summary(scope_type="run", scope_id="task-budget-1")
+    assert project["reserved_minor"] == 0 and project["spent_minor"] == 80
+    assert run["reserved_minor"] == 0 and run["spent_minor"] == 80
+
+
+def test_missing_project_budget_fails_before_provider_call(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(project_id=None), context=None)
+    assert exc.value.error_code == "budget.project_scope_required"
+    assert gateway.calls == []
+
+
+def test_untrusted_legacy_budget_field_is_not_treated_as_a_quote(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(budget=0.01), context=None)
+    assert exc.value.error_code == "budget.use_trusted_quote_policy"
+    assert gateway.calls == []
+
+
+def test_missing_or_invalid_quote_blocks_paid_call(tmp_path):
+    handler, ledger, gateway = dependencies(
+        tmp_path, quote=lambda req, provider: {"amount_minor": 10, "currency": "USD"}
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(), context=None)
+    assert exc.value.error_code == "budget.invalid_trusted_quote"
+    assert gateway.calls == []
+
+
+def test_insufficient_budget_blocks_paid_call(tmp_path):
+    handler, ledger, gateway = dependencies(
+        tmp_path, quote=lambda req, provider: {
+            "amount_minor": 600, "currency": "USD", "quote_ref": "quote-large",
+        }
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(), context=None)
+    assert exc.value.error_code == "budget.reservation_denied"
+    assert gateway.calls == []
+
+
+def test_ambiguous_provider_exception_keeps_reservation_and_disables_retry(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path, gateway=FakeGateway(error=TimeoutError()))
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(), context=None)
+    assert exc.value.error_code == "model.provider_outcome_ambiguous"
+    assert exc.value.retryable is False
+    summary = ledger.summary(scope_type="project", scope_id="project-budget-1")
+    assert summary["reserved_minor"] == 100
+    assert summary["spent_minor"] == 0
+
+
+def test_settlement_failure_keeps_reservation_and_disables_retry(tmp_path):
+    handler, ledger, gateway = dependencies(
+        tmp_path, settlement=lambda req, provider, result: (_ for _ in ()).throw(RuntimeError())
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(), context=None)
+    assert exc.value.error_code == "budget.settlement_pending"
+    assert exc.value.retryable is False
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 100
+
+
+def test_task_payload_cannot_select_unapproved_provider(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(preferred_provider="openai"), context=None)
+    assert exc.value.error_code == "model.provider_policy_denied"
+    assert gateway.calls == []
+
+
+def test_local_mock_task_bypasses_money_reservation(tmp_path):
+    gateway = FakeGateway({
+        "ok": True, "text": "Local result", "provider": "mock", "is_mock": True,
+    })
+    handler, ledger, gateway = dependencies(tmp_path, gateway=gateway)
+    result = handler(payload(preferred_provider="mock"), context=None)
+    assert result["status"] == "completed"
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 0
+
+
+def test_trusted_resolvers_are_required():
+    with pytest.raises(TypeError):
+        create_budgeted_model_task_handler(
+            lambda p, c: {}, ledger=object(), provider_registry=object(),
+            trusted_approval=object(), quote_resolver=None, settlement_resolver=None,
+        )
