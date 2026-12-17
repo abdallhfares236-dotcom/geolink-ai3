@@ -239,6 +239,17 @@ class PostgreSQLTaskQueue:
                    "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
             return self._decode(updated)
 
+    def get_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
+        """Look up a durable job by its stable idempotency key."""
+        if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
+                or len(idempotency_key) > 200):
+            raise ValueError("idempotency_key must be a non-empty string of at most 200 characters")
+        with self.engine.connect() as conn:
+            row = conn.execute(text(
+                "SELECT * FROM geolink_jobs WHERE idempotency_key=:key"
+            ), {"key": idempotency_key}).mappings().first()
+        return self._decode(row)
+
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
             row = conn.execute(text("SELECT * FROM geolink_jobs WHERE id=:id"), {"id": job_id}).mappings().first()
