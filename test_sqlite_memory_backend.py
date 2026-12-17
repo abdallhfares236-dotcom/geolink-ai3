@@ -97,3 +97,39 @@ def test_sqlite_migration_fails_closed_on_corrupt_legacy_json(tmp_path):
         store.load(prefer_remote=False)
 
     assert legacy_path.read_text(encoding="utf-8") == "{broken-json"
+
+
+def test_memory_remote_reads_and_github_sync_are_opt_in(tmp_path):
+    class TrackingEvolver:
+        is_configured = True
+
+        def __init__(self):
+            self.read_calls = 0
+            self.write_calls = 0
+
+        def read_file(self, path):
+            self.read_calls += 1
+            return json.dumps({"projects": [{"id": "remote"}]}), "remote-sha"
+
+        def update_or_create_file(self, **kwargs):
+            self.write_calls += 1
+            return {"ok": True, "commit_sha": "remote-write-sha"}
+
+    evolver = TrackingEvolver()
+    store = GeoLinkMemoryStore(
+        evolver=evolver,
+        database_path=str(tmp_path / "platform_memory.sqlite3"),
+    )
+
+    state = store.load()
+    store.save(state)
+    store.sync_training_log({"status": "local-only"})
+    store.record_orchestration_run(
+        goal="local-only run",
+        target_file="geolink_evolved_skills.py",
+        ok=True,
+    )
+
+    assert evolver.read_calls == 0
+    assert evolver.write_calls == 0
+    assert store.load(prefer_remote=False)["run_history"]
