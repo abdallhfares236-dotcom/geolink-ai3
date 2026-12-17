@@ -123,4 +123,10 @@ def test_scheduler_lease_validates_identifiers_and_generation(scheduler_leases):
     with pytest.raises(ValueError):
         scheduler_leases.acquire("planner", "host-a", lease_seconds=float("nan"))
     with pytest.raises(ValueError):
+        scheduler_leases.acquire("planner", "host-a", lease_seconds=0.5)
+    with pytest.raises(ValueError):
+        scheduler_leases.acquire("planner", "host-a", lease_seconds=301)
+    # The shared contract accepts both inclusive boundaries without clamping.
+    assert scheduler_leases.acquire("planner", "host-a", lease_seconds=300) is not None
+    with pytest.raises(ValueError):
         scheduler_leases.is_current("planner", "host-a", 0)
