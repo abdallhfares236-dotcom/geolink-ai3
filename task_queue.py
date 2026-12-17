@@ -1,7 +1,9 @@
 """Persistent SQLite task queue with leases and idempotent enqueueing.
 
 This queue stores JSON payloads locally. Do not put credentials or secrets in payloads.
-It is a persistence/coordination primitive, not a sandbox or distributed workflow engine.
+Each claim receives a fencing token; heartbeat/complete/fail require that token.
+Public get/list views do not expose the token. This is not a sandbox or a distributed
+multi-host queue; use a shared transactional backend before scaling across hosts.
 """
 from __future__ import annotations
 
