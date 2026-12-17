@@ -8,6 +8,7 @@ stable queue idempotency key to recover safely from the enqueue/transition gap.
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping
+import re
 
 from external_handoff_store import ExternalHandoffStore, HandoffConflict
 from external_task_protocol import ExternalTaskEnvelope, validate_external_task
@@ -56,8 +57,7 @@ class ExternalHandoffQueueBridge:
         if (
             not isinstance(queue_task_type, str)
             or not queue_task_type.strip()
-            or len(queue_task_type) > 100
-            or any(not (char.isalnum() or char in "._-") for char in queue_task_type)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", queue_task_type)
         ):
             raise ValueError("route_task_type must return a safe registered queue task type")
         return queue_task_type
