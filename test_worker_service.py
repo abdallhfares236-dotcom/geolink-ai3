@@ -559,3 +559,16 @@ def test_specialist_model_handler_defaults_to_its_registered_provider():
     )
     assert result["status"] == "completed"
     assert gateway.calls[0]["provider"] == "ollama"
+
+
+def test_paid_specialist_model_requires_trusted_approval_and_budget():
+    import pytest
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    definition = WorkerDefinition(
+        "paid-specialist", "Paid specialist", "general",
+        ("ai.task",), ("analysis",), "gemini",
+    )
+    with pytest.raises(ValueError, match="budget enforcement"):
+        create_model_worker_handler(definition)
