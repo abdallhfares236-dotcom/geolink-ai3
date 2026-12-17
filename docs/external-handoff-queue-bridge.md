@@ -4,10 +4,11 @@
 
 ## Trust boundary
 
-The bridge requires a trusted `authenticated_actor_id` argument on every submission, plus two injected callbacks:
+The bridge requires a trusted `authenticated_actor_id` argument on every submission, plus three injected callbacks:
 
 - `authenticate(actor_id)`: must return the literal boolean `True` only after validating the authenticated transport/session principal.
 - `authorize(actor_id, task_request)`: must return the literal boolean `True` only when that actor may submit the requested task and project.
+- `route_task_type(external_task_type)`: must map the external task type to a safe, registered worker queue task type. This is deployment policy; do not pass arbitrary client task types directly to a worker registry.
 
 The bridge first requires an exact match between the trusted transport identity and the envelope's `actor_id`, then authenticates it before reading or creating a handoff record. A mismatch or failed authentication is rejected without persisting a handoff. Do not derive `authenticated_actor_id` from the untrusted envelope. Bind it to the actual server-verified session/token identity and authorization to server-side project/task policy.
 
@@ -16,7 +17,7 @@ The bridge first requires an exact match between the trusted transport identity 
 1. Validate the envelope and persist its metadata/digest as `received`.
 2. Authenticate and authorize; explicit denial moves the handoff to `blocked`.
 3. Persist `authorized` before attempting queue insertion.
-4. Enqueue the validated task using the stable key `handoff:<idempotency_key>`.
+4. Resolve the external task type through the trusted worker-route policy, then enqueue the validated task using the stable key `handoff:<idempotency_key>`.
 5. Persist `dispatched` after the queue accepts the task.
 
 If queue insertion fails, the handoff remains `authorized` and can be retried. If the queue insert commits but the lifecycle update fails, retrying uses the same queue idempotency key and recovers the existing job rather than creating a duplicate. Authority is rechecked on retries.
@@ -29,4 +30,4 @@ If queue insertion fails, the handoff remains `authorized` and can be retried. I
 - The journal and queue are separate SQLite databases. There is no cross-database atomic transaction and no exactly-once execution guarantee.
 - This implementation is single-host. Multi-host production needs a shared transactional queue/journal or an outbox/inbox design on one transactional database.
 - Task handlers must make external side effects idempotent; queue idempotency prevents duplicate enqueue, not duplicate side effects after worker lease expiry.
-- The bridge does not execute tasks, call model providers, or create billing events.
+- The bridge does not execute tasks, call model providers, or create billing events. A route such as `research.task -> ai.task` must be explicitly configured by the application and should only be used when the selected worker handler supports the request contract.
