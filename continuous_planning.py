@@ -290,9 +290,16 @@ class ContinuousPlanningEngine:
         try:
             proposed = tuple(builder(goal["objective"], context))
             plan = self.manager.create_plan(goal["team_id"], run_id, proposed)
-            new_ids = {s.step_id for s in plan.steps}
-            if not completed.issubset(new_ids):
+            new_by_id = {s.step_id: s for s in plan.steps}
+            old_by_id = {s.step_id: s for s in old_plan.steps}
+            if not completed.issubset(new_by_id):
                 raise PlanningError("replan must retain every verified completed step id")
+            for step_id in completed:
+                old_step, new_step = old_by_id[step_id], new_by_id[step_id]
+                if (old_step.worker_id, old_step.task_type, old_step.payload, old_step.depends_on) != (
+                    new_step.worker_id, new_step.task_type, new_step.payload, new_step.depends_on
+                ):
+                    raise PlanningError("replan cannot rewrite a verified completed step")
             serialized = self._serialize(plan)
         except Exception as exc:
             if isinstance(exc, PlanningError):
