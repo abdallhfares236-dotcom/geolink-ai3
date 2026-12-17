@@ -1,0 +1,14 @@
+version: 1
+layers:
+  - {id: interfaces_products, number: 1, name: User interfaces and products}
+  - {id: identity_sessions, number: 2, name: Identity, access, and session management}
+  - {id: cognitive_runtime, number: 3, name: Perception, context, and cognitive runtime}
+  - {id: orchestration, number: 4, name: Agent orchestration and team coordination}
+  - {id: model_gateway, number: 5, name: Model intelligence gateway and routing}
+  - {id: tools_connectors, number: 6, name: Tools, connectors, and integration}
+  - {id: execution_workflows, number: 7, name: Task execution, queues, and durable workflows}
+  - {id: memory_knowledge, number: 8, name: Memory, knowledge, and institutional state}
+  - {id: research_innovation, number: 9, name: Research, experimentation, and innovation}
+  - {id: evaluation_observability, number: 10, name: Evaluation, observability, and evidence}
+  - {id: security_governance, number: 11, name: Security, governance, and human approvals}
+  - {id: infrastructure, number: 12, name: Infrastructure, data, and deployment}
