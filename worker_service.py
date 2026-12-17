@@ -22,6 +22,7 @@ from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from task_queue import SQLiteTaskQueue
+from postgres_task_queue import PostgreSQLTaskQueue
 from usage_ledger import UsageLedger
 from worker_runtime import (
     WorkerDefinition,
@@ -247,7 +248,16 @@ def build_default_service(
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
-    queue = SQLiteTaskQueue(database_path)
+    queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    if queue_backend == "postgresql":
+        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+        if not database_url:
+            raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL queue mode")
+        queue = PostgreSQLTaskQueue(database_url)
+    elif queue_backend == "sqlite":
+        queue = SQLiteTaskQueue(database_path)
+    else:
+        raise ValueError("GEOLINK_QUEUE_BACKEND must be sqlite or postgresql")
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
