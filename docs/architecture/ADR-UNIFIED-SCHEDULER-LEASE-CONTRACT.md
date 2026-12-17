@@ -33,18 +33,23 @@ CREATE TABLE geolink_scheduler_leases (
 
 ## Remaining contract drift
 
-The schema collision is no longer present at the inspected heads, but the implementations are still duplicated and their public contracts are not yet unified:
+The schema collision is no longer present at the inspected heads. A follow-up implementation on PR #27 has now aligned its duration policy and added compatibility method names:
 
-| Concern | PR #25 | PR #27 |
+- PR #27 now rejects non-finite values and values outside the strict inclusive 1–300 second range, matching PR #25.
+- PR #27 now exposes `acquire_scheduler_lease(...)`, `renew_scheduler_lease(...)`, and `release_scheduler_lease(...)` wrappers in addition to its original short method names.
+- The wrappers delegate to PR #27's existing methods; they do not yet eliminate the duplicate lease algorithm.
+- The returned dictionary retains canonical database keys and the legacy `lease_until` / `heartbeat_at` aliases.
+
+| Concern | PR #25 | PR #27 current head |
 |---|---|---|
-| Public acquire | `acquire_scheduler_lease(...)` | `acquire(...)` |
-| Public renew | `renew_scheduler_lease(...)` | `renew(...)` |
-| Public release | `release_scheduler_lease(...)` | `release(...)` |
+| Canonical acquire API | `acquire_scheduler_lease(...)` | compatibility wrapper plus `acquire(...)` |
+| Canonical renew API | `renew_scheduler_lease(...)` | compatibility wrapper plus `renew(...)` |
+| Canonical release API | `release_scheduler_lease(...)` | compatibility wrapper plus `release(...)` |
 | Current-owner check | enforced in protected write / lease methods | explicit `is_current(...)` |
-| Lease duration | strict finite 1–300 seconds | finite then silently clamped to 1–3600 seconds |
+| Lease duration | strict finite 1–300 seconds | strict finite 1–300 seconds |
 | Return shape | institutional state result | canonical fields plus legacy aliases |
 
-The duration mismatch is a real behavioral inconsistency. A caller supplying an excessive or too-short lease duration may be rejected by one adapter and silently normalized by the other. This must be standardized before treating the adapters as interchangeable.
+The public naming and duration drift are reduced, but the underlying implementations remain duplicated. The remaining architectural task is to make one implementation authoritative and have both entry points delegate to it. The new compatibility tests are present; CI is being rerun against the updated PR #27 head.
 
 ## Decision
 
