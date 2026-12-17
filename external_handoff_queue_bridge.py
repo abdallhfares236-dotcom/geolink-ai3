@@ -13,6 +13,7 @@ import re
 from external_handoff_store import ExternalHandoffStore, HandoffConflict
 from external_task_protocol import ExternalTaskEnvelope, validate_external_task
 from queue_backend import QueueBackend
+from task_queue import TaskQueueError
 
 
 class ExternalHandoffAuthorizationError(PermissionError):
@@ -254,12 +255,15 @@ class ExternalHandoffQueueBridge:
 
         queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
         task_payload = self._queue_payload(parsed)
-        queued = self.task_queue.enqueue(
-            queue_task_type,
-            task_payload,
-            idempotency_key=f"handoff:{parsed.idempotency_key}",
-            max_attempts=self.max_attempts,
-        )
+        try:
+            queued = self.task_queue.enqueue(
+                queue_task_type,
+                task_payload,
+                idempotency_key=f"handoff:{parsed.idempotency_key}",
+                max_attempts=self.max_attempts,
+            )
+        except TaskQueueError:
+            raise HandoffConflict("idempotency key conflicts with existing task content") from None
         self._verify_queue_job(queued.get("job"), parsed, queue_task_type)
         try:
             record = self.handoff_store.transition(
