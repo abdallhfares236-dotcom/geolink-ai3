@@ -87,6 +87,7 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
         memory_store=store,
         auto_commit=False,
         provider=selected_provider,
+        cycles=cycles,
     )
 
     # 6. حساب زخم التطور الأسي (EMA) وتحديث سجل التدريب الشامل
