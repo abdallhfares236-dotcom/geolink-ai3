@@ -243,3 +243,65 @@ def test_ollama_is_allowed_without_paid_provider_authorization():
     result = handler(make_payload(preferred_provider="ollama"), context=None)
     assert result["status"] == "completed"
     assert gateway.calls[0]["provider"] == "ollama"
+
+
+def test_task_metadata_cannot_authorize_paid_provider():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(
+        gateway,
+        provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(
+            preferred_provider="gemini",
+            metadata={"allowed_providers": ["gemini"], "allow_paid_calls": True},
+        ), context=None)
+    assert exc.value.error_code == "model.paid_provider_not_authorized"
+    assert gateway.calls == []
+
+
+def test_trusted_approval_must_allow_exact_provider_and_credentials():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-4", "operator-1", frozenset({"openai"}), True
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="gemini"), context=None)
+    assert exc.value.error_code == "model.provider_policy_denied"
+    assert gateway.calls == []
+
+    missing_key_handler = create_model_task_handler(
+        gateway,
+        trusted_approval=TrustedProviderApproval(
+            "approval-5", "operator-1", frozenset({"gemini"}), True
+        ),
+        provider_registry=ProviderRegistry(environ={}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        missing_key_handler(make_payload(preferred_provider="gemini"), context=None)
+    assert exc.value.error_code == "model.provider_policy_denied"
+    assert gateway.calls == []
+
+
+def test_legacy_paid_boolean_cannot_authorize_without_trusted_approval():
+    with pytest.raises(ValueError, match="trusted_approval"):
+        create_model_task_handler(FakeGateway(), allow_paid_calls=True)
+
+
+def test_paid_provider_ambiguous_failure_is_never_retryable():
+    approval = TrustedProviderApproval(
+        "approval-6", "operator-1", frozenset({"deepseek"}), True
+    )
+    handler = create_model_task_handler(
+        FakeGateway({"ok": False, "retryable": True, "error": "timeout"}),
+        trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="deepseek"), context=None)
+    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.retryable is False
