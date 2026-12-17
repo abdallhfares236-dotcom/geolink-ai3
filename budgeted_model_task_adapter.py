@@ -53,7 +53,10 @@ def create_budgeted_model_task_handler(
         except (TypeError, ValueError):
             raise ModelTaskExecutionError("task.invalid_request") from None
 
-        provider = (request.preferred_provider or "mock").strip().lower()
+        # Require an explicit provider so the wrapped handler default cannot bypass this budget gate.
+        if request.preferred_provider is None:
+            raise ModelTaskExecutionError("task.explicit_provider_required")
+        provider = request.preferred_provider.strip().lower()
         if request.task_id != trusted_approval.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         try:
