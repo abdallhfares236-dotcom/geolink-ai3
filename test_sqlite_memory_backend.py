@@ -46,11 +46,17 @@ def test_sqlite_backend_migrates_legacy_json_once(tmp_path):
 
 def test_sqlite_backend_rejects_stale_concurrent_snapshot(tmp_path):
     database_path = str(tmp_path / "platform_memory.sqlite3")
-    first_store = GeoLinkMemoryStore(evolver=_OfflineEvolver(), database_path=database_path)
-    second_store = GeoLinkMemoryStore(evolver=_OfflineEvolver(), database_path=database_path)
+    legacy_path = str(tmp_path / "legacy-memory.json")
+    first_store = GeoLinkMemoryStore(
+        evolver=_OfflineEvolver(), local_path=legacy_path, database_path=database_path
+    )
+    second_store = GeoLinkMemoryStore(
+        evolver=_OfflineEvolver(), local_path=legacy_path, database_path=database_path
+    )
 
     first_snapshot = first_store.load(prefer_remote=False)
     stale_snapshot = second_store.load(prefer_remote=False)
+    initial_version = first_snapshot["_storage_version"]
     first_snapshot["metrics"]["total_runs"] = 7
     first_store.save(first_snapshot, sync_github=False)
 
@@ -60,7 +66,7 @@ def test_sqlite_backend_rejects_stale_concurrent_snapshot(tmp_path):
 
     final_state = first_store.load(prefer_remote=False)
     assert final_state["metrics"]["total_runs"] == 7
-    assert final_state["_storage_version"] == 1
+    assert final_state["_storage_version"] == initial_version + 1
 
 
 def test_sqlite_backend_advances_version_for_repeated_saves(tmp_path):
