@@ -6,7 +6,7 @@ from external_handoff_queue_bridge import (
     ExternalHandoffAuthorizationError,
     ExternalHandoffQueueBridge,
 )
-from external_handoff_store import ExternalHandoffStore
+from external_handoff_store import ExternalHandoffStore, HandoffConflict
 from external_task_protocol import ExternalTaskEnvelope
 from ai_task_protocol import TaskRequest
 from task_queue import SQLiteTaskQueue
@@ -268,6 +268,23 @@ def test_refresh_status_recovers_journal_after_queue_commit_crash(tmp_path):
     )
     assert result["handoff"]["state"] == "dispatched"
     assert result["job"]["status"] == "queued"
+    assert len(queue.list_jobs()) == 1
+
+
+
+def test_queue_idempotency_collision_with_different_payload_is_rejected(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+    envelope = make_envelope()
+    queue.enqueue(
+        "ai.task",
+        {"task_request": {"task_id": "different-task"}},
+        idempotency_key="handoff:handoff-one",
+    )
+
+    with pytest.raises(HandoffConflict, match="conflicts with existing task content"):
+        bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    assert store.get("corr-one")["state"] == "authorized"
     assert len(queue.list_jobs()) == 1
 
 
