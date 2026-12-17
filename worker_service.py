@@ -42,6 +42,7 @@ class WorkerService:
         idle_poll_seconds: float = 2.0,
         initial_error_backoff_seconds: float = 1.0,
         max_error_backoff_seconds: float = 30.0,
+        resources_to_close: tuple[Any, ...] = (),
     ) -> None:
         if not isinstance(dispatcher, WorkerDispatcher):
             raise TypeError("dispatcher must be a WorkerDispatcher")
@@ -61,6 +62,11 @@ class WorkerService:
         self.idle_poll_seconds = min(float(idle_poll_seconds), 60.0)
         self.initial_error_backoff_seconds = min(float(initial_error_backoff_seconds), 60.0)
         self.max_error_backoff_seconds = min(float(max_error_backoff_seconds), 300.0)
+        if not isinstance(resources_to_close, tuple):
+            raise TypeError("resources_to_close must be a tuple")
+        if any(resource is None for resource in resources_to_close):
+            raise ValueError("resources_to_close cannot contain None")
+        self._resources_to_close = resources_to_close
         self._stop_event = threading.Event()
 
     def request_stop(self) -> None:
@@ -69,9 +75,15 @@ class WorkerService:
 
     def close(self) -> None:
         """Release backend resources after the polling loop has stopped."""
-        close = getattr(self.dispatcher.queue, "close", None)
-        if callable(close):
-            close()
+        resources = (self.dispatcher.queue, *self._resources_to_close)
+        seen: set[int] = set()
+        for resource in resources:
+            if id(resource) in seen:
+                continue
+            seen.add(id(resource))
+            close = getattr(resource, "close", None)
+            if callable(close):
+                close()
 
     def create_external_handoff_bridge(
         self,
@@ -318,7 +330,11 @@ def build_default_service(
     )
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
-    return WorkerService(WorkerDispatcher(queue, registry), worker_id)
+    closable_resources = (budget_ledger,) if budget_ledger is not None else ()
+    return WorkerService(
+        WorkerDispatcher(queue, registry), worker_id,
+        resources_to_close=closable_resources,
+    )
 
 
 def main() -> None:
