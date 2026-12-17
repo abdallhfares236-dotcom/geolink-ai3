@@ -215,7 +215,7 @@ class GeoLinkMemoryStore:
         state["_storage_version"] = 0
         return state
 
-    def load(self, prefer_remote: bool = True) -> dict[str, Any]:
+    def load(self, prefer_remote: bool = False) -> dict[str, Any]:
         """Load remote state when requested; otherwise use the configured durable local backend."""
         if prefer_remote and getattr(self.evolver, "is_configured", False):
             try:
@@ -264,7 +264,7 @@ class GeoLinkMemoryStore:
             except OSError:
                 pass
 
-    def save(self, state: dict[str, Any], sync_github: bool = True) -> dict[str, Any]:
+    def save(self, state: dict[str, Any], sync_github: bool = False) -> dict[str, Any]:
         """Persist a memory snapshot and optionally synchronize its public state to GitHub."""
         normalized = self._normalize_state(state)
         normalized["updated_at"] = _utc_now_iso()
@@ -346,7 +346,7 @@ class GeoLinkMemoryStore:
         self,
         log_payload: dict[str, Any],
         skills_added: list[dict[str, Any]] | None = None,
-        sync_github: bool = True,
+        sync_github: bool = False,
     ) -> dict[str, Any]:
         """دمج ومزامنة سجل جولات التدريب السحابي والليلي والمهارات المكتسبة في الذاكرة."""
         if not isinstance(log_payload, dict):
@@ -546,7 +546,7 @@ class GeoLinkMemoryStore:
         sync_github: bool = True,
     ) -> dict[str, Any]:
         """تسجيل نتيجة دورة كاملة للمنسّق وتحديث إحصاءات المشاريع والمهارات."""
-        state = self.load(prefer_remote=True)
+        state = self.load(prefer_remote=False)
         now = _utc_now_iso()
         clean_goal = _clean_str(goal, 250)
         clean_file = _clean_str(target_file, 120) or "geolink_evolved_skills.py"
