@@ -387,6 +387,7 @@ def chat_geolink_nightly_evolution(
     memory_store: Any = None,
     auto_commit: bool = False,
     provider: str = "gemini",
+    cycles: int = 1,
 ) -> Dict[str, Any]:
     """Run one bounded nightly learning cycle through the shared orchestrator."""
     goal = str(user_message or "").strip()
@@ -397,14 +398,18 @@ def chat_geolink_nightly_evolution(
     run_training = getattr(orchestrator, "run_iterative_self_training", None)
     if not callable(run_training):
         return {"ok": False, "error": "Orchestrator does not expose run_iterative_self_training."}
+    bounded_cycles = max(1, min(6, int(cycles)))
     result = run_training(
-        goals=[goal],
+        goals=[goal for _ in range(bounded_cycles)],
         provider=str(provider or "gemini"),
         auto_commit=bool(auto_commit),
         max_total_seconds=110.0,
         max_consecutive_failures=1,
         spawn_domain_agents=True,
     )
+    if isinstance(result, dict):
+        result.setdefault("requested_cycles", bounded_cycles)
+        result.setdefault("executed_goals", len(result.get("results") or []))
     if not isinstance(result, dict):
         return {"ok": False, "error": "Orchestrator returned an invalid training result."}
     return result
