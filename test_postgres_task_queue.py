@@ -1,0 +1,77 @@
+"""Integration tests run only against a dedicated disposable PostgreSQL database."""
+import os
+import threading
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from postgres_task_queue import PostgreSQLTaskQueue
+from task_queue import LeaseError, TaskQueueError
+
+
+@pytest.fixture
+def pg_queue():
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    schema = "geolink_test_" + uuid.uuid4().hex[:12]
+    admin = create_engine(url, future=True)
+    with admin.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    parsed = make_url(url)
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped_url = parsed.set(query=query)
+    queue = PostgreSQLTaskQueue(scoped_url.render_as_string(hide_password=False))
+    try:
+        yield queue
+    finally:
+        queue.engine.dispose()
+        with admin.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def test_postgres_idempotency_and_conflicting_replay(pg_queue):
+    first = pg_queue.enqueue("work.task", {"v": 1}, idempotency_key="same-key")
+    replay = pg_queue.enqueue("work.task", {"v": 1}, idempotency_key="same-key")
+    assert first["created"] is True
+    assert replay["created"] is False
+    assert replay["job"]["id"] == first["job"]["id"]
+    with pytest.raises(TaskQueueError):
+        pg_queue.enqueue("work.task", {"v": 2}, idempotency_key="same-key")
+
+
+def test_postgres_claim_fencing_and_completion(pg_queue):
+    job = pg_queue.enqueue("work.task", {"v": 1})["job"]
+    claim = pg_queue.claim_next("host-a", lease_seconds=30)
+    assert claim["id"] == job["id"]
+    assert pg_queue.heartbeat(job["id"], "host-a", lease_token=claim["lease_token"])
+    with pytest.raises(LeaseError):
+        pg_queue.complete(job["id"], "host-b", {}, lease_token=claim["lease_token"])
+    done = pg_queue.complete(job["id"], "host-a", {"ok": True},
+                             lease_token=claim["lease_token"])
+    assert done["status"] == "completed"
+
+
+def test_postgres_skip_locked_claims_distinct_jobs_concurrently(pg_queue):
+    for index in range(8):
+        pg_queue.enqueue("work.task", {"index": index})
+    claimed = []
+    lock = threading.Lock()
+
+    def worker(index):
+        job = pg_queue.claim_next(f"host-{index}", lease_seconds=60)
+        if job:
+            with lock:
+                claimed.append(job["id"])
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(claimed) == 8
+    assert len(set(claimed)) == 8
