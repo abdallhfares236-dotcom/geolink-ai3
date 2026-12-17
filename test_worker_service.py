@@ -1,6 +1,10 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from ai_task_protocol import TaskRequest
+from external_handoff_store import ExternalHandoffStore
+from external_task_protocol import ExternalTaskEnvelope
 from budget_ledger import BudgetLedger
 from model_task_adapter import create_model_task_handler
 from model_gateway import ModelGateway
@@ -376,3 +380,71 @@ def test_default_worker_requires_all_budget_dependencies_together(tmp_path, monk
     # Invalid deployment configuration must fail before opening runtime databases.
     assert not (tmp_path / "partial-budget-jobs.sqlite3").exists()
     assert not (tmp_path / "partial-budget-usage.sqlite3").exists()
+
+
+def _external_envelope(task_type="research.task"):
+    request = TaskRequest(
+        task_id="external-service-task",
+        task_type=task_type,
+        objective="Run through the registered service worker",
+        idempotency_key="external-service-request",
+        project_id="project-service",
+    )
+    return ExternalTaskEnvelope(
+        correlation_id="external-service-correlation",
+        idempotency_key="external-service-handoff",
+        actor_id="external-service-actor",
+        created_at=datetime.now(timezone.utc).isoformat(),
+        request=request,
+    )
+
+
+def test_service_external_handoff_uses_same_registered_queue_and_executes(tmp_path):
+    calls = []
+    queue, service = make_service(
+        tmp_path, lambda payload, context: calls.append(payload["task_request"]["task_id"])
+        or {"processed": True},
+    )
+    store = ExternalHandoffStore(str(tmp_path / "external-handoffs.sqlite3"))
+    bridge = service.create_external_handoff_bridge(
+        store,
+        authenticate=lambda actor: actor == "external-service-actor",
+        authorize=lambda actor, task: actor == "external-service-actor"
+        and task.project_id == "project-service",
+        task_type_routes={"research.task": "service.task"},
+    )
+
+    assert bridge.task_queue is service.dispatcher.queue is queue
+    submitted = bridge.submit(
+        _external_envelope(), authenticated_actor_id="external-service-actor"
+    )
+    assert submitted["enqueued"] is True
+    assert submitted["job"]["task_type"] == "service.task"
+
+    stats = service.run_forever(max_tasks=1)
+    refreshed = bridge.refresh_status(
+        _external_envelope(), authenticated_actor_id="external-service-actor"
+    )
+
+    assert stats["jobs_completed"] == 1
+    assert calls == ["external-service-task"]
+    assert refreshed["handoff"]["state"] == "completed"
+    assert refreshed["job"]["status"] == "completed"
+
+
+def test_service_external_handoff_rejects_unregistered_routes(tmp_path):
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    store = ExternalHandoffStore(str(tmp_path / "unregistered-handoffs.sqlite3"))
+    bridge = service.create_external_handoff_bridge(
+        store,
+        authenticate=lambda actor: True,
+        authorize=lambda actor, task: True,
+    )
+
+    with pytest.raises(ValueError, match="registered worker"):
+        bridge.submit(
+            _external_envelope(), authenticated_actor_id="external-service-actor"
+        )
+
+    assert queue.list_jobs() == []
+    assert store.get("external-service-correlation")["state"] == "authorized"

@@ -21,7 +21,7 @@ _STATES = {"received", "authorized", "dispatched", "running", "completed", "fail
 _TRANSITIONS = {
     "received": {"authorized", "blocked", "cancelled"},
     "authorized": {"dispatched", "blocked", "cancelled"},
-    "dispatched": {"running", "failed", "blocked", "cancelled"},
+    "dispatched": {"running", "completed", "failed", "blocked", "cancelled"},
     "running": {"completed", "failed", "blocked", "cancelled"},
 }
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")

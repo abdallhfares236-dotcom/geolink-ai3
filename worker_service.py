@@ -10,8 +10,10 @@ import os
 import signal
 import threading
 import time
-from typing import Any
+from typing import Any, Callable, Mapping
 
+from external_handoff_queue_bridge import ExternalHandoffQueueBridge
+from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
 from budget_ledger import BudgetLedger
@@ -63,6 +65,58 @@ class WorkerService:
     def request_stop(self) -> None:
         """Ask the service to stop after its current dispatch attempt."""
         self._stop_event.set()
+
+    def create_external_handoff_bridge(
+        self,
+        handoff_store: ExternalHandoffStore,
+        *,
+        authenticate: Callable[[str], bool],
+        authorize: Callable[[str, Any], bool],
+        task_type_routes: Mapping[str, str] | None = None,
+        max_attempts: int = 3,
+    ) -> ExternalHandoffQueueBridge:
+        """Bind authenticated external handoffs to this service's exact queue and worker registry.
+
+        When task_type_routes is omitted, an external task type must already be
+        registered verbatim. When supplied, every external type must have an
+        explicit mapping to a registered queue task type; unknown routes fail closed.
+        """
+        if not isinstance(handoff_store, ExternalHandoffStore):
+            raise TypeError("handoff_store must be an ExternalHandoffStore")
+        if not callable(authenticate) or not callable(authorize):
+            raise TypeError("authenticate and authorize must be callable")
+        if task_type_routes is not None:
+            if not isinstance(task_type_routes, Mapping):
+                raise TypeError("task_type_routes must be a mapping")
+            routes = dict(task_type_routes)
+            if any(
+                not isinstance(source, str) or not source.strip()
+                or not isinstance(target, str) or not target.strip()
+                for source, target in routes.items()
+            ):
+                raise ValueError("task type routes must map non-empty strings")
+        else:
+            routes = None
+
+        def resolve_registered_route(external_task_type: str) -> str:
+            if routes is None:
+                queue_task_type = external_task_type
+            else:
+                if external_task_type not in routes:
+                    raise ValueError("external task type has no explicitly configured route")
+                queue_task_type = routes[external_task_type]
+            if self.dispatcher.registry.for_task_type(queue_task_type) is None:
+                raise ValueError("external task type does not resolve to a registered worker")
+            return queue_task_type
+
+        return ExternalHandoffQueueBridge(
+            handoff_store,
+            self.dispatcher.queue,
+            authenticate=authenticate,
+            authorize=authorize,
+            route_task_type=resolve_registered_route,
+            max_attempts=max_attempts,
+        )
 
     def run_once(self) -> dict[str, Any]:
         """Process at most one supported job, or return idle."""
