@@ -15,6 +15,7 @@ on:
     branches:
       - main
       - feature/continuous-planning-postgres-model-teams
+      - feature/postgres-institutional-state-store
   workflow_dispatch:
 
 permissions:
