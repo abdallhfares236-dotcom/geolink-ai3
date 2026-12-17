@@ -1,0 +1,31 @@
+"""Trusted, deployment-injected provider approval; never sourced from task payloads."""
+from __future__ import annotations
+from dataclasses import dataclass
+import re
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
+_PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+
+@dataclass(frozen=True)
+class TrustedProviderApproval:
+    """Immutable approval supplied by trusted application configuration."""
+    approval_id: str
+    approved_by: str
+    allowed_providers: frozenset[str]
+    allow_paid_calls: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.approval_id, str) or not _ID.fullmatch(self.approval_id):
+            raise ValueError("approval_id must be a valid identifier")
+        if not isinstance(self.approved_by, str) or not _ID.fullmatch(self.approved_by):
+            raise ValueError("approved_by must be a valid identifier")
+        if not isinstance(self.allowed_providers, (set, frozenset, tuple, list)):
+            raise ValueError("allowed_providers must be a collection of provider ids")
+        providers = frozenset(self.allowed_providers)
+        if any(not isinstance(item, str) or not _PROVIDER.fullmatch(item) for item in providers):
+            raise ValueError("allowed_providers contains an invalid provider id")
+        if not isinstance(self.allow_paid_calls, bool):
+            raise ValueError("allow_paid_calls must be boolean")
+        object.__setattr__(self, "allowed_providers", providers)
+        if self.allow_paid_calls and not providers:
+            raise ValueError("paid approval requires an explicit provider allowlist")
