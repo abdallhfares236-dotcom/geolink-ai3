@@ -4,12 +4,12 @@
 
 ## Trust boundary
 
-The bridge requires two injected callbacks:
+The bridge requires a trusted `authenticated_actor_id` argument on every submission, plus two injected callbacks:
 
-- `authenticate(actor_id)`: must return the literal boolean `True` only after authenticating the actor.
+- `authenticate(actor_id)`: must return the literal boolean `True` only after validating the authenticated transport/session principal.
 - `authorize(actor_id, task_request)`: must return the literal boolean `True` only when that actor may submit the requested task and project.
 
-`actor_id` is an identifier, not proof of identity. Do not implement either callback by trusting envelope fields, request metadata, or client-supplied claims. Bind authentication to the actual transport/session identity and authorization to server-side project/task policy.
+The bridge first requires an exact match between the trusted transport identity and the envelope's `actor_id`, then authenticates it before reading or creating a handoff record. A mismatch or failed authentication is rejected without persisting a handoff. Do not derive `authenticated_actor_id` from the untrusted envelope. Bind it to the actual server-verified session/token identity and authorization to server-side project/task policy.
 
 ## Submission lifecycle
 
@@ -23,7 +23,7 @@ If queue insertion fails, the handoff remains `authorized` and can be retried. I
 
 ## Guarantees and limits
 
-- Duplicate submissions with the same envelope idempotency key do not create a second queue job.
+- Duplicate submissions with the same envelope idempotency key do not create a second queue job. Each retry must still present a matching authenticated transport identity.
 - Reusing a key with different envelope content is rejected by the handoff store.
 - The journal stores only identifiers, state, and a digest; task objective and prompt live in the queue payload, so secure the queue database and backups accordingly.
 - The journal and queue are separate SQLite databases. There is no cross-database atomic transaction and no exactly-once execution guarantee.
