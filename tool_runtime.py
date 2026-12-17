@@ -276,6 +276,11 @@ class ToolExecutionEngine:
         }
         self._audit.append(event)
         self._audit = self._audit[-2000:]
+        # Live side effects require durable evidence before a handler can run.
+        # In-memory events remain useful for mock mode and diagnostics, but are
+        # not an authorization to execute when the durable audit store is absent.
+        if self.mode == "live" and self.audit_store is None:
+            return False
         if self.audit_store is not None:
             try:
                 self.audit_store.record(event)
