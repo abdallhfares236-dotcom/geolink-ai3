@@ -16,6 +16,9 @@ from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+
+# Capture supported provider IDs before tests or runtime adapters replace the gateway factory.
+SUPPORTED_MODEL_PROVIDERS = frozenset(ModelGateway.PROVIDER_DEFAULTS)
 from budget_ledger_backend import BudgetLedgerBackend
 from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from provider_registry import ProviderRegistry
@@ -274,7 +277,7 @@ def build_default_service(
     # endpoints and never falls back to a paid/cloud provider when unavailable.
     if provider == "ollama":
         gateway: Any = OllamaGateway()
-    elif provider in {"mock", "local", "offline"} or provider in ModelGateway.PROVIDER_DEFAULTS:
+    elif provider in {"mock", "local", "offline"} or provider in SUPPORTED_MODEL_PROVIDERS:
         gateway = ModelGateway()
     else:
         raise ValueError("GEOLINK_WORKER_PROVIDER is not a supported provider")
