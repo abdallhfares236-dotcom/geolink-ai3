@@ -124,3 +124,30 @@ def test_currency_and_amount_validation(tmp_path):
             scope_type="project", scope_id="project-1",
             limit_minor=1000, currency="EUR", policy_ref="policy-3",
         )
+
+
+def test_settlement_rejects_sqlite_integer_overflow_atomically(tmp_path):
+    ledger = BudgetLedger(str(tmp_path / "budgets.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-1",
+        limit_minor=9_000_000_000_000_000_000, currency="USD", policy_ref="policy-1",
+    )
+    ledger.reserve(
+        reservation_id="overflow-1", task_id="task-1",
+        scopes={"project": "project-1"}, amount_minor=1,
+        currency="USD", quote_ref="quote-1",
+    )
+    ledger.settle("overflow-1", actual_minor=1, settlement_ref="bill-1")
+    ledger.reserve(
+        reservation_id="overflow-2", task_id="task-2",
+        scopes={"project": "project-1"}, amount_minor=1,
+        currency="USD", quote_ref="quote-2",
+    )
+    with pytest.raises(BudgetConflict):
+        ledger.settle(
+            "overflow-2", actual_minor=9_000_000_000_000_000_000,
+            settlement_ref="bill-2",
+        )
+    summary = ledger.summary(scope_type="project", scope_id="project-1")
+    assert summary["spent_minor"] == 1
+    assert summary["reserved_minor"] == 1
