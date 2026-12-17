@@ -204,6 +204,59 @@ class WorkerService:
         return stats
 
 
+def create_model_worker_handler(
+    definition: WorkerDefinition,
+    *,
+    gateway: Any | None = None,
+    provider_registry: ProviderRegistry | None = None,
+    trusted_approval: TrustedProviderApproval | None = None,
+    trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
+    budget_ledger: BudgetLedgerBackend | None = None,
+    quote_resolver: Any | None = None,
+    settlement_resolver: Any | None = None,
+    usage_ledger: Any | None = None,
+) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
+    """Build a specialist model handler whose default model follows its worker definition.
+
+    Paid model execution should pass trusted approval and all three budget dependencies.
+    The handler still checks the request's explicit provider, task-scoped approval,
+    registry allowlist, and (when configured) budget reservation/settlement at runtime.
+    """
+    if not isinstance(definition, WorkerDefinition):
+        raise TypeError("definition must be a WorkerDefinition")
+    provider = definition.model_provider.strip().lower()
+    registry = provider_registry if provider_registry is not None else ProviderRegistry()
+    if not isinstance(registry, ProviderRegistry):
+        raise TypeError("provider_registry must be a ProviderRegistry")
+    if gateway is None:
+        gateway = OllamaGateway() if provider == "ollama" else ModelGateway()
+    provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
+    handler = create_model_task_handler(
+        gateway,
+        default_provider=provider,
+        allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
+        trusted_approval=trusted_approval,
+        trusted_approval_resolver=trusted_approval_resolver,
+        provider_registry=registry,
+        provider_gateways=provider_gateways,
+        usage_ledger=usage_ledger,
+    )
+    dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    if any(item is not None for item in dependencies):
+        if not all(item is not None for item in dependencies):
+            raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+        handler = create_budgeted_model_task_handler(
+            handler,
+            ledger=budget_ledger,
+            provider_registry=registry,
+            trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
+            quote_resolver=quote_resolver,
+            settlement_resolver=settlement_resolver,
+        )
+    return handler
+
+
 def build_default_service(
     *,
     budget_ledger: BudgetLedgerBackend | None = None,
