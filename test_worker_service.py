@@ -248,7 +248,6 @@ def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_pat
     monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
 
     from worker_service import build_default_service
-    service = build_default_service()
     ledger = BudgetLedger(str(tmp_path / "approved-budget.sqlite3"))
     ledger.configure_budget(
         scope_type="project", scope_id="approved-project",
@@ -591,3 +590,21 @@ def test_paid_specialist_model_requires_trusted_approval_and_budget():
     )
     with pytest.raises(ValueError, match="budget enforcement"):
         create_model_worker_handler(definition)
+
+
+def test_trusted_paid_approval_without_budget_dependencies_is_rejected(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "no-budget-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "no-budget-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-no-budget")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-no-budget")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "task-no-budget")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+
+    with pytest.raises(ValueError, match="requires budget_ledger"):
+        build_default_service()
+    assert not (tmp_path / "no-budget-jobs.sqlite3").exists()
+    assert not (tmp_path / "no-budget-usage.sqlite3").exists()
