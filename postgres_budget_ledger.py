@@ -139,6 +139,9 @@ class PostgreSQLBudgetLedger:
         quote_ref = self._identifier(quote_ref, "quote_ref")
         now = self._now()
         with self.engine.begin() as conn:
+            # Serialize duplicate reservation attempts even when the budget is nearly exhausted.
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id, 0))"),
+                         {"id": reservation_id})
             existing = conn.execute(text("""
                 SELECT * FROM geolink_budget_reservations
                 WHERE reservation_id=:id FOR UPDATE
