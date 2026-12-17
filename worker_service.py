@@ -10,7 +10,7 @@ import os
 import signal
 import threading
 import time
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
@@ -70,8 +70,8 @@ class WorkerService:
         self,
         handoff_store: ExternalHandoffStore,
         *,
-        authenticate: Any,
-        authorize: Any,
+        authenticate: Callable[[str], bool],
+        authorize: Callable[[str, Any], bool],
         task_type_routes: Mapping[str, str] | None = None,
         max_attempts: int = 3,
     ) -> ExternalHandoffQueueBridge:
