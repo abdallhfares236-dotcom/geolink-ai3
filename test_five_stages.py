@@ -56,30 +56,36 @@ class _DummyGateway:
         temperature: float = 0.2,
         timeout: float = 25.0,
     ) -> dict[str, Any]:
-        if "ملاحظة إصلاح إلزامية" in prompt or self.coder_calls > 0:
-            code = (
+        if "أنت مبرمج بايثون محترف" in system_prompt:
+            if "ملاحظة إصلاح إلزامية" in prompt:
+                code = (
+                    "```python\n"
+                    "def calc_slope_safety_factor(cohesion: float, friction_deg: float, slope_deg: float) -> float:\n"
+                    "    if slope_deg is None or slope_deg <= 0:\n"
+                    "        return 0.0\n"
+                    "    try:\n"
+                    "        return round((float(cohesion) + float(friction_deg)) / float(slope_deg), 3)\n"
+                    "    except (TypeError, ValueError, ZeroDivisionError):\n"
+                    "        return 0.0\n"
+                    "```\n"
+                )
+                return {"ok": True, "text": code, "provider": provider}
+
+            self.coder_calls += 1
+            unsafe_code = (
                 "```python\n"
-                "def calc_slope_safety_factor(cohesion: float, friction_deg: float, slope_deg: float) -> float:\n"
-                "    if slope_deg is None or slope_deg <= 0:\n"
-                "        return 0.0\n"
-                "    try:\n"
-                "        return round((float(cohesion) + float(friction_deg)) / float(slope_deg), 3)\n"
-                "    except (TypeError, ValueError, ZeroDivisionError):\n"
-                "        return 0.0\n"
+                "def unsafe_calc(x):\n"
+                "    exec('y = 1')\n"
+                "    return x\n"
                 "```\n"
             )
-            return {"ok": True, "text": code, "provider": provider}
+            return {"ok": True, "text": unsafe_code, "provider": provider}
 
-        # المحاولة الأولى تحتوي على نمط محظور (exec) لاختبار الإصلاح الذاتي
-        self.coder_calls += 1
-        bad_code = (
-            "```python\n"
-            "def unsafe_calc(x):\n"
-            "    exec('y = 1')\n"
-            "    return x\n"
-            "```\n"
-        )
-        return {"ok": True, "text": bad_code, "provider": provider}
+        if "خطة" in system_prompt or "مخطط" in system_prompt or "plan" in system_prompt.lower():
+            text = '{"steps":["تحليل المدخلات","كتابة الدالة","التحقق من النتائج"]}'
+        else:
+            text = "تم تحليل المهمة. استخدم دالة آمنة مع فحص المدخلات والحدود."
+        return {"ok": True, "text": text, "provider": provider}
 
 
 class _OfflineSearchHelper(LiveWebSearchHelper):
@@ -209,3 +215,8 @@ def run_all_checks() -> None:
 if __name__ == "__main__":
     run_all_checks()
 
+
+
+def test_five_stages_end_to_end() -> None:
+    """Run deterministic five-stage integration using only offline test doubles."""
+    run_all_checks()
