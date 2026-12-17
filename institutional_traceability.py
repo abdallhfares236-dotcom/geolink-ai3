@@ -101,7 +101,7 @@ def validate_traceability(root: str | Path = ".", inventory: dict[str, Any] | No
         seen.add(system_id)
 
         status = record.get("inventory_status")
-        if status not in ALLOWED_INVENTORY_STATES:
+        if not isinstance(status, str) or status not in ALLOWED_INVENTORY_STATES:
             errors.append(f"{label}.inventory_status must be one of {sorted(ALLOWED_INVENTORY_STATES)}")
             continue
         modules = record.get("modules")
