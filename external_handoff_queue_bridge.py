@@ -51,6 +51,53 @@ class ExternalHandoffQueueBridge:
         self.route_task_type = route_task_type
         self.max_attempts = max_attempts
 
+    def refresh_status(
+        self,
+        envelope: ExternalTaskEnvelope | Mapping[str, Any],
+        *,
+        authenticated_actor_id: str,
+    ) -> dict[str, Any]:
+        """Reconcile the handoff journal with the authoritative worker queue record."""
+        parsed = validate_external_task(envelope)
+        if not isinstance(authenticated_actor_id, str) or not authenticated_actor_id.strip():
+            raise ExternalHandoffAuthorizationError("a trusted authenticated actor identity is required")
+        if authenticated_actor_id != parsed.actor_id:
+            raise ExternalHandoffAuthorizationError("envelope actor does not match authenticated transport identity")
+        if self.authenticate(authenticated_actor_id) is not True:
+            raise ExternalHandoffAuthorizationError("external actor authentication denied")
+        if self.authorize(authenticated_actor_id, parsed.request) is not True:
+            raise ExternalHandoffAuthorizationError("external task status access is not authorized")
+
+        record = self.handoff_store.receive(parsed)
+        state = record["state"]
+        if state in {"completed", "failed", "blocked", "cancelled"}:
+            return {"ok": True, "handoff": record, "job": None}
+
+        job = self.task_queue.get_by_idempotency_key(
+            f"handoff:{parsed.idempotency_key}"
+        )
+        if job is None:
+            return {"ok": True, "handoff": record, "job": None}
+
+        queue_status = job.get("status")
+        target_state = None
+        if queue_status == "running" and state == "dispatched":
+            target_state = "running"
+        elif queue_status == "completed" and state in {"dispatched", "running"}:
+            target_state = "completed"
+        elif queue_status == "failed" and state in {"dispatched", "running"}:
+            target_state = "failed"
+
+        if target_state is not None:
+            record = self.handoff_store.transition(
+                parsed.correlation_id,
+                expected_state=state,
+                to_state=target_state,
+                actor_id=authenticated_actor_id,
+                details={"decision_code": f"queue_{target_state}"},
+            )
+        return {"ok": True, "handoff": record, "job": job}
+
     def submit(
         self,
         envelope: ExternalTaskEnvelope | Mapping[str, Any],
