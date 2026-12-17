@@ -151,10 +151,9 @@ def test_fencing_token_rejects_stale_same_worker_attempt(tmp_path):
     assert second_claim["lease_token"]
     assert second_claim["lease_token"] != first_claim["lease_token"]
 
-    with pytest.raises(LeaseError):
-        queue.heartbeat(
-            job_id, "stable-worker", lease_token=first_claim["lease_token"]
-        )
+    assert queue.heartbeat(
+        job_id, "stable-worker", lease_token=first_claim["lease_token"]
+    ) is False
     with pytest.raises(LeaseError):
         queue.complete(
             job_id, "stable-worker", {"stale": True},
