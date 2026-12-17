@@ -26,9 +26,9 @@ class PostgreSQLBudgetLedger:
     def __init__(self, database_url: str, *, engine: Engine | None = None) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("a PostgreSQL database URL is required")
-        if not database_url.startswith(("postgresql://", "postgresql+psycopg://")):
+        if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
             raise ValueError("PostgreSQLBudgetLedger requires a PostgreSQL URL")
-        normalized = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+        normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1).replace("postgresql://", "postgresql+psycopg://", 1)
         self.engine = engine or create_engine(normalized, pool_pre_ping=True, future=True)
         self._initialize()
 
