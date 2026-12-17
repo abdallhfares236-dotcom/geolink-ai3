@@ -30,11 +30,13 @@ def make_envelope(*, suffix="one"):
 
 
 def make_bridge(tmp_path, *, authenticate=lambda actor: True, authorize=lambda actor, task: True,
+                route_task_type=lambda task_type: "ai.task",
                 store_type=ExternalHandoffStore, queue_type=SQLiteTaskQueue):
     store = store_type(str(tmp_path / "handoffs.sqlite3"))
     queue = queue_type(str(tmp_path / "queue.sqlite3"))
     bridge = ExternalHandoffQueueBridge(
-        store, queue, authenticate=authenticate, authorize=authorize
+        store, queue, authenticate=authenticate, authorize=authorize,
+        route_task_type=route_task_type,
     )
     return bridge, store, queue
 
@@ -58,7 +60,7 @@ def test_submit_authenticates_authorizes_and_enqueues_once(tmp_path):
     assert result["ok"] is True
     assert result["enqueued"] is True
     assert result["handoff"]["state"] == "dispatched"
-    assert result["job"]["task_type"] == "research.task"
+    assert result["job"]["task_type"] == "ai.task"
     assert result["job"]["payload"]["task_request"]["task_id"] == "task-one"
     assert result["job"]["payload"]["external_handoff"]["correlation_id"] == "corr-one"
     assert calls == {"auth": 1, "authorize": 1}
@@ -78,6 +80,19 @@ def test_envelope_actor_must_match_trusted_transport_identity(tmp_path):
     assert queue.list_jobs() == []
     with pytest.raises(Exception, match="was not found"):
         store.get("corr-one")
+
+
+
+def test_unregistered_or_unsafe_worker_route_fails_closed(tmp_path):
+    bridge, store, queue = make_bridge(
+        tmp_path, route_task_type=lambda task_type: "../untrusted"
+    )
+
+    with pytest.raises(ValueError, match="safe registered queue task type"):
+        bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
+
+    assert store.get("corr-one")["state"] == "authorized"
+    assert queue.list_jobs() == []
 
 
 def test_duplicate_submit_does_not_create_another_job(tmp_path):
