@@ -20,10 +20,10 @@ GeoLink's external handoff contract is versioned independently from the internal
 
 ## Security and delivery semantics
 
-- Secret-like fields are rejected recursively in provenance and usage data.
+- Secret-like fields are rejected recursively in provenance. Usage accepts only measured token counters and latency; arbitrary provider payloads and cost claims are rejected.
 - Envelopes contain references, not credentials, arbitrary callbacks, executable code,
   or raw provider payloads.
-- The module validates data only. It does not authenticate actors, authorize tools,
+- `actor_id` is an asserted identity reference, not proof of identity. The module validates data only; an authenticated gateway must bind this field to the caller. It does not authorize tools,
   reserve budgets, dispatch jobs, or perform network I/O.
 - Correlation and idempotency keys support deduplication at integration boundaries;
   they do not provide exactly-once execution for external side effects.
