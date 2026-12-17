@@ -448,3 +448,25 @@ def test_service_external_handoff_rejects_unregistered_routes(tmp_path):
 
     assert queue.list_jobs() == []
     assert store.get("external-service-correlation")["state"] == "authorized"
+
+
+def test_default_service_registers_additional_specialist_workers(tmp_path, monkeypatch):
+    from worker_runtime import WorkerDefinition
+    from worker_service import build_default_service
+
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "specialists.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "specialists-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    service = build_default_service(additional_workers=[(
+        WorkerDefinition(
+            "research-specialist", "Research specialist", "researcher",
+            ("research.specialist",), ("web-research",), "gemini",
+        ),
+        lambda payload, context: {"specialist": True},
+    )])
+    registered = service.dispatcher.registry.for_task_type("research.specialist")
+    assert registered is not None
+    assert registered.definition.worker_id == "research-specialist"
