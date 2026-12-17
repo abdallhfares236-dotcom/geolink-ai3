@@ -35,5 +35,5 @@ def test_orchestrator_mutations_are_opt_in_by_default():
 
 def test_learning_command_mutations_are_opt_in_by_default():
     assert _method_default(
-        "continuous_learning_commands.py", "ContinuousLearningCommands", "execute_command", "auto_commit"
+        "continuous_learning_commands.py", "ContinuousWebToolLearner", "execute_command", "auto_commit"
     ) is False
