@@ -15,13 +15,14 @@ on:
     branches:
       - main
       - feature/continuous-planning-postgres-model-teams
+      - feature/postgres-institutional-state-store
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: geolink-baseline-\${{ github.ref }}
+  group: geolink-baseline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
