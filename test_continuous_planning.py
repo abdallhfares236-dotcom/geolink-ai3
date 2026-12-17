@@ -89,3 +89,19 @@ def test_replan_cannot_drop_a_completed_step(tmp_path):
     import pytest
     with pytest.raises(Exception, match="retain every verified completed"):
         engine.replan("goal_alpha", invalid_builder, reason="recover safely")
+
+
+def test_plan_rejects_credential_like_payload_fields(tmp_path):
+    import pytest
+    from continuous_planning import PlanningError
+
+    _, engine = _engine(tmp_path)
+
+    def unsafe_builder(objective, context):
+        return (TeamPlanStep(
+            "step_a", "worker_a", "work.task",
+            {"objective": objective, "api_key": "must-not-be-persisted"},
+        ),)
+
+    with pytest.raises(PlanningError, match="credential-like"):
+        engine.create_goal("goal_secret", "Do safe work", "core_team", unsafe_builder)
