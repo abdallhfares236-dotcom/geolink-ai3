@@ -18,7 +18,7 @@ def pg_queue():
         pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
     schema = "geolink_test_" + uuid.uuid4().hex[:12]
     parsed = make_url(url)
-    if parsed.drivername == "postgresql":
+    if parsed.drivername in {"postgresql", "postgres"}:
         parsed = parsed.set(drivername="postgresql+psycopg")
     admin = create_engine(parsed, future=True)
     with admin.begin() as conn:
