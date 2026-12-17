@@ -38,13 +38,18 @@ def setup(tmp_path):
 def complete_job(queue, job_id):
     job = queue.claim_next("test-worker")
     assert job["id"] == job_id
-    return queue.complete(job_id, "test-worker", {"verified": True})
+    return queue.complete(
+        job_id, "test-worker", {"verified": True}, lease_token=job["lease_token"]
+    )
 
 
 def fail_job(queue, job_id):
     job = queue.claim_next("test-worker")
     assert job["id"] == job_id
-    return queue.fail(job_id, "test-worker", "permanent failure", retryable=False)
+    return queue.fail(
+        job_id, "test-worker", "permanent failure",
+        retryable=False, lease_token=job["lease_token"],
+    )
 
 
 def test_submit_schedules_only_root_and_persists_mapping(tmp_path):
