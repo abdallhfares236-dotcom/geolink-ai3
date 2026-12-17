@@ -42,11 +42,33 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     store = GeoLinkMemoryStore()
     state = store.load(prefer_remote=False)
 
-    # 1. اختيار المزود الأمثل رياضياً عبر خوارزمية UCB1
+    dry_run = os.getenv("EVOLUTION_DRY_RUN", "false").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    configured_providers = [
+        name for name in ModelGateway.PROVIDER_DEFAULTS
+        if ModelGateway._provider_key(name, None)
+    ]
+    allowed_providers = (
+        list(ModelGateway.PROVIDER_DEFAULTS)
+        if dry_run
+        else configured_providers
+    )
+    if not dry_run and not allowed_providers:
+        return {
+            "ok": False,
+            "status": "blocked",
+            "stage": "provider_credentials",
+            "error": "No configured model provider credentials; no model calls were attempted.",
+            "model_calls_enabled": False,
+            "auto_commit": False,
+        }
+
+    # 1. اختيار المزود الأمثل رياضياً عبر UCB1 ضمن المزودات المتاحة فعلياً
     provider_stats = store.get_provider_stats(prefer_remote=False)
     ucb_decision = select_optimal_provider_ucb1(
         provider_stats,
-        allowed_providers=ModelGateway.PROVIDER_DEFAULTS.keys(),
+        allowed_providers=allowed_providers,
     )
     selected_provider = ucb_decision["selected_provider"]
 
@@ -69,9 +91,6 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     )
     cycles = int(budget_plan.get("recommended_cycles", cycles))
 
-    dry_run = os.getenv("EVOLUTION_DRY_RUN", "false").strip().lower() in {
-        "1", "true", "yes", "on"
-    }
     if dry_run:
         evaluator = AgentReadinessEvaluator(
             "GeoLink-Cloud-Agent", list(SKILL_REGISTRY.keys())
