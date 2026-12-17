@@ -161,3 +161,11 @@ def test_trusted_resolvers_are_required():
             lambda p, c: {}, ledger=object(), provider_registry=object(),
             trusted_approval=object(), quote_resolver=None, settlement_resolver=None,
         )
+
+
+def test_missing_explicit_provider_is_blocked_before_wrapped_default_can_run(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(payload(preferred_provider=None), context=None)
+    assert exc.value.error_code == "task.explicit_provider_required"
+    assert gateway.calls == []
