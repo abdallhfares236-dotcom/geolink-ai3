@@ -10,6 +10,7 @@ on:
       - feature/persistent-memory-and-autonomy-phase-2
       - feature/distributed-agent-coordination-phase-3
       - feature/continuous-planning-postgres-model-teams
+      - feature/postgres-shared-usage-ledger
   pull_request:
     branches:
       - main
