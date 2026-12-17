@@ -198,6 +198,7 @@ def test_default_worker_denies_paid_provider_without_trusted_approval(tmp_path, 
     monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
     monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
     monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
     monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
 
     from worker_service import build_default_service
