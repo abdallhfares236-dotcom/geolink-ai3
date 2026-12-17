@@ -30,4 +30,6 @@ If queue insertion fails, the handoff remains `authorized` and can be retried. I
 - The journal and queue are separate SQLite databases. There is no cross-database atomic transaction and no exactly-once execution guarantee.
 - This implementation is single-host. Multi-host production needs a shared transactional queue/journal or an outbox/inbox design on one transactional database.
 - Task handlers must make external side effects idempotent; queue idempotency prevents duplicate enqueue, not duplicate side effects after worker lease expiry.
-- The bridge does not execute tasks, call model providers, or create billing events. A route such as `research.task -> ai.task` must be explicitly configured by the application and should only be used when the selected worker handler supports the request contract.
+- The bridge also exposes `refresh_status(envelope, authenticated_actor_id=...)`. It looks up the job by its stable idempotency key and reconciles `dispatched/running/completed/failed` handoff states against the worker queue's authoritative record. It can repair the journal if queue insertion committed but the dispatch transition did not. Status reads require the same trusted identity and task authorization checks.
+
+The bridge does not execute tasks, call model providers, or create billing events. A route such as `research.task -> ai.task` must be explicitly configured by the application and should only be used when the selected worker handler supports the request contract.
