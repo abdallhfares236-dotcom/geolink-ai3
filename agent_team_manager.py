@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any, Iterable
 
-from task_queue import SQLiteTaskQueue
+from queue_backend import QueueBackend
 from worker_runtime import WorkerRegistry
 
 
@@ -45,11 +45,12 @@ class TeamPlan:
 class AgentTeamManager:
     """Validates teams and releases only dependency-ready steps to the durable queue."""
 
-    def __init__(self, workers: WorkerRegistry, queue: SQLiteTaskQueue) -> None:
+    def __init__(self, workers: WorkerRegistry, queue: QueueBackend) -> None:
         if not isinstance(workers, WorkerRegistry):
             raise TypeError("workers must be a WorkerRegistry")
-        if not isinstance(queue, SQLiteTaskQueue):
-            raise TypeError("queue must be a SQLiteTaskQueue")
+        required = ("enqueue", "claim_next", "heartbeat", "complete", "fail", "get", "list_jobs")
+        if any(not callable(getattr(queue, name, None)) for name in required):
+            raise TypeError("queue must implement the QueueBackend contract")
         self.workers = workers
         self.queue = queue
         self._teams: dict[str, TeamDefinition] = {}
