@@ -10,9 +10,12 @@ on:
       - feature/persistent-memory-and-autonomy-phase-2
       - feature/distributed-agent-coordination-phase-3
       - feature/continuous-planning-postgres-model-teams
+      - integration/postgres-institutional-state-on-planning-v1
   pull_request:
     branches:
       - main
+      - feature/continuous-planning-postgres-model-teams
+      - integration/postgres-institutional-state-on-planning-v1
   workflow_dispatch:
 
 permissions:
