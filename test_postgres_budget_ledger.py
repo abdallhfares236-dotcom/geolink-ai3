@@ -121,3 +121,45 @@ def test_postgres_ledger_duplicate_reservation_is_idempotent_under_race(pg_ledge
     assert len(results) == 6
     assert errors == []
     assert pg_ledger.summary(scope_type="project", scope_id="project-d")["reserved_minor"] == 100
+
+
+def test_postgres_budget_ledger_integrates_with_model_task_gate(pg_ledger):
+    from budgeted_model_task_adapter import create_budgeted_model_task_handler
+    from model_task_adapter import create_model_task_handler
+    from provider_approval import TrustedProviderApproval
+    from provider_registry import ProviderRegistry
+
+    class Gateway:
+        def generate(self, **kwargs):
+            return {
+                "ok": True, "text": "approved result", "provider": "gemini",
+                "is_mock": False, "input_tokens": 10, "output_tokens": 5,
+            }
+
+    pg_ledger.configure_budget(scope_type="project", scope_id="pg-project",
+                               limit_minor=500, currency="USD", policy_ref="pg-policy")
+    pg_ledger.configure_budget(scope_type="run", scope_id="pg-budget-task",
+                               limit_minor=300, currency="USD", policy_ref="pg-policy")
+    approval = TrustedProviderApproval(
+        "pg-approval", "pg-budget-task", "policy-service", frozenset({"gemini"}), True,
+    )
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        Gateway(), allow_paid_calls=True, trusted_approval=approval,
+        provider_registry=registry,
+    )
+    handler = create_budgeted_model_task_handler(
+        inner, ledger=pg_ledger, provider_registry=registry, trusted_approval=approval,
+        quote_resolver=lambda request, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "pg-quote",
+        },
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 75, "settlement_ref": "pg-settlement",
+        },
+    )
+    result = handler({"task_request": {
+        "task_id": "pg-budget-task", "task_type": "research.web",
+        "objective": "Research", "project_id": "pg-project", "preferred_provider": "gemini",
+    }}, context=None)
+    assert result["status"] == "completed"
+    assert pg_ledger.summary(scope_type="project", scope_id="pg-project")["spent_minor"] == 75
