@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import math
-import time
 from typing import Any
 from uuid import uuid4
 
@@ -199,6 +198,8 @@ class PostgreSQLTaskQueue:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible") from exc
+        if len(result_json.encode("utf-8")) > self.max_payload_bytes:
+            raise ValueError("result exceeds configured size limit")
         with self.engine.begin() as conn:
             now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             row = conn.execute(text("""
