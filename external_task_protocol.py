@@ -102,7 +102,8 @@ def _refs(values: Any, field_name: str) -> tuple[str, ...]:
     if not isinstance(values, (tuple, list)) or len(values) > 50:
         raise ValueError(f"{field_name} must be a list of at most 50 references")
     result = tuple(values)
-    if any(not isinstance(item, str) or not _REF.fullmatch(item) for item in result):
+    if any(not isinstance(item, str) or not _REF.fullmatch(item)
+           or any(part in {".", ".."} for part in item.split("/")) for item in result):
         raise ValueError(f"{field_name} contains an invalid artifact reference")
     if len(set(result)) != len(result):
         raise ValueError(f"{field_name} must not contain duplicate references")
@@ -111,7 +112,7 @@ def _refs(values: Any, field_name: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class ExternalTaskEnvelope:
-    """Authenticated transport metadata plus a validated provider-neutral task."""
+    """Transport metadata plus a validated task; actor identity must be authenticated upstream."""
     correlation_id: str
     idempotency_key: str
     actor_id: str
@@ -197,6 +198,8 @@ class ExternalTaskResultEnvelope:
                 raise ValueError(f"{name} must be a valid identifier or None")
         if not isinstance(self.summary, str) or len(self.summary) > 4000:
             raise ValueError("summary must be a string of at most 4000 characters")
+        if self.status == "completed" and not self.summary.strip():
+            raise ValueError("completed results require a non-empty summary")
         object.__setattr__(self, "artifacts", _refs(self.artifacts, "artifacts"))
         object.__setattr__(self, "usage", _usage_data(self.usage))
         object.__setattr__(self, "provenance", _safe_json(dict(self.provenance), max_bytes=8192))
