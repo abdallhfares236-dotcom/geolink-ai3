@@ -276,6 +276,11 @@ class ToolExecutionEngine:
         }
         self._audit.append(event)
         self._audit = self._audit[-2000:]
+        # Live side effects require durable evidence before a handler can run.
+        # In-memory events remain useful for mock mode and diagnostics, but are
+        # not an authorization to execute when the durable audit store is absent.
+        if self.mode == "live" and self.audit_store is None:
+            return False
         if self.audit_store is not None:
             try:
                 self.audit_store.record(event)
@@ -427,8 +432,6 @@ class ToolExecutionEngine:
             return {"ok": False, "status": "failed", "error": "تجاوزت نتيجة الأداة الحد الأقصى للحجم."}
 
         result = {"ok": True, "status": "completed", "result": result_value}
-        if key:
-            self._idempotency[key] = dict(result)
         if not self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)}):
             # The handler has already returned successfully; report that fact
             # while explicitly exposing the audit persistence gap.
@@ -436,6 +439,10 @@ class ToolExecutionEngine:
             result["audit_warning"] = "تعذر حفظ حدث اكتمال التنفيذ."
         elif self.audit_store is not None:
             result["audit_persisted"] = True
+        # Cache the final public response, including audit status, so an
+        # idempotent replay is byte-for-byte equivalent and never repeats effects.
+        if key:
+            self._idempotency[key] = dict(result)
         return result
 
     def list_audit_events(self, limit: int = 50) -> List[Dict[str, Any]]:
