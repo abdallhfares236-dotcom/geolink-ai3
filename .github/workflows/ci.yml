@@ -12,9 +12,11 @@ on:
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-shared-usage-ledger
       - feature/worker-postgres-usage-ledger-integration
+      - feature/postgres-fenced-planner-leases
   pull_request:
     branches:
       - main
+      - feature/worker-postgres-usage-ledger-integration
   workflow_dispatch:
 
 permissions:
