@@ -200,8 +200,10 @@ def test_dispatcher_signals_lost_lease_and_fences_stale_handler(tmp_path):
     queue = make_queue(tmp_path)
     registry = WorkerRegistry()
     handler_started = threading.Event()
+    first_tokens = []
 
     def cooperative_handler(payload, context):
+        first_tokens.append(context.lease_token)
         handler_started.set()
         while not context.lease_lost.wait(0.01):
             pass
@@ -232,7 +234,7 @@ def test_dispatcher_signals_lost_lease_and_fences_stale_handler(tmp_path):
     # The same runtime ID can reclaim the job, but receives a different fencing token.
     second_claim = queue.claim_next("stable-runtime", lease_seconds=30)
     assert second_claim is not None
-    assert second_claim["lease_token"] != queue.get(created["job"]["id"])["lease_token"] or second_claim["lease_token"]
+    assert second_claim["lease_token"] != first_tokens[0]
 
     thread.join(timeout=3)
     assert not thread.is_alive()
