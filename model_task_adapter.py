@@ -40,7 +40,7 @@ def create_model_task_handler(
     if trusted_approval is not None and trusted_approval_resolver is not None:
         raise ValueError("supply trusted_approval or trusted_approval_resolver, not both")
     if allow_paid_calls and trusted_approval is None and trusted_approval_resolver is None:
-        raise ValueError("paid calls require trusted task approval or a trusted approval resolver")
+        raise ValueError("paid calls require trusted_approval or trusted_approval_resolver")
     if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
         raise TypeError("trusted_approval must be a TrustedProviderApproval")
     if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
