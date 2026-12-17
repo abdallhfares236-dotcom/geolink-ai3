@@ -39,3 +39,25 @@ SQLite on a local disk is not a multi-host distributed queue. Before running
 workers across multiple hosts, replace the queue backend with a shared
 transactional service such as PostgreSQL and preserve the same fencing-token
 contract.
+
+
+## Bounded parallel fan-out
+
+`TeamRunCoordinator.submit` and `refresh` accept
+`max_parallel_steps` (default: 4; valid range: 1-64). The coordinator counts
+all mapped queue jobs in `queued` or `running` state against that run's
+capacity, then releases only the remaining number of dependency-ready steps.
+
+- Independent root steps can execute concurrently.
+- Dependent steps are released only after their dependencies are verified
+  `completed` in the durable queue.
+- Already-mapped steps are never enqueued again during refresh.
+- Failed or missing mapped jobs are not silently resubmitted.
+- When capacity is full, additional ready steps remain `pending` and become
+  eligible on the next refresh after capacity is released.
+- Queue idempotency keys remain the final duplicate-enqueue guard when multiple
+  coordinators refresh the same run concurrently.
+
+The limit is per team run, not a global worker-pool limit. A deployment-wide
+capacity policy must additionally be enforced by worker count and queue service
+configuration. The current SQLite queue remains single-host only.
