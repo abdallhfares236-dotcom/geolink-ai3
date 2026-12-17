@@ -190,5 +190,26 @@ class PostgreSQLSchedulerLeaseStore:
             })
         return result.rowcount == 1
 
+    def acquire_scheduler_lease(
+        self, *, scheduler_name: str, owner_id: str, lease_seconds: float = 30.0,
+    ) -> dict[str, Any] | None:
+        """Compatibility API matching PostgreSQLInstitutionalStateStore."""
+        return self.acquire(scheduler_name, owner_id, lease_seconds=lease_seconds)
+
+    def renew_scheduler_lease(
+        self, *, scheduler_name: str, owner_id: str, fencing_generation: int,
+        lease_seconds: float = 30.0,
+    ) -> bool:
+        """Compatibility API matching PostgreSQLInstitutionalStateStore."""
+        return self.renew(
+            scheduler_name, owner_id, fencing_generation, lease_seconds=lease_seconds
+        ) is not None
+
+    def release_scheduler_lease(
+        self, *, scheduler_name: str, owner_id: str, fencing_generation: int,
+    ) -> bool:
+        """Compatibility API matching PostgreSQLInstitutionalStateStore."""
+        return self.release(scheduler_name, owner_id, fencing_generation)
+
     def close(self) -> None:
         self.engine.dispose()
