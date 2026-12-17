@@ -23,6 +23,7 @@ def create_model_task_handler(
     ),
     temperature: float = 0.2, allow_paid_calls: bool = False,
     trusted_approval: TrustedProviderApproval | None = None,
+    trusted_approval_resolver: Callable[[TaskRequest], TrustedProviderApproval | None] | None = None,
     provider_registry: ProviderRegistry | None = None,
     provider_gateways: dict[str, Any] | None = None,
     usage_ledger: Any | None = None,
@@ -36,10 +37,14 @@ def create_model_task_handler(
         raise ValueError("default_provider must be a non-empty string")
     if not isinstance(allow_paid_calls, bool):
         raise ValueError("allow_paid_calls must be a boolean")
-    if allow_paid_calls and trusted_approval is None:
-        raise ValueError("allow_paid_calls alone is not authorization; trusted_approval is required")
+    if trusted_approval is not None and trusted_approval_resolver is not None:
+        raise ValueError("supply trusted_approval or trusted_approval_resolver, not both")
+    if allow_paid_calls and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("paid calls require trusted task approval or a trusted approval resolver")
     if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
         raise TypeError("trusted_approval must be a TrustedProviderApproval")
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
     if not isinstance(system_prompt, str):
         raise ValueError("system_prompt must be a string")
     if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
@@ -70,11 +75,19 @@ def create_model_task_handler(
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
-        if trusted_approval is not None and trusted_approval.task_id != request.task_id:
+        approval = trusted_approval
+        if trusted_approval_resolver is not None:
+            try:
+                approval = trusted_approval_resolver(request)
+            except Exception:
+                raise ModelTaskExecutionError("model.provider_approval_unavailable") from None
+            if approval is not None and not isinstance(approval, TrustedProviderApproval):
+                raise ModelTaskExecutionError("model.provider_approval_invalid")
+        if approval is not None and approval.task_id != request.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         provider = (request.preferred_provider or default_provider).strip().lower()
-        allowed = trusted_approval.allowed_providers if trusted_approval is not None else None
-        paid_authorized = bool(trusted_approval and trusted_approval.allow_paid_calls)
+        allowed = approval.allowed_providers if approval is not None else None
+        paid_authorized = bool(approval and approval.allow_paid_calls)
         try:
             selected = registry.select(provider, allowed_providers=allowed,
                                        allow_paid_calls=paid_authorized)
