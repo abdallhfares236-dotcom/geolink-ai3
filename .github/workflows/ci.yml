@@ -12,11 +12,13 @@ on:
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-institutional-state-store
       - feature/sqlite-planning-state-migration
+      - feature/outbox-retry-dead-letter-protocol
   pull_request:
     branches:
       - main
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-institutional-state-store
+      - feature/sqlite-planning-state-migration
   workflow_dispatch:
 
 permissions:
