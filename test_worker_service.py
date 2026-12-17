@@ -470,3 +470,24 @@ def test_default_service_registers_additional_specialist_workers(tmp_path, monke
     registered = service.dispatcher.registry.for_task_type("research.specialist")
     assert registered is not None
     assert registered.definition.worker_id == "research-specialist"
+
+
+def test_invalid_budget_backend_fails_before_runtime_database_creation(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    jobs_path = tmp_path / "invalid-ledger-jobs.sqlite3"
+    usage_path = tmp_path / "invalid-ledger-usage.sqlite3"
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(jobs_path))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(usage_path))
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    with pytest.raises(TypeError, match="BudgetLedgerBackend"):
+        build_default_service(
+            budget_ledger=object(),
+            quote_resolver=lambda request, provider: {},
+            settlement_resolver=lambda request, provider, result: {},
+            trusted_approval_resolver=lambda request: None,
+        )
+    assert not jobs_path.exists()
+    assert not usage_path.exists()
