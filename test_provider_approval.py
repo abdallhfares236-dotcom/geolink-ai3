@@ -5,7 +5,7 @@ from provider_approval import TrustedProviderApproval
 
 def test_trusted_provider_approval_is_immutable_and_normalized():
     approval = TrustedProviderApproval(
-        "approval-100", "operator-100", {"gemini", "openai"}, True
+        "approval-100", "task-100", "operator-100", {"gemini", "openai"}, True
     )
     assert approval.allowed_providers == frozenset({"gemini", "openai"})
     with pytest.raises(FrozenInstanceError):
@@ -13,11 +13,11 @@ def test_trusted_provider_approval_is_immutable_and_normalized():
 
 
 @pytest.mark.parametrize("values", [
-    ("", "operator-1", {"gemini"}, True),
-    ("approval-1", "", {"gemini"}, True),
-    ("approval-1", "operator-1", {"bad provider"}, True),
-    ("approval-1", "operator-1", set(), True),
-    ("approval-1", "operator-1", {"gemini"}, "yes"),
+    ("", "task-1", "operator-1", {"gemini"}, True),
+    ("approval-1", "", "operator-1", {"gemini"}, True),
+    ("approval-1", "task-1", "operator-1", {"bad provider"}, True),
+    ("approval-1", "task-1", "operator-1", set(), True),
+    ("approval-1", "task-1", "operator-1", {"gemini"}, "yes"),
 ])
 def test_trusted_provider_approval_rejects_invalid_policy(values):
     with pytest.raises(ValueError):
