@@ -53,7 +53,7 @@ def test_submit_authenticates_authorizes_and_enqueues_once(tmp_path):
     bridge, store, queue = make_bridge(
         tmp_path, authenticate=authenticate, authorize=authorize
     )
-    result = bridge.submit(make_envelope())
+    result = bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
 
     assert result["ok"] is True
     assert result["enqueued"] is True
@@ -68,11 +68,23 @@ def test_submit_authenticates_authorizes_and_enqueues_once(tmp_path):
     assert len(queue.list_jobs()) == 1
 
 
+
+def test_envelope_actor_must_match_trusted_transport_identity(tmp_path):
+    bridge, store, queue = make_bridge(tmp_path)
+
+    with pytest.raises(ExternalHandoffAuthorizationError, match="does not match"):
+        bridge.submit(make_envelope(), authenticated_actor_id="attacker")
+
+    assert queue.list_jobs() == []
+    with pytest.raises(Exception, match="was not found"):
+        store.get("corr-one")
+
+
 def test_duplicate_submit_does_not_create_another_job(tmp_path):
     bridge, store, queue = make_bridge(tmp_path)
     envelope = make_envelope()
-    first = bridge.submit(envelope)
-    second = bridge.submit(envelope)
+    first = bridge.submit(envelope, authenticated_actor_id="external-actor")
+    second = bridge.submit(envelope, authenticated_actor_id="external-actor")
 
     assert first["enqueued"] is True
     assert second["enqueued"] is False
@@ -84,12 +96,10 @@ def test_authentication_denial_blocks_handoff_without_queueing(tmp_path):
     bridge, store, queue = make_bridge(tmp_path, authenticate=lambda actor: False)
 
     with pytest.raises(ExternalHandoffAuthorizationError, match="authentication denied"):
-        bridge.submit(make_envelope())
+        bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
 
-    assert store.get("corr-one")["state"] == "blocked"
-    assert store.list_events("corr-one")[-1]["details"] == {
-        "reason_code": "authentication_denied"
-    }
+    with pytest.raises(Exception, match="authentication denied"):
+        store.get("corr-one")
     assert queue.list_jobs() == []
 
 
@@ -97,7 +107,7 @@ def test_task_authorization_denial_blocks_handoff_without_queueing(tmp_path):
     bridge, store, queue = make_bridge(tmp_path, authorize=lambda actor, task: False)
 
     with pytest.raises(ExternalHandoffAuthorizationError, match="authorization denied"):
-        bridge.submit(make_envelope())
+        bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
 
     assert store.get("corr-one")["state"] == "blocked"
     assert queue.list_jobs() == []
@@ -119,11 +129,11 @@ def test_authorized_handoff_can_retry_after_temporary_queue_failure(tmp_path):
     envelope = make_envelope()
 
     with pytest.raises(RuntimeError, match="temporary queue outage"):
-        bridge.submit(envelope)
+        bridge.submit(envelope, authenticated_actor_id="external-actor")
     assert store.get("corr-one")["state"] == "authorized"
     assert queue.list_jobs() == []
 
-    result = bridge.submit(envelope)
+    result = bridge.submit(envelope, authenticated_actor_id="external-actor")
     assert result["handoff"]["state"] == "dispatched"
     assert result["enqueued"] is True
     assert len(queue.list_jobs()) == 1
@@ -145,11 +155,11 @@ def test_retry_recovers_enqueue_committed_before_handoff_transition(tmp_path):
     envelope = make_envelope()
 
     with pytest.raises(RuntimeError, match="simulated crash"):
-        bridge.submit(envelope)
+        bridge.submit(envelope, authenticated_actor_id="external-actor")
     assert store.get("corr-one")["state"] == "authorized"
     assert len(queue.list_jobs()) == 1
 
-    result = bridge.submit(envelope)
+    result = bridge.submit(envelope, authenticated_actor_id="external-actor")
     assert result["handoff"]["state"] == "dispatched"
     assert result["enqueued"] is False
     assert len(queue.list_jobs()) == 1
@@ -157,7 +167,7 @@ def test_retry_recovers_enqueue_committed_before_handoff_transition(tmp_path):
 
 def test_idempotency_collision_is_rejected(tmp_path):
     bridge, store, queue = make_bridge(tmp_path)
-    bridge.submit(make_envelope())
+    bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
     changed = ExternalTaskEnvelope(
         correlation_id="corr-two",
         idempotency_key="handoff-one",
@@ -173,5 +183,5 @@ def test_idempotency_collision_is_rejected(tmp_path):
     )
 
     with pytest.raises(Exception, match="reused with different request content"):
-        bridge.submit(changed)
+        bridge.submit(changed, authenticated_actor_id="external-actor")
     assert len(queue.list_jobs()) == 1
