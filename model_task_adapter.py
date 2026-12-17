@@ -1,43 +1,33 @@
 """Adapter between validated GeoLink task contracts and ModelGateway.
-
-The returned handler is a trusted application callable. It accepts only a serialized
-TaskRequest envelope and never executes code from the task payload.
+Provider authorization comes only from trusted application-injected policy.
 """
 from __future__ import annotations
-
 from datetime import datetime, timezone
 from typing import Any, Callable
-
 from ai_task_protocol import TaskRequest, TaskResult, validate_task_request
-
+from provider_registry import ProviderPolicyError, ProviderRegistry
+from provider_approval import TrustedProviderApproval
 
 class ModelTaskExecutionError(RuntimeError):
     """Safe, machine-readable failure raised for queue retry/failure handling."""
-
     def __init__(self, error_code: str, *, retryable: bool = False) -> None:
         self.error_code = error_code
         self.retryable = retryable
         super().__init__(error_code)
 
-
 def create_model_task_handler(
-    gateway: Any,
-    *,
-    default_provider: str = "mock",
+    gateway: Any, *, default_provider: str = "mock",
     system_prompt: str = (
         "You are a GeoLink AI task worker. Complete the requested objective clearly. "
         "Do not claim external actions or artifact creation unless they were actually performed."
     ),
-    temperature: float = 0.2,
-    allow_paid_calls: bool = False,
+    temperature: float = 0.2, allow_paid_calls: bool = False,
+    trusted_approval: TrustedProviderApproval | None = None,
+    provider_registry: ProviderRegistry | None = None,
+    provider_gateways: dict[str, Any] | None = None,
     usage_ledger: Any | None = None,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
-    """Create a trusted WorkerDispatcher handler backed by the existing ModelGateway.
-
-    The queue payload shape is {"task_request": TaskRequest.to_dict()}.
-    API keys are resolved only by ModelGateway from its configured environment;
-    they are never read from or accepted through task payloads.
-    """
+    """Create a trusted handler. The legacy boolean alone never authorizes paid calls."""
     if usage_ledger is not None and not callable(getattr(usage_ledger, "record", None)):
         raise TypeError("usage_ledger must expose a callable record method")
     if not callable(getattr(gateway, "generate", None)):
@@ -46,12 +36,21 @@ def create_model_task_handler(
         raise ValueError("default_provider must be a non-empty string")
     if not isinstance(allow_paid_calls, bool):
         raise ValueError("allow_paid_calls must be a boolean")
-    if default_provider.strip().lower() not in {"mock", "local", "ollama"} and not allow_paid_calls:
-        raise ValueError("paid default providers require allow_paid_calls=True")
+    if allow_paid_calls and trusted_approval is None:
+        raise ValueError("allow_paid_calls alone is not authorization; trusted_approval is required")
+    if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
+        raise TypeError("trusted_approval must be a TrustedProviderApproval")
     if not isinstance(system_prompt, str):
         raise ValueError("system_prompt must be a string")
     if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
         raise ValueError("temperature must be numeric")
+    registry = provider_registry if provider_registry is not None else ProviderRegistry()
+    if not isinstance(registry, ProviderRegistry):
+        raise TypeError("provider_registry must be a ProviderRegistry")
+    gateways = {} if provider_gateways is None else dict(provider_gateways)
+    if any(not isinstance(key, str) or not callable(getattr(value, "generate", None))
+           for key, value in gateways.items()):
+        raise TypeError("provider_gateways must map provider ids to gateway adapters")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload, dict) or set(payload) != {"task_request"}:
@@ -64,58 +63,62 @@ def create_model_task_handler(
         registered_types = getattr(definition, "task_types", None)
         if registered_types is not None and request.task_type not in registered_types:
             raise ModelTaskExecutionError("task.worker_route_mismatch")
-
-        # ModelGateway has no cost estimator or enforceable spend ceiling yet.
-        # Refuse budgeted work instead of silently pretending to enforce a budget.
         if request.budget is not None:
             raise ModelTaskExecutionError("task.budget_enforcement_unavailable")
-
         if request.deadline is not None:
             deadline = datetime.fromisoformat(request.deadline.replace("Z", "+00:00"))
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
-        provider = (request.preferred_provider or default_provider).lower()
-        if provider not in {"mock", "local", "ollama"} and not allow_paid_calls:
-            raise ModelTaskExecutionError("model.paid_provider_not_authorized")
-        response = gateway.generate(
-            prompt=request.objective,
-            system_prompt=system_prompt,
-            provider=provider,
-            temperature=temperature,
-        )
+        if trusted_approval is not None and trusted_approval.task_id != request.task_id:
+            raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
+        provider = (request.preferred_provider or default_provider).strip().lower()
+        allowed = trusted_approval.allowed_providers if trusted_approval is not None else None
+        paid_authorized = bool(trusted_approval and trusted_approval.allow_paid_calls)
+        try:
+            selected = registry.select(provider, allowed_providers=allowed,
+                                       allow_paid_calls=paid_authorized)
+        except ProviderPolicyError as exc:
+            message = str(exc)
+            code = ("model.paid_provider_not_authorized"
+                    if "paid provider calls are not authorized" in message
+                    or "paid provider must be explicitly allowlisted" in message
+                    else "model.provider_policy_denied")
+            raise ModelTaskExecutionError(code) from None
+
+        # Resolve policy and credential presence before any gateway call. Provider-specific
+        # adapters (notably Ollama) are selected explicitly; no implicit cloud fallback.
+        selected_gateway = gateways.get(selected.provider_id, gateway)
+        gateway_args = {
+            "prompt": request.objective,
+            "system_prompt": system_prompt,
+            "provider": selected.provider_id,
+            "temperature": temperature,
+        }
+        if selected.requires_credential:
+            # One HTTP attempt only: a timeout/5xx may be an ambiguous billable outcome.
+            gateway_args["max_retries"] = 1
+        response = selected_gateway.generate(**gateway_args)
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True
+            if selected.requires_credential:
+                retryable = False
             raise ModelTaskExecutionError("model.provider_failed", retryable=retryable)
-
         if usage_ledger is not None:
             try:
                 usage_ledger.record(
-                    event_id=request.task_id,
-                    task_id=request.task_id,
+                    event_id=request.task_id, task_id=request.task_id,
                     provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
                     model=response.get("model") if isinstance(response.get("model"), str) else None,
-                    input_tokens=response.get("input_tokens"),
-                    output_tokens=response.get("output_tokens"),
+                    input_tokens=response.get("input_tokens"), output_tokens=response.get("output_tokens"),
                     total_tokens=response.get("total_tokens"),
                     latency_ms=response.get("total_latency_ms", response.get("latency_ms")),
-                    is_mock=response.get("is_mock") is True,
-                )
+                    is_mock=response.get("is_mock") is True)
             except Exception:
-                # Never retry a possibly billable provider call because accounting failed.
                 raise ModelTaskExecutionError("usage.ledger_write_failed") from None
-
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
             raise ModelTaskExecutionError("model.empty_response")
-
-        result = TaskResult(
-            task_id=request.task_id,
-            status="completed",
-            summary=text[:4000],
-            provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
-            is_mock=response.get("is_mock") is True,
-        )
-        return result.to_dict()
-
-    return handle
+        return TaskResult(task_id=request.task_id, status="completed", summary=text[:4000],
+                          provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
+                          is_mock=response.get("is_mock") is True).to_dict()
