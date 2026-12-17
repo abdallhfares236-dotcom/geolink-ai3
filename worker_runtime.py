@@ -34,7 +34,14 @@ class WorkerContext:
     job_id: str
     runtime_worker_id: str
     definition: WorkerDefinition
+    lease_token: str
+    lease_lost: threading.Event
     heartbeat: Callable[[float], bool]
+
+    def ensure_lease(self) -> None:
+        """Raise when the dispatcher has detected loss of this task's lease."""
+        if self.lease_lost.is_set():
+            raise LeaseError("worker lease was lost; stop task side effects")
 
 
 WorkerHandler = Callable[[dict[str, Any], WorkerContext], Any]
@@ -166,15 +173,23 @@ class WorkerDispatcher:
         registered = self.registry.for_task_type(job["task_type"])
         if registered is None:
             # Defensive fail-closed path; filtered claiming should make this unreachable.
-            failed = self.queue.fail(job["id"], runtime_worker_id, "no trusted worker registered")
+            failed = self.queue.fail(
+                job["id"], runtime_worker_id, "no trusted worker registered",
+                lease_token=job.get("lease_token"),
+            )
             return {"status": failed["status"], "job": failed}
 
+        lease_token = job.get("lease_token")
+        lease_lost = threading.Event()
         context = WorkerContext(
             job_id=job["id"],
             runtime_worker_id=runtime_worker_id,
             definition=registered.definition,
+            lease_token=str(lease_token or ""),
+            lease_lost=lease_lost,
             heartbeat=lambda seconds=effective_lease: self.queue.heartbeat(
-                job["id"], runtime_worker_id, lease_seconds=seconds
+                job["id"], runtime_worker_id, lease_seconds=seconds,
+                lease_token=lease_token,
             ),
         )
         # Keep the lease alive while a trusted handler is working. If this process
@@ -185,9 +200,16 @@ class WorkerDispatcher:
 
         def renew_lease() -> None:
             while not stop_heartbeat.wait(heartbeat_interval):
-                if not self.queue.heartbeat(
-                    job["id"], runtime_worker_id, lease_seconds=effective_lease
-                ):
+                try:
+                    renewed = self.queue.heartbeat(
+                        job["id"], runtime_worker_id,
+                        lease_seconds=effective_lease,
+                        lease_token=lease_token,
+                    )
+                except Exception:
+                    renewed = False
+                if not renewed:
+                    lease_lost.set()
                     return
 
         heartbeat_thread = threading.Thread(
@@ -200,20 +222,42 @@ class WorkerDispatcher:
             try:
                 result = registered.handler(job["payload"], context)
             except Exception as exc:
+                if lease_lost.is_set():
+                    return {
+                        "status": "lease_lost",
+                        "job_id": job["id"],
+                        "error": "worker lease was lost while the handler was running",
+                    }
                 error = self._safe_error(exc)
                 retryable = getattr(exc, "retryable", True)
                 if not isinstance(retryable, bool):
                     retryable = True
-                failed = self.queue.fail(
-                    job["id"],
-                    runtime_worker_id,
-                    error,
-                    retry_delay_seconds=retry_delay_seconds,
-                    retryable=retryable,
-                )
+                try:
+                    failed = self.queue.fail(
+                        job["id"],
+                        runtime_worker_id,
+                        error,
+                        retry_delay_seconds=retry_delay_seconds,
+                        retryable=retryable,
+                        lease_token=lease_token,
+                    )
+                except LeaseError:
+                    return {
+                        "status": "lease_lost",
+                        "job_id": job["id"],
+                        "error": "worker lease was lost before failure could be recorded",
+                    }
                 return {"status": failed["status"], "job": failed, "error": error}
+            if lease_lost.is_set():
+                return {
+                    "status": "lease_lost",
+                    "job_id": job["id"],
+                    "error": "worker lease was lost while the handler was running",
+                }
             try:
-                completed = self.queue.complete(job["id"], runtime_worker_id, result)
+                completed = self.queue.complete(
+                    job["id"], runtime_worker_id, result, lease_token=lease_token
+                )
                 return {"status": "completed", "job": completed}
             except LeaseError as exc:
                 # Never try to fail/requeue a job after its lease has been lost:
@@ -225,13 +269,21 @@ class WorkerDispatcher:
                 }
             except Exception as exc:
                 error = self._safe_error(exc)
-                failed = self.queue.fail(
-                    job["id"],
-                    runtime_worker_id,
-                    error,
-                    retry_delay_seconds=retry_delay_seconds,
-                    retryable=True,
-                )
+                try:
+                    failed = self.queue.fail(
+                        job["id"],
+                        runtime_worker_id,
+                        error,
+                        retry_delay_seconds=retry_delay_seconds,
+                        retryable=True,
+                        lease_token=lease_token,
+                    )
+                except LeaseError:
+                    return {
+                        "status": "lease_lost",
+                        "job_id": job["id"],
+                        "error": "worker lease was lost before failure could be recorded",
+                    }
                 return {"status": failed["status"], "job": failed, "error": error}
         finally:
             stop_heartbeat.set()
