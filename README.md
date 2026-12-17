@@ -90,6 +90,10 @@
    pip install -r requirements.txt
 
 
+## Institutional architecture registry engine
+
+`institutional_registry.py` validates the institutional YAML registries, checks dependency references and cycles, enforces evidence gates for tested/verified maturity, and emits a JSON report. Run `python institutional_registry.py` or `python institutional_registry.py --json`. See [Registry Engine](docs/institution/REGISTRY_ENGINE.md). The initial twenty capability entries are marked `designed`; this is not a runtime implementation claim.
+
 ## Institutional architecture blueprint
 
 The institutional strategy and architecture are maintained separately from runtime implementation:
