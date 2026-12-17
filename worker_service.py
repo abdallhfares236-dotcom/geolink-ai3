@@ -163,6 +163,11 @@ def build_default_service() -> WorkerService:
     else:
         raise ValueError("GEOLINK_WORKER_PROVIDER is not a supported provider")
 
+    # Keep Ollama available as an explicitly selected local adapter even when the
+    # worker's default provider is mock or a cloud model. Never substitute a cloud
+    # gateway when the local adapter is selected.
+    provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
+
     queue = SQLiteTaskQueue(database_path)
     registry = WorkerRegistry()
     handler = create_model_task_handler(
@@ -170,6 +175,7 @@ def build_default_service() -> WorkerService:
         default_provider=provider,
         allow_paid_calls=trusted_approval is not None,
         trusted_approval=trusted_approval,
+        provider_gateways=provider_gateways,
         usage_ledger=UsageLedger(usage_path),
     )
     registry.register(
