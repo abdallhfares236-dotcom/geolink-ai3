@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feature/institutional-registry-engine-v1
+      - feature/institutional-registry-hardening-v1
   pull_request:
     branches:
       - docs/institutional-master-blueprint-v1
+      - feature/institutional-registry-engine-v1
   workflow_dispatch:
 
 permissions:
