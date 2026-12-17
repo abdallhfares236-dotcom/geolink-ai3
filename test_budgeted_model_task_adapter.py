@@ -183,3 +183,43 @@ def test_database_failure_during_post_call_settlement_is_non_retryable(tmp_path)
     assert exc.value.retryable is False
     assert len(gateway.calls) == 1
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 100
+
+
+def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
+    gateway = FakeGateway()
+    ledger = BudgetLedger(str(tmp_path / "dynamic-approval.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-budget-1",
+        limit_minor=1000, currency="USD", policy_ref="policy-1",
+    )
+    approvals = []
+
+    def resolve(request):
+        approvals.append(request.task_id)
+        return TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"gemini"}), True,
+        )
+
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=resolve, provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval_resolver=resolve,
+        quote_resolver=lambda req, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "quote-" + req.task_id,
+        },
+        settlement_resolver=lambda req, provider, result: {
+            "actual_minor": 80, "settlement_ref": "settle-" + req.task_id,
+        },
+    )
+    first = wrapped(payload(), context=None)
+    second_payload = payload()
+    second_payload["task_request"]["task_id"] = "task-budget-2"
+    second = wrapped(second_payload, context=None)
+    assert first["status"] == second["status"] == "completed"
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 160
+    assert set(approvals) == {"task-budget-1", "task-budget-2"}
