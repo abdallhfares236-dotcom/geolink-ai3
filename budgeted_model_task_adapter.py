@@ -1,0 +1,144 @@
+"""Budget gate for trusted paid model-task execution.
+
+A trusted quote is reserved before a paid call. Settlement is sourced from a
+trusted billing/usage resolver after success. Ambiguous outcomes remain reserved
+and are never automatically retried by this adapter.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any, Callable, Mapping
+
+from ai_task_protocol import validate_task_request
+from budget_ledger import BudgetLedger, BudgetLedgerError
+from model_task_adapter import ModelTaskExecutionError
+from provider_approval import TrustedProviderApproval
+from provider_registry import ProviderPolicyError, ProviderRegistry
+
+QuoteResolver = Callable[[Any, str], Mapping[str, Any]]
+SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
+
+
+def create_budgeted_model_task_handler(
+    handler: Callable[[dict[str, Any], Any], dict[str, Any]],
+    *,
+    ledger: BudgetLedger,
+    provider_registry: ProviderRegistry,
+    trusted_approval: TrustedProviderApproval,
+    quote_resolver: QuoteResolver,
+    settlement_resolver: SettlementResolver,
+) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
+    """Wrap a model handler with trusted, per-task budget reservation/settlement.
+
+    The resolver callbacks are application-owned trusted dependencies, never task
+    payload fields. Paid execution requires a project budget and a trusted quote.
+    """
+    if not callable(handler):
+        raise TypeError("handler must be callable")
+    if not isinstance(ledger, BudgetLedger):
+        raise TypeError("ledger must be a BudgetLedger")
+    if not isinstance(provider_registry, ProviderRegistry):
+        raise TypeError("provider_registry must be a ProviderRegistry")
+    if not isinstance(trusted_approval, TrustedProviderApproval):
+        raise TypeError("trusted_approval must be a TrustedProviderApproval")
+    if not callable(quote_resolver) or not callable(settlement_resolver):
+        raise TypeError("trusted quote and settlement resolvers are required")
+
+    def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict) or set(payload) != {"task_request"}:
+            raise ModelTaskExecutionError("task.invalid_payload")
+        try:
+            request = validate_task_request(payload["task_request"])
+        except (TypeError, ValueError):
+            raise ModelTaskExecutionError("task.invalid_request") from None
+
+        provider = (request.preferred_provider or "mock").strip().lower()
+        if request.task_id != trusted_approval.task_id:
+            raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
+        try:
+            selected = provider_registry.select(
+                provider,
+                allowed_providers=trusted_approval.allowed_providers,
+                allow_paid_calls=trusted_approval.allow_paid_calls,
+            )
+        except ProviderPolicyError:
+            raise ModelTaskExecutionError("model.provider_policy_denied") from None
+
+        # Local/mock execution does not need a monetary reservation.
+        if not selected.requires_credential:
+            return handler(payload, context)
+
+        if not trusted_approval.allow_paid_calls or provider not in trusted_approval.allowed_providers:
+            raise ModelTaskExecutionError("model.paid_provider_not_authorized")
+        if not request.project_id:
+            raise ModelTaskExecutionError("budget.project_scope_required")
+        if request.budget is not None:
+            # The legacy float field is not a trusted quote or currency amount.
+            raise ModelTaskExecutionError("budget.use_trusted_quote_policy")
+
+        try:
+            quote = quote_resolver(request, selected.provider_id)
+        except Exception:
+            raise ModelTaskExecutionError("budget.quote_unavailable") from None
+        if not isinstance(quote, Mapping) or set(quote) != {"amount_minor", "currency", "quote_ref"}:
+            raise ModelTaskExecutionError("budget.invalid_trusted_quote")
+        amount = quote["amount_minor"]
+        currency = quote["currency"]
+        quote_ref = quote["quote_ref"]
+        if (not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0
+                or not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency)
+                or not isinstance(quote_ref, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}", quote_ref)):
+            raise ModelTaskExecutionError("budget.invalid_trusted_quote")
+
+        reservation_id = "rsv-" + hashlib.sha256(
+            f"{request.task_id}:{quote_ref}".encode("utf-8")
+        ).hexdigest()[:32]
+        try:
+            ledger.reserve(
+                reservation_id=reservation_id,
+                task_id=request.task_id,
+                scopes={"project": request.project_id, "run": request.task_id},
+                amount_minor=amount,
+                currency=currency,
+                quote_ref=quote_ref,
+            )
+        except BudgetLedgerError:
+            raise ModelTaskExecutionError("budget.reservation_denied") from None
+
+        # Once the request is sent, any unexpected exception is ambiguous: keep the
+        # reservation and make the queue outcome non-retryable to avoid duplicate billing.
+        try:
+            result = handler(payload, context)
+        except ModelTaskExecutionError:
+            raise
+        except Exception:
+            raise ModelTaskExecutionError(
+                "model.provider_outcome_ambiguous", retryable=False
+            ) from None
+
+        if not isinstance(result, dict) or result.get("status") != "completed":
+            raise ModelTaskExecutionError("model.provider_outcome_ambiguous", retryable=False)
+
+        try:
+            settlement = settlement_resolver(request, selected.provider_id, result)
+        except Exception:
+            raise ModelTaskExecutionError("budget.settlement_pending", retryable=False) from None
+        if not isinstance(settlement, Mapping) or set(settlement) != {"actual_minor", "settlement_ref"}:
+            raise ModelTaskExecutionError("budget.invalid_settlement", retryable=False)
+        actual = settlement["actual_minor"]
+        settlement_ref = settlement["settlement_ref"]
+        if (not isinstance(actual, int) or isinstance(actual, bool) or actual < 0
+                or not isinstance(settlement_ref, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}", settlement_ref)):
+            raise ModelTaskExecutionError("budget.invalid_settlement", retryable=False)
+        try:
+            ledger.settle(
+                reservation_id, actual_minor=actual, settlement_ref=settlement_ref
+            )
+        except BudgetLedgerError:
+            raise ModelTaskExecutionError("budget.settlement_pending", retryable=False) from None
+        return result
+
+    return handle
