@@ -51,6 +51,40 @@ class ExternalHandoffQueueBridge:
         self.route_task_type = route_task_type
         self.max_attempts = max_attempts
 
+    def _resolve_queue_task_type(self, external_task_type: str) -> str:
+        queue_task_type = self.route_task_type(external_task_type)
+        if (
+            not isinstance(queue_task_type, str)
+            or not queue_task_type.strip()
+            or len(queue_task_type) > 100
+            or any(not (char.isalnum() or char in "._-") for char in queue_task_type)
+        ):
+            raise ValueError("route_task_type must return a safe registered queue task type")
+        return queue_task_type
+
+    @staticmethod
+    def _queue_payload(parsed: ExternalTaskEnvelope) -> dict[str, Any]:
+        return {
+            "task_request": parsed.request.to_dict(),
+            "external_handoff": {
+                "correlation_id": parsed.correlation_id,
+                "actor_id": parsed.actor_id,
+                "schema_version": parsed.schema_version,
+            },
+        }
+
+    @classmethod
+    def _verify_queue_job(
+        cls, job: Mapping[str, Any] | None, parsed: ExternalTaskEnvelope,
+        queue_task_type: str,
+    ) -> None:
+        if (
+            not isinstance(job, Mapping)
+            or job.get("task_type") != queue_task_type
+            or job.get("payload") != cls._queue_payload(parsed)
+        ):
+            raise HandoffConflict("queue idempotency key conflicts with existing task content")
+
     def refresh_status(
         self,
         envelope: ExternalTaskEnvelope | Mapping[str, Any],
@@ -73,11 +107,13 @@ class ExternalHandoffQueueBridge:
         if state in {"completed", "failed", "blocked", "cancelled"}:
             return {"ok": True, "handoff": record, "job": None}
 
+        queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
         job = self.task_queue.get_by_idempotency_key(
             f"handoff:{parsed.idempotency_key}"
         )
         if job is None:
             return {"ok": True, "handoff": record, "job": None}
+        self._verify_queue_job(job, parsed, queue_task_type)
 
         queue_status = job.get("status")
         if state == "authorized":
@@ -174,28 +210,15 @@ class ExternalHandoffQueueBridge:
                 f"external task authorization is no longer valid; handoff state is {blocked['state']}"
             )
 
-        queue_task_type = self.route_task_type(parsed.request.task_type)
-        if (
-            not isinstance(queue_task_type, str)
-            or not queue_task_type.strip()
-            or len(queue_task_type) > 100
-            or any(not (char.isalnum() or char in "._-") for char in queue_task_type)
-        ):
-            raise ValueError("route_task_type must return a safe registered queue task type")
-
+        queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
+        task_payload = self._queue_payload(parsed)
         queued = self.task_queue.enqueue(
             queue_task_type,
-            {
-                "task_request": parsed.request.to_dict(),
-                "external_handoff": {
-                    "correlation_id": correlation_id,
-                    "actor_id": actor_id,
-                    "schema_version": parsed.schema_version,
-                },
-            },
+            task_payload,
             idempotency_key=f"handoff:{parsed.idempotency_key}",
             max_attempts=self.max_attempts,
         )
+        self._verify_queue_job(queued.get("job"), parsed, queue_task_type)
         record = self.handoff_store.transition(
             correlation_id,
             expected_state="authorized",
