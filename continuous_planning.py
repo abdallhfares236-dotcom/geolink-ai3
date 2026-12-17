@@ -1,0 +1,309 @@
+"""Persistent continuous planning over trusted GeoLink agent teams.
+
+The planning callback proposes a bounded DAG; AgentTeamManager validates every worker
+route before enqueue. Queue records, not planner claims, are the source of completion
+truth. Replans create a new immutable revision and carry forward verified completions.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+import re
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from uuid import uuid4
+
+from agent_team_manager import AgentTeamManager, TeamPlan, TeamPlanStep
+
+
+class PlanningError(RuntimeError):
+    """Invalid goal, plan, or inconsistent persisted planning state."""
+
+
+PlanBuilder = Callable[[str, dict[str, Any]], Iterable[TeamPlanStep]]
+
+
+class ContinuousPlanningEngine:
+    def __init__(self, manager: AgentTeamManager, database_path: str = "data/continuous_plans.sqlite3") -> None:
+        if not isinstance(manager, AgentTeamManager):
+            raise TypeError("manager must be an AgentTeamManager")
+        if not isinstance(database_path, str) or not database_path.strip() or database_path == ":memory:":
+            raise ValueError("a file-backed planning database is required")
+        self.manager = manager
+        self.queue = manager.queue
+        self.database_path = database_path
+        Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.database_path, timeout=15.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    def _initialize(self) -> None:
+        with self._connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS geolink_goals (
+                    goal_id TEXT PRIMARY KEY, objective TEXT NOT NULL, team_id TEXT NOT NULL,
+                    active_revision INTEGER NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS geolink_plan_revisions (
+                    goal_id TEXT NOT NULL, revision INTEGER NOT NULL, run_id TEXT NOT NULL,
+                    plan_json TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL,
+                    PRIMARY KEY(goal_id, revision), UNIQUE(run_id),
+                    FOREIGN KEY(goal_id) REFERENCES geolink_goals(goal_id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS geolink_plan_jobs (
+                    goal_id TEXT NOT NULL, revision INTEGER NOT NULL, step_id TEXT NOT NULL,
+                    job_id TEXT NOT NULL, created_at REAL NOT NULL,
+                    PRIMARY KEY(goal_id, revision, step_id),
+                    FOREIGN KEY(goal_id, revision) REFERENCES geolink_plan_revisions(goal_id, revision)
+                    ON DELETE CASCADE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS geolink_plan_completed (
+                    goal_id TEXT NOT NULL, revision INTEGER NOT NULL, step_id TEXT NOT NULL,
+                    source_revision INTEGER NOT NULL,
+                    PRIMARY KEY(goal_id, revision, step_id),
+                    FOREIGN KEY(goal_id, revision) REFERENCES geolink_plan_revisions(goal_id, revision)
+                    ON DELETE CASCADE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS geolink_plan_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL, event_type TEXT NOT NULL, detail_json TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                )
+            """)
+
+    @staticmethod
+    def _serialize(plan: TeamPlan) -> str:
+        data = {
+            "team_id": plan.team_id, "run_id": plan.run_id,
+            "steps": [{
+                "step_id": s.step_id, "worker_id": s.worker_id, "task_type": s.task_type,
+                "payload": s.payload, "depends_on": list(s.depends_on),
+            } for s in plan.steps],
+        }
+        try:
+            raw = json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            raise PlanningError("plan contains non-JSON data") from exc
+        if len(raw.encode("utf-8")) > 1024 * 1024:
+            raise PlanningError("plan exceeds the 1 MiB size limit")
+        return raw
+
+    @staticmethod
+    def _deserialize(raw: str) -> TeamPlan:
+        try:
+            data = json.loads(raw)
+            steps = tuple(TeamPlanStep(
+                step_id=x["step_id"], worker_id=x["worker_id"], task_type=x["task_type"],
+                payload=x["payload"], depends_on=tuple(x["depends_on"]),
+            ) for x in data["steps"])
+            return TeamPlan(data["team_id"], data["run_id"], steps)
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise PlanningError("persisted plan is corrupt") from exc
+
+    @staticmethod
+    def _goal_id(value: str) -> str:
+        if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", value):
+            raise ValueError("goal_id must be a lowercase identifier")
+        return value
+
+    def _record_event(self, conn: sqlite3.Connection, goal_id: str, revision: int,
+                      event_type: str, detail: dict[str, Any]) -> None:
+        safe = json.dumps(detail, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        conn.execute(
+            "INSERT INTO geolink_plan_events(goal_id,revision,event_type,detail_json,created_at) VALUES(?,?,?,?,?)",
+            (goal_id, revision, event_type, safe, time.time()),
+        )
+
+    def create_goal(self, goal_id: str, objective: str, team_id: str, builder: PlanBuilder) -> dict[str, Any]:
+        goal_id = self._goal_id(goal_id)
+        if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000:
+            raise ValueError("objective must be 1-4000 characters")
+        if not callable(builder):
+            raise TypeError("builder must be a trusted callable")
+        run_id = f"{goal_id}-r1"
+        try:
+            proposed = tuple(builder(objective.strip(), {"revision": 1, "previous_status": {}}))
+            plan = self.manager.create_plan(team_id, run_id, proposed)
+            serialized = self._serialize(plan)
+        except Exception as exc:
+            raise PlanningError(f"initial plan rejected: {type(exc).__name__}") from None
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM geolink_goals WHERE goal_id=?", (goal_id,)).fetchone():
+                conn.rollback()
+                raise PlanningError("goal_id already exists")
+            conn.execute(
+                "INSERT INTO geolink_goals VALUES(?,?,?,?,?,?)",
+                (goal_id, objective.strip(), team_id, 1, now, now),
+            )
+            conn.execute(
+                "INSERT INTO geolink_plan_revisions VALUES(?,?,?,?,?,?)",
+                (goal_id, 1, run_id, serialized, "pending", now),
+            )
+            self._record_event(conn, goal_id, 1, "goal_created", {"step_count": len(plan.steps)})
+            conn.commit()
+        return self.dispatch_ready(goal_id)
+
+    def _active(self, goal_id: str) -> tuple[dict[str, Any], TeamPlan, int]:
+        with self._connect() as conn:
+            goal = conn.execute("SELECT * FROM geolink_goals WHERE goal_id=?", (goal_id,)).fetchone()
+            if goal is None:
+                raise PlanningError("goal was not found")
+            revision = int(goal["active_revision"])
+            row = conn.execute(
+                "SELECT plan_json FROM geolink_plan_revisions WHERE goal_id=? AND revision=?",
+                (goal_id, revision),
+            ).fetchone()
+        if row is None:
+            raise PlanningError("active plan revision is missing")
+        return dict(goal), self._deserialize(row["plan_json"]), revision
+
+    def _snapshot(self, goal_id: str, plan: TeamPlan, revision: int) -> dict[str, Any]:
+        with self._connect() as conn:
+            inherited = {r["step_id"] for r in conn.execute(
+                "SELECT step_id FROM geolink_plan_completed WHERE goal_id=? AND revision=?",
+                (goal_id, revision),
+            ).fetchall()}
+            mappings = conn.execute(
+                "SELECT step_id,job_id FROM geolink_plan_jobs WHERE goal_id=? AND revision=?",
+                (goal_id, revision),
+            ).fetchall()
+        states: dict[str, dict[str, Any]] = {}
+        completed = set(inherited)
+        for row in mappings:
+            job = self.queue.get(row["job_id"])
+            status = job.get("status") if job else "missing"
+            states[row["step_id"]] = {"status": status, "job_id": row["job_id"]}
+            if status == "completed":
+                completed.add(row["step_id"])
+        for step in plan.steps:
+            if step.step_id in completed:
+                states[step.step_id] = {"status": "completed"}
+            elif step.step_id not in states:
+                deps = set(step.depends_on)
+                failed = [d for d in deps if states.get(d, {}).get("status") in {"failed", "missing", "blocked"}]
+                if failed:
+                    states[step.step_id] = {"status": "blocked", "blocked_by": failed}
+                elif deps.issubset(completed):
+                    states[step.step_id] = {"status": "pending"}
+                else:
+                    states[step.step_id] = {"status": "waiting"}
+        statuses = [states[s.step_id]["status"] for s in plan.steps]
+        if all(s == "completed" for s in statuses):
+            run_status = "completed"
+        elif any(s in {"failed", "missing"} for s in statuses):
+            run_status = "blocked"
+        elif any(s == "running" for s in statuses):
+            run_status = "running"
+        elif any(s == "queued" for s in statuses):
+            run_status = "queued"
+        else:
+            run_status = "pending"
+        return {"goal_id": goal_id, "revision": revision, "run_id": plan.run_id,
+                "status": run_status, "steps": [
+                    {"step_id": s.step_id, **states[s.step_id]} for s in plan.steps
+                ]}
+
+    def dispatch_ready(self, goal_id: str) -> dict[str, Any]:
+        goal_id = self._goal_id(goal_id)
+        goal, plan, revision = self._active(goal_id)
+        snapshot = self._snapshot(goal_id, plan, revision)
+        completed = {x["step_id"] for x in snapshot["steps"] if x["status"] == "completed"}
+        scheduled = self.manager.enqueue_ready_steps(plan, completed_step_ids=completed)
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for item in scheduled:
+                conn.execute(
+                    "INSERT OR IGNORE INTO geolink_plan_jobs VALUES(?,?,?,?,?)",
+                    (goal_id, revision, item["step_id"], item["job"]["id"], now),
+                )
+            refreshed = self._snapshot(goal_id, plan, revision)
+            conn.execute(
+                "UPDATE geolink_plan_revisions SET status=? WHERE goal_id=? AND revision=?",
+                (refreshed["status"], goal_id, revision),
+            )
+            conn.execute("UPDATE geolink_goals SET updated_at=? WHERE goal_id=?", (now, goal_id))
+            self._record_event(conn, goal_id, revision, "plan_refreshed",
+                               {"status": refreshed["status"], "enqueued_count": len(scheduled)})
+            conn.commit()
+        return refreshed
+
+    def replan(self, goal_id: str, builder: PlanBuilder, *, reason: str) -> dict[str, Any]:
+        goal_id = self._goal_id(goal_id)
+        if not callable(builder) or not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+            raise ValueError("a trusted builder and concise replan reason are required")
+        goal, old_plan, old_revision = self._active(goal_id)
+        old_state = self._snapshot(goal_id, old_plan, old_revision)
+        completed = {x["step_id"] for x in old_state["steps"] if x["status"] == "completed"}
+        new_revision = old_revision + 1
+        run_id = f"{goal_id}-r{new_revision}"
+        context = {"revision": new_revision, "previous_revision": old_revision,
+                   "previous_status": {x["step_id"]: x["status"] for x in old_state["steps"]},
+                   "verified_completed_step_ids": sorted(completed), "replan_reason": reason.strip()}
+        try:
+            proposed = tuple(builder(goal["objective"], context))
+            plan = self.manager.create_plan(goal["team_id"], run_id, proposed)
+            new_ids = {s.step_id for s in plan.steps}
+            if not completed.issubset(new_ids):
+                raise PlanningError("replan must retain every verified completed step id")
+            serialized = self._serialize(plan)
+        except Exception as exc:
+            if isinstance(exc, PlanningError):
+                raise
+            raise PlanningError(f"replan rejected: {type(exc).__name__}") from None
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT active_revision FROM geolink_goals WHERE goal_id=?", (goal_id,)).fetchone()
+            if current is None or int(current["active_revision"]) != old_revision:
+                conn.rollback()
+                raise PlanningError("goal changed concurrently; reload before replanning")
+            conn.execute(
+                "INSERT INTO geolink_plan_revisions VALUES(?,?,?,?,?,?)",
+                (goal_id, new_revision, run_id, serialized, "pending", now),
+            )
+            for step_id in completed:
+                conn.execute(
+                    "INSERT INTO geolink_plan_completed VALUES(?,?,?,?)",
+                    (goal_id, new_revision, step_id, old_revision),
+                )
+            conn.execute("UPDATE geolink_goals SET active_revision=?,updated_at=? WHERE goal_id=?",
+                         (new_revision, now, goal_id))
+            self._record_event(conn, goal_id, new_revision, "plan_replanned",
+                               {"from_revision": old_revision, "reason": reason.strip(),
+                                "preserved_completed_count": len(completed)})
+            conn.commit()
+        return self.dispatch_ready(goal_id)
+
+    def get_goal(self, goal_id: str) -> dict[str, Any]:
+        goal_id = self._goal_id(goal_id)
+        _, plan, revision = self._active(goal_id)
+        return self._snapshot(goal_id, plan, revision)
+
+    def list_events(self, goal_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        goal_id = self._goal_id(goal_id)
+        safe_limit = max(1, min(int(limit), 500))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT revision,event_type,detail_json,created_at FROM geolink_plan_events "
+                "WHERE goal_id=? ORDER BY event_id DESC LIMIT ?", (goal_id, safe_limit)
+            ).fetchall()
+        return [{"revision": r["revision"], "event_type": r["event_type"],
+                 "detail": json.loads(r["detail_json"]), "created_at": r["created_at"]} for r in rows]
