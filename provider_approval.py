@@ -10,6 +10,7 @@ _PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 class TrustedProviderApproval:
     """Immutable approval supplied by trusted application configuration."""
     approval_id: str
+    task_id: str
     approved_by: str
     allowed_providers: frozenset[str]
     allow_paid_calls: bool = False
@@ -17,6 +18,8 @@ class TrustedProviderApproval:
     def __post_init__(self) -> None:
         if not isinstance(self.approval_id, str) or not _ID.fullmatch(self.approval_id):
             raise ValueError("approval_id must be a valid identifier")
+        if not isinstance(self.task_id, str) or not _ID.fullmatch(self.task_id):
+            raise ValueError("task_id must be a valid identifier")
         if not isinstance(self.approved_by, str) or not _ID.fullmatch(self.approved_by):
             raise ValueError("approved_by must be a valid identifier")
         if not isinstance(self.allowed_providers, (set, frozenset, tuple, list)):
