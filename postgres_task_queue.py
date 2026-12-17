@@ -27,7 +27,8 @@ class PostgreSQLTaskQueue:
         if not database_url.startswith(("postgresql://", "postgresql+psycopg://")):
             raise ValueError("PostgreSQLTaskQueue requires a PostgreSQL URL")
         self.max_payload_bytes = max(1024, min(int(max_payload_bytes), 1024 * 1024))
-        self.engine = engine or create_engine(database_url, pool_pre_ping=True, future=True)
+        normalized_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+        self.engine = engine or create_engine(normalized_url, pool_pre_ping=True, future=True)
         self._initialize()
 
     def _initialize(self) -> None:
