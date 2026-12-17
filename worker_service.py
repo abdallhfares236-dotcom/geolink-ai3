@@ -188,6 +188,7 @@ def build_default_service(
     budget_ledger: BudgetLedger | None = None,
     quote_resolver: Any | None = None,
     settlement_resolver: Any | None = None,
+    trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
 ) -> WorkerService:
     """Build a safe worker; paid providers require explicit opt-in.
 
@@ -214,6 +215,10 @@ def build_default_service(
         if item.strip()
     )
     trusted_approval = None
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
+    if trusted_approval_resolver is not None and allow_paid_requested:
+        raise ValueError("use either environment approval or trusted_approval_resolver, not both")
     if allow_paid_requested and approved_by and approval_id and approval_task_id and allowed_providers:
         trusted_approval = TrustedProviderApproval(
             approval_id=approval_id,
@@ -230,8 +235,8 @@ def build_default_service(
         item is not None for item in budget_dependencies
     ):
         raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
-    if budget_ledger is not None and trusted_approval is None:
-        raise ValueError("budgeted paid execution requires trusted provider approval")
+    if budget_ledger is not None and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("budgeted paid execution requires trusted provider approval or resolver")
 
     # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
     # endpoints and never falls back to a paid/cloud provider when unavailable.
@@ -263,8 +268,9 @@ def build_default_service(
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
-        allow_paid_calls=trusted_approval is not None,
+        allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
         trusted_approval=trusted_approval,
+        trusted_approval_resolver=trusted_approval_resolver,
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
         usage_ledger=UsageLedger(usage_path),
@@ -275,6 +281,7 @@ def build_default_service(
             ledger=budget_ledger,
             provider_registry=provider_registry,
             trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
             quote_resolver=quote_resolver,
             settlement_resolver=settlement_resolver,
         )
