@@ -1,0 +1,24 @@
+[Unit]
+Description=GeoLink AI3 supervised background application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=geolink
+Group=geolink
+WorkingDirectory=/opt/geolink-ai3
+EnvironmentFile=/etc/geolink/geolink.env
+ExecStart=/opt/geolink-ai3/.venv/bin/python -m background_runner
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/geolink-ai3/data
+
+[Install]
+WantedBy=multi-user.target
