@@ -142,6 +142,8 @@ class AgentTeamManager:
         plan: TeamPlan,
         *,
         completed_step_ids: Iterable[str] = (),
+        already_scheduled_step_ids: Iterable[str] = (),
+        max_new_steps: int | None = None,
         max_attempts: int = 3,
     ) -> list[dict[str, Any]]:
         if not isinstance(plan, TeamPlan) or not isinstance(plan.team_id, str):
@@ -154,18 +156,37 @@ class AgentTeamManager:
         if any(not isinstance(item, str) for item in completed_items):
             raise ValueError("completed_step_ids must contain only strings")
         completed = set(completed_items)
+        if isinstance(already_scheduled_step_ids, (str, bytes)):
+            raise ValueError("already_scheduled_step_ids must be an iterable of step ids")
+        scheduled_items = tuple(already_scheduled_step_ids)
+        if any(not isinstance(item, str) for item in scheduled_items):
+            raise ValueError("already_scheduled_step_ids must contain only strings")
+        already_scheduled = set(scheduled_items)
+        if isinstance(max_new_steps, bool) or (
+            max_new_steps is not None
+            and (not isinstance(max_new_steps, int) or max_new_steps < 1)
+        ):
+            raise ValueError("max_new_steps must be a positive integer or None")
         plan_by_id = {step.step_id: step for step in plan.steps}
         plan_ids = set(plan_by_id)
         if not completed.issubset(plan_ids):
             raise ValueError("completed_step_ids contains steps outside this plan")
+        if not already_scheduled.issubset(plan_ids):
+            raise ValueError("already_scheduled_step_ids contains steps outside this plan")
+        if completed.intersection(already_scheduled):
+            raise ValueError("a step cannot be both completed and already scheduled")
         if any(not set(plan_by_id[step_id].depends_on).issubset(completed)
                for step_id in completed):
             raise ValueError("completed steps must include all of their dependencies")
 
         enqueued: list[dict[str, Any]] = []
         for step in plan.steps:
-            if step.step_id in completed or not set(step.depends_on).issubset(completed):
+            if step.step_id in completed or step.step_id in already_scheduled:
                 continue
+            if not set(step.depends_on).issubset(completed):
+                continue
+            if max_new_steps is not None and len(enqueued) >= max_new_steps:
+                break
             payload = dict(step.payload)
             payload["_geolink"] = {
                 "team_id": plan.team_id,
