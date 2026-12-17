@@ -93,8 +93,9 @@ class BudgetLedger:
     @staticmethod
     def _amount(value: Any, name: str, *, allow_zero: bool = False) -> int:
         minimum = 0 if allow_zero else 1
-        if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
-            raise ValueError(f"{name} must be an integer minor-unit amount >= {minimum}")
+        if (not isinstance(value, int) or isinstance(value, bool)
+                or value < minimum or value > 9_000_000_000_000_000_000):
+            raise ValueError(f"{name} must be an integer minor-unit amount between {minimum} and 9e18")
         return value
 
     @staticmethod
