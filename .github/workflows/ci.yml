@@ -11,6 +11,7 @@ on:
       - feature/distributed-agent-coordination-phase-3
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-institutional-state-store
+      - architecture/unified-scheduler-lease-contract-v1
   pull_request:
     branches:
       - main
