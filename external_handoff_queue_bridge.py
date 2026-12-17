@@ -222,7 +222,7 @@ class ExternalHandoffQueueBridge:
                 # Re-read durable state and continue only from a recognized state.
                 record = self.handoff_store.get(correlation_id)
                 state = record["state"]
-                if state == "dispatched":
+                if state in {"dispatched", "running"}:
                     queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
                     existing_job = self.task_queue.get_by_idempotency_key(
                         f"handoff:{parsed.idempotency_key}"
