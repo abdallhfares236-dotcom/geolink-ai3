@@ -69,6 +69,44 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     )
     cycles = int(budget_plan.get("recommended_cycles", cycles))
 
+    dry_run = os.getenv("EVOLUTION_DRY_RUN", "false").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    if dry_run:
+        evaluator = AgentReadinessEvaluator(
+            "GeoLink-Cloud-Agent", list(SKILL_REGISTRY.keys())
+        )
+        readiness = evaluator.evaluate_readiness()
+        duration_ms = int(round((time.perf_counter() - start_ts) * 1000))
+        summary_payload = {
+            "ok": bool(hyp_report.get("ok")) and bool(ext_hyp_report.get("ok")),
+            "status": "dry_run",
+            "mode": "cloud_autonomous_cron",
+            "model_calls_enabled": False,
+            "auto_commit": False,
+            "goal": goal,
+            "cycles_planned": cycles,
+            "adaptive_budget": budget_plan,
+            "selected_provider": selected_provider,
+            "ucb1_scores": ucb_decision.get("scores", {}),
+            "hypotheses_verified": bool(
+                hyp_report.get("ok", False) and ext_hyp_report.get("ok", False)
+            ),
+            "readiness_score": readiness.get("readiness_score", 0.0),
+            "registered_skills_count": len(SKILL_REGISTRY),
+            "duration_ms": duration_ms,
+        }
+        store.sync_training_log(
+            log_payload=summary_payload,
+            skills_added=[
+                {"name": name, "file": "geolink_evolved_skills.py"}
+                for name in SKILL_REGISTRY.keys()
+            ],
+            sync_github=False,
+        )
+        print(json.dumps(summary_payload, ensure_ascii=False, indent=2))
+        return summary_payload
+
     # 4. محاولة ربط المنسّق الكامل إن وجد في المستودع
     try:
         from geolink_orchestrator import GeoLinkOrchestrator  # type: ignore
