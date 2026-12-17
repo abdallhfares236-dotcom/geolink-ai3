@@ -69,7 +69,7 @@ class ProviderRegistry:
 
     def select(
         self,
-        preferred_provider: str | None = None,
+        preferred_provider: str | None = "mock",
         *,
         allowed_providers: Iterable[str] | None = None,
         allow_paid_calls: bool = False,
@@ -82,10 +82,9 @@ class ProviderRegistry:
         """
         if not isinstance(allow_paid_calls, bool):
             raise ProviderPolicyError("allow_paid_calls must be boolean")
-        selected = "mock" if preferred_provider is None else preferred_provider
-        if not isinstance(selected, str) or not selected.strip():
+        if not isinstance(preferred_provider, str) or not preferred_provider.strip():
             raise ProviderPolicyError("preferred provider must be a non-empty string")
-        selected = selected.strip().lower()
+        selected = preferred_provider.strip().lower()
         capability = self.get(selected)
         if capability is None:
             raise ProviderPolicyError("provider is not registered")
