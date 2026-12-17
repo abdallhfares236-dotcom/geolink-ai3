@@ -67,6 +67,12 @@ class WorkerService:
         """Ask the service to stop after its current dispatch attempt."""
         self._stop_event.set()
 
+    def close(self) -> None:
+        """Release backend resources after the polling loop has stopped."""
+        close = getattr(self.dispatcher.queue, "close", None)
+        if callable(close):
+            close()
+
     def create_external_handoff_bridge(
         self,
         handoff_store: ExternalHandoffStore,
@@ -317,7 +323,10 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, stop_service)
     signal.signal(signal.SIGINT, stop_service)
-    stats = service.run_forever()
+    try:
+        stats = service.run_forever()
+    finally:
+        service.close()
     print(
         "GeoLink worker stopped: "
         f"completed={stats['jobs_completed']} "
