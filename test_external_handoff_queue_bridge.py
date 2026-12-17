@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import threading
 
 import pytest
 
@@ -340,3 +342,32 @@ def test_idempotency_collision_is_rejected(tmp_path):
     with pytest.raises(Exception, match="reused with different request content"):
         bridge.submit(changed, authenticated_actor_id="external-actor")
     assert len(queue.list_jobs()) == 1
+
+
+def test_concurrent_duplicate_submissions_converge_on_one_queue_job(tmp_path):
+    barrier = threading.Barrier(2)
+    calls = {"count": 0}
+    lock = threading.Lock()
+
+    def authorize(actor, task):
+        with lock:
+            calls["count"] += 1
+            current = calls["count"]
+        if current <= 2:
+            barrier.wait(timeout=3)
+        return actor == "external-actor" and task.project_id == "project-alpha"
+
+    bridge, store, queue = make_bridge(tmp_path, authorize=authorize)
+    envelope = make_envelope()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(
+            lambda _: bridge.submit(envelope, authenticated_actor_id="external-actor"),
+            range(2),
+        ))
+
+    assert all(result["ok"] for result in results)
+    assert sum(bool(result["enqueued"]) for result in results) == 1
+    assert results[0]["job"]["id"] == results[1]["job"]["id"]
+    assert len(queue.list_jobs()) == 1
+    assert store.get("corr-one")["state"] == "dispatched"
