@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: geolink-cloud-evolution
@@ -61,10 +62,42 @@ jobs:
       - name: Run offline test suite
         run: python -m pytest -q
 
+      - name: Restore latest cloud memory snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq ".artifacts | map(select(.expired == false and (.name | startswith(\"geolink-memory-${GITHUB_REF_NAME}-\")))) | sort_by(.created_at) | last | .id // empty")"
+          if [ -n "${artifact_id}" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > /tmp/geolink-memory.zip
+            mkdir -p /tmp/geolink-memory
+            unzip -o /tmp/geolink-memory.zip -d /tmp/geolink-memory >/dev/null
+            if [ -f /tmp/geolink-memory/data/platform_memory.sqlite3 ]; then
+              cp /tmp/geolink-memory/data/platform_memory.sqlite3 data/platform_memory.sqlite3
+              echo "Restored the latest 30-day cloud memory snapshot."
+            fi
+          else
+            echo "No prior cloud memory artifact found; starting with the migrated/default store."
+          fi
+
       - name: Run bounded cloud evolution
         env:
           GEMINI_API_KEY: ${{ inputs.enable_model_calls == true && secrets.GEMINI_API_KEY || '' }}
           OPENAI_API_KEY: ${{ inputs.enable_model_calls == true && secrets.OPENAI_API_KEY || '' }}
           GROQ_API_KEY: ${{ inputs.enable_model_calls == true && secrets.GROQ_API_KEY || '' }}
           DEEPSEEK_API_KEY: ${{ inputs.enable_model_calls == true && secrets.DEEPSEEK_API_KEY || '' }}
-        run: python geolink_autonomous_night_shift.py
+        run: |
+          set -o pipefail
+          python geolink_autonomous_night_shift.py | tee cloud-evolution-report.json
+
+      - name: Preserve cloud memory and run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-memory-${{ github.ref_name }}-${{ github.run_id }}
+          path: |
+            data/platform_memory.sqlite3
+            cloud-evolution-report.json
+          if-no-files-found: warn
+          retention-days: 30
