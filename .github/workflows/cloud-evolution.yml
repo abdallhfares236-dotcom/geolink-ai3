@@ -1,0 +1,70 @@
+name: GeoLink Cloud Evolution
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_model_calls:
+        description: "Allow external model API calls (may incur provider charges)"
+        required: true
+        type: boolean
+        default: false
+      cycles:
+        description: "Maximum requested evolution cycles (1-6)"
+        required: true
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "5"
+          - "6"
+        default: "2"
+  schedule:
+    - cron: "23 */12 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-cloud-evolution
+  cancel-in-progress: false
+
+jobs:
+  cloud-evolution:
+    name: Validate and run bounded cloud evolution
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EVOLUTION_DRY_RUN: ${{ github.event_name == 'schedule' || inputs.enable_model_calls != true }}
+      EVOLUTION_CYCLES: ${{ inputs.cycles || '2' }}
+      EVOLUTION_GOAL: "تحسين جودة التخطيط والتوجيه والاختبارات والذاكرة في GeoLink AI"
+    steps:
+      - name: Check out the triggering ref
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+
+      - name: Compile Python modules
+        run: python -m compileall -q .
+
+      - name: Run offline test suite
+        run: python -m pytest -q
+
+      - name: Run bounded cloud evolution
+        env:
+          GEMINI_API_KEY: ${{ inputs.enable_model_calls == true && secrets.GEMINI_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.enable_model_calls == true && secrets.OPENAI_API_KEY || '' }}
+          GROQ_API_KEY: ${{ inputs.enable_model_calls == true && secrets.GROQ_API_KEY || '' }}
+          DEEPSEEK_API_KEY: ${{ inputs.enable_model_calls == true && secrets.DEEPSEEK_API_KEY || '' }}
+        run: python geolink_autonomous_night_shift.py
