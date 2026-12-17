@@ -85,6 +85,18 @@ class ExternalHandoffQueueBridge:
         ):
             raise HandoffConflict("queue idempotency key conflicts with existing task content")
 
+    def _existing_verified_job(self, parsed: ExternalTaskEnvelope) -> dict[str, Any]:
+        queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
+        job = self.task_queue.get_by_idempotency_key(
+            f"handoff:{parsed.idempotency_key}"
+        )
+        if job is None:
+            raise HandoffConflict(
+                "handoff has no matching queue job; manual reconciliation is required"
+            )
+        self._verify_queue_job(job, parsed, queue_task_type)
+        return dict(job)
+
     def refresh_status(
         self,
         envelope: ExternalTaskEnvelope | Mapping[str, Any],
@@ -169,30 +181,18 @@ class ExternalHandoffQueueBridge:
         # A replay after successful dispatch must return the original queue job.
         # Treating "dispatched" like "authorized" would reject a valid duplicate;
         # blindly enqueueing again would also obscure whether the original job exists.
-        if state == "dispatched":
+        if state in {"dispatched", "running", "completed", "failed"}:
             if self.authorize(actor_id, parsed.request) is not True:
                 raise ExternalHandoffAuthorizationError(
                     "external task authorization is no longer valid"
                 )
-            queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
-            existing_job = self.task_queue.get_by_idempotency_key(
-                f"handoff:{parsed.idempotency_key}"
-            )
-            if existing_job is None:
-                raise HandoffConflict(
-                    "dispatched handoff has no matching queue job; manual reconciliation is required"
-                )
-            self._verify_queue_job(existing_job, parsed, queue_task_type)
+            existing_job = self._existing_verified_job(parsed)
             return {
-                "ok": True,
-                "enqueued": False,
-                "handoff": record,
-                "job": existing_job,
+                "ok": True, "enqueued": False,
+                "handoff": record, "job": existing_job,
             }
 
-        # A previous submission may have committed the queue insert but crashed
-        # before recording "dispatched". Re-enqueue with the same key to recover.
-        if state in {"completed", "failed", "blocked", "cancelled", "running"}:
+        if state in {"blocked", "cancelled"}:
             return {"ok": True, "enqueued": False, "handoff": record, "job": None}
 
         if state == "received":
@@ -222,16 +222,8 @@ class ExternalHandoffQueueBridge:
                 # Re-read durable state and continue only from a recognized state.
                 record = self.handoff_store.get(correlation_id)
                 state = record["state"]
-                if state in {"dispatched", "running"}:
-                    queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
-                    existing_job = self.task_queue.get_by_idempotency_key(
-                        f"handoff:{parsed.idempotency_key}"
-                    )
-                    if existing_job is None:
-                        raise HandoffConflict(
-                            "dispatched handoff has no matching queue job; manual reconciliation is required"
-                        )
-                    self._verify_queue_job(existing_job, parsed, queue_task_type)
+                if state in {"dispatched", "running", "completed", "failed"}:
+                    existing_job = self._existing_verified_job(parsed)
                     return {
                         "ok": True, "enqueued": False,
                         "handoff": record, "job": existing_job,
@@ -283,14 +275,7 @@ class ExternalHandoffQueueBridge:
             record = self.handoff_store.get(correlation_id)
             if record["state"] not in {"dispatched", "running", "completed", "failed"}:
                 raise
-            existing_job = self.task_queue.get_by_idempotency_key(
-                f"handoff:{parsed.idempotency_key}"
-            )
-            if existing_job is None:
-                raise HandoffConflict(
-                    "handoff advanced but its queue job is missing; manual reconciliation is required"
-                )
-            self._verify_queue_job(existing_job, parsed, queue_task_type)
+            existing_job = self._existing_verified_job(parsed)
             return {
                 "ok": True, "enqueued": False,
                 "handoff": record, "job": existing_job,
