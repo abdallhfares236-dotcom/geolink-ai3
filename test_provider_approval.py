@@ -1,0 +1,24 @@
+from dataclasses import FrozenInstanceError
+import pytest
+from provider_approval import TrustedProviderApproval
+
+
+def test_trusted_provider_approval_is_immutable_and_normalized():
+    approval = TrustedProviderApproval(
+        "approval-100", "operator-100", {"gemini", "openai"}, True
+    )
+    assert approval.allowed_providers == frozenset({"gemini", "openai"})
+    with pytest.raises(FrozenInstanceError):
+        approval.allow_paid_calls = False
+
+
+@pytest.mark.parametrize("values", [
+    ("", "operator-1", {"gemini"}, True),
+    ("approval-1", "", {"gemini"}, True),
+    ("approval-1", "operator-1", {"bad provider"}, True),
+    ("approval-1", "operator-1", set(), True),
+    ("approval-1", "operator-1", {"gemini"}, "yes"),
+])
+def test_trusted_provider_approval_rejects_invalid_policy(values):
+    with pytest.raises(ValueError):
+        TrustedProviderApproval(*values)
