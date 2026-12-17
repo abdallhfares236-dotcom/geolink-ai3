@@ -40,7 +40,8 @@ dispatcher.dispatch_once("runtime-1")
 ## Execution behavior
 
 - Only the trusted handler created by application code calls `ModelGateway.generate()`. Paid providers are blocked by default. A boolean `allow_paid_calls=True` is never sufficient: the application must inject a `TrustedProviderApproval` containing an approval ID, approver ID, explicit provider allowlist, and paid-call authorization. The approval is not read from the task envelope or metadata. The registry checks provider allowlisting and credential presence before the gateway call.
-- Ollama is an optional local provider (`preferred_provider=ollama`) and does not require paid-provider authorization. Configure `OLLAMA_BASE_URL` only to a loopback address (default `http://127.0.0.1:11434`) and `OLLAMA_MODEL` for the locally installed model. The adapter does not install Ollama or download model weights.\n- The task payload supplies the objective and optional preferred provider; it cannot
+- Ollama is an optional local provider (`preferred_provider=ollama`) and does not require paid-provider authorization. Configure `OLLAMA_BASE_URL` only to a loopback address (default `http://127.0.0.1:11434`) and `OLLAMA_MODEL` for the locally installed model. The adapter does not install Ollama or download model weights.
+- The task payload supplies the objective and optional preferred provider; it cannot
   override the system prompt, API key, provider base URL, or arbitrary gateway options.
 - The request task type must match the registered worker route.
 - Successful gateway output is normalized to a `TaskResult` dictionary and persisted
