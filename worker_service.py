@@ -251,6 +251,12 @@ def build_default_service(
         raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
     if budget_ledger is not None and trusted_approval is None and trusted_approval_resolver is None:
         raise ValueError("budgeted paid execution requires trusted provider approval or resolver")
+    if budget_ledger is not None:
+        required_ledger_methods = ("configure_budget", "reserve", "settle", "release", "summary")
+        if any(not callable(getattr(budget_ledger, name, None)) for name in required_ledger_methods):
+            raise TypeError("budget_ledger must implement the BudgetLedgerBackend contract")
+        if not callable(quote_resolver) or not callable(settlement_resolver):
+            raise TypeError("trusted quote and settlement resolvers must be callable")
 
     # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
     # endpoints and never falls back to a paid/cloud provider when unavailable.
