@@ -68,8 +68,10 @@ def test_nightly_adapter_forwards_provider_and_disables_commit_by_default():
 
     fake = FakeOrchestrator()
     result = chat_geolink_nightly_evolution(
-        "test goal", orchestrator=fake, provider="deepseek"
+        "test goal", orchestrator=fake, provider="deepseek", cycles=3
     )
     assert result["ok"] is True
     assert fake.kwargs["provider"] == "deepseek"
     assert fake.kwargs["auto_commit"] is False
+    assert fake.kwargs["goals"] == ["test goal", "test goal", "test goal"]
+    assert result["requested_cycles"] == 3
