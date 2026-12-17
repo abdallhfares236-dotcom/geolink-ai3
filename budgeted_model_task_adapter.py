@@ -12,24 +12,12 @@ from typing import Any, Callable, Mapping
 
 from ai_task_protocol import validate_task_request
 from budget_ledger_backend import BudgetLedgerBackend
-from model_task_adapter import ModelTaskExecutionError
+from model_task_adapter import ModelTaskExecutionError, _with_trusted_approval_context
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderPolicyError, ProviderRegistry
 
 QuoteResolver = Callable[[Any, str], Mapping[str, Any]]
 SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
-
-
-class _TrustedApprovalContext:
-    """Pass one resolved approval to the wrapped handler without re-running its resolver."""
-
-    def __init__(self, context: Any, approval: TrustedProviderApproval | None) -> None:
-        self._context = context
-        self._geolink_approval_resolved = True
-        self._geolink_approval = approval
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._context, name)
 
 
 def create_budgeted_model_task_handler(
@@ -97,7 +85,7 @@ def create_budgeted_model_task_handler(
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
         # Local/mock execution does not need approval or a monetary reservation.
-        resolved_context = _TrustedApprovalContext(context, approval)
+        resolved_context = _with_trusted_approval_context(context, approval)
         if not selected.requires_credential:
             return handler(payload, resolved_context)
         if approval is None:
