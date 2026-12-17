@@ -135,3 +135,4 @@ def create_model_task_handler(
         return TaskResult(task_id=request.task_id, status="completed", summary=text[:4000],
                           provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
                           is_mock=response.get("is_mock") is True).to_dict()
+    return handle
