@@ -14,6 +14,7 @@ from typing import Any
 
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from task_queue import SQLiteTaskQueue
 from usage_ledger import UsageLedger
@@ -130,9 +131,26 @@ def build_default_service() -> WorkerService:
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
-    allow_paid = os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {
+    # Paid routing is authorized only by an explicit deployment-injected approval
+    # record with a non-empty allowlist; a boolean environment flag is insufficient.
+    allow_paid_requested = os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {
         "1", "true", "yes",
     }
+    approved_by = os.getenv("GEOLINK_PROVIDER_APPROVED_BY", "").strip()
+    approval_id = os.getenv("GEOLINK_PROVIDER_APPROVAL_ID", "").strip()
+    allowed_providers = frozenset(
+        item.strip().lower()
+        for item in os.getenv("GEOLINK_APPROVED_PROVIDERS", "").split(",")
+        if item.strip()
+    )
+    trusted_approval = None
+    if allow_paid_requested and approved_by and approval_id and allowed_providers:
+        trusted_approval = TrustedProviderApproval(
+            approval_id=approval_id,
+            approved_by=approved_by,
+            allowed_providers=allowed_providers,
+            allow_paid_calls=True,
+        )
 
     # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
     # endpoints and never falls back to a paid/cloud provider when unavailable.
@@ -148,7 +166,8 @@ def build_default_service() -> WorkerService:
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
-        allow_paid_calls=allow_paid,
+        allow_paid_calls=trusted_approval is not None,
+        trusted_approval=trusted_approval,
         usage_ledger=UsageLedger(usage_path),
     )
     registry.register(
