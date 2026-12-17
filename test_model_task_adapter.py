@@ -37,7 +37,7 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
     gateway = FakeGateway()
     handler = create_model_task_handler(
         gateway, default_provider="gemini", allow_paid_calls=True,
-        trusted_approval=TrustedProviderApproval("approval-1", "operator-1", frozenset({"gemini"}), True),
+        trusted_approval=TrustedProviderApproval("approval-1", "task-100", "operator-1", frozenset({"gemini"}), True),
         provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
     )
     result = handler(make_payload(), context=None)
@@ -66,7 +66,7 @@ def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
     handler = create_model_task_handler(
         gateway, default_provider="mock", allow_paid_calls=True,
-        trusted_approval=TrustedProviderApproval("approval-2", "operator-1", frozenset({"deepseek"}), True),
+        trusted_approval=TrustedProviderApproval("approval-2", "task-100", "operator-1", frozenset({"deepseek"}), True),
         provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
     )
     handler(make_payload(preferred_provider="deepseek"), context=None)
@@ -223,7 +223,7 @@ def test_paid_provider_is_blocked_without_explicit_worker_configuration():
 def test_paid_default_provider_requires_trusted_task_approval():
     with pytest.raises(ValueError, match="trusted_approval"):
         create_model_task_handler(FakeGateway(), default_provider="gemini", allow_paid_calls=True)
-    approval = TrustedProviderApproval("approval-3", "operator-1", frozenset({"gemini"}), True)
+    approval = TrustedProviderApproval("approval-3", "task-100", "operator-1", frozenset({"gemini"}), True)
     handler = create_model_task_handler(
         FakeGateway(), default_provider="gemini", allow_paid_calls=True,
         trusted_approval=approval,
@@ -263,7 +263,7 @@ def test_task_metadata_cannot_authorize_paid_provider():
 def test_trusted_approval_must_allow_exact_provider_and_credentials():
     gateway = FakeGateway()
     approval = TrustedProviderApproval(
-        "approval-4", "operator-1", frozenset({"openai"}), True
+        "approval-4", "task-100", "operator-1", frozenset({"openai"}), True
     )
     handler = create_model_task_handler(
         gateway, trusted_approval=approval,
@@ -277,7 +277,7 @@ def test_trusted_approval_must_allow_exact_provider_and_credentials():
     missing_key_handler = create_model_task_handler(
         gateway,
         trusted_approval=TrustedProviderApproval(
-            "approval-5", "operator-1", frozenset({"gemini"}), True
+            "approval-5", "task-100", "operator-1", frozenset({"gemini"}), True
         ),
         provider_registry=ProviderRegistry(environ={}),
     )
@@ -294,7 +294,7 @@ def test_legacy_paid_boolean_cannot_authorize_without_trusted_approval():
 
 def test_paid_provider_ambiguous_failure_is_never_retryable():
     approval = TrustedProviderApproval(
-        "approval-6", "operator-1", frozenset({"deepseek"}), True
+        "approval-6", "task-100", "operator-1", frozenset({"deepseek"}), True
     )
     handler = create_model_task_handler(
         FakeGateway({"ok": False, "retryable": True, "error": "timeout"}),
