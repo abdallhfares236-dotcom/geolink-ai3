@@ -366,6 +366,7 @@ def test_default_worker_can_opt_into_budgeted_paid_execution(tmp_path, monkeypat
 
 def test_default_worker_requires_all_budget_dependencies_together(tmp_path, monkeypatch):
     monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "partial-budget-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "partial-budget-usage.sqlite3"))
     monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
     from worker_service import build_default_service
 
@@ -374,4 +375,4 @@ def test_default_worker_requires_all_budget_dependencies_together(tmp_path, monk
 
     # Invalid deployment configuration must fail before opening runtime databases.
     assert not (tmp_path / "partial-budget-jobs.sqlite3").exists()
-    assert not (tmp_path / "geolink_usage.sqlite3").exists()
+    assert not (tmp_path / "partial-budget-usage.sqlite3").exists()
