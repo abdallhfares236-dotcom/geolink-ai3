@@ -279,3 +279,28 @@ def test_stale_scheduler_cannot_publish_plan_revision(state_store):
         scheduler_owner_id="new-host", fencing_generation=current["fencing_generation"],
     )
     assert result["active_revision"] == 2
+
+
+def test_concurrent_duplicate_event_appends_converge(state_store):
+    create_goal(state_store)
+    barrier = threading.Barrier(2)
+    outcomes = []
+    lock = threading.Lock()
+
+    def append():
+        barrier.wait(timeout=5)
+        state_store.append_event(
+            event_id="shared-event", goal_id="goal-alpha", revision=1,
+            event_type="shared_observation", details={"source": "worker"},
+        )
+        with lock:
+            outcomes.append("ok")
+
+    threads = [threading.Thread(target=append) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert outcomes == ["ok", "ok"]
+    assert len([event for event in state_store.list_events("goal-alpha")
+                if event["event_id"] == "shared-event"]) == 1
