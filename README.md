@@ -88,3 +88,17 @@
 2. ثبّت الحزم المطلوبة:
    ```bash
    pip install -r requirements.txt
+
+
+## Institutional architecture blueprint
+
+The institutional strategy and architecture are maintained separately from runtime implementation:
+
+- [Institutional Master Blueprint](docs/institution/MASTER_BLUEPRINT.md)
+- [Architecture and GeoLink Integration Map](docs/institution/ARCHITECTURE.md)
+- [Institutional Roadmap](docs/institution/ROADMAP.md)
+- [Governance and Assurance](docs/institution/GOVERNANCE.md)
+- [Architecture Decision Log](docs/institution/DECISION_LOG.md)
+- Machine-readable registries: [sectors](institution/architecture/sectors.yaml), [systems](institution/architecture/systems.yaml), [layers](institution/architecture/layers.yaml), [dependencies](institution/architecture/dependencies.yaml), and [capability states](institution/architecture/capability_states.yaml).
+
+This blueprint is a strategic reference. It does not claim that every listed capability is implemented or operational.
