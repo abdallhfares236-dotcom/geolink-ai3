@@ -621,6 +621,9 @@ def test_default_service_can_use_shared_postgres_usage_ledger(tmp_path, monkeypa
             self.closed = False
             instances.append(self)
 
+        def record(self, **kwargs):
+            return {"event_id": kwargs.get("event_id")}
+
         def close(self):
             self.closed = True
 
