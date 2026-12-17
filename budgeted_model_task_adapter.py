@@ -11,7 +11,7 @@ import re
 from typing import Any, Callable, Mapping
 
 from ai_task_protocol import validate_task_request
-from budget_ledger import BudgetLedger, BudgetLedgerError
+from budget_ledger import BudgetLedger
 from model_task_adapter import ModelTaskExecutionError
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderPolicyError, ProviderRegistry
@@ -107,7 +107,8 @@ def create_budgeted_model_task_handler(
                 currency=currency,
                 quote_ref=quote_ref,
             )
-        except BudgetLedgerError:
+        except Exception:
+            # No provider request has been sent yet; fail closed before execution.
             raise ModelTaskExecutionError("budget.reservation_denied") from None
 
         # Once the request is sent, any unexpected exception is ambiguous: keep the
@@ -140,7 +141,9 @@ def create_budgeted_model_task_handler(
             ledger.settle(
                 reservation_id, actual_minor=actual, settlement_ref=settlement_ref
             )
-        except BudgetLedgerError:
+        except Exception:
+            # The provider already completed. Never let a ledger/storage exception
+            # turn this into an automatically retryable paid task.
             raise ModelTaskExecutionError("budget.settlement_pending", retryable=False) from None
         return result
 
