@@ -225,6 +225,10 @@ def create_model_worker_handler(
     if not isinstance(definition, WorkerDefinition):
         raise TypeError("definition must be a WorkerDefinition")
     provider = definition.model_provider.strip().lower()
+    if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
+        raise TypeError("trusted_approval must be a TrustedProviderApproval")
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
     budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
     budget_configured = all(item is not None for item in budget_dependencies)
     if any(item is not None for item in budget_dependencies) and not budget_configured:
