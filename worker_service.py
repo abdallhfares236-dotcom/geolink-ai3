@@ -137,6 +137,7 @@ def build_default_service() -> WorkerService:
         "1", "true", "yes",
     }
     approved_by = os.getenv("GEOLINK_PROVIDER_APPROVED_BY", "").strip()
+    approval_task_id = os.getenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "").strip()
     approval_id = os.getenv("GEOLINK_PROVIDER_APPROVAL_ID", "").strip()
     allowed_providers = frozenset(
         item.strip().lower()
@@ -144,9 +145,10 @@ def build_default_service() -> WorkerService:
         if item.strip()
     )
     trusted_approval = None
-    if allow_paid_requested and approved_by and approval_id and allowed_providers:
+    if allow_paid_requested and approved_by and approval_id and approval_task_id and allowed_providers:
         trusted_approval = TrustedProviderApproval(
             approval_id=approval_id,
+            task_id=approval_task_id,
             approved_by=approved_by,
             allowed_providers=allowed_providers,
             allow_paid_calls=True,
