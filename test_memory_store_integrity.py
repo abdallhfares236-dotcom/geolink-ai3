@@ -45,8 +45,8 @@ def test_orchestration_run_ids_are_collision_resistant(tmp_path):
 
     state = store.load(prefer_remote=False)
     run_ids = [entry["run_id"] for entry in state["run_history"]]
-    assert first["ok"] is True
-    assert second["ok"] is True
+    assert first["run"]["run_id"] == run_ids[0]
+    assert second["run"]["run_id"] == run_ids[1]
     assert len(run_ids) == 2
     assert len(set(run_ids)) == 2
     assert all(run_id.startswith("run_") for run_id in run_ids)
