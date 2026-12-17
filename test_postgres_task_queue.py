@@ -130,3 +130,15 @@ def test_postgres_expired_lease_is_reclaimed_with_new_fencing_token(pg_queue):
                           lease_token=stale["lease_token"])
     assert pg_queue.complete(job["id"], "host-new", {"fresh": True},
                               lease_token=fresh["lease_token"])["status"] == "completed"
+
+
+def test_postgres_idempotency_lookup_supports_handoff_reconciliation(pg_queue):
+    created = pg_queue.enqueue(
+        "handoff.task", {"correlation_id": "corr-lookup"},
+        idempotency_key="handoff:lookup-key",
+    )
+    found = pg_queue.get_by_idempotency_key("handoff:lookup-key")
+    assert found is not None
+    assert found["id"] == created["job"]["id"]
+    assert found["payload"]["correlation_id"] == "corr-lookup"
+    assert pg_queue.get_by_idempotency_key("handoff:missing") is None
