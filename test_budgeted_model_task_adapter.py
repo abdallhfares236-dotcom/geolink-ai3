@@ -231,3 +231,25 @@ def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
     assert first["status"] == second["status"] == "completed"
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 160
     assert set(approvals) == {"task-budget-1", "task-budget-2"}
+
+
+def test_dynamic_approval_resolver_allows_local_mock_without_reservation(tmp_path):
+    gateway = FakeGateway({
+        "ok": True, "text": "Local result", "provider": "mock", "is_mock": True,
+    })
+    ledger = BudgetLedger(str(tmp_path / "mock-no-approval.sqlite3"))
+    registry = ProviderRegistry(environ={})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=lambda request: None,
+        provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval_resolver=lambda request: None,
+        quote_resolver=lambda request, provider: {},
+        settlement_resolver=lambda request, provider, result: {},
+    )
+    result = wrapped(payload(preferred_provider="mock"), context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "mock"
