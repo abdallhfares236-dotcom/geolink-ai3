@@ -40,7 +40,8 @@ class ExternalHandoffQueueBridge:
     ) -> None:
         if not isinstance(handoff_store, ExternalHandoffStore):
             raise TypeError("handoff_store must be an ExternalHandoffStore")
-        required = ("enqueue", "claim_next", "heartbeat", "complete", "fail", "get", "list_jobs")
+        required = ("enqueue", "claim_next", "heartbeat", "complete", "fail", "get",
+                    "get_by_idempotency_key", "list_jobs")
         if any(not callable(getattr(task_queue, name, None)) for name in required):
             raise TypeError("task_queue must implement the QueueBackend contract")
         if not callable(authenticate) or not callable(authorize) or not callable(route_task_type):
