@@ -12,6 +12,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/restore-postgres-queue-backend-v1
   workflow_dispatch:
 
 permissions:
