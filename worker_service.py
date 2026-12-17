@@ -6,6 +6,7 @@ for a worker running on the same host as its loopback Ollama service.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import signal
 import threading
@@ -124,6 +125,71 @@ class WorkerService:
         return stats
 
 
+
+class WorkerFleet:
+    """Run a bounded set of worker loops over one trusted dispatcher and queue."""
+
+    def __init__(self, service: WorkerService, *, concurrency: int = 1) -> None:
+        if not isinstance(service, WorkerService):
+            raise TypeError("service must be a WorkerService")
+        if (
+            not isinstance(concurrency, int)
+            or isinstance(concurrency, bool)
+            or not 1 <= concurrency <= 32
+        ):
+            raise ValueError("concurrency must be an integer between 1 and 32")
+        self.concurrency = concurrency
+        if concurrency == 1:
+            self.services = [service]
+        else:
+            if len(service.worker_id) > 116:
+                raise ValueError("base worker_id is too long for fleet identities")
+            self.services = [
+                WorkerService(
+                    service.dispatcher,
+                    f"{service.worker_id}-{index:02d}",
+                    idle_poll_seconds=service.idle_poll_seconds,
+                    initial_error_backoff_seconds=service.initial_error_backoff_seconds,
+                    max_error_backoff_seconds=service.max_error_backoff_seconds,
+                )
+                for index in range(1, concurrency + 1)
+            ]
+
+    def request_stop(self) -> None:
+        """Request a graceful stop from every worker loop."""
+        for service in self.services:
+            service.request_stop()
+
+    def run_forever(self, *, max_tasks_per_worker: int | None = None) -> dict[str, Any]:
+        """Run all workers concurrently and return aggregated plus per-worker metrics."""
+        with ThreadPoolExecutor(
+            max_workers=self.concurrency,
+            thread_name_prefix="geolink-worker",
+        ) as executor:
+            futures = [
+                executor.submit(service.run_forever, max_tasks=max_tasks_per_worker)
+                for service in self.services
+            ]
+            results = [future.result() for future in futures]
+
+        metric_names = (
+            "jobs_completed",
+            "jobs_failed",
+            "jobs_lease_lost",
+            "idle_polls",
+            "dispatch_errors",
+            "processed_tasks",
+        )
+        aggregate = {name: sum(int(item.get(name, 0)) for item in results)
+                     for name in metric_names}
+        aggregate.update({
+            "status": "stopped",
+            "concurrency": self.concurrency,
+            "workers": results,
+        })
+        return aggregate
+
+
 def build_default_service() -> WorkerService:
     """Build a safe worker; paid providers require explicit opt-in."""
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
@@ -167,13 +233,18 @@ def build_default_service() -> WorkerService:
 
 def main() -> None:
     service = build_default_service()
+    try:
+        concurrency = int(os.getenv("GEOLINK_WORKER_CONCURRENCY", "1"))
+    except ValueError as exc:
+        raise ValueError("GEOLINK_WORKER_CONCURRENCY must be an integer from 1 to 32") from exc
+    fleet = WorkerFleet(service, concurrency=concurrency)
 
     def stop_service(_signum: int, _frame: Any) -> None:
-        service.request_stop()
+        fleet.request_stop()
 
     signal.signal(signal.SIGTERM, stop_service)
     signal.signal(signal.SIGINT, stop_service)
-    stats = service.run_forever()
+    stats = fleet.run_forever()
     print(
         "GeoLink worker stopped: "
         f"completed={stats['jobs_completed']} "
