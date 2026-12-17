@@ -18,11 +18,14 @@ Use `--root PATH` to validate another checked-out repository directory.
 ## Validation performed
 
 - Loads the sector, system, layer, dependency, maturity-state, and capability YAML documents.
-- Checks document versions, mapping/list shapes, unique identifiers, and unique positive sequence numbers.
+- Checks integer registry versions, mapping/list shapes, unique identifiers, and unique positive sequence numbers.
 - Checks that dependency edges and capability-to-system references point to known systems.
+- Rejects duplicate dependency declarations, duplicate edges, and self-dependencies.
 - Detects dependency cycles.
+- Rejects unknown capability maturity states.
 - Enforces evidence requirements before a capability may be marked `tested` or `verified`.
 - Requires a separate operational assessment for `verified`.
+- Reports system-to-capability record coverage in the machine-readable report.
 
 ## Maturity policy
 
