@@ -150,6 +150,7 @@ def run_all_checks() -> None:
             auto_commit=True,
             fast_mode=True,
             request_timeout=15.0,
+            auto_commit=False,
         )
         assert res.get("ok") is True, f"فشلت الدورة الكاملة: {res}"
         assert any(
@@ -207,4 +208,9 @@ def run_all_checks() -> None:
 
 
 if __name__ == "__main__":
+    run_all_checks()
+
+
+def test_five_stages_end_to_end() -> None:
+    """Expose the existing offline integration check to pytest."""
     run_all_checks()
