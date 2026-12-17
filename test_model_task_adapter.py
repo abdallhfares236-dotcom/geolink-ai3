@@ -4,6 +4,8 @@ import pytest
 
 from ai_task_protocol import TaskRequest, TaskResult
 from model_task_adapter import ModelTaskExecutionError, create_model_task_handler
+from provider_approval import TrustedProviderApproval
+from provider_registry import ProviderRegistry
 
 
 class FakeGateway:
@@ -33,7 +35,11 @@ def make_payload(**overrides):
 
 def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
     gateway = FakeGateway()
-    handler = create_model_task_handler(gateway, default_provider="gemini", allow_paid_calls=True)
+    handler = create_model_task_handler(
+        gateway, default_provider="gemini", allow_paid_calls=True,
+        trusted_approval=TrustedProviderApproval("approval-1", "operator-1", frozenset({"gemini"}), True),
+        provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
+    )
     result = handler(make_payload(), context=None)
 
     assert result == {
@@ -58,7 +64,11 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
 
 def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
-    handler = create_model_task_handler(gateway, default_provider="mock", allow_paid_calls=True)
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval=TrustedProviderApproval("approval-2", "operator-1", frozenset({"deepseek"}), True),
+        provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
+    )
     handler(make_payload(preferred_provider="deepseek"), context=None)
     assert gateway.calls[0]["provider"] == "deepseek"
 
@@ -210,11 +220,14 @@ def test_paid_provider_is_blocked_without_explicit_worker_configuration():
     assert gateway.calls == []
 
 
-def test_paid_default_provider_requires_explicit_authorization():
-    with pytest.raises(ValueError, match="allow_paid_calls"):
-        create_model_task_handler(FakeGateway(), default_provider="gemini")
+def test_paid_default_provider_requires_trusted_task_approval():
+    with pytest.raises(ValueError, match="trusted_approval"):
+        create_model_task_handler(FakeGateway(), default_provider="gemini", allow_paid_calls=True)
+    approval = TrustedProviderApproval("approval-3", "operator-1", frozenset({"gemini"}), True)
     handler = create_model_task_handler(
-        FakeGateway(), default_provider="gemini", allow_paid_calls=True
+        FakeGateway(), default_provider="gemini", allow_paid_calls=True,
+        trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
     )
     assert callable(handler)
 
