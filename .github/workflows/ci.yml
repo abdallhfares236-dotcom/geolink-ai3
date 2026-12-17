@@ -9,9 +9,10 @@ on:
       - feature/safe-institutional-hardening-2026-12-17
       - feature/persistent-memory-and-autonomy-phase-2
       - feature/distributed-agent-coordination-phase-3
-  pull_request:
-    branches:
-      - main
+  # pull_request_target loads this workflow from the default branch, so stacked
+  # PRs targeting feature branches receive the same read-only validation.
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -23,11 +24,17 @@ concurrency:
 
 jobs:
   baseline-checks:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check out source
+      - name: Check out the pull request source (read-only)
+        if: github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/checkout@v7
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
