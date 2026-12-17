@@ -227,11 +227,17 @@ class PostgreSQLInstitutionalStateStore:
     def publish_revision(
         self, *, goal_id: str, expected_revision: int, run_id: str,
         plan: dict[str, Any], status: str, event_id: str,
+        scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
         event_type: str = "plan_replanned", details: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         goal_id = self._identifier(goal_id, "goal_id")
         run_id = self._identifier(run_id, "run_id")
         event_id = self._identifier(event_id, "event_id")
+        scheduler_name = self._identifier(scheduler_name, "scheduler_name")
+        scheduler_owner_id = self._identifier(scheduler_owner_id, "scheduler_owner_id")
+        if (isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int)
+                or fencing_generation < 1):
+            raise ValueError("fencing_generation must be a positive integer")
         if (isinstance(expected_revision, bool) or not isinstance(expected_revision, int)
                 or expected_revision < 1):
             raise ValueError("expected_revision must be a positive integer")
@@ -252,6 +258,15 @@ class PostgreSQLInstitutionalStateStore:
                 raise PlanningError("goal was not found")
             if row["active_revision"] != expected_revision:
                 raise InstitutionalStateConflict("goal revision changed concurrently")
+            lease = conn.execute(text("""
+                SELECT owner_id,fencing_generation
+                FROM geolink_scheduler_leases
+                WHERE scheduler_name=:name AND lease_expires_at > clock_timestamp()
+                FOR UPDATE
+            """), {"name": scheduler_name}).mappings().first()
+            if (lease is None or lease["owner_id"] != scheduler_owner_id
+                    or lease["fencing_generation"] != fencing_generation):
+                raise InstitutionalStateConflict("scheduler lease is missing or stale")
             conn.execute(text("""
                 INSERT INTO geolink_control_plan_revisions
                     (goal_id,revision,run_id,plan_json,status)
@@ -266,7 +281,7 @@ class PostgreSQLInstitutionalStateStore:
                 WHERE goal_id=:goal_id AND active_revision=:expected
             """), {
                 "goal_id": goal_id, "revision": new_revision,
-                "goal_id": goal_id, "expected": expected_revision,
+                "expected": expected_revision,
             })
             if changed.rowcount != 1:
                 raise InstitutionalStateConflict("goal revision changed concurrently")
