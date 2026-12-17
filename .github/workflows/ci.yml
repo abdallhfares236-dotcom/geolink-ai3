@@ -16,6 +16,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/worker-postgres-usage-ledger-integration
   workflow_dispatch:
 
 permissions:
