@@ -117,6 +117,31 @@ def test_concurrent_scheduler_acquisition_grants_one_owner(scheduler_leases):
     assert len({item["fencing_generation"] for item in winners}) == 1
 
 
+def test_institutional_lease_compatibility_methods_delegate(scheduler_leases):
+    lease = scheduler_leases.acquire_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-a", lease_seconds=30,
+    )
+    assert lease is not None
+    generation = lease["fencing_generation"]
+    assert lease["lease_expires_at"] == lease["lease_until"]
+    assert scheduler_leases.renew_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-a",
+        fencing_generation=generation, lease_seconds=45,
+    )
+    assert not scheduler_leases.renew_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-b",
+        fencing_generation=generation,
+    )
+    assert scheduler_leases.release_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-a",
+        fencing_generation=generation,
+    )
+    assert not scheduler_leases.release_scheduler_lease(
+        scheduler_name="planner-compat", owner_id="host-a",
+        fencing_generation=generation,
+    )
+
+
 def test_scheduler_lease_validates_identifiers_and_generation(scheduler_leases):
     with pytest.raises(ValueError):
         scheduler_leases.acquire("../planner", "host-a")
