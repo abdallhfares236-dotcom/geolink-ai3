@@ -143,3 +143,30 @@ def test_cloud_runner_dry_run_never_initializes_orchestrator(monkeypatch):
     assert result["cycles_planned"] == 2
     assert result["selected_provider"] in {"gemini", "openai", "groq", "deepseek"}
     assert fake_store.logged["status"] == "dry_run"
+
+
+def test_live_cloud_runner_blocks_when_no_provider_credentials_exist(monkeypatch):
+    import cloud_evolution_runner as runner
+
+    class FakeMemoryStore:
+        def load(self, prefer_remote=False):
+            return {"run_history": []}
+
+    monkeypatch.setattr(runner, "GeoLinkMemoryStore", FakeMemoryStore)
+    monkeypatch.setenv("EVOLUTION_DRY_RUN", "false")
+    for key in (
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    result = runner.run_cloud_evolution_pipeline()
+
+    assert result["ok"] is False
+    assert result["status"] == "blocked"
+    assert result["stage"] == "provider_credentials"
+    assert result["model_calls_enabled"] is False
+    assert result["auto_commit"] is False
