@@ -166,3 +166,14 @@ def test_advance_all_runs_a_bounded_scheduled_cycle(tmp_path):
     assert cycle["processed"] == 1
     assert cycle["completed"] == 1
     assert engine.list_goals() == []
+
+
+def test_list_events_rejects_boolean_and_non_integer_limits(tmp_path):
+    import pytest
+
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_events", "Record event history", "core_team", _builder)
+    with pytest.raises(ValueError):
+        engine.list_events("goal_events", True)
+    with pytest.raises(ValueError):
+        engine.list_events("goal_events", "10")
