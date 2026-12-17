@@ -242,6 +242,35 @@ def test_refresh_status_requires_authenticated_and_authorized_actor(tmp_path):
         denied.refresh_status(envelope, authenticated_actor_id="external-actor")
 
 
+
+def test_refresh_status_recovers_journal_after_queue_commit_crash(tmp_path):
+    class FlakyStore(ExternalHandoffStore):
+        def __init__(self, path):
+            super().__init__(path)
+            self.fail_dispatch_transition = True
+
+        def transition(self, correlation_id, **kwargs):
+            if kwargs.get("to_state") == "dispatched" and self.fail_dispatch_transition:
+                self.fail_dispatch_transition = False
+                raise RuntimeError("simulated journal outage")
+            return super().transition(correlation_id, **kwargs)
+
+    bridge, store, queue = make_bridge(tmp_path, store_type=FlakyStore)
+    envelope = make_envelope()
+    with pytest.raises(RuntimeError, match="journal outage"):
+        bridge.submit(envelope, authenticated_actor_id="external-actor")
+
+    assert store.get("corr-one")["state"] == "authorized"
+    assert len(queue.list_jobs()) == 1
+
+    result = bridge.refresh_status(
+        envelope, authenticated_actor_id="external-actor"
+    )
+    assert result["handoff"]["state"] == "dispatched"
+    assert result["job"]["status"] == "queued"
+    assert len(queue.list_jobs()) == 1
+
+
 def test_idempotency_collision_is_rejected(tmp_path):
     bridge, store, queue = make_bridge(tmp_path)
     bridge.submit(make_envelope(), authenticated_actor_id="external-actor")
