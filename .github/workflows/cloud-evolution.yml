@@ -68,10 +68,11 @@ jobs:
       - name: Restore latest cloud memory snapshot
         env:
           GH_TOKEN: ${{ github.token }}
+          MEMORY_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           mkdir -p data
-          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired == false and .workflow_run.head_branch == env.GITHUB_REF_NAME and (.name | startswith("geolink-memory-")))) | sort_by(.created_at) | last | .id // empty')"
+          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired == false and .workflow_run.head_branch == env.MEMORY_BRANCH and (.name | startswith("geolink-memory-")))) | sort_by(.created_at) | last | .id // empty')"
           if [ -n "${artifact_id}" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > /tmp/geolink-memory.zip
             mkdir -p /tmp/geolink-memory
