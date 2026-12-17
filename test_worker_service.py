@@ -527,3 +527,35 @@ def test_worker_service_closes_injected_budget_backend(tmp_path, monkeypatch):
     )
     service.close()
     assert ledger.closed == 1
+
+
+def test_specialist_model_handler_defaults_to_its_registered_provider():
+    from types import SimpleNamespace
+    from ai_task_protocol import TaskRequest
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "local specialist result",
+                    "provider": "ollama", "model": "local-test", "is_mock": False}
+
+    definition = WorkerDefinition(
+        "local-specialist", "Local specialist", "general",
+        ("ai.task",), ("local-model",), "ollama",
+    )
+    gateway = FakeGateway()
+    handler = create_model_worker_handler(definition, gateway=gateway)
+    request = TaskRequest(
+        task_id="local-specialist-task", task_type="ai.task",
+        objective="Run a local specialist task",
+    )
+    result = handler(
+        {"task_request": request.to_dict()},
+        SimpleNamespace(definition=definition),
+    )
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "ollama"
