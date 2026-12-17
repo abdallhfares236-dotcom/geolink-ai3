@@ -25,7 +25,12 @@ class TeamRunCoordinator:
             raise TypeError("manager must be an AgentTeamManager")
         self.manager = manager
         self.queue = manager.queue
-        self.database_path = self.queue.database_path
+        self.database_path = getattr(self.queue, "database_path", None)
+        if not isinstance(self.database_path, str) or not self.database_path:
+            raise TypeError(
+                "TeamRunCoordinator metadata is SQLite-only; use ContinuousPlanningEngine "
+                "with PostgreSQL queue backends."
+            )
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
