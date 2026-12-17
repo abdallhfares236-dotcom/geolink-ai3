@@ -48,7 +48,8 @@ class PlanningService:
         ):
             raise ValueError("max_cycles must be a positive integer or None")
         cycles = processed = completed = blocked = errors = 0
-        self._stop_event.clear()
+        # Preserve a stop request made during supervisor startup; this service is
+        # intentionally one-shot and is recreated by the process manager on restart.
         while not self._stop_event.is_set():
             try:
                 outcome = self.engine.advance_all(
