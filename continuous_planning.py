@@ -158,7 +158,7 @@ class ContinuousPlanningEngine:
         except Exception as exc:
             raise PlanningError(f"initial plan rejected: {type(exc).__name__}") from None
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             if conn.execute("SELECT 1 FROM geolink_goals WHERE goal_id=?", (goal_id,)).fetchone():
                 conn.rollback()
