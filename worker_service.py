@@ -16,7 +16,7 @@ from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
-from budget_ledger import BudgetLedger
+from budget_ledger_backend import BudgetLedgerBackend
 from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
@@ -185,7 +185,7 @@ class WorkerService:
 
 def build_default_service(
     *,
-    budget_ledger: BudgetLedger | None = None,
+    budget_ledger: BudgetLedgerBackend | None = None,
     quote_resolver: Any | None = None,
     settlement_resolver: Any | None = None,
     trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
