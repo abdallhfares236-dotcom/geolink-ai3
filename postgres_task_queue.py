@@ -163,7 +163,7 @@ class PostgreSQLTaskQueue:
                     OR (status='running' AND lease_until <= :now AND attempts < max_attempts))
                 {type_clause}
                 ORDER BY available_at, created_at
-                FOR UPDATE SKIP LOCKED LIMIT 1
+                LIMIT 1 FOR UPDATE SKIP LOCKED
             """), params).mappings().first()
             if row is None:
                 return None
