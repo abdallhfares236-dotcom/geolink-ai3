@@ -80,6 +80,18 @@ class ExternalHandoffQueueBridge:
             return {"ok": True, "handoff": record, "job": None}
 
         queue_status = job.get("status")
+        if state == "authorized":
+            # Recover the crash window where queue insertion committed but the
+            # handoff journal did not yet record dispatch.
+            record = self.handoff_store.transition(
+                parsed.correlation_id,
+                expected_state="authorized",
+                to_state="dispatched",
+                actor_id=authenticated_actor_id,
+                details={"decision_code": "queue_dispatch_recovered"},
+            )
+            state = record["state"]
+
         target_state = None
         if queue_status == "running" and state == "dispatched":
             target_state = "running"
