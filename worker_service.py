@@ -27,6 +27,7 @@ from ollama_gateway import OllamaGateway
 from task_queue import SQLiteTaskQueue
 from postgres_task_queue import PostgreSQLTaskQueue
 from usage_ledger import UsageLedger
+from postgres_usage_ledger import PostgreSQLUsageLedger
 from worker_runtime import (
     WorkerDefinition,
     WorkerDispatcher,
@@ -300,6 +301,12 @@ def build_default_service(
         raise TypeError("each additional worker must contain a WorkerDefinition and trusted callable handler")
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
+    usage_backend = os.getenv("GEOLINK_USAGE_BACKEND", "sqlite").strip().lower()
+    usage_database_url = os.getenv("GEOLINK_USAGE_DATABASE_URL", os.getenv("GEOLINK_DATABASE_URL", "")).strip()
+    if usage_backend not in {"sqlite", "postgresql"}:
+        raise ValueError("GEOLINK_USAGE_BACKEND must be sqlite or postgresql")
+    if usage_backend == "postgresql" and not usage_database_url:
+        raise ValueError("GEOLINK_USAGE_DATABASE_URL or GEOLINK_DATABASE_URL is required for PostgreSQL usage mode")
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     # Paid routing is authorized only by an explicit deployment-injected approval
@@ -372,6 +379,11 @@ def build_default_service(
         queue = SQLiteTaskQueue(database_path)
     else:
         raise ValueError("GEOLINK_QUEUE_BACKEND must be sqlite or postgresql")
+    try:
+        usage_ledger = PostgreSQLUsageLedger(usage_database_url) if usage_backend == "postgresql" else UsageLedger(usage_path)
+    except Exception:
+        queue.close()
+        raise
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
@@ -382,7 +394,7 @@ def build_default_service(
         trusted_approval_resolver=trusted_approval_resolver,
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
-        usage_ledger=UsageLedger(usage_path),
+        usage_ledger=usage_ledger,
     )
     if budget_ledger is not None:
         handler = create_budgeted_model_task_handler(
@@ -407,7 +419,7 @@ def build_default_service(
     )
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
-    closable_resources = (budget_ledger,) if budget_ledger is not None else ()
+    closable_resources = tuple(resource for resource in (usage_ledger, budget_ledger) if resource is not None)
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
