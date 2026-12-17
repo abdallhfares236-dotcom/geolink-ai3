@@ -55,6 +55,7 @@ class ExternalHandoffQueueBridge:
         correlation_id = parsed.correlation_id
         actor_id = parsed.actor_id
         state = record["state"]
+        authorized_this_call = False
 
         # A previous submission may have committed the queue insert but crashed
         # before recording "dispatched". Re-enqueue with the same key to recover.
@@ -92,13 +93,17 @@ class ExternalHandoffQueueBridge:
                 details={"decision_code": "authorized"},
             )
             state = record["state"]
+            authorized_this_call = True
 
         if state != "authorized":
             raise HandoffConflict("handoff is not in a dispatchable state")
 
         # Re-check caller authority on retries; an earlier authorization is not
         # a permanent credential. Exceptions leave the handoff authorized.
-        if self.authenticate(actor_id) is not True or self.authorize(actor_id, parsed.request) is not True:
+        if not authorized_this_call and (
+            self.authenticate(actor_id) is not True
+            or self.authorize(actor_id, parsed.request) is not True
+        ):
             blocked = self.handoff_store.transition(
                 correlation_id,
                 expected_state="authorized",
