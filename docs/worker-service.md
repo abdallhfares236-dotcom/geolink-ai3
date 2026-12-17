@@ -52,6 +52,7 @@ unreliable network filesystems.
 | `GEOLINK_USAGE_DB_PATH` | `data/geolink_usage.sqlite3` | Usage ledger |
 | `GEOLINK_WORKER_ID` | `geolink-model-worker` | Stable runtime worker identity |
 | `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker |
+| `GEOLINK_WORKER_CONCURRENCY` | `1` | Number of concurrent worker loops in this process (1-32) |
 | `GEOLINK_ALLOW_PAID_CALLS` | unset | Must be explicitly set to `true`/ `1` to permit paid providers |
 
 Never put API keys in task payloads. Provider credentials belong in the host's secret
@@ -61,9 +62,12 @@ budget and monitoring policy is in place.
 
 ## Operational limits
 
-- One process handles one task at a time. Run multiple worker processes only after
-  moving beyond the single-host SQLite deployment model or carefully coordinating
-  them on the same host.
+- The default process runs one worker loop. Set `GEOLINK_WORKER_CONCURRENCY` to
+  2-32 to run a bounded thread-based worker fleet over the same local SQLite queue.
+  Each loop has a distinct runtime identity and obtains its own fenced lease.
+- The fleet concurrency cap is local to one process. Multiple processes can share
+  a same-host local SQLite database, but SQLite remains single-host only; use a
+  shared transactional queue backend before scaling across hosts.
 - The dispatcher renews the current job lease while a handler is active. If the process
   dies, the lease expires and the task can be retried.
 - Retries are at-least-once, not exactly-once. Handlers that perform external side
