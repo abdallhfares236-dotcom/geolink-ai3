@@ -105,3 +105,25 @@ def test_plan_rejects_credential_like_payload_fields(tmp_path):
 
     with pytest.raises(PlanningError, match="credential-like"):
         engine.create_goal("goal_secret", "Do safe work", "core_team", unsafe_builder)
+
+
+def test_continuous_planning_bounds_parallel_roots_and_refills_capacity(tmp_path):
+    queue, engine = _engine(tmp_path)
+
+    def wide_builder(objective, context):
+        return tuple(
+            TeamPlanStep(f"step_{letter}", "worker_a", "work.task",
+                         {"objective": objective, "index": index})
+            for index, letter in enumerate(("a", "b", "c", "d", "e"))
+        )
+
+    state = engine.create_goal("goal_wide", "Run independent work", "core_team", wide_builder)
+    assert sum(step["status"] == "queued" for step in state["steps"]) == 4
+    assert sum(step["status"] == "pending" for step in state["steps"]) == 1
+
+    completed = queue.claim_next("worker-host-1", task_types=("work.task",))
+    queue.complete(completed["id"], "worker-host-1", {"ok": True},
+                   lease_token=completed["lease_token"])
+    state = engine.dispatch_ready("goal_wide", max_parallel_steps=4)
+    assert sum(step["status"] in {"queued", "running"} for step in state["steps"]) == 4
+    assert sum(step["status"] == "completed" for step in state["steps"]) == 1
