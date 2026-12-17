@@ -189,6 +189,8 @@ def build_default_service(
     quote_resolver: Any | None = None,
     settlement_resolver: Any | None = None,
     trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
+    additional_workers: list[tuple[WorkerDefinition, Callable[[dict[str, Any], Any], Any]]]
+        | tuple[tuple[WorkerDefinition, Callable[[dict[str, Any], Any], Any]], ...] = (),
 ) -> WorkerService:
     """Build a safe worker; paid providers require explicit opt-in.
 
@@ -197,6 +199,12 @@ def build_default_service(
     resolver callbacks must be trusted application dependencies backed by
     verified quote and billing sources. No price is inferred from task payloads.
     """
+    if not isinstance(additional_workers, (list, tuple)):
+        raise TypeError("additional_workers must be a list or tuple of (WorkerDefinition, handler) pairs")
+    if any(not isinstance(item, (list, tuple)) or len(item) != 2
+           or not isinstance(item[0], WorkerDefinition) or not callable(item[1])
+           for item in additional_workers):
+        raise TypeError("each additional worker must contain a WorkerDefinition and trusted callable handler")
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
@@ -296,6 +304,8 @@ def build_default_service(
         ),
         handler,
     )
+    for definition, trusted_handler in additional_workers:
+        registry.register(definition, trusted_handler)
     return WorkerService(WorkerDispatcher(queue, registry), worker_id)
 
 
