@@ -1,6 +1,9 @@
 name: GeoLink Cloud Evolution
 
 on:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       enable_model_calls:
