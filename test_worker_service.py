@@ -371,3 +371,7 @@ def test_default_worker_requires_all_budget_dependencies_together(tmp_path, monk
 
     with pytest.raises(ValueError, match="must be supplied together"):
         build_default_service(quote_resolver=lambda request, provider: {})
+
+    # Invalid deployment configuration must fail before opening runtime databases.
+    assert not (tmp_path / "partial-budget-jobs.sqlite3").exists()
+    assert not (tmp_path / "geolink_usage.sqlite3").exists()
