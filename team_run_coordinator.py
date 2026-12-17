@@ -203,7 +203,7 @@ class TeamRunCoordinator:
             scheduled = self.manager.enqueue_ready_steps(
                 plan,
                 completed_step_ids=completed,
-                already_scheduled_step_ids=job_by_step.keys(),
+                already_scheduled_step_ids=(set(job_by_step) - completed),
                 max_new_steps=available_slots,
                 max_attempts=max_attempts,
             )
