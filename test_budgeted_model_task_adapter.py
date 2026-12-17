@@ -192,6 +192,14 @@ def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
         scope_type="project", scope_id="project-budget-1",
         limit_minor=1000, currency="USD", policy_ref="policy-1",
     )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-1",
+        limit_minor=500, currency="USD", policy_ref="policy-1",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-2",
+        limit_minor=500, currency="USD", policy_ref="policy-1",
+    )
     approvals = []
 
     def resolve(request):
