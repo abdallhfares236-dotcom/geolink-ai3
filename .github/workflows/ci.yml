@@ -11,6 +11,7 @@ on:
       - feature/distributed-agent-coordination-phase-3
       - feature/continuous-planning-postgres-model-teams
       - integration/postgres-institutional-state-on-planning-v1
+      - integration/postgres-planner-fenced-engine-v1
   pull_request:
     branches:
       - main
