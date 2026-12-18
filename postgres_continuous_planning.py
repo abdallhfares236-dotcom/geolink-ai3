@@ -188,18 +188,11 @@ class PostgreSQLContinuousPlanningEngine:
             {"step_id": item["step_id"], "job_id": item["job"]["id"]}
             for item in scheduled
         ]
-        self.state_store.record_plan_jobs(
+        refreshed = self._snapshot(goal_id, plan, revision)
+        self.state_store.record_plan_dispatch(
             goal_id=goal_id,
             revision=revision,
             jobs=mappings,
-            scheduler_name=self.scheduler_name,
-            scheduler_owner_id=self.owner_id,
-            fencing_generation=lease["fencing_generation"],
-        )
-        refreshed = self._snapshot(goal_id, plan, revision)
-        self.state_store.update_plan_status(
-            goal_id=goal_id,
-            revision=revision,
             status=refreshed["status"],
             event_id="refresh-" + uuid4().hex,
             details={
