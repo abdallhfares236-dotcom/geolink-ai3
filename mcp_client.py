@@ -52,6 +52,8 @@ class MCPHTTPTransport:
     def __init__(self, endpoint: str, *, bearer_token: str | None = None,
                  timeout: float = 10.0, max_response_bytes: int = 1_000_000):
         self.endpoint = _safe_endpoint(endpoint)
+        if bearer_token is not None and (not isinstance(bearer_token, str) or "\r" in bearer_token or "\n" in bearer_token):
+            raise MCPError("mcp.invalid_bearer_token")
         self.bearer_token = bearer_token
         self.timeout = max(0.2, min(float(timeout), 30.0))
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
@@ -212,6 +214,7 @@ class MCPClient:
             raise MCPError("mcp.invalid_tool_list")
         proposals = []
         self._proposed_tools = set()
+        self._approved_tools.clear()
         for item in tools:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 continue
