@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -142,6 +143,7 @@ class ToolInteropAdapter:
         *,
         actor_role: str,
         idempotency_key: str | None = None,
+        idempotency_namespace: str | None = None,
         approval_request_id: str | None = None,
         actor_id: str | None = None,
     ) -> tuple[NormalizedToolCall, dict[str, Any]]:
@@ -151,7 +153,11 @@ class ToolInteropAdapter:
         call = self.normalize_call(raw_call)
         registered = engine.router.resolve(call.name)
         if idempotency_key is None and registered.definition.idempotent and call.call_id:
-            idempotency_key = f"{call.protocol}:{call.call_id}"
+            namespace = idempotency_namespace or "unscoped"
+            digest = hashlib.sha256(
+                f"{namespace}:{call.protocol}:{call.call_id}".encode("utf-8")
+            ).hexdigest()
+            idempotency_key = "toolcall:" + digest
         result = engine.execute(
             call.name,
             arguments=call.arguments,
