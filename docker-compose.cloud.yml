@@ -24,6 +24,17 @@ services:
       retries: 3
       start_period: 30s
 
+  geolink-planner:
+    build: .
+    image: geolink-ai3:cloud
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "cloud_planner_service", "run"]
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:-}
+      GEOLINK_PLANNER_INTERVAL_SECONDS: "5"
+
   geolink-worker:
     build: .
     image: geolink-ai3:cloud
