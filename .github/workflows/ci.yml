@@ -34,6 +34,7 @@ jobs:
   baseline-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Planner persistence and outbox integration tests use this disposable PostgreSQL service.
     services:
       postgres:
         image: postgres:16
