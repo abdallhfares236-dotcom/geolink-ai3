@@ -19,7 +19,7 @@ while true; do
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   final="$BACKUP_DIR/geolink-$stamp.dump"
   temp="$final.tmp"
-  trap 'rm -f "$temp"' EXIT
+  trap 'rm -f "$temp" "${checksum_temp:-}"' EXIT
   pg_dump --format=custom --no-owner --no-acl --file="$temp"
   pg_restore --list "$temp" >/dev/null
   checksum_temp="$final.sha256.tmp"
