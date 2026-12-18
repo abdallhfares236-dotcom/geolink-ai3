@@ -98,3 +98,8 @@
 ## تكامل النماذج والأدوات متعدد البروتوكولات
 
 أُضيف `tool_interop.py` لتحويل تعريفات الأدوات المراجعة إلى صيغ OpenAI Responses وChat Completions وGemini، وتوحيد طلبات استدعاء الأدوات ثم إرجاع نتائجها بصيغة المزود الأصلي. جميع الطلبات تمر عبر `ToolExecutionEngine` ولا يستطيع النموذج استدعاء أداة غير مسجلة أو تجاوز RBAC والموافقات والتدقيق. هذا محول محلي لعقود الأدوات وليس بعدُ اتصال MCP بعيداً أو نقل A2A؛ التفاصيل والحدود والمراحل التالية في [docs/model-tool-interoperability.md](docs/model-tool-interoperability.md).
+
+
+## MCP / A2A / model routing and agent review
+
+The five-unit foundation is implemented in `mcp_client.py`, `a2a_client.py`, `provider_health.py`, `model_tool_loop.py`, and `agent_consensus.py`. Remote MCP tools remain quarantined until reviewed; A2A currently covers Agent Card discovery and one-shot message submission; the model/tool loop requires an injected provider adapter rather than claiming live provider tool calling. See [docs/real-interoperability-foundation.md](docs/real-interoperability-foundation.md).
