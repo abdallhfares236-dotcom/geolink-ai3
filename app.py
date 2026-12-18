@@ -12,7 +12,7 @@ from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
-from task_queue import SQLiteTaskQueue
+from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 
 ROLE_LABELS = {
@@ -65,7 +65,7 @@ registry = SkillRegistry(
     governance=governance,
 )
 evolution = EvolutionManager(registry=registry, governance=governance)
-background_queue = SQLiteTaskQueue(os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
+background_queue = create_queue_from_environment(database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
