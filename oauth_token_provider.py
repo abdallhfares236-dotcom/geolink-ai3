@@ -19,6 +19,11 @@ class OAuthTokenError(RuntimeError):
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise OAuthTokenError("oauth.redirect_rejected")
+
+
 class OAuth2ClientCredentials:
     def __init__(self, token_url: str, client_id: str, client_secret: str, *,
                  scopes: tuple[str, ...] = (), audience: str | None = None,
@@ -45,7 +50,7 @@ class OAuth2ClientCredentials:
         self._access_token: str | None = None
         self._expires_at = 0.0
         self._lock = threading.Lock()
-        self._opener = urllib.request.build_opener()
+        self._opener = urllib.request.build_opener(_NoRedirect())
 
     def __call__(self) -> str:
         with self._lock:
