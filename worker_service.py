@@ -357,7 +357,10 @@ def build_default_service(
         raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
     if budget_ledger is not None and trusted_approval is None and trusted_approval_resolver is None:
         raise ValueError("budgeted paid execution requires trusted provider approval or resolver")
-    if (trusted_approval is not None or trusted_approval_resolver is not None) and budget_ledger is None:
+    if (
+        (trusted_approval is not None and trusted_approval.allow_paid_calls)
+        or (trusted_approval_resolver is not None and allow_paid_requested)
+    ) and budget_ledger is None:
         raise ValueError("trusted paid model execution requires budget_ledger, quote_resolver, and settlement_resolver")
     if budget_ledger is not None:
         required_ledger_methods = ("configure_budget", "reserve", "settle", "release", "summary")
