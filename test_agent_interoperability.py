@@ -62,7 +62,7 @@ def test_mcp_rejects_insecure_remote_endpoint():
 def test_a2a_agent_card_discovery_and_task_submission(monkeypatch):
     client = A2AClient("https://agent.example")
     seen = []
-    def fake_request(url, *, method="GET", payload=None):
+    def fake_request(url, *, method="GET", payload=None, idempotency_key=None):
         seen.append((url, method, payload))
         if method == "GET":
             return {"name": "research-agent", "url": "https://agent.example/rpc", "skills": []}
