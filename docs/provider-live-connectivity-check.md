@@ -20,6 +20,7 @@ Remote provider credentials are read only from the documented environment variab
 - Gemini: `GEMINI_API_KEY` or `GOOGLE_API_KEY`
 - Anthropic: `ANTHROPIC_API_KEY`
 - Hugging Face: `HF_TOKEN`
+- OpenRouter: `OPENROUTER_API_KEY` (GitHub Actions Secret; authenticated GET only)
 - Ollama: no key; local service must be available at loopback `OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`)
 
 Use `--require-all` only when every selected provider is expected to be configured. Without it, missing credentials are reported as unconfigured and do not fail the preflight. A configured provider that is unreachable returns a non-zero exit status.
@@ -46,3 +47,7 @@ A2A/MCP endpoint URLs may be configured either as Actions Secrets or as reposito
 The current workflow does not bind a GitHub Environment. Environment-scoped secrets therefore will not be available unless the workflow job is explicitly assigned to that environment. A successful workflow with a provider reported as `not_configured` means the corresponding credential was not injected into that run; it does not test whether an unprovided key is valid.
 
 Never print, commit, or send secret values in logs, repository files, or chat.
+
+## OpenRouter free-only boundary
+
+The OpenRouter adapter uses the OpenAI-compatible chat-completions endpoint. `ModelGateway.generate` rejects missing model IDs, placeholders, and IDs that do not end in `:free` before network access. The provider registry still treats this credentialed route as approval-gated; do not bypass `allow_paid_calls` or the per-task provider allowlist. The live preflight only performs an authenticated GET against the model catalog and never sends inference. A `:free` suffix is not a guarantee of uninterrupted availability or quota; recheck current pricing and availability before selecting a model.
