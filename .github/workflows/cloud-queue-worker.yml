@@ -1,0 +1,80 @@
+name: GeoLink Cloud Queue Worker
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      max_tasks:
+        description: "Maximum tasks to process in this runner session"
+        required: true
+        type: number
+        default: 20
+      max_runtime_seconds:
+        description: "Maximum runner session length"
+        required: true
+        type: choice
+        options:
+          - "120"
+          - "300"
+          - "540"
+        default: "540"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-cloud-queue-worker
+  cancel-in-progress: false
+
+jobs:
+  bounded-queue-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check whether a persistent PostgreSQL queue is configured
+        id: config
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          if [[ -z "${GEOLINK_DATABASE_URL}" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GEOLINK_DATABASE_URL is not configured; this scheduled worker safely skipped."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out repository
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install runtime dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: python -m pip install -r requirements.txt
+
+      - name: Process durable background tasks
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_QUEUE_BACKEND: postgresql
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_WORKER_ID: github-actions-worker
+          GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
+          GEOLINK_WORKER_PROVIDER: mock
+          GEOLINK_ALLOW_PAID_CALLS: "false"
+          GEOLINK_ALLOW_FREE_CALLS: "false"
+          GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
+          MAX_TASKS: ${{ inputs.max_tasks || 20 }}
+          MAX_RUNTIME_SECONDS: ${{ inputs.max_runtime_seconds || '540' }}
+        run: |
+          set -euo pipefail
+          python -m worker_service \
+            --max-tasks "$MAX_TASKS" \
+            --max-runtime-seconds "$MAX_RUNTIME_SECONDS"
