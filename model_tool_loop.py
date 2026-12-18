@@ -39,6 +39,7 @@ class ModelToolLoop:
             if not calls:
                 return {"status": "completed", "response": response, "rounds": round_index + 1,
                         "tool_calls": count, "messages": messages}
+            messages.append({"role": "assistant", "tool_calls": calls})
             for raw in calls:
                 count += 1
                 if count > self.max_tool_calls:
