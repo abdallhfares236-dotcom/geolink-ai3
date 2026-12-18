@@ -43,7 +43,13 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GEOLINK_A2A_BASE_URL: ${{ secrets.GEOLINK_A2A_BASE_URL }}
+          GEOLINK_A2A_BEARER_TOKEN: ${{ secrets.GEOLINK_A2A_BEARER_TOKEN }}
+          GEOLINK_MCP_ENDPOINT: ${{ secrets.GEOLINK_MCP_ENDPOINT }}
+          GEOLINK_MCP_BEARER_TOKEN: ${{ secrets.GEOLINK_MCP_BEARER_TOKEN }}
           PROVIDER_SELECTION: ${{ inputs.providers || 'openai,gemini,groq,deepseek,anthropic,huggingface' }}
         run: >-
           python provider_live_check.py
           --providers "$PROVIDER_SELECTION"
+      - name: Discover configured A2A and MCP endpoints without tool execution
+        run: python external_agent_live_check.py --timeout 5
