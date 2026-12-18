@@ -59,3 +59,21 @@ def test_openrouter_routes_only_the_explicit_free_model(monkeypatch):
     assert result["ok"] is True
     assert calls[0]["provider"] == "openrouter"
     assert calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+
+
+
+def test_openrouter_missing_credential_fails_instead_of_mocking(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    gateway = ModelGateway()
+    calls = []
+    gateway._request_provider = lambda **kwargs: calls.append(kwargs) or {
+        "ok": True, "text": "unexpected",
+    }
+    result = gateway.generate(
+        prompt="test only", provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    )
+    assert result["ok"] is False
+    assert "is_mock" not in result
+    assert result["attempts"] == 0
+    assert calls == []
