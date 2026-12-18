@@ -293,11 +293,24 @@ class PostgreSQLInstitutionalStateStore:
         del safe_details
         if not isinstance(completed_steps, (list, tuple)):
             raise ValueError("completed_steps must be a list or tuple of step ids")
+        if any(not isinstance(step_id, str) for step_id in completed_steps):
+            raise ValueError("completed_steps must contain only strings")
         if len(set(completed_steps)) != len(completed_steps):
             raise ValueError("completed_steps cannot contain duplicates")
         safe_completed = [
             self._identifier(step_id, "completed_step_id") for step_id in completed_steps
         ]
+        new_steps = plan.get("steps")
+        if not isinstance(new_steps, list):
+            raise ValueError("plan.steps must be a list")
+        new_steps_by_id = {
+            item.get("step_id"): item for item in new_steps
+            if isinstance(item, dict) and isinstance(item.get("step_id"), str)
+        }
+        if len(new_steps_by_id) != len(new_steps):
+            raise ValueError("plan.steps must have unique string step_id values")
+        if not set(safe_completed).issubset(new_steps_by_id):
+            raise InstitutionalStateConflict("new plan must retain every verified completed step")
         new_revision = expected_revision + 1
         with self.engine.begin() as conn:
             row = conn.execute(text("""
@@ -308,6 +321,26 @@ class PostgreSQLInstitutionalStateStore:
                 raise PlanningError("goal was not found")
             if row["active_revision"] != expected_revision:
                 raise InstitutionalStateConflict("goal revision changed concurrently")
+            if safe_completed:
+                previous = conn.execute(text("""
+                    SELECT plan_json FROM geolink_control_plan_revisions
+                    WHERE goal_id=:goal_id AND revision=:revision
+                """), {
+                    "goal_id": goal_id, "revision": expected_revision,
+                }).mappings().one()
+                previous_plan = previous["plan_json"]
+                if isinstance(previous_plan, str):
+                    previous_plan = json.loads(previous_plan)
+                previous_steps = previous_plan.get("steps") if isinstance(previous_plan, dict) else None
+                previous_by_id = {
+                    item.get("step_id"): item for item in previous_steps
+                    if isinstance(item, dict) and isinstance(item.get("step_id"), str)
+                } if isinstance(previous_steps, list) else {}
+                if not set(safe_completed).issubset(previous_by_id):
+                    raise InstitutionalStateConflict("completed step is absent from the source revision")
+                for step_id in safe_completed:
+                    if previous_by_id[step_id] != new_steps_by_id[step_id]:
+                        raise InstitutionalStateConflict("verified completed step definition cannot change")
             self._verify_scheduler_lease(
                 conn, scheduler_name=scheduler_name,
                 scheduler_owner_id=scheduler_owner_id,
