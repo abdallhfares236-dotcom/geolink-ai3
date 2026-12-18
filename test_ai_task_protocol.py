@@ -134,3 +134,14 @@ def test_validators_reject_non_mapping_inputs():
         validate_task_request("not a request")
     with pytest.raises(TypeError):
         validate_task_result("not a result")
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "huggingface"])
+def test_task_request_accepts_new_explicit_provider_adapters(provider):
+    request = TaskRequest(
+        task_id="task-new-provider",
+        task_type="model.tool",
+        objective="Run a governed model task",
+        preferred_provider=provider,
+    )
+    assert request.preferred_provider == provider
