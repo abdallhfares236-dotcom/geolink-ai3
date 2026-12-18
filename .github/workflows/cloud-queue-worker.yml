@@ -8,8 +8,13 @@ on:
       max_tasks:
         description: "Maximum tasks to process in this runner session"
         required: true
-        type: number
-        default: 20
+        type: choice
+        options:
+          - "5"
+          - "10"
+          - "20"
+          - "50"
+        default: "20"
       max_runtime_seconds:
         description: "Maximum runner session length"
         required: true
