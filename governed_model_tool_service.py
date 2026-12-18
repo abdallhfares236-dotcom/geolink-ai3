@@ -196,6 +196,47 @@ class GovernedModelToolService:
                 trusted_approval=approval,
             )
 
+        def select_provider(request: Any, approval: Any | None) -> str:
+            candidates = set(self.allowed_providers)
+            if approval is not None:
+                if not approval.allow_paid_calls:
+                    candidates.intersection_update({"ollama"})
+                else:
+                    candidates.intersection_update(set(approval.allowed_providers))
+            else:
+                candidates.intersection_update({"ollama"})
+            healthy_metrics = {}
+            for candidate in sorted(candidates):
+                capability = provider_registry.get(candidate)
+                if capability is None:
+                    continue
+                if capability.requires_credential and (
+                    approval is None or not approval.allow_paid_calls
+                    or candidate not in approval.allowed_providers
+                ):
+                    continue
+                self.health_service.probe(candidate)
+                if candidate in self.metrics_by_provider:
+                    healthy_metrics[candidate] = self.metrics_by_provider[candidate]
+            if not healthy_metrics:
+                raise ModelTaskExecutionError("model.no_approved_healthy_provider")
+            try:
+                selected = self.health_service.choose_route(
+                    healthy_metrics, allowed_providers=set(healthy_metrics),
+                    required_capabilities=set(request.requested_capabilities or ("text",)),
+                    capabilities_by_provider=self.capabilities_by_provider,
+                    budget_available=True,
+                )
+                LiveModelToolAdapter(
+                    selected.provider_id, self.interop,
+                    model=self.model_by_provider.get(selected.provider_id),
+                    environ=self.environ, allow_live=True,
+                    allowed_providers={selected.provider_id},
+                )
+            except Exception:
+                raise ModelTaskExecutionError("model.provider_selection_failed") from None
+            return selected.provider_id
+
         def preflight_quote(request: Any, provider: str) -> Mapping[str, Any]:
             if provider not in self.allowed_providers:
                 raise ModelTaskExecutionError("model.provider_not_allowlisted")
@@ -224,6 +265,7 @@ class GovernedModelToolService:
             trusted_approval_resolver=trusted_approval_resolver,
             quote_resolver=preflight_quote,
             settlement_resolver=settlement_resolver,
+            provider_selector=select_provider,
         )
         workers.register(
             WorkerDefinition(worker_id, name, role, (task_type,),
