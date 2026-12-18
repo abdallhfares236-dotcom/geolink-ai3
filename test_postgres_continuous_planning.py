@@ -11,6 +11,8 @@ from continuous_planning import ContinuousPlanningEngine
 from postgres_planner_lease import PlannerLeaseUnavailable, PlannerLeaseLost
 from postgres_planning_store import PostgreSQLPlanningConnection
 from postgres_task_queue import PostgreSQLTaskQueue
+from postgres_planning_migration import migrate_sqlite_planning_to_postgres
+from task_queue import SQLiteTaskQueue
 from worker_runtime import WorkerDefinition, WorkerRegistry
 
 
@@ -157,5 +159,85 @@ def test_planner_lease_heartbeat_supports_long_model_plan_builder(postgres_plann
     )
     assert state["status"] == "queued"
     assert len(queue.list_jobs()) == 1
+    engine.close()
+    queue.close()
+
+
+
+def test_sqlite_queue_and_planning_state_migrate_idempotently_to_postgres(
+    postgres_planning, tmp_path,
+):
+    source_queue_path = str(tmp_path / "legacy-queue.sqlite3")
+    source_planning_path = str(tmp_path / "legacy-planning.sqlite3")
+    source_queue = SQLiteTaskQueue(source_queue_path)
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition("worker_a", "Worker A", "general", ("work.task",), model_provider="mock"),
+        lambda payload, context: {"ok": True},
+    )
+    manager = AgentTeamManager(workers, source_queue)
+    manager.register_team(TeamDefinition("core_team", "Core team", ("worker_a",)))
+    source_engine = ContinuousPlanningEngine(manager, database_path=source_planning_path)
+    created = source_engine.create_goal(
+        "goal_migrate", "Migrate active planning state and queued work",
+        "core_team", _builder,
+    )
+    legacy_running = source_queue.claim_next("legacy-worker", task_types=("work.task",))
+    assert legacy_running is not None
+    old_lease_token = legacy_running["lease_token"]
+    source_engine.close()
+    source_queue.close()
+
+    target_queue, target_engine = postgres_planning("migration-target")
+    target_url = target_queue.engine.url.render_as_string(hide_password=False)
+    target_engine.close()
+    target_queue.close()
+
+    first_counts = migrate_sqlite_planning_to_postgres(
+        source_planning_path, target_url, source_queue_path=source_queue_path,
+    )
+    second_counts = migrate_sqlite_planning_to_postgres(
+        source_planning_path, target_url, source_queue_path=source_queue_path,
+    )
+    assert first_counts == second_counts
+    assert first_counts["geolink_goals"] == 1
+    assert first_counts["geolink_plan_revisions"] == 1
+    assert first_counts["geolink_plan_jobs"] == 1
+    assert first_counts["geolink_jobs"] == 1
+
+    queue, engine = postgres_planning("migration-recovery")
+    restored = engine.get_goal("goal_migrate")
+    assert restored["revision"] == 1
+    mapped_job_id = restored["steps"][0]["job_id"]
+    assert mapped_job_id == created["steps"][0]["job_id"]
+
+    recovered = queue.claim_next("postgres-worker", task_types=("work.task",))
+    assert recovered is not None
+    assert recovered["id"] == mapped_job_id
+    assert recovered["attempts"] == 2
+    assert recovered["lease_token"] != old_lease_token
+    queue.complete(
+        recovered["id"], "postgres-worker", {"migrated": True},
+        lease_token=recovered["lease_token"],
+    )
+    engine.dispatch_ready("goal_migrate")
+    second = queue.claim_next("postgres-worker", task_types=("work.task",))
+    assert second is not None
+    queue.complete(
+        second["id"], "postgres-worker", {"migrated": True},
+        lease_token=second["lease_token"],
+    )
+    final = engine.advance("goal_migrate", _builder)
+    assert final["status"] == "completed"
+
+    with engine._pg_engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_goals SET objective='conflicting target content'
+            WHERE goal_id='goal_migrate'
+        """))
+    with pytest.raises(ValueError, match="conflicting target row"):
+        migrate_sqlite_planning_to_postgres(
+            source_planning_path, target_url, source_queue_path=source_queue_path,
+        )
     engine.close()
     queue.close()
