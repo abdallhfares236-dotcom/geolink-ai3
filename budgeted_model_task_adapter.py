@@ -92,7 +92,7 @@ def create_budgeted_model_task_handler(
         try:
             selected = provider_registry.select(
                 provider,
-                allowed_providers=approval.allowed_providers if approval is not None else None,
+                allowed_providers=(set(approval.allowed_providers) | {"ollama"}) if approval is not None else None,
                 allow_paid_calls=bool(approval and approval.allow_paid_calls),
             )
         except ProviderPolicyError:
