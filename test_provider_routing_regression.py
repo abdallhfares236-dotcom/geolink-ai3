@@ -31,7 +31,7 @@ def test_gemini_retryable_failure_does_not_silently_switch_to_groq(monkeypatch):
 
     assert calls == ["gemini"]
     assert result["ok"] is False
-    assert result["provider"] == "ollama"
+    assert result["provider"] == "gemini"
     assert result["retryable"] is True
     assert "fallback_from" not in result
 
