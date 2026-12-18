@@ -28,6 +28,8 @@ class A2AClient:
         if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
             raise A2AError("a2a.invalid_endpoint")
         self.base_url = base_url.rstrip("/")
+        if bearer_token is not None and (not isinstance(bearer_token, str) or "\r" in bearer_token or "\n" in bearer_token):
+            raise A2AError("a2a.invalid_bearer_token")
         self.bearer_token = bearer_token
         self.timeout = max(0.2, min(float(timeout), 30.0))
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
@@ -56,7 +58,7 @@ class A2AClient:
             raise
         except (urllib.error.URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError):
             raise A2AError("a2a.transport_failed") from None
-        if not isinstance(result, dict):
+        if not isinstance(result, dict) or "error" in result:
             raise A2AError("a2a.invalid_response")
         return result
 
