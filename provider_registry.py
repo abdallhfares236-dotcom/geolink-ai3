@@ -43,7 +43,7 @@ class ProviderRegistry:
         ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
         ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
         ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",)),
-        ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",)),
+        ProviderCapability("groq", "openai/gpt-oss-120b", "https", ("GROQ_API_KEY",)),
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",)),
     )
 
