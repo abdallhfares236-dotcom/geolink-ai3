@@ -30,6 +30,8 @@ class LiveModelToolAdapter:
         "groq": ("GROQ_API_KEY",),
         "deepseek": ("DEEPSEEK_API_KEY",),
         "ollama": (),
+        "anthropic": ("ANTHROPIC_API_KEY",),
+        "huggingface": ("HF_TOKEN",),
     }
 
     def __init__(
@@ -55,6 +57,8 @@ class LiveModelToolAdapter:
             raise ValueError("temperature must be between 0 and 2")
         self.provider = provider
         self.model = model or provider_defaults[provider][0]
+        if provider == "huggingface" and (model is None or ":" not in model.rsplit("/", 1)[-1]):
+            raise LiveProviderError("provider.huggingface_requires_pinned_inference_provider")
         self.interop = interop
         self.timeout_seconds = float(timeout_seconds)
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
@@ -144,6 +148,30 @@ class LiveModelToolAdapter:
                                "content": str(item.get("content", ""))})
         return output
 
+    def _anthropic_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        output = []
+        for item in messages:
+            role = item.get("role")
+            if role == "system":
+                continue
+            if role == "assistant" and isinstance(item.get("tool_calls"), list):
+                blocks = []
+                for raw in item["tool_calls"]:
+                    blocks.append({"type": "tool_use", "id": raw.get("id") or raw.get("call_id"),
+                                   "name": raw.get("name"),
+                                   "input": self._parse_tool_arguments(raw.get("input", raw.get("arguments", {})))})
+                output.append({"role": "assistant", "content": blocks})
+            elif role == "tool":
+                content = item.get("content")
+                if isinstance(content, dict) and content.get("type") == "tool_result":
+                    output.append({"role": "user", "content": [content]})
+                else:
+                    output.append({"role": "user", "content": str(content)})
+            else:
+                output.append({"role": "user" if role == "user" else "assistant",
+                               "content": str(item.get("content", ""))})
+        return output
+
     def _gemini_contents(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         contents = []
         for item in messages:
@@ -172,6 +200,32 @@ class LiveModelToolAdapter:
         if not isinstance(messages, list) or not messages or not isinstance(round_index, int) or round_index < 0:
             raise LiveProviderError("provider.invalid_conversation")
         started = time.perf_counter()
+        if self.provider == "anthropic":
+            tools = [{"name": item["name"], "description": item["description"],
+                      "input_schema": item["parameters"]}
+                     for item in self.interop._definitions()]
+            body = {"model": self.model, "max_tokens": 2048,
+                    "messages": self._anthropic_messages(messages), "tools": tools}
+            system = next((str(item.get("content", "")) for item in messages
+                           if item.get("role") == "system"), "")
+            if system:
+                body["system"] = system
+            response = self._post(self.base_url + "/v1/messages", body, {
+                "Content-Type": "application/json", "x-api-key": self.api_key,
+                "anthropic-version": "2023-06-01",
+            })
+            calls, texts = [], []
+            for block in response.get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use":
+                    calls.append({"type": "tool_use", "id": block.get("id"),
+                                  "name": block.get("name"), "input": block.get("input", {})})
+                elif block.get("type") == "text":
+                    texts.append(str(block.get("text", "")))
+            return {"tool_calls": calls, "text": "".join(texts), "provider": self.provider,
+                    "model": self.model, "latency_ms": round((time.perf_counter()-started)*1000, 2),
+                    "usage": response.get("usage", {})}
         if self.provider == "gemini":
             declarations = self.interop.gemini_function_declarations()
             url = (f"{self.base_url}/v1beta/models/{urllib.parse.quote(self.model, safe='')}:generateContent")
