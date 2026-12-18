@@ -432,3 +432,17 @@ def test_governed_model_tool_service_denies_budget_before_model_post(monkeypatch
     with pytest.raises(ModelToolServiceError, match="budget_denied"):
         service.execute([{"role": "user", "content": "hello"}], actor_role="researcher")
     assert methods == ["GET"]
+
+
+def test_tool_call_idempotency_is_stable_across_provider_call_id_changes():
+    _, interop, engine = _stack()
+    first_call = {"type": "function_call", "call_id": "provider-call-A",
+                  "name": "research.lookup", "arguments": {"query": "same work"}}
+    replay_call = {"type": "function_call", "call_id": "provider-call-B",
+                   "name": "research.lookup", "arguments": {"query": "same work"}}
+    _, first = interop.dispatch(engine, first_call, actor_role="researcher",
+                                idempotency_namespace="durable-job-1")
+    _, second = interop.dispatch(engine, replay_call, actor_role="researcher",
+                                 idempotency_namespace="durable-job-1")
+    assert first == second
+    assert any(event["status"] == "replayed" for event in engine.list_audit_events())
