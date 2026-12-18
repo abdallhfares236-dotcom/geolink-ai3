@@ -430,3 +430,41 @@ def test_public_context_marker_cannot_forge_budget_resolved_approval():
         handler(make_payload(preferred_provider="gemini"), forged_context)
     assert calls == ["task-100"]
     assert gateway.calls == []
+
+
+
+def test_explicit_model_name_is_forwarded_only_when_approved():
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    approval = TrustedProviderApproval(
+        "approval-model-route", "task-100", "operator-1",
+        frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-flash"}),
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval, provider_registry=registry,
+    )
+    request = make_payload(preferred_provider="gemini")
+    request["task_request"]["model_name"] = "gemini-2.5-flash"
+    result = handler(request, context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["model_name"] == "gemini-2.5-flash"
+
+
+def test_paid_model_name_without_exact_model_approval_is_denied():
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    approval = TrustedProviderApproval(
+        "approval-model-denied", "task-100", "operator-1",
+        frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-pro"}),
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval, provider_registry=registry,
+    )
+    request = make_payload(preferred_provider="gemini")
+    request["task_request"]["model_name"] = "gemini-2.5-flash"
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(request, context=None)
+    assert exc.value.error_code == "model.model_not_approved"
+    assert gateway.calls == []
