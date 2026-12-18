@@ -199,6 +199,34 @@ def validate_task_request(value: TaskRequest | Mapping[str, Any]) -> TaskRequest
     return TaskRequest(**dict(value))
 
 
+def validate_task_payload(value: Mapping[str, Any]) -> TaskRequest:
+    """Validate a model-task envelope, including optional planner correlation metadata.
+
+    The optional _geolink block is correlation-only metadata added by AgentTeamManager.
+    It is never an approval, capability grant, or source of provider/budget authority.
+    """
+    if not isinstance(value, Mapping) or set(value) not in (
+        {"task_request"}, {"task_request", "_geolink"}
+    ):
+        raise ValueError("task payload must contain task_request and optional _geolink metadata")
+    if "_geolink" in value:
+        metadata = value["_geolink"]
+        required = {"team_id", "run_id", "step_id", "depends_on"}
+        if not isinstance(metadata, Mapping) or set(metadata) != required:
+            raise ValueError("planner correlation metadata has an invalid shape")
+        _check_identifier(metadata["team_id"], "planner team_id")
+        _check_identifier(metadata["run_id"], "planner run_id")
+        _check_identifier(metadata["step_id"], "planner step_id")
+        dependencies = metadata["depends_on"]
+        if not isinstance(dependencies, (list, tuple)) or len(dependencies) > 200:
+            raise ValueError("planner dependencies must be a list of at most 200 step ids")
+        for dependency in dependencies:
+            _check_identifier(dependency, "planner dependency")
+        if len(set(dependencies)) != len(dependencies):
+            raise ValueError("planner dependencies must not contain duplicates")
+    return validate_task_request(value["task_request"])
+
+
 def validate_task_result(value: TaskResult | Mapping[str, Any]) -> TaskResult:
     """Return a validated TaskResult from an instance or mapping."""
     if isinstance(value, TaskResult):
