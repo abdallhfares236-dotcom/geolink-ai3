@@ -129,3 +129,11 @@ The model gateway never switches from one provider to another implicitly. A prov
 failure returns a failure for the selected provider; selecting a second provider
 requires a new task request and its own trusted approval/budget policy. This prevents
 legacy Gemini-to-Groq fallback behavior from bypassing task-scoped authorization.
+
+
+Planner-dispatched model tasks carry a bounded `_geolink` correlation envelope
+(team, run, step, and dependency identifiers). The shared task-payload validator
+accepts only this exact metadata shape; it is used for tracing and planning-state
+reconciliation only and never grants provider permissions, model allowlists, or budget
+authority. This keeps the planner-to-worker path compatible with the same approval
+and budget checks used for directly submitted model tasks.
