@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       providers:
-        description: "Comma-separated provider IDs: openai,gemini,groq,deepseek,anthropic,huggingface"
+        description: "Comma-separated provider IDs: openai,gemini,groq,deepseek,anthropic,huggingface,openrouter"
         required: true
-        default: "openai,gemini,groq,deepseek,anthropic,huggingface,ollama"
+        default: "openai,gemini,groq,deepseek,anthropic,huggingface,openrouter,ollama"
         type: string
 
 permissions:
@@ -43,6 +43,7 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PROVIDER_SELECTION: ${{ inputs.providers || 'openai,gemini,groq,deepseek,anthropic,huggingface' }}
         run: >-
           python provider_live_check.py
