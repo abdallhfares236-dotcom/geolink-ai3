@@ -9,6 +9,11 @@ fi
 backup_file="$1"
 [[ -f "$backup_file" ]] || { echo "Backup file does not exist" >&2; exit 2; }
 pg_restore --list "$backup_file" >/dev/null
+if [[ -f "$backup_file.sha256" ]]; then
+  expected="$(cat "$backup_file.sha256")"
+  actual="$(sha256sum "$backup_file" | awk '{print $1}')"
+  [[ "$expected" == "$actual" ]] || { echo "Backup SHA-256 verification failed" >&2; exit 1; }
+fi
 
 restore_db="${RESTORE_DB_NAME:-geolink_restore_$(date -u +%Y%m%d%H%M%S)}"
 [[ "$restore_db" =~ ^geolink_restore_[A-Za-z0-9_]+$ ]] || {
