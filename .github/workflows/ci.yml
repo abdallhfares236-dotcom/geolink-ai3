@@ -11,6 +11,7 @@ on:
       - feature/distributed-agent-coordination-phase-3
       - feature/continuous-planning-postgres-model-teams
       - fix/explicit-provider-routing-no-hidden-fallback-v1
+      - feature/real-tool-agent-interoperability-v1
   pull_request:
     branches:
       - main
