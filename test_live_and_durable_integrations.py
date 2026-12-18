@@ -628,10 +628,10 @@ def test_a2a_v1_streams_task_updates_and_stops_at_terminal_state(monkeypatch):
     client.endpoint_url = "https://agent.example/rpc"
     client.protocol_version = "1.0"
     events = [
-        {"jsonrpc": "2.0", "id": "sub", "result": {"id": "task-stream",
-         "status": {"state": "TASK_STATE_WORKING"}}},
-        {"jsonrpc": "2.0", "id": "sub", "result": {"id": "task-stream",
-         "status": {"state": "TASK_STATE_COMPLETED"}}},
+        {"jsonrpc": "2.0", "id": "sub", "result": {"task": {"id": "task-stream",
+         "status": {"state": "TASK_STATE_WORKING"}}}},
+        {"jsonrpc": "2.0", "id": "sub", "result": {"statusUpdate": {"taskId": "task-stream",
+         "status": {"state": "TASK_STATE_COMPLETED"}}}},
     ]
     lines = []
     for event in events:
@@ -721,3 +721,30 @@ def test_provider_health_probe_rejects_redirect_without_forwarding_credentials()
     assert result.state == "degraded"
     assert seen == [("https://api.openai.com/v1/models", "Bearer secret-must-not-leak")]
     assert "attacker.example" not in seen[0][0]
+
+
+def test_a2a_v1_sse_accepts_artifact_updates_and_rejects_ambiguous_stream_response(monkeypatch):
+    client = A2AClient("https://agent.example", bearer_token="stream-token")
+    client.agent_card = {"name": "stream-agent"}
+    client.endpoint_url = "https://agent.example/rpc"
+    client.protocol_version = "1.0"
+    event = {"jsonrpc": "2.0", "id": "sub", "result": {
+        "artifactUpdate": {"taskId": "task-artifact", "artifact": {"name": "report"}}
+    }}
+    raw = b"data: " + json.dumps(event).encode() + b"\\n\\n"
+
+    class FakeSSE:
+        headers = {"Content-Type": "text/event-stream"}
+        def __init__(self, payload):
+            self._lines = list(payload.splitlines(keepends=True))
+        def readline(self):
+            return self._lines.pop(0) if self._lines else b""
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(client._opener, "open", lambda request, timeout: FakeSSE(raw))
+    result = client.subscribe_task("task-artifact", timeout_seconds=2)
+    assert result["status"] == "stream_ended"
+    assert result["updates"] == [{"artifactUpdate": event["result"]["artifactUpdate"]}]
