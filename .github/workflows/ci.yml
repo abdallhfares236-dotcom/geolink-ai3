@@ -13,6 +13,7 @@ on:
       - feature/planner-transition-serialization-v1
       - feature/postgres-planner-lease-fencing-v1
       - feature/postgres-planning-store-transactional-v1
+      - test/cloud-multiprocess-planner-recovery-v1
   pull_request:
     branches:
       - main

@@ -240,3 +240,156 @@ def test_sqlite_queue_and_planning_state_migrate_idempotently_to_postgres(
         )
     engine.close()
     queue.close()
+
+
+def _attempt_planner_from_separate_process(database_url, result_queue):
+    """Try a planning transition using a fresh process and independent DB pools."""
+    queue = PostgreSQLTaskQueue(database_url)
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition("worker_a", "Worker A", "general", ("work.task",), model_provider="mock"),
+        lambda payload, context: {"ok": True},
+    )
+    manager = AgentTeamManager(workers, queue)
+    manager.register_team(TeamDefinition("core_team", "Core team", ("worker_a",)))
+    engine = ContinuousPlanningEngine(
+        manager, database_url=database_url, planner_owner_id="planner-process-b",
+        planner_lease_name="integration-planner", planner_lease_seconds=30,
+    )
+    try:
+        engine.create_goal("goal_process_contended", "Must respect the other process lease",
+                           "core_team", _builder)
+        result_queue.put("unexpectedly_acquired")
+    except Exception as exc:
+        result_queue.put(type(exc).__name__)
+    finally:
+        engine.close()
+        queue.close()
+
+
+def test_postgres_planner_lease_serializes_independent_processes(postgres_planning):
+    """Exercise the shared PostgreSQL lease across OS processes, not just objects."""
+    import multiprocessing
+
+    queue_a, engine_a = postgres_planning("planner-process-a")
+    held = engine_a._planner_lease.acquire(
+        engine_a._planner_lease_name, engine_a._planner_owner_id, lease_seconds=30,
+    )
+    database_url = queue_a.engine.url.render_as_string(hide_password=False)
+    context = multiprocessing.get_context("spawn")
+    results = context.Queue()
+    process = context.Process(
+        target=_attempt_planner_from_separate_process,
+        args=(database_url, results),
+    )
+    try:
+        process.start()
+        process.join(timeout=25)
+        assert not process.is_alive(), "competing planner process did not exit"
+        assert process.exitcode == 0
+        assert results.get(timeout=3) == "PlannerLeaseUnavailable"
+    finally:
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        engine_a._planner_lease.release(
+            engine_a._planner_lease_name, engine_a._planner_owner_id, held["fencing_token"],
+        )
+        engine_a.close()
+        queue_a.close()
+        results.close()
+
+
+def test_postgres_dispatch_recovers_queue_job_after_mapping_write_interruption(postgres_planning):
+    """A retry must attach the already-enqueued idempotent job instead of duplicating it."""
+    queue, engine = postgres_planning("planner-dispatch-recovery")
+    original_enqueue = engine.manager.enqueue_ready_steps
+    interrupted = {}
+
+    def enqueue_then_interrupt(*args, **kwargs):
+        scheduled = original_enqueue(*args, **kwargs)
+        interrupted["job_id"] = scheduled[0]["job"]["id"]
+        raise RuntimeError("simulated process interruption after queue commit")
+
+    engine.manager.enqueue_ready_steps = enqueue_then_interrupt
+    try:
+        with pytest.raises(RuntimeError, match="simulated process interruption"):
+            engine.create_goal(
+                "goal_dispatch_recovery", "Recover dispatch mapping after interruption",
+                "core_team", _builder,
+            )
+    finally:
+        engine.manager.enqueue_ready_steps = original_enqueue
+
+    recovered = engine.dispatch_ready("goal_dispatch_recovery")
+    assert recovered["steps"][0]["job_id"] == interrupted["job_id"]
+    jobs = queue.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0]["id"] == interrupted["job_id"]
+    assert jobs[0]["status"] == "queued"
+    engine.close()
+    queue.close()
+
+
+def _drain_postgres_queue_from_process(database_url, worker_id, result_queue):
+    """Claim and complete all currently available jobs using an independent worker pool."""
+    queue = PostgreSQLTaskQueue(database_url)
+    claimed = []
+    try:
+        while True:
+            job = queue.claim_next(worker_id, task_types=("work.task",))
+            if job is None:
+                break
+            claimed.append(job["id"])
+            queue.complete(
+                job["id"], worker_id, {"worker": worker_id},
+                lease_token=job["lease_token"],
+            )
+        result_queue.put(claimed)
+    finally:
+        queue.close()
+
+
+def test_postgres_queue_distributes_jobs_across_independent_worker_processes(postgres_planning):
+    """Several processes sharing PostgreSQL must claim every job once and complete it."""
+    import multiprocessing
+
+    queue, engine = postgres_planning("planner-worker-distribution")
+    expected = {
+        queue.enqueue(
+            "work.task", {"sequence": index},
+            idempotency_key=f"multiprocess-worker-job-{index}",
+        )["job"]["id"]
+        for index in range(12)
+    }
+    database_url = queue.engine.url.render_as_string(hide_password=False)
+    context = multiprocessing.get_context("spawn")
+    results = context.Queue()
+    processes = [
+        context.Process(
+            target=_drain_postgres_queue_from_process,
+            args=(database_url, f"worker-process-{index}", results),
+        )
+        for index in range(4)
+    ]
+    try:
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=30)
+            assert not process.is_alive(), "worker process did not exit"
+            assert process.exitcode == 0
+        claimed = []
+        for _ in processes:
+            claimed.extend(results.get(timeout=5))
+        assert set(claimed) == expected
+        assert len(claimed) == len(set(claimed)) == len(expected)
+        assert all(job["status"] == "completed" for job in queue.list_jobs())
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+        results.close()
+        engine.close()
+        queue.close()
