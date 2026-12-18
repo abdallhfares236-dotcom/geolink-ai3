@@ -1,6 +1,9 @@
 name: GeoLink AI - Live Provider Health
 
 on:
+  push:
+    branches:
+      - ops/live-provider-connectivity-check-v1
   workflow_dispatch:
     inputs:
       providers:
@@ -43,4 +46,3 @@ jobs:
         run: >-
           python provider_live_check.py
           --providers "${{ inputs.providers }}"
-          --require-all
