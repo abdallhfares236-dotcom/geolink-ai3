@@ -110,3 +110,15 @@ allowlist through `GEOLINK_APPROVED_MODELS` (comma-separated). The trusted budge
 resolver receives the complete TaskRequest, including `model_name`, and must price the
 specific approved model. A provider approval without an explicit model allowlist cannot
 authorize arbitrary model overrides. No model inference is performed by these tests.
+
+
+### Free-only provider routing
+
+The provider registry distinguishes `none`, `paid`, and `free_only` billing modes.
+OpenRouter is a credentialed free-only route: it requires a task-scoped trusted
+`allow_free_calls` approval, an explicit provider allowlist, a concrete model ID ending
+in `:free`, and an exact model ID in `allowed_models`. It never falls back to a paid
+model. Free-only execution bypasses monetary reservation; paid providers still require
+the trusted quote, reservation, and settlement path. The worker environment exposes
+independent `GEOLINK_ALLOW_FREE_CALLS` and `GEOLINK_ALLOW_PAID_CALLS` switches, plus
+`GEOLINK_APPROVED_MODELS` for exact model allowlisting. Tests use fake gateways only.
