@@ -242,7 +242,7 @@ def create_model_worker_handler(
     paid_provider = capability is not None and capability.requires_budget
     free_only_provider = capability is not None and capability.billing_mode == "free_only"
     if (paid_provider or (trusted_approval is not None and trusted_approval.allow_paid_calls)
-            or trusted_approval_resolver is not None) and not budget_configured:
+            or (trusted_approval_resolver is not None and not free_only_provider)) and not budget_configured:
         raise ValueError("model workers with paid-provider authorization require budget enforcement")
     if paid_provider and trusted_approval is None and trusted_approval_resolver is None:
         raise ValueError("paid model workers require trusted task approval")
