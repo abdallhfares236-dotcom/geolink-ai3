@@ -86,8 +86,9 @@ def create_budgeted_model_task_handler(
                 raise ModelTaskExecutionError("model.provider_selection_failed") from None
         else:
             raise ModelTaskExecutionError("task.explicit_provider_required")
-        if not isinstance(provider, str) or not provider:
+        if not isinstance(provider, str) or not provider.strip():
             raise ModelTaskExecutionError("model.provider_selection_failed")
+        provider = provider.strip().lower()
         try:
             selected = provider_registry.select(
                 provider,
