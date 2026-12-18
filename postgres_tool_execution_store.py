@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from typing import Any, Mapping
 
@@ -142,11 +143,29 @@ class PostgreSQLToolExecutionStore:
                 WHERE idempotency_key=:key AND status='running'
             """), {"key": key})
 
+    def reconcile(self, key: str, *, result: dict[str, Any], outcome: str) -> None:
+        """Explicit operator action to resolve a crashed in-flight reservation."""
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
+            raise ValueError("invalid durable idempotency key")
+        if outcome not in {"completed", "failed"}:
+            raise ValueError("outcome must be completed or failed")
+        encoded = self._encoded(result)
+        with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
+            updated = conn.execute(text("""
+                UPDATE geolink_tool_execution_idempotency
+                SET status=:status, result_json=:result, updated_at=:now
+                WHERE idempotency_key=:key AND status='running'
+            """), {"status": outcome, "result": encoded, "now": now, "key": key})
+            if updated.rowcount != 1:
+                raise RuntimeError("only an in-flight reservation can be reconciled")
+
     def record(self, event: Mapping[str, Any]) -> str:
         if not isinstance(event, Mapping):
             raise TypeError("event must be a mapping")
         timestamp, actor, tool, status = (event.get(k) for k in ("timestamp", "actor_role", "tool", "status"))
-        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+        if (not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool)
+                or not math.isfinite(float(timestamp))):
             raise ValueError("invalid event timestamp")
         if not isinstance(actor, str) or not actor or len(actor) > 64:
             raise ValueError("invalid actor role")
