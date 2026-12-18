@@ -80,6 +80,7 @@ def create_budgeted_model_task_handler(
                 provider,
                 allowed_providers=approval.allowed_providers if approval is not None else None,
                 allow_paid_calls=bool(approval and approval.allow_paid_calls),
+                model_name=request.model_name,
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
@@ -90,6 +91,8 @@ def create_budgeted_model_task_handler(
             return handler(payload, resolved_context)
         if approval is None:
             raise ModelTaskExecutionError("model.provider_approval_missing")
+        if request.model_name is not None and request.model_name not in approval.allowed_models:
+            raise ModelTaskExecutionError("model.model_not_approved")
 
         if not approval.allow_paid_calls or provider not in approval.allowed_providers:
             raise ModelTaskExecutionError("model.paid_provider_not_authorized")
