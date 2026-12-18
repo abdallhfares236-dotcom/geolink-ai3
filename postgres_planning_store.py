@@ -118,6 +118,13 @@ def initialize_postgres_planning_schema(engine: Engine) -> None:
     """Create the normalized planning metadata schema without touching production."""
     statements = (
         """
+        CREATE TABLE IF NOT EXISTS geolink_schema_versions (
+            component VARCHAR(100) PRIMARY KEY,
+            version INTEGER NOT NULL,
+            applied_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS geolink_goals (
             goal_id VARCHAR(64) PRIMARY KEY,
             objective TEXT NOT NULL,
@@ -177,3 +184,14 @@ def initialize_postgres_planning_schema(engine: Engine) -> None:
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))
+        connection.execute(text("""
+            INSERT INTO geolink_schema_versions(component, version, applied_at)
+            VALUES ('continuous_planning', 1, EXTRACT(EPOCH FROM clock_timestamp()))
+            ON CONFLICT (component) DO NOTHING
+        """))
+        version = connection.execute(text("""
+            SELECT version FROM geolink_schema_versions
+            WHERE component='continuous_planning'
+        """)).scalar_one()
+        if int(version) != 1:
+            raise RuntimeError("unsupported continuous-planning PostgreSQL schema version")
