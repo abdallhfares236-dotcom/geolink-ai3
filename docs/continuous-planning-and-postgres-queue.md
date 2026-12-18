@@ -84,12 +84,13 @@ the same PostgreSQL database. The engine creates normalized goal, revision, job,
 completion-evidence, and append-only event tables. SQLite remains the default for
 local/offline development.
 
-Every mutating planner transition obtains a database-backed lease. Each planning
-INSERT/UPDATE/DELETE checks the exact owner and fencing token and takes a shared row
-lock on the lease record in the same transaction before writing. A stale owner is
-rejected even if it resumes after a lease takeover. The lease is released after each
-bounded transition; only one planner transition owner can be active at a time, while
-queue workers may run concurrently across hosts.
+Every mutating planner transition obtains a database-backed lease. A heartbeat renews
+ownership during long model-planning callbacks. Each planning INSERT/UPDATE/DELETE
+checks the exact owner and fencing token and takes a shared row lock on the lease record
+in the same transaction before writing. A stale owner is rejected even if it resumes
+after a lease takeover. The lease is released after each bounded transition; only one
+planner transition owner can be active at a time, while queue workers may run
+concurrently across hosts.
 
 The integration tests create and drop an isolated PostgreSQL schema. They verify state
 survives engine recreation, two planner owners cannot transition concurrently, and a
@@ -122,3 +123,9 @@ model. Free-only execution bypasses monetary reservation; paid providers still r
 the trusted quote, reservation, and settlement path. The worker environment exposes
 independent `GEOLINK_ALLOW_FREE_CALLS` and `GEOLINK_ALLOW_PAID_CALLS` switches, plus
 `GEOLINK_APPROVED_MODELS` for exact model allowlisting. Tests use fake gateways only.
+
+
+The model gateway never switches from one provider to another implicitly. A provider
+failure returns a failure for the selected provider; selecting a second provider
+requires a new task request and its own trusted approval/budget policy. This prevents
+legacy Gemini-to-Groq fallback behavior from bypassing task-scoped authorization.
