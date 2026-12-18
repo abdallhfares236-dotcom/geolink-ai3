@@ -61,7 +61,8 @@ class ProviderHealthService:
             url = base + "/v1/models"
             headers = {"Authorization": "Bearer " + key}
         parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme != "https" or parsed.hostname != urllib.parse.urlsplit(base).hostname:
+        is_loopback_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (parsed.scheme != "https" and not is_loopback_http) or parsed.hostname != urllib.parse.urlsplit(base).hostname:
             return self.health.probe(provider, lambda: False, timeout_seconds=self.timeout_seconds)
 
         def check() -> bool:
