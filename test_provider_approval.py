@@ -34,3 +34,25 @@ def test_task_contract_accepts_registered_offline_provider():
         preferred_provider="offline",
     )
     assert request.preferred_provider == "offline"
+
+
+def test_free_provider_approval_is_independent_from_paid_approval():
+    approval = TrustedProviderApproval(
+        "approval-free-1", "task-free-1", "operator-1",
+        {"openrouter"}, False, True,
+    )
+    assert approval.allow_free_calls is True
+    assert approval.allow_paid_calls is False
+
+
+def test_free_approval_rejects_invalid_or_unscoped_policy():
+    with pytest.raises(ValueError, match="allow_free_calls"):
+        TrustedProviderApproval(
+            "approval-free-2", "task-free-2", "operator-1",
+            {"openrouter"}, False, "yes",
+        )
+    with pytest.raises(ValueError, match="allowlist"):
+        TrustedProviderApproval(
+            "approval-free-3", "task-free-3", "operator-1",
+            set(), False, True,
+        )
