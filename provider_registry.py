@@ -25,6 +25,12 @@ class ProviderCapability:
     text_generation: bool = True
     billing_mode: str = "none"
 
+    def __post_init__(self) -> None:
+        if self.billing_mode not in {"none", "paid", "free_only"}:
+            raise ValueError("billing_mode must be none, paid, or free_only")
+        if self.billing_mode != "none" and not self.credential_env:
+            raise ValueError("credentialed billing modes require a credential environment variable")
+
     @property
     def requires_budget(self) -> bool:
         return self.billing_mode == "paid"
@@ -87,9 +93,10 @@ class ProviderRegistry:
     ) -> ProviderCapability:
         """Resolve one explicit task choice; default safely to mock.
 
-        Paid providers require both an explicit allow_paid_calls=True and an
-        explicit allowlist containing that provider. No silent paid fallback
-        or credential-dependent provider switching is performed.
+        Paid providers require explicit allow_paid_calls=True plus an allowlist.
+        Free-only providers require allow_free_calls=True, an explicit :free model
+        ID, a credential, and an allowlist. No silent paid fallback or
+        credential-dependent provider switching is performed.
         """
         if not isinstance(allow_paid_calls, bool) or not isinstance(allow_free_calls, bool):
             raise ProviderPolicyError("provider approvals must be boolean")
