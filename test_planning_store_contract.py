@@ -1,5 +1,6 @@
 """Contract checks shared by planning metadata persistence implementations."""
 import pytest
+
 from planning_store import PlanningStore, require_planning_store
 
 
@@ -14,6 +15,21 @@ class CompleteStore:
 
     def publish_revision(self, **kwargs):
         return {}
+
+    def get_plan_jobs(self, goal_id, revision):
+        return []
+
+    def get_completed_steps(self, goal_id, revision):
+        return []
+
+    def record_plan_jobs(self, **kwargs):
+        return None
+
+    def update_plan_status(self, **kwargs):
+        return None
+
+    def list_goals(self, **kwargs):
+        return []
 
     def append_event(self, **kwargs):
         return None
@@ -59,4 +75,5 @@ def test_incomplete_store_lists_missing_operations():
         require_planning_store(object())
     assert "create_goal" in str(error.value)
     assert "publish_revision" in str(error.value)
+    assert "get_plan_jobs" in str(error.value)
     assert "mark_outbox_delivered" in str(error.value)

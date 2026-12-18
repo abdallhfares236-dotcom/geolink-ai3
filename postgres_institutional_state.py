@@ -69,6 +69,30 @@ class PostgreSQLInstitutionalStateStore:
                 CHECK (revision > 0),
                 CHECK (status IN ('pending','queued','running','blocked','completed'))
             )""",
+            """CREATE TABLE IF NOT EXISTS geolink_control_plan_jobs (
+                goal_id VARCHAR(120) NOT NULL,
+                revision BIGINT NOT NULL,
+                step_id VARCHAR(64) NOT NULL,
+                job_id VARCHAR(120) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                PRIMARY KEY(goal_id, revision, step_id),
+                FOREIGN KEY(goal_id, revision)
+                    REFERENCES geolink_control_plan_revisions(goal_id, revision)
+                    ON DELETE CASCADE
+            )""",
+            """CREATE INDEX IF NOT EXISTS idx_geolink_control_plan_jobs_job
+                ON geolink_control_plan_jobs(job_id)""",
+            """CREATE TABLE IF NOT EXISTS geolink_control_plan_completed (
+                goal_id VARCHAR(120) NOT NULL,
+                revision BIGINT NOT NULL,
+                step_id VARCHAR(64) NOT NULL,
+                source_revision BIGINT NOT NULL,
+                PRIMARY KEY(goal_id, revision, step_id),
+                FOREIGN KEY(goal_id, revision)
+                    REFERENCES geolink_control_plan_revisions(goal_id, revision)
+                    ON DELETE CASCADE,
+                CHECK (source_revision < revision)
+            )""",
             """CREATE TABLE IF NOT EXISTS geolink_control_plan_events (
                 event_id VARCHAR(120) PRIMARY KEY,
                 goal_id VARCHAR(120) NOT NULL REFERENCES geolink_control_goals(goal_id),
@@ -176,6 +200,21 @@ class PostgreSQLInstitutionalStateStore:
         ):
             raise InstitutionalStateConflict("event_id was reused with different content")
 
+    @staticmethod
+    def _verify_scheduler_lease(
+        conn: Any, *, scheduler_name: str, scheduler_owner_id: str,
+        fencing_generation: int,
+    ) -> None:
+        lease = conn.execute(text("""
+            SELECT owner_id, fencing_generation
+            FROM geolink_scheduler_leases
+            WHERE scheduler_name=:name AND lease_expires_at > clock_timestamp()
+            FOR UPDATE
+        """), {"name": scheduler_name}).mappings().first()
+        if (lease is None or lease["owner_id"] != scheduler_owner_id
+                or lease["fencing_generation"] != fencing_generation):
+            raise InstitutionalStateConflict("scheduler lease is missing or stale")
+
     def create_goal(
         self, *, goal_id: str, objective: str, team_id: str,
         run_id: str, plan: dict[str, Any], event_id: str,
@@ -232,6 +271,7 @@ class PostgreSQLInstitutionalStateStore:
         plan: dict[str, Any], status: str, event_id: str,
         scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
         event_type: str = "plan_replanned", details: dict[str, Any] | None = None,
+        completed_steps: list[str] | tuple[str, ...] = (),
     ) -> dict[str, Any]:
         goal_id = self._identifier(goal_id, "goal_id")
         run_id = self._identifier(run_id, "run_id")
@@ -251,6 +291,26 @@ class PostgreSQLInstitutionalStateStore:
         _, plan_json = self._json_object(plan, "plan")
         safe_details, detail_json = self._json_object(details or {}, "details")
         del safe_details
+        if not isinstance(completed_steps, (list, tuple)):
+            raise ValueError("completed_steps must be a list or tuple of step ids")
+        if any(not isinstance(step_id, str) for step_id in completed_steps):
+            raise ValueError("completed_steps must contain only strings")
+        if len(set(completed_steps)) != len(completed_steps):
+            raise ValueError("completed_steps cannot contain duplicates")
+        safe_completed = [
+            self._identifier(step_id, "completed_step_id") for step_id in completed_steps
+        ]
+        new_steps = plan.get("steps")
+        if not isinstance(new_steps, list):
+            raise ValueError("plan.steps must be a list")
+        new_steps_by_id = {
+            item.get("step_id"): item for item in new_steps
+            if isinstance(item, dict) and isinstance(item.get("step_id"), str)
+        }
+        if len(new_steps_by_id) != len(new_steps):
+            raise ValueError("plan.steps must have unique string step_id values")
+        if not set(safe_completed).issubset(new_steps_by_id):
+            raise InstitutionalStateConflict("new plan must retain every verified completed step")
         new_revision = expected_revision + 1
         with self.engine.begin() as conn:
             row = conn.execute(text("""
@@ -261,15 +321,31 @@ class PostgreSQLInstitutionalStateStore:
                 raise PlanningError("goal was not found")
             if row["active_revision"] != expected_revision:
                 raise InstitutionalStateConflict("goal revision changed concurrently")
-            lease = conn.execute(text("""
-                SELECT owner_id,fencing_generation
-                FROM geolink_scheduler_leases
-                WHERE scheduler_name=:name AND lease_expires_at > clock_timestamp()
-                FOR UPDATE
-            """), {"name": scheduler_name}).mappings().first()
-            if (lease is None or lease["owner_id"] != scheduler_owner_id
-                    or lease["fencing_generation"] != fencing_generation):
-                raise InstitutionalStateConflict("scheduler lease is missing or stale")
+            if safe_completed:
+                previous = conn.execute(text("""
+                    SELECT plan_json FROM geolink_control_plan_revisions
+                    WHERE goal_id=:goal_id AND revision=:revision
+                """), {
+                    "goal_id": goal_id, "revision": expected_revision,
+                }).mappings().one()
+                previous_plan = previous["plan_json"]
+                if isinstance(previous_plan, str):
+                    previous_plan = json.loads(previous_plan)
+                previous_steps = previous_plan.get("steps") if isinstance(previous_plan, dict) else None
+                previous_by_id = {
+                    item.get("step_id"): item for item in previous_steps
+                    if isinstance(item, dict) and isinstance(item.get("step_id"), str)
+                } if isinstance(previous_steps, list) else {}
+                if not set(safe_completed).issubset(previous_by_id):
+                    raise InstitutionalStateConflict("completed step is absent from the source revision")
+                for step_id in safe_completed:
+                    if previous_by_id[step_id] != new_steps_by_id[step_id]:
+                        raise InstitutionalStateConflict("verified completed step definition cannot change")
+            self._verify_scheduler_lease(
+                conn, scheduler_name=scheduler_name,
+                scheduler_owner_id=scheduler_owner_id,
+                fencing_generation=fencing_generation,
+            )
             conn.execute(text("""
                 INSERT INTO geolink_control_plan_revisions
                     (goal_id,revision,run_id,plan_json,status)
@@ -278,6 +354,15 @@ class PostgreSQLInstitutionalStateStore:
                 "goal_id": goal_id, "revision": new_revision, "run_id": run_id,
                 "plan": plan_json, "status": status,
             })
+            for step_id in safe_completed:
+                conn.execute(text("""
+                    INSERT INTO geolink_control_plan_completed
+                        (goal_id,revision,step_id,source_revision)
+                    VALUES (:goal_id,:revision,:step_id,:source_revision)
+                """), {
+                    "goal_id": goal_id, "revision": new_revision,
+                    "step_id": step_id, "source_revision": expected_revision,
+                })
             changed = conn.execute(text("""
                 UPDATE geolink_control_goals
                 SET active_revision=:revision,version=version+1,updated_at=clock_timestamp()
@@ -293,6 +378,158 @@ class PostgreSQLInstitutionalStateStore:
                 event_type=event_type, detail_json=detail_json,
             )
         return self.get_goal(goal_id)
+
+    def get_plan_jobs(self, goal_id: str, revision: int) -> list[dict[str, Any]]:
+        goal_id = self._identifier(goal_id, "goal_id")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT step_id, job_id
+                FROM geolink_control_plan_jobs
+                WHERE goal_id=:goal_id AND revision=:revision
+                ORDER BY step_id
+            """), {"goal_id": goal_id, "revision": revision}).mappings().all()
+        return [dict(row) for row in rows]
+
+    def get_completed_steps(self, goal_id: str, revision: int) -> list[str]:
+        goal_id = self._identifier(goal_id, "goal_id")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT step_id
+                FROM geolink_control_plan_completed
+                WHERE goal_id=:goal_id AND revision=:revision
+                ORDER BY step_id
+            """), {"goal_id": goal_id, "revision": revision}).all()
+        return [row[0] for row in rows]
+
+    def record_plan_jobs(
+        self, *, goal_id: str, revision: int, jobs: list[dict[str, str]],
+        scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
+    ) -> None:
+        goal_id = self._identifier(goal_id, "goal_id")
+        scheduler_name = self._identifier(scheduler_name, "scheduler_name")
+        scheduler_owner_id = self._identifier(scheduler_owner_id, "scheduler_owner_id")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        if isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int) or fencing_generation < 1:
+            raise ValueError("fencing_generation must be a positive integer")
+        if not isinstance(jobs, list):
+            raise ValueError("jobs must be a list")
+        safe_jobs: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for item in jobs:
+            if not isinstance(item, dict):
+                raise ValueError("each job mapping must be an object")
+            step_id = self._identifier(item.get("step_id"), "step_id")
+            job_id = self._identifier(item.get("job_id"), "job_id")
+            if step_id in seen:
+                raise ValueError("duplicate step_id in job mappings")
+            seen.add(step_id)
+            safe_jobs.append((step_id, job_id))
+        if not safe_jobs:
+            return
+        with self.engine.begin() as conn:
+            goal = conn.execute(text("""
+                SELECT active_revision FROM geolink_control_goals
+                WHERE goal_id=:goal_id FOR UPDATE
+            """), {"goal_id": goal_id}).mappings().first()
+            if goal is None or goal["active_revision"] != revision:
+                raise InstitutionalStateConflict("cannot map jobs for a stale plan revision")
+            self._verify_scheduler_lease(
+                conn, scheduler_name=scheduler_name,
+                scheduler_owner_id=scheduler_owner_id,
+                fencing_generation=fencing_generation,
+            )
+            for step_id, job_id in safe_jobs:
+                conn.execute(text("""
+                    INSERT INTO geolink_control_plan_jobs
+                        (goal_id,revision,step_id,job_id)
+                    VALUES (:goal_id,:revision,:step_id,:job_id)
+                    ON CONFLICT(goal_id,revision,step_id) DO NOTHING
+                """), {
+                    "goal_id": goal_id, "revision": revision,
+                    "step_id": step_id, "job_id": job_id,
+                })
+                existing = conn.execute(text("""
+                    SELECT job_id FROM geolink_control_plan_jobs
+                    WHERE goal_id=:goal_id AND revision=:revision AND step_id=:step_id
+                """), {
+                    "goal_id": goal_id, "revision": revision, "step_id": step_id,
+                }).mappings().one()
+                if existing["job_id"] != job_id:
+                    raise InstitutionalStateConflict("plan step is already mapped to a different queue job")
+
+    def update_plan_status(
+        self, *, goal_id: str, revision: int, status: str, event_id: str,
+        details: dict[str, Any], scheduler_name: str, scheduler_owner_id: str,
+        fencing_generation: int,
+    ) -> None:
+        goal_id = self._identifier(goal_id, "goal_id")
+        event_id = self._identifier(event_id, "event_id")
+        scheduler_name = self._identifier(scheduler_name, "scheduler_name")
+        scheduler_owner_id = self._identifier(scheduler_owner_id, "scheduler_owner_id")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        if isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int) or fencing_generation < 1:
+            raise ValueError("fencing_generation must be a positive integer")
+        if status not in {"pending", "queued", "running", "blocked", "completed"}:
+            raise ValueError("unsupported plan status")
+        _, detail_json = self._json_object(details, "details")
+        with self.engine.begin() as conn:
+            goal = conn.execute(text("""
+                SELECT active_revision FROM geolink_control_goals
+                WHERE goal_id=:goal_id FOR UPDATE
+            """), {"goal_id": goal_id}).mappings().first()
+            if goal is None or goal["active_revision"] != revision:
+                raise InstitutionalStateConflict("cannot update a stale plan revision")
+            self._verify_scheduler_lease(
+                conn, scheduler_name=scheduler_name,
+                scheduler_owner_id=scheduler_owner_id,
+                fencing_generation=fencing_generation,
+            )
+            changed = conn.execute(text("""
+                UPDATE geolink_control_plan_revisions
+                SET status=:status
+                WHERE goal_id=:goal_id AND revision=:revision
+            """), {
+                "status": status, "goal_id": goal_id, "revision": revision,
+            })
+            if changed.rowcount != 1:
+                raise PlanningError("plan revision was not found")
+            conn.execute(text("""
+                UPDATE geolink_control_goals
+                SET updated_at=clock_timestamp()
+                WHERE goal_id=:goal_id AND active_revision=:revision
+            """), {"goal_id": goal_id, "revision": revision})
+            self._event(
+                conn, event_id=event_id, goal_id=goal_id, revision=revision,
+                event_type="plan_refreshed", detail_json=detail_json,
+            )
+
+    def list_goals(
+        self, *, include_completed: bool = False, limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(include_completed, bool):
+            raise ValueError("include_completed must be a boolean")
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("limit must be an integer")
+        safe_limit = max(1, min(limit, 100))
+        query = """
+            SELECT g.goal_id,g.objective,g.team_id,g.active_revision,g.version,
+                   g.updated_at,r.status
+            FROM geolink_control_goals g
+            JOIN geolink_control_plan_revisions r
+              ON r.goal_id=g.goal_id AND r.revision=g.active_revision
+        """
+        if not include_completed:
+            query += " WHERE r.status <> 'completed'"
+        query += " ORDER BY g.updated_at ASC LIMIT :limit"
+        with self.engine.connect() as conn:
+            rows = conn.execute(text(query), {"limit": safe_limit}).mappings().all()
+        return [dict(row) for row in rows]
 
     def append_event(
         self, *, event_id: str, goal_id: str, revision: int,
