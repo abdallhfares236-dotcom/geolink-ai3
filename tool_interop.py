@@ -152,12 +152,16 @@ class ToolInteropAdapter:
             raise TypeError("engine must be a ToolExecutionEngine")
         call = self.normalize_call(raw_call)
         registered = engine.router.resolve(call.name)
-        if idempotency_key is None and registered.definition.idempotent and call.call_id:
-            namespace = idempotency_namespace or "unscoped"
-            digest = hashlib.sha256(
-                f"{namespace}:{call.protocol}:{call.call_id}".encode("utf-8")
-            ).hexdigest()
-            idempotency_key = "toolcall:" + digest
+        if idempotency_key is None and registered.definition.idempotent:
+            if idempotency_namespace:
+                args_json = json.dumps(call.arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                identity = f"{idempotency_namespace}:{call.name}:{args_json}"
+            elif call.call_id:
+                identity = f"{call.protocol}:{call.call_id}"
+            else:
+                identity = ""
+            if identity:
+                idempotency_key = "toolcall:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
         result = engine.execute(
             call.name,
             arguments=call.arguments,
