@@ -198,5 +198,14 @@ class PostgreSQLToolExecutionStore:
                  "tool": row["tool"], "status": row["status"],
                  "details": json.loads(row["details_json"])} for row in rows]
 
+    def create_tool_execution_engine(self, registry: Any, *, mode: str = "live",
+                                     approval_store: Any | None = None, **kwargs: Any):
+        """Build a ToolExecutionEngine wired to this same durable audit/idempotency store."""
+        from tool_runtime import ToolExecutionEngine
+        return ToolExecutionEngine(
+            registry, mode=mode, audit_store=self, idempotency_store=self,
+            approval_store=approval_store, **kwargs,
+        )
+
     def close(self) -> None:
         self.engine.dispose()
