@@ -79,6 +79,9 @@ def create_model_task_handler(
         raise TypeError("provider_gateways must map provider ids to gateway adapters")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
+        if (not isinstance(payload, dict) or "task_request" not in payload
+                or not set(payload).issubset({"task_request", "_geolink"})):
+            raise ModelTaskExecutionError("task.invalid_payload")
         try:
             request = validate_task_payload(payload)
         except (TypeError, ValueError):
