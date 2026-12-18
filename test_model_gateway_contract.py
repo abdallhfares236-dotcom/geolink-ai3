@@ -194,7 +194,10 @@ def test_gateway_supports_native_anthropic_messages_api(monkeypatch):
 
 def test_gateway_requires_pinned_huggingface_provider(monkeypatch):
     calls = []
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: calls.append(a))
+    def fake_urlopen(request, timeout=25.0):
+        calls.append(request.full_url)
+        return FakeResponse({"choices": [{"message": {"content": "HF gateway"}}]})
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     gateway = ModelGateway()
     denied = gateway.generate(prompt="hello", provider="huggingface", api_key="hf-test")
     assert denied["ok"] is False
@@ -203,7 +206,6 @@ def test_gateway_requires_pinned_huggingface_provider(monkeypatch):
         prompt="hello", provider="huggingface", api_key="hf-test",
         model_name="deepseek-ai/DeepSeek-V4.1-Flash:novita",
     )
-    # The mock above records rather than returns; the contract is that an explicit
-    # provider pin is accepted and reaches the canonical Hugging Face router.
-    assert result["ok"] is False
-    assert len(calls) == 1
+    assert result["ok"] is True
+    assert result["text"] == "HF gateway"
+    assert calls == ["https://router.huggingface.co/v1/chat/completions"]
