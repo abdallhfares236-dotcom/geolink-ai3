@@ -12,6 +12,7 @@ services:
       GEOLINK_DB_PATH: /tmp/geolink-unused.sqlite3
       GEOLINK_USAGE_DB_PATH: /tmp/geolink-usage.sqlite3
       GEOLINK_WORKER_ID: ${GEOLINK_WORKER_ID:-geolink-worker}
+      GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
       GEOLINK_WORKER_PROVIDER: mock
       GEOLINK_ALLOW_PAID_CALLS: "false"
       GEOLINK_ALLOW_FREE_CALLS: "false"
