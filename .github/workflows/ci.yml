@@ -17,6 +17,7 @@ on:
       - main
       - feature/continuous-planning-postgres-model-teams
       - integration/postgres-institutional-state-on-planning-v1
+      - integration/planning-store-contract-v1
   workflow_dispatch:
 
 permissions:
