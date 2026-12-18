@@ -63,7 +63,7 @@ def route_score(candidate: RouteCandidate) -> float:
               candidate.latency_efficiency, candidate.economic_efficiency)
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in values):
         raise ValueError("route dimensions must be normalized to [0, 1]")
-    if candidate.health.state not in {"reachable", "configured"}:
+    if candidate.health.state != "reachable":
         raise ValueError("provider health does not satisfy route gate")
     return (0.35 * candidate.quality + 0.30 * candidate.reliability
             + 0.15 * candidate.capability_fit + 0.10 * candidate.latency_efficiency
