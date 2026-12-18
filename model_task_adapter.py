@@ -141,6 +141,8 @@ def create_model_task_handler(
         if selected.requires_credential:
             # One HTTP attempt only: a timeout/5xx may be an ambiguous billable outcome.
             gateway_args["max_retries"] = 1
+        if request.model_name is not None:
+            gateway_args["model_name"] = request.model_name
         response = selected_gateway.generate(**gateway_args)
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True
