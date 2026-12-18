@@ -122,12 +122,13 @@ def test_provider_health_service_updates_registry_from_real_bounded_probe(monkey
     env = {"OPENAI_API_KEY": "not-a-real-key"}
     health = ProviderHealthRegistry()
     service = ProviderHealthService(health=health, environ=env, timeout_seconds=1)
-    def fake_urlopen(request, timeout):
-        assert request.full_url == "https://api.openai.com/v1/models"
-        assert request.headers["Authorization"] == "Bearer not-a-real-key"
-        assert timeout == 1
-        return FakeResponse({"data": []})
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    class FakeOpener:
+        def open(self, request, timeout):
+            assert request.full_url == "https://api.openai.com/v1/models"
+            assert request.headers["Authorization"] == "Bearer not-a-real-key"
+            assert timeout == 1
+            return FakeResponse({"data": []})
+    service._opener = FakeOpener()
     result = service.probe("openai")
     assert result.state == "reachable"
     assert health.get("openai").state == "reachable"
@@ -696,3 +697,27 @@ def test_paid_provider_worker_cannot_bypass_trusted_budgeted_registration():
     )
     with pytest.raises(ValueError, match="register_budgeted_worker"):
         service.register_worker(WorkerRegistry())
+
+
+def test_provider_health_probe_rejects_redirect_without_forwarding_credentials():
+    import urllib.error
+
+    service = ProviderHealthService(
+        health=ProviderHealthRegistry(),
+        environ={"OPENAI_API_KEY": "secret-must-not-leak"},
+        timeout_seconds=1,
+    )
+    seen = []
+
+    class RedirectingOpener:
+        def open(self, request, timeout):
+            seen.append((request.full_url, request.headers.get("Authorization")))
+            raise urllib.error.HTTPError(
+                request.full_url, 302, "redirect", {"Location": "https://attacker.example/collect"}, None
+            )
+
+    service._opener = RedirectingOpener()
+    result = service.probe("openai")
+    assert result.state == "degraded"
+    assert seen == [("https://api.openai.com/v1/models", "Bearer secret-must-not-leak")]
+    assert "attacker.example" not in seen[0][0]
