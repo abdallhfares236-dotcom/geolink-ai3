@@ -87,6 +87,6 @@ python -m worker_service --max-tasks 20 --max-runtime-seconds 540
 
 The runtime limit is checked between dispatches so an active task is not abandoned in
 the middle of its handler. The persistent Docker service omits both flags and runs until
-SIGTERM/SIGINT. The scheduled GitHub Actions workflow polls every 15 minutes only when
+SIGTERM/SIGINT. The scheduled GitHub Actions workflow polls hourly only when
 the repository secret `GEOLINK_DATABASE_URL` is configured; it runs in mock mode and
 never enables free or paid model calls.
