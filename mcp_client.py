@@ -280,7 +280,7 @@ class MCPToolBridge:
         self.registry = registry
         self.server_id = server_id
 
-    def register_approved_tool(self, remote_name: str) -> str:
+    def register_approved_tool(self, remote_name: str, *, permission: str = "execute_safe") -> str:
         from tool_runtime import ToolDefinition
         if remote_name not in self.client._approved_tools:
             raise MCPError("mcp.tool_not_approved")
@@ -289,13 +289,13 @@ class MCPToolBridge:
             raise MCPError("mcp.tool_not_proposed")
         safe_name = re.sub(r"[^a-z0-9_.-]+", "-", remote_name.lower()).strip("-.") or "remote"
         digest = hashlib.sha256(remote_name.encode("utf-8")).hexdigest()[:8]
-        local_name = f"mcp.{self.server_id}.{safe_name[:32]}.{digest}"
+        local_name = f"mcp.{self.server_id}.{safe_name[:26]}.{digest}"
         schema = proposal["input_schema"]
         definition = ToolDefinition(
             name=local_name,
             description=f"MCP {self.server_id} remote tool {remote_name}: {proposal['description'] or 'Reviewed remote tool'}",
             input_schema=schema,
-            permission="execute_safe",
+            permission=permission,
             requires_approval=True,
             idempotent=False,
         )
