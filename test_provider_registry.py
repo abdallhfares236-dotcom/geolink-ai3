@@ -6,7 +6,7 @@ def test_registry_lists_only_adapters_with_existing_implementations():
     names = {item.provider_id for item in registry.list_capabilities()}
     assert names == {
         "mock", "local", "offline", "ollama",
-        "gemini", "openai", "groq", "deepseek",
+        "gemini", "openai", "groq", "deepseek", "anthropic", "huggingface",
     }
 
 
