@@ -216,3 +216,42 @@ def test_postgres_planner_publishes_dispatch_to_transactional_outbox(postgres_ru
     assert dispatch[0]["event_id"] == dispatch_events[0]["event_id"]
     assert dispatch[0]["payload_json"]["status"] == "queued"
     assert len(queue.list_jobs()) == 1
+
+
+def test_postgres_planner_recovers_queue_enqueue_when_metadata_commit_rolls_back(
+    postgres_runtime, monkeypatch,
+):
+    queue, store, planner = postgres_runtime
+    original = PostgreSQLInstitutionalStateStore._insert_outbox
+
+    def fail_once(*args, **kwargs):
+        monkeypatch.setattr(
+            PostgreSQLInstitutionalStateStore, "_insert_outbox",
+            staticmethod(original),
+        )
+        raise RuntimeError("simulated outbox outage")
+
+    monkeypatch.setattr(
+        PostgreSQLInstitutionalStateStore, "_insert_outbox", staticmethod(fail_once)
+    )
+    with pytest.raises(RuntimeError, match="simulated outbox outage"):
+        planner.create_goal(
+            "goal_recovery", "Recover idempotently after metadata rollback",
+            "core_team", _builder,
+        )
+
+    # The queue write happened before the metadata transaction and survives it.
+    assert len(queue.list_jobs()) == 1
+    assert store.get_plan_jobs("goal_recovery", 1) == []
+    assert store.get_goal("goal_recovery")["status"] == "pending"
+    assert store.claim_outbox(owner_id="dispatcher", limit=10) == []
+
+    # A retry reuses the deterministic queue idempotency key, then commits metadata.
+    state = planner.dispatch_ready("goal_recovery")
+    assert state["status"] == "queued"
+    assert len(queue.list_jobs()) == 1
+    assert len(store.get_plan_jobs("goal_recovery", 1)) == 1
+    assert store.get_goal("goal_recovery")["status"] == "queued"
+    claimed = store.claim_outbox(owner_id="dispatcher", limit=10)
+    assert len(claimed) == 1
+    assert claimed[0]["payload_json"]["goal_id"] == "goal_recovery"
