@@ -322,7 +322,9 @@ def test_huggingface_requires_pinned_provider_and_uses_compatible_endpoint(monke
 
 def test_a2a_v1_uses_current_jsonrpc_method_names_and_auth_requirements(monkeypatch):
     client = A2AClient("https://agent.example", bearer_token="injected")
-    client.agent_card = {"name": "agent"}
+    client.agent_card = {"name": "agent", "securitySchemes": {
+        "bearer": {"httpAuthSecurityScheme": {"scheme": "bearer"}}
+    }}
     client.endpoint_url = "https://agent.example/rpc"
     client.protocol_version = "1.0"
     client.security_requirements = [{"bearer": []}]
