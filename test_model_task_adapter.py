@@ -66,7 +66,7 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
 def test_explicit_model_name_is_forwarded_to_gateway():
     gateway = FakeGateway()
     handler = create_model_task_handler(gateway)
-    handler(make_payload(model_name="openai/gpt-4o-mini"))
+    handler(make_payload(model_name="openai/gpt-4o-mini"), context=None)
     assert gateway.calls[0]["model_name"] == "openai/gpt-4o-mini"
 
 
