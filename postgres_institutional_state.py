@@ -575,23 +575,29 @@ class PostgreSQLInstitutionalStateStore:
         owner_id = self._identifier(owner_id, "owner_id")
         lease_seconds = self._lease_seconds(lease_seconds)
         with self.engine.begin() as conn:
-            conn.execute(text("""
+            inserted = conn.execute(text("""
                 INSERT INTO geolink_scheduler_leases
                     (scheduler_name,owner_id,fencing_generation,lease_expires_at)
                 VALUES (:name,:owner,1,clock_timestamp() + (:seconds * INTERVAL '1 second'))
                 ON CONFLICT(scheduler_name) DO NOTHING
-            """), {"name": scheduler_name, "owner": owner_id, "seconds": lease_seconds})
+                RETURNING scheduler_name,owner_id,fencing_generation,lease_expires_at
+            """), {"name": scheduler_name, "owner": owner_id, "seconds": lease_seconds}).mappings().first()
+            if inserted is not None:
+                return dict(inserted)
+
             current = conn.execute(text("""
-                SELECT owner_id,fencing_generation,lease_expires_at,
+                SELECT owner_id,fencing_generation,
                        lease_expires_at <= clock_timestamp() AS expired
                 FROM geolink_scheduler_leases
                 WHERE scheduler_name=:name FOR UPDATE
             """), {"name": scheduler_name}).mappings().one()
-            if current["owner_id"] != owner_id and not current["expired"]:
+            # Acquisition is exclusive even when the caller reuses the same owner
+            # identifier. Only renew() may extend a live lease; this prevents two
+            # processes sharing an owner id from holding the same fencing token.
+            if not current["expired"]:
                 return None
-            generation = current["fencing_generation"]
-            if current["expired"]:
-                generation += 1
+
+            generation = current["fencing_generation"] + 1
             conn.execute(text("""
                 UPDATE geolink_scheduler_leases
                 SET owner_id=:owner,fencing_generation=:generation,
