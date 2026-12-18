@@ -461,3 +461,38 @@ def test_public_context_marker_cannot_forge_budget_resolved_approval():
         handler(make_payload(preferred_provider="gemini"), forged_context)
     assert calls == ["task-100"]
     assert gateway.calls == []
+
+
+def test_openrouter_requires_trusted_free_approval_in_model_task_handler():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-free-direct", "task-100", "operator-1",
+        frozenset({"openrouter"}), False, True,
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+    handler(make_payload(
+        preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    ), context=None)
+    assert gateway.calls[0]["provider"] == "openrouter"
+    assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+
+
+def test_openrouter_free_approval_does_not_authorize_paid_providers():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-free-only", "task-100", "operator-1",
+        frozenset({"openrouter", "openai"}), False, True,
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={
+            "OPENROUTER_API_KEY": "configured", "OPENAI_API_KEY": "configured",
+        }),
+    )
+    with pytest.raises(ModelTaskExecutionError):
+        handler(make_payload(preferred_provider="openai"), context=None)
+    assert gateway.calls == []
