@@ -73,6 +73,14 @@ class GovernedModelToolService:
             if not isinstance(allowed_providers_override, set) or not allowed_providers_override.issubset(candidates):
                 raise ModelToolServiceError("model_tool.approval_provider_scope_invalid")
             candidates.intersection_update(allowed_providers_override)
+        from provider_approval import TrustedProviderApproval
+        if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
+            raise ModelToolServiceError("model_tool.invalid_trusted_approval")
+        if trusted_approval is None or not trusted_approval.allow_paid_calls:
+            candidates.intersection_update({"ollama"})
+        else:
+            candidates = (candidates.intersection(trusted_approval.allowed_providers)
+                          | candidates.intersection({"ollama"}))
         if not candidates:
             raise ModelToolServiceError("model_tool.no_approved_provider")
         if preferred_provider is not None:
@@ -181,7 +189,8 @@ class GovernedModelToolService:
         def inner(payload: dict[str, Any], context: WorkerContext) -> dict[str, Any]:
             request = validate_task_request(payload["task_request"])
             approval = getattr(context, "_geolink_approval", None)
-            allowed = set(approval.allowed_providers) if isinstance(approval, TrustedProviderApproval) else None
+            allowed = (set(approval.allowed_providers) | {"ollama"}
+                       if isinstance(approval, TrustedProviderApproval) else None)
             if self.actor_context is not None:
                 approval_request_id, actor_id = self.actor_context(context, payload)
             else:
@@ -206,7 +215,8 @@ class GovernedModelToolService:
                 if not approval.allow_paid_calls:
                     candidates.intersection_update({"ollama"})
                 else:
-                    candidates.intersection_update(set(approval.allowed_providers))
+                    candidates = (candidates.intersection(set(approval.allowed_providers))
+                                  | candidates.intersection({"ollama"}))
             else:
                 candidates.intersection_update({"ollama"})
             healthy_metrics = {}
