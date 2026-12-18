@@ -39,9 +39,8 @@ class A2AClient:
             raise A2AError("a2a.insecure_endpoint")
         if not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
             raise A2AError("a2a.invalid_endpoint")
-        auth_sources = sum(value is not None for value in (bearer_token, token_provider, api_key))
-        if auth_sources > 1:
-            raise A2AError("a2a.choose_one_auth_source")
+        if bearer_token is not None and token_provider is not None:
+            raise A2AError("a2a.choose_one_bearer_source")
         if api_key is not None:
             if not isinstance(api_key, str) or not api_key.strip() or "\r" in api_key or "\n" in api_key:
                 raise A2AError("a2a.invalid_api_key")
@@ -174,8 +173,24 @@ class A2AClient:
     def _endpoint(self) -> str:
         if self.agent_card is None:
             self.discover()
-        if self.security_requirements and self.bearer_token is None and self.token_provider is None and self.api_key is None:
-            raise A2AError("a2a.auth_required")
+        if self.security_requirements:
+            schemes = self.agent_card.get("securitySchemes", {})
+            satisfied = False
+            for requirement in self.security_requirements:
+                requirement_satisfied = True
+                for name in requirement:
+                    scheme = schemes[name]
+                    if "apiKeySecurityScheme" in scheme:
+                        requirement_satisfied = requirement_satisfied and (
+                            self.api_key is not None and self.api_key_header == scheme["apiKeySecurityScheme"].get("name")
+                        )
+                    else:
+                        requirement_satisfied = requirement_satisfied and (
+                            self.bearer_token is not None or self.token_provider is not None
+                        )
+                satisfied = satisfied or requirement_satisfied
+            if not satisfied:
+                raise A2AError("a2a.auth_required")
         return self.endpoint_url or self.agent_card["url"]
 
     def _method(self, legacy: str, current: str) -> str:
