@@ -2,25 +2,33 @@
 import pytest
 from planning_store import PlanningStore, require_planning_store
 
+
 class CompleteStore:
-    def __getattr__(self, name):
-        if name in {
+    """Concrete structural implementation visible to runtime protocol checks."""
+
+    def __init__(self):
+        required = (
             "create_goal", "get_goal", "publish_revision", "append_event",
             "list_events", "acquire_scheduler_lease", "renew_scheduler_lease",
             "release_scheduler_lease", "enqueue_outbox", "claim_outbox",
             "mark_outbox_delivered", "close",
-        }:
-            return lambda *args, **kwargs: None
-        raise AttributeError(name)
+        )
+        # Runtime-checkable Protocol inspection uses static attribute lookup;
+        # instance attributes are visible, unlike methods synthesized by __getattr__.
+        for name in required:
+            setattr(self, name, lambda *args, **kwargs: None)
+
 
 def test_complete_store_satisfies_runtime_protocol():
     store = CompleteStore()
     assert isinstance(store, PlanningStore)
     assert require_planning_store(store) is store
 
+
 def test_incomplete_store_fails_closed_with_missing_operations():
     with pytest.raises(TypeError, match="planning store is missing required operations"):
         require_planning_store(object())
+
 
 def test_incomplete_store_lists_missing_operations():
     with pytest.raises(TypeError) as error:
