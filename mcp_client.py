@@ -5,6 +5,7 @@ registration, or credential discovery. Remote tools are returned as proposals.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -286,11 +287,9 @@ class MCPToolBridge:
         proposal = self.client._tool_proposals.get(remote_name)
         if not isinstance(proposal, dict):
             raise MCPError("mcp.tool_not_proposed")
-        safe_name = re.sub(r"[^a-z0-9_.-]+", "-", remote_name.lower()).strip("-.")
-        digest = __import__("hashlib").sha256(remote_name.encode("utf-8")).hexdigest()[:8]
-        local_name = f"mcp.{self.server_id}.{safe_name}"
-        if len(local_name) > 64:
-            local_name = f"mcp.{self.server_id}.{safe_name[:40]}.{digest}"
+        safe_name = re.sub(r"[^a-z0-9_.-]+", "-", remote_name.lower()).strip("-.") or "remote"
+        digest = hashlib.sha256(remote_name.encode("utf-8")).hexdigest()[:8]
+        local_name = f"mcp.{self.server_id}.{safe_name[:32]}.{digest}"
         schema = proposal["input_schema"]
         definition = ToolDefinition(
             name=local_name,
