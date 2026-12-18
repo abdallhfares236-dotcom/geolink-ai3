@@ -92,6 +92,7 @@ class ModelGateway:
         "openai": ("gpt-4o-mini", "https://api.openai.com"),
         "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
+        "openrouter": ("explicit-model:free", "https://openrouter.ai/api"),
     }
 
     def __init__(self, default_timeout: float = 25.0, default_max_retries: int = 3,
@@ -114,6 +115,7 @@ class ModelGateway:
             "openai": ("OPENAI_API_KEY",),
             "groq": ("GROQ_API_KEY",),
             "deepseek": ("DEEPSEEK_API_KEY",),
+            "openrouter": ("OPENROUTER_API_KEY",),
         }
         for env_name in env_names.get(provider, ()):
             value = os.getenv(env_name, "").strip()
@@ -290,6 +292,12 @@ class ModelGateway:
                     "model": model_name or "mock-model", "attempts": 0, "is_mock": True}
         if selected not in self.PROVIDER_DEFAULTS:
             return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if selected == "openrouter" and (
+            model_name is None or not model_name.strip().endswith(":free")
+            or model_name.strip() == "explicit-model:free"
+        ):
+            return {"ok": False, "error": "OpenRouter requires an explicit free-only model ID ending in :free.",
                     "provider": selected, "attempts": 0, "retryable": False}
 
         _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]
