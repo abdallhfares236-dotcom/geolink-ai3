@@ -63,14 +63,35 @@ by threads using the same engine instance. This closes the in-process race where
 threads could read the same active-plan snapshot and independently calculate dispatch
 capacity. It does **not** coordinate separate processes or hosts, and it does not make
 the SQLite planning metadata a shared distributed control plane. Keep exactly one
-planning control-plane process until goals, revisions, job mappings, completion
-evidence, and append-only events are moved to PostgreSQL and protected by a
-database-backed planner lease/fencing protocol. PostgreSQL queue workers may still run
-on multiple hosts independently of that single planner process.
+single planner control-plane owner at a time. PostgreSQL queue workers may run on multiple
+hosts independently. For a PostgreSQL control plane, configure ContinuousPlanningEngine
+with database_url and a PostgreSQLTaskQueue against the same database; goals, revisions,
+job mappings, completion evidence, and append-only events then live in PostgreSQL.
 
 
 ## PostgreSQL planner lease primitive
 
 يوفر `postgres_planner_lease.py` طبقة ملكية موزعة مستقلة باسم lease ثابت، باستخدام ساعة PostgreSQL وعمليات ذرية. كل استحواذ بعد انتهاء lease يزيد `fencing_token` رتيباً؛ لا يستطيع المالك القديم تجديد lease أو تحريره بعد انتقال الملكية. يجب أن يحتفظ المنسّق بالرمز ويعيد التحقق منه قبل كل انتقال حالة محمي.
 
-**تنبيه تكاملي مهم:** هذه الطبقة حالياً primitive مختبرة وليست موصولة بعد بـ`ContinuousPlanningEngine`. لذلك لا تفعّل تشغيل أكثر من منسّق واحد، ولا تجعل SQLite planning metadata متعددة المضيفين. الخطوة التالية هي نقل goals/revisions/job mappings/completion evidence/events إلى PostgreSQL، ثم إحاطة معاملات الانتقال والتحقق من fencing token داخل المعاملة نفسها. اختبارات lease تستخدم مخطط PostgreSQL معزولاً لكل حالة، ولا تنفذ أي migration إنتاجية.
+**تكامل التخطيط الموزع:** عند إنشاء `ContinuousPlanningEngine` باستخدام `database_url` مع `PostgreSQLTaskQueue` على قاعدة البيانات نفسها، تُخزّن goals/revisions/job mappings/completion evidence/events في PostgreSQL. كل انتقال تغييري يستحوذ على lease، وكل INSERT/UPDATE/DELETE يتحقق من owner وfencing token ويأخذ قفل صف lease داخل المعاملة ذاتها قبل الكتابة. هذا يوفر منسّقاً نشطاً واحداً في اللحظة الواحدة مع إمكانية انتقال الملكية بين المضيفين؛ لا يعني تشغيل منسّقين يكتبان بالتوازي. اختبارات `test_postgres_continuous_planning.py` تغطي استعادة الحالة بعد إعادة إنشاء المحرك، تنافس مالكين، ورفض كتابة برمز fencing قديم. لا تنفذ هذه الاختبارات أي migration إنتاجية.
+
+
+### Shared PostgreSQL planning metadata
+
+To use a shared control plane, instantiate `PostgreSQLTaskQueue` and
+`ContinuousPlanningEngine(manager, database_url=..., planner_owner_id=...)` against
+the same PostgreSQL database. The engine creates normalized goal, revision, job,
+completion-evidence, and append-only event tables. SQLite remains the default for
+local/offline development.
+
+Every mutating planner transition obtains a database-backed lease. Each planning
+INSERT/UPDATE/DELETE checks the exact owner and fencing token and takes a shared row
+lock on the lease record in the same transaction before writing. A stale owner is
+rejected even if it resumes after a lease takeover. The lease is released after each
+bounded transition; only one planner transition owner can be active at a time, while
+queue workers may run concurrently across hosts.
+
+The integration tests create and drop an isolated PostgreSQL schema. They verify state
+survives engine recreation, two planner owners cannot transition concurrently, and a
+stale fencing token cannot write metadata. Do not point these tests at a production
+database.
