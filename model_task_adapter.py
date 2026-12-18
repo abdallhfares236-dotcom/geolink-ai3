@@ -4,7 +4,7 @@ Provider authorization comes only from trusted application-injected policy.
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
-from ai_task_protocol import TaskRequest, TaskResult, validate_task_request
+from ai_task_protocol import TaskRequest, TaskResult, validate_task_payload
 from provider_registry import ProviderPolicyError, ProviderRegistry
 from provider_approval import TrustedProviderApproval
 
@@ -79,10 +79,8 @@ def create_model_task_handler(
         raise TypeError("provider_gateways must map provider ids to gateway adapters")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
-        if not isinstance(payload, dict) or set(payload) != {"task_request"}:
-            raise ModelTaskExecutionError("task.invalid_payload")
         try:
-            request = validate_task_request(payload["task_request"])
+            request = validate_task_payload(payload)
         except (TypeError, ValueError):
             raise ModelTaskExecutionError("task.invalid_request") from None
         definition = getattr(context, "definition", None)
