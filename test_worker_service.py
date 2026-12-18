@@ -608,3 +608,134 @@ def test_trusted_paid_approval_without_budget_dependencies_is_rejected(tmp_path,
         build_default_service()
     assert not (tmp_path / "no-budget-jobs.sqlite3").exists()
     assert not (tmp_path / "no-budget-usage.sqlite3").exists()
+
+
+
+def test_default_worker_routes_to_approved_openrouter_free_model_without_budget(tmp_path, monkeypatch):
+    import worker_service
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "free-only test result",
+                "provider": "openrouter", "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "openrouter-free-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "openrouter-free-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-openrouter-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-openrouter-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "openrouter-free-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "openrouter")
+    monkeypatch.setenv("GEOLINK_APPROVED_MODELS", "openai/gpt-oss-20b:free")
+
+    service = worker_service.build_default_service()
+    request = TaskRequest(
+        task_id="openrouter-free-task", task_type="ai.task",
+        objective="Use an approved free-only model",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "openrouter"
+    assert fake.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+    assert not (tmp_path / "openrouter-free-budget.sqlite3").exists()
+    service.close()
+
+
+def test_default_worker_rejects_free_only_route_without_free_approval(tmp_path, monkeypatch):
+    import worker_service
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "must not execute", "provider": "openrouter",
+                    "model": kwargs.get("model_name"), "is_mock": False}
+
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "openrouter-denied-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "openrouter-denied-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "configured-test-value")
+    monkeypatch.delenv("GEOLINK_ALLOW_FREE_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_MODELS", raising=False)
+
+    service = worker_service.build_default_service()
+    request = TaskRequest(
+        task_id="openrouter-denied-task", task_type="ai.task",
+        objective="Must be rejected without explicit free approval",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_failed"] == 1
+    assert fake.calls == []
+    service.close()
+
+
+
+def test_free_only_worker_can_resolve_approval_per_task_without_budget():
+    from types import SimpleNamespace
+    from provider_approval import TrustedProviderApproval
+    from provider_registry import ProviderRegistry
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "resolver-authorized free result",
+                "provider": "openrouter", "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    definition = WorkerDefinition(
+        "openrouter-specialist", "OpenRouter specialist", "researcher",
+        ("ai.task",), ("free-model-routing",), "openrouter",
+    )
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    handler = create_model_worker_handler(
+        definition, gateway=gateway, provider_registry=registry,
+        trusted_approval_resolver=lambda request: TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"openrouter"}), False,
+            allowed_models=frozenset({"openai/gpt-oss-20b:free"}),
+            allow_free_calls=True,
+        ),
+    )
+    request = TaskRequest(
+        task_id="resolver-free-task", task_type="ai.task",
+        objective="Execute only the approved free model",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    result = handler(
+        {"task_request": request.to_dict()},
+        SimpleNamespace(definition=definition),
+    )
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"

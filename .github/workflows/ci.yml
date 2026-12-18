@@ -12,11 +12,13 @@ on:
       - feature/continuous-planning-postgres-model-teams
       - feature/planner-transition-serialization-v1
       - feature/postgres-planner-lease-fencing-v1
+      - feature/postgres-planning-store-transactional-v1
   pull_request:
     branches:
       - main
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-planner-lease-fencing-v1
+      - feature/postgres-planning-store-transactional-v1
   workflow_dispatch:
 
 permissions:

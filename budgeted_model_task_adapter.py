@@ -10,7 +10,7 @@ import hashlib
 import re
 from typing import Any, Callable, Mapping
 
-from ai_task_protocol import validate_task_request
+from ai_task_protocol import validate_task_payload
 from budget_ledger_backend import BudgetLedgerBackend
 from model_task_adapter import ModelTaskExecutionError, _with_trusted_approval_context
 from provider_approval import TrustedProviderApproval
@@ -54,10 +54,11 @@ def create_budgeted_model_task_handler(
         raise TypeError("trusted quote and settlement resolvers are required")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
-        if not isinstance(payload, dict) or set(payload) != {"task_request"}:
+        if (not isinstance(payload, dict) or "task_request" not in payload
+                or not set(payload).issubset({"task_request", "_geolink"})):
             raise ModelTaskExecutionError("task.invalid_payload")
         try:
-            request = validate_task_request(payload["task_request"])
+            request = validate_task_payload(payload)
         except (TypeError, ValueError):
             raise ModelTaskExecutionError("task.invalid_request") from None
 
@@ -80,16 +81,21 @@ def create_budgeted_model_task_handler(
                 provider,
                 allowed_providers=approval.allowed_providers if approval is not None else None,
                 allow_paid_calls=bool(approval and approval.allow_paid_calls),
+                allow_free_calls=bool(approval and approval.allow_free_calls),
+                model_name=request.model_name,
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
         # Local/mock execution does not need approval or a monetary reservation.
         resolved_context = _with_trusted_approval_context(context, approval)
-        if not selected.requires_credential:
+        if not selected.requires_budget:
+            # Local and explicitly approved free-only routes do not reserve monetary budget.
             return handler(payload, resolved_context)
         if approval is None:
             raise ModelTaskExecutionError("model.provider_approval_missing")
+        if request.model_name is not None and request.model_name not in approval.allowed_models:
+            raise ModelTaskExecutionError("model.model_not_approved")
 
         if not approval.allow_paid_calls or provider not in approval.allowed_providers:
             raise ModelTaskExecutionError("model.paid_provider_not_authorized")

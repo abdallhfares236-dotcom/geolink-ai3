@@ -1,8 +1,8 @@
-"""Long-running planning loop for a dedicated GeoLink control-plane process.
+"""Long-running planning loop for a GeoLink control-plane process.
 
-Run one instance against the local planning metadata database. The queue itself may
-be PostgreSQL and shared by worker hosts; this service does not make SQLite planning
-metadata multi-host safe.
+SQLite remains a single-host metadata backend. PostgreSQL mode requires the
+ContinuousPlanningEngine and PostgreSQLTaskQueue to share one database; its fenced
+planner lease serializes state transitions and permits safe ownership handoff.
 """
 from __future__ import annotations
 
@@ -41,6 +41,12 @@ class PlanningService:
     def request_stop(self) -> None:
         """Request graceful shutdown after the current bounded cycle."""
         self._stop_event.set()
+
+    def close(self) -> None:
+        """Close the planning engine after its loop has stopped."""
+        close = getattr(self.engine, "close", None)
+        if callable(close):
+            close()
 
     def run_forever(self, *, max_cycles: int | None = None) -> dict[str, Any]:
         if max_cycles is not None and (

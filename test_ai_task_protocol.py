@@ -7,6 +7,7 @@ from ai_task_protocol import (
     TaskResult,
     validate_task_request,
     validate_task_result,
+    validate_task_payload,
 )
 
 
@@ -134,3 +135,57 @@ def test_validators_reject_non_mapping_inputs():
         validate_task_request("not a request")
     with pytest.raises(TypeError):
         validate_task_result("not a result")
+
+
+
+def test_task_request_model_name_round_trips_through_serialization():
+    request = TaskRequest(
+        task_id="task-model-route", task_type="ai.task",
+        objective="Route to an explicitly selected model",
+        preferred_provider="gemini", model_name="gemini-2.5-flash",
+    )
+    restored = validate_task_request(request.to_dict())
+    assert restored.model_name == "gemini-2.5-flash"
+    assert restored.to_dict()["model_name"] == "gemini-2.5-flash"
+
+
+@pytest.mark.parametrize("model_name", ["", "model name", "bad?query", "x" * 129])
+def test_task_request_rejects_invalid_model_names(model_name):
+    with pytest.raises(ValueError, match="model_name"):
+        TaskRequest(
+            task_id="task-model-invalid", task_type="ai.task",
+            objective="Reject invalid model id", model_name=model_name,
+        )
+
+
+
+def test_task_payload_accepts_only_valid_planner_correlation_metadata():
+    request = TaskRequest(
+        task_id="task-planner-envelope", task_type="ai.task",
+        objective="Validate planner correlation fields",
+    )
+    payload = {
+        "task_request": request.to_dict(),
+        "_geolink": {
+            "team_id": "research-team",
+            "run_id": "goal-1-r1",
+            "step_id": "step-a",
+            "depends_on": ["step-root"],
+        },
+    }
+    assert validate_task_payload(payload).task_id == request.task_id
+
+
+@pytest.mark.parametrize("metadata", [
+    {"team_id": "team", "run_id": "run", "step_id": "step"},
+    {"team_id": "team", "run_id": "run", "step_id": "step", "depends_on": ["bad id"]},
+    {"team_id": "team", "run_id": "run", "step_id": "step", "depends_on": ["root", "root"]},
+    {"team_id": "team", "run_id": "run", "step_id": "step", "depends_on": [], "admin": True},
+])
+def test_task_payload_rejects_invalid_planner_metadata(metadata):
+    request = TaskRequest(
+        task_id="task-planner-envelope-invalid", task_type="ai.task",
+        objective="Reject invalid planner correlation fields",
+    )
+    with pytest.raises(ValueError):
+        validate_task_payload({"task_request": request.to_dict(), "_geolink": metadata})

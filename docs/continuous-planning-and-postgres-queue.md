@@ -63,14 +63,113 @@ by threads using the same engine instance. This closes the in-process race where
 threads could read the same active-plan snapshot and independently calculate dispatch
 capacity. It does **not** coordinate separate processes or hosts, and it does not make
 the SQLite planning metadata a shared distributed control plane. Keep exactly one
-planning control-plane process until goals, revisions, job mappings, completion
-evidence, and append-only events are moved to PostgreSQL and protected by a
-database-backed planner lease/fencing protocol. PostgreSQL queue workers may still run
-on multiple hosts independently of that single planner process.
+single planner control-plane owner at a time. PostgreSQL queue workers may run on multiple
+hosts independently. For a PostgreSQL control plane, configure ContinuousPlanningEngine
+with database_url and a PostgreSQLTaskQueue against the same database; goals, revisions,
+job mappings, completion evidence, and append-only events then live in PostgreSQL.
 
 
 ## PostgreSQL planner lease primitive
 
 يوفر `postgres_planner_lease.py` طبقة ملكية موزعة مستقلة باسم lease ثابت، باستخدام ساعة PostgreSQL وعمليات ذرية. كل استحواذ بعد انتهاء lease يزيد `fencing_token` رتيباً؛ لا يستطيع المالك القديم تجديد lease أو تحريره بعد انتقال الملكية. يجب أن يحتفظ المنسّق بالرمز ويعيد التحقق منه قبل كل انتقال حالة محمي.
 
-**تنبيه تكاملي مهم:** هذه الطبقة حالياً primitive مختبرة وليست موصولة بعد بـ`ContinuousPlanningEngine`. لذلك لا تفعّل تشغيل أكثر من منسّق واحد، ولا تجعل SQLite planning metadata متعددة المضيفين. الخطوة التالية هي نقل goals/revisions/job mappings/completion evidence/events إلى PostgreSQL، ثم إحاطة معاملات الانتقال والتحقق من fencing token داخل المعاملة نفسها. اختبارات lease تستخدم مخطط PostgreSQL معزولاً لكل حالة، ولا تنفذ أي migration إنتاجية.
+**تكامل التخطيط الموزع:** عند إنشاء `ContinuousPlanningEngine` باستخدام `database_url` مع `PostgreSQLTaskQueue` على قاعدة البيانات نفسها، تُخزّن goals/revisions/job mappings/completion evidence/events في PostgreSQL. كل انتقال تغييري يستحوذ على lease، وكل INSERT/UPDATE/DELETE يتحقق من owner وfencing token ويأخذ قفل صف lease داخل المعاملة ذاتها قبل الكتابة. هذا يوفر منسّقاً نشطاً واحداً في اللحظة الواحدة مع إمكانية انتقال الملكية بين المضيفين؛ لا يعني تشغيل منسّقين يكتبان بالتوازي. اختبارات `test_postgres_continuous_planning.py` تغطي استعادة الحالة بعد إعادة إنشاء المحرك، تنافس مالكين، ورفض كتابة برمز fencing قديم. لا تنفذ هذه الاختبارات أي migration إنتاجية.
+
+
+### Shared PostgreSQL planning metadata
+
+To use a shared control plane, instantiate `PostgreSQLTaskQueue` and
+`ContinuousPlanningEngine(manager, database_url=..., planner_owner_id=...)` against
+the same PostgreSQL database. The engine creates normalized goal, revision, job,
+completion-evidence, and append-only event tables. SQLite remains the default for
+local/offline development.
+
+Every mutating planner transition obtains a database-backed lease. A heartbeat renews
+ownership during long model-planning callbacks. Each planning INSERT/UPDATE/DELETE
+checks the exact owner and fencing token and takes a shared row lock on the lease record
+in the same transaction before writing. A stale owner is rejected even if it resumes
+after a lease takeover. The lease is released after each bounded transition; only one
+planner transition owner can be active at a time, while queue workers may run
+concurrently across hosts.
+
+The integration tests create and drop an isolated PostgreSQL schema. They verify state
+survives engine recreation, two planner owners cannot transition concurrently, and a
+stale fencing token cannot write metadata. Do not point these tests at a production
+database.
+
+
+## Model selection persistence and approval
+
+`TaskRequest.model_name` is part of the validated task contract and its serialized
+representation. Queue payload persistence therefore preserves the selected model through
+worker retries and recovery on both SQLite and PostgreSQL queue backends. The model
+adapter forwards that identifier to the gateway only after provider policy checks.
+
+For credentialed providers, an explicit model identifier must also appear in the trusted
+task approval's `allowed_models` set. The worker environment can provide this exact
+allowlist through `GEOLINK_APPROVED_MODELS` (comma-separated). The trusted budget quote
+resolver receives the complete TaskRequest, including `model_name`, and must price the
+specific approved model. A provider approval without an explicit model allowlist cannot
+authorize arbitrary model overrides. No model inference is performed by these tests.
+
+
+### Free-only provider routing
+
+The provider registry distinguishes `none`, `paid`, and `free_only` billing modes.
+OpenRouter is a credentialed free-only route: it requires a task-scoped trusted
+`allow_free_calls` approval, an explicit provider allowlist, a concrete model ID ending
+in `:free`, and an exact model ID in `allowed_models`. It never falls back to a paid
+model. Free-only execution bypasses monetary reservation; paid providers still require
+the trusted quote, reservation, and settlement path. The worker environment exposes
+independent `GEOLINK_ALLOW_FREE_CALLS` and `GEOLINK_ALLOW_PAID_CALLS` switches, plus
+`GEOLINK_APPROVED_MODELS` for exact model allowlisting. Tests use fake gateways only.
+
+
+The model gateway never switches from one provider to another implicitly. A provider
+failure returns a failure for the selected provider; selecting a second provider
+requires a new task request and its own trusted approval/budget policy. This prevents
+legacy Gemini-to-Groq fallback behavior from bypassing task-scoped authorization.
+
+
+Planner-dispatched model tasks carry a bounded `_geolink` correlation envelope
+(team, run, step, and dependency identifiers). The shared task-payload validator
+accepts only this exact metadata shape; it is used for tracing and planning-state
+reconciliation only and never grants provider permissions, model allowlists, or budget
+authority. This keeps the planner-to-worker path compatible with the same approval
+and budget checks used for directly submitted model tasks.
+
+
+## Explicit SQLite-to-PostgreSQL cutover
+
+`postgres_planning_migration.migrate_sqlite_planning_to_postgres` copies the five
+planning metadata tables and, when supplied, the SQLite `geolink_jobs` table into the
+same PostgreSQL database. It preserves job IDs so plan mappings remain valid, checks
+for conflicting target rows, and is idempotent when source and target records match.
+If a queue database is not supplied, every planning job mapping must already resolve
+to a job in the target PostgreSQL queue.
+
+Before a real cutover, stop the SQLite planner and all SQLite queue workers, take
+backups of both SQLite files, then run the migration from a trusted operator process
+using the PostgreSQL URL from environment configuration. Running SQLite jobs are
+requeued and their old lease tokens are discarded; exhausted jobs are marked failed.
+This prevents an old worker from completing a job in the new queue. After migration,
+start the PostgreSQLTaskQueue workers and ContinuousPlanningEngine against the same
+PostgreSQL database. Do not run this migration against production until a separate
+operator-approved maintenance window and backup/restore rehearsal.
+
+Example invocation:
+
+```python
+import os
+from postgres_planning_migration import migrate_sqlite_planning_to_postgres
+
+report = migrate_sqlite_planning_to_postgres(
+    "data/continuous_plans.sqlite3",
+    os.environ["GEOLINK_DATABASE_URL"],
+    source_queue_path="data/geolink_jobs.sqlite3",
+)
+print(report)
+```
+
+The migration code is covered by PostgreSQL integration tests using disposable schemas;
+no real user database was migrated during development.

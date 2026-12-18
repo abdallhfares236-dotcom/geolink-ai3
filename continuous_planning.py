@@ -7,16 +7,21 @@ truth. Replans create a new immutable revision and carry forward verified comple
 from __future__ import annotations
 
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager
 import re
 import sqlite3
 import threading
 import time
+import uuid
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from agent_team_manager import AgentTeamManager, TeamPlan, TeamPlanStep
+from postgres_planner_lease import PostgreSQLPlannerLease
+from postgres_planning_store import PostgreSQLPlanningConnection, initialize_postgres_planning_schema
+from postgres_task_queue import PostgreSQLTaskQueue
+from sqlalchemy import create_engine
 
 
 def _serialize_transition(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -29,7 +34,8 @@ def _serialize_transition(method: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(method)
     def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
         with self._transition_lock:
-            return method(self, *args, **kwargs)
+            with self._planner_lease_scope():
+                return method(self, *args, **kwargs)
     return wrapped
 
 
@@ -53,21 +59,119 @@ def _reject_secret_fields(value: Any) -> None:
 
 
 class ContinuousPlanningEngine:
-    def __init__(self, manager: AgentTeamManager, database_path: str = "data/continuous_plans.sqlite3") -> None:
+    def __init__(
+        self, manager: AgentTeamManager,
+        database_path: str | None = "data/continuous_plans.sqlite3",
+        *, database_url: str | None = None, planner_owner_id: str | None = None,
+        planner_lease_name: str = "continuous-planning", planner_lease_seconds: float = 30.0,
+    ) -> None:
         if not isinstance(manager, AgentTeamManager):
             raise TypeError("manager must be an AgentTeamManager")
-        if not isinstance(database_path, str) or not database_path.strip() or database_path == ":memory:":
-            raise ValueError("a file-backed planning database is required")
+        if database_url is None:
+            if not isinstance(database_path, str) or not database_path.strip() or database_path == ":memory:":
+                raise ValueError("a file-backed planning database is required")
+        else:
+            if not isinstance(database_url, str) or not database_url.startswith(
+                ("postgresql://", "postgresql+psycopg://", "postgres://")
+            ):
+                raise ValueError("database_url must be a PostgreSQL URL")
+            if not isinstance(manager.queue, PostgreSQLTaskQueue):
+                raise TypeError("PostgreSQL planning metadata requires a PostgreSQLTaskQueue")
+            normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1)
+            normalized = normalized.replace("postgresql://", "postgresql+psycopg://", 1)
+            from sqlalchemy.engine import make_url
+            planning_url = make_url(normalized)
+            queue_url = manager.queue.engine.url
+            if (queue_url.host, queue_url.port, queue_url.database) != (
+                planning_url.host, planning_url.port, planning_url.database
+            ):
+                raise ValueError("planning metadata and task queue must share the same PostgreSQL database")
+            if planner_owner_id is None:
+                planner_owner_id = "planner-" + uuid.uuid4().hex
+            if not isinstance(planner_owner_id, str) or not planner_owner_id.strip() or len(planner_owner_id) > 160:
+                raise ValueError("planner_owner_id must contain 1-160 characters")
+            if not isinstance(planner_lease_name, str) or not planner_lease_name.strip() or len(planner_lease_name) > 160:
+                raise ValueError("planner_lease_name must contain 1-160 characters")
         self.manager = manager
         self.queue = manager.queue
         self.database_path = database_path
-        # Prevent overlapping snapshots/dispatch/replan transitions from threads
-        # sharing this control-plane instance. RLock permits nested transitions.
+        self.database_url = database_url
         self._transition_lock = threading.RLock()
-        Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+        self._lease_local = threading.local()
+        self._pg_engine = None
+        self._planner_lease = None
+        self._planner_owner_id = planner_owner_id
+        self._planner_lease_name = planner_lease_name
+        self._planner_lease_seconds = planner_lease_seconds
+        if database_url is not None:
+            normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1)
+            normalized = normalized.replace("postgresql://", "postgresql+psycopg://", 1)
+            self._pg_engine = create_engine(normalized, pool_pre_ping=True, future=True)
+            self._planner_lease = PostgreSQLPlannerLease(normalized, engine=self._pg_engine)
+        else:
+            Path(database_path).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _planner_lease_scope(self):
+        if self._planner_lease is None:
+            yield
+            return
+        depth = getattr(self._lease_local, "depth", 0)
+        if depth:
+            self._lease_local.depth = depth + 1
+            try:
+                yield
+            finally:
+                self._lease_local.depth -= 1
+            return
+        lease = self._planner_lease.acquire(
+            self._planner_lease_name, self._planner_owner_id,
+            lease_seconds=self._planner_lease_seconds,
+        )
+        self._lease_local.depth = 1
+        self._lease_local.fencing_token = lease["fencing_token"]
+        stop_heartbeat = threading.Event()
+        interval = max(0.5, min(float(self._planner_lease_seconds) / 3.0, 30.0))
+
+        def renew_lease() -> None:
+            while not stop_heartbeat.wait(interval):
+                try:
+                    self._planner_lease.heartbeat(
+                        self._planner_lease_name, self._planner_owner_id,
+                        lease["fencing_token"], lease_seconds=self._planner_lease_seconds,
+                    )
+                except Exception:
+                    # The next planning write revalidates the token inside PostgreSQL.
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=renew_lease, name="geolink-planner-lease-heartbeat", daemon=True,
+        )
+        heartbeat_thread.start()
+        try:
+            yield
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=max(1.0, min(interval + 1.0, 5.0)))
+            self._lease_local.depth = 0
+            self._lease_local.fencing_token = None
+            self._planner_lease.release(
+                self._planner_lease_name, self._planner_owner_id, lease["fencing_token"]
+            )
+
+    def close(self) -> None:
+        """Close planning metadata and lease connection pools."""
+        if self._pg_engine is not None:
+            self._pg_engine.dispose()
+
+    def _connect(self):
+        if self._pg_engine is not None:
+            token = getattr(self._lease_local, "fencing_token", None)
+            return PostgreSQLPlanningConnection(
+                self._pg_engine, lease_name=self._planner_lease_name,
+                owner_id=self._planner_owner_id, fencing_token=token or -1,
+            )
         conn = sqlite3.connect(self.database_path, timeout=15.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=15000")
@@ -75,6 +179,9 @@ class ContinuousPlanningEngine:
         return conn
 
     def _initialize(self) -> None:
+        if self._pg_engine is not None:
+            initialize_postgres_planning_schema(self._pg_engine)
+            return
         with closing(self._connect()) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS geolink_goals (
