@@ -9,6 +9,7 @@ retry safe if the process stops before recording the returned job mapping.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import json
 from typing import Any, Callable, Iterable
 from uuid import uuid4
@@ -188,29 +189,49 @@ class PostgreSQLContinuousPlanningEngine:
             {"step_id": item["step_id"], "job_id": item["job"]["id"]}
             for item in scheduled
         ]
-        self.state_store.record_plan_jobs(
+        statuses = {step["step_id"]: step["status"] for step in snapshot["steps"]}
+        for item in scheduled:
+            statuses[item["step_id"]] = item["job"].get("status", "queued")
+        values = [statuses.get(step.step_id, "pending") for step in plan.steps]
+        if values and all(value == "completed" for value in values):
+            dispatch_status = "completed"
+        elif any(value in {"failed", "missing", "blocked"} for value in values):
+            dispatch_status = "blocked"
+        elif any(value == "running" for value in values):
+            dispatch_status = "running"
+        elif any(value == "queued" for value in values):
+            dispatch_status = "queued"
+        else:
+            dispatch_status = "pending"
+        details = {
+            "status": dispatch_status,
+            "enqueued_count": len(scheduled),
+            "step_ids": sorted(item["step_id"] for item in scheduled),
+        }
+        event_material = json.dumps(
+            {
+                "goal_id": goal_id,
+                "revision": revision,
+                "status": dispatch_status,
+                "jobs": sorted(mappings, key=lambda item: item["step_id"]),
+                "details": details,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        event_id = "dispatch-" + hashlib.sha256(event_material.encode("utf-8")).hexdigest()[:48]
+        self.state_store.record_plan_dispatch(
             goal_id=goal_id,
             revision=revision,
             jobs=mappings,
+            status=dispatch_status,
+            event_id=event_id,
+            details=details,
             scheduler_name=self.scheduler_name,
             scheduler_owner_id=self.owner_id,
             fencing_generation=lease["fencing_generation"],
         )
-        refreshed = self._snapshot(goal_id, plan, revision)
-        self.state_store.update_plan_status(
-            goal_id=goal_id,
-            revision=revision,
-            status=refreshed["status"],
-            event_id="refresh-" + uuid4().hex,
-            details={
-                "status": refreshed["status"],
-                "enqueued_count": len(scheduled),
-            },
-            scheduler_name=self.scheduler_name,
-            scheduler_owner_id=self.owner_id,
-            fencing_generation=lease["fencing_generation"],
-        )
-        return refreshed
+        return self._snapshot(goal_id, plan, revision)
 
     def create_goal(
         self,

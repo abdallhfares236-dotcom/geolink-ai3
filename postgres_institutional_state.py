@@ -462,6 +462,101 @@ class PostgreSQLInstitutionalStateStore:
                 if existing["job_id"] != job_id:
                     raise InstitutionalStateConflict("plan step is already mapped to a different queue job")
 
+    def record_plan_dispatch(
+        self, *, goal_id: str, revision: int, jobs: list[dict[str, str]],
+        status: str, event_id: str, details: dict[str, Any],
+        scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
+    ) -> None:
+        """Atomically persist dispatch mappings, revision status, event, and outbox."""
+        goal_id = self._identifier(goal_id, "goal_id")
+        event_id = self._identifier(event_id, "event_id")
+        scheduler_name = self._identifier(scheduler_name, "scheduler_name")
+        scheduler_owner_id = self._identifier(scheduler_owner_id, "scheduler_owner_id")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        if isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int) or fencing_generation < 1:
+            raise ValueError("fencing_generation must be a positive integer")
+        if status not in {"pending", "queued", "running", "blocked", "completed"}:
+            raise ValueError("unsupported plan status")
+        if not isinstance(jobs, list):
+            raise ValueError("jobs must be a list")
+        safe_jobs: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in jobs:
+            if not isinstance(item, dict):
+                raise ValueError("each job mapping must be an object")
+            step_id = self._identifier(item.get("step_id"), "step_id")
+            job_id = self._identifier(item.get("job_id"), "job_id")
+            if step_id in seen:
+                raise ValueError("duplicate step_id in job mappings")
+            seen.add(step_id)
+            safe_jobs.append({"step_id": step_id, "job_id": job_id})
+        safe_jobs.sort(key=lambda item: item["step_id"])
+        safe_details, detail_json = self._json_object(details, "details")
+        payload = {
+            "goal_id": goal_id,
+            "revision": revision,
+            "status": status,
+            "jobs": safe_jobs,
+            "details": safe_details,
+        }
+        _, payload_json = self._json_object(payload, "outbox payload")
+        with self.engine.begin() as conn:
+            goal = conn.execute(text("""
+                SELECT active_revision FROM geolink_control_goals
+                WHERE goal_id=:goal_id FOR UPDATE
+            """), {"goal_id": goal_id}).mappings().first()
+            if goal is None or goal["active_revision"] != revision:
+                raise InstitutionalStateConflict("cannot dispatch jobs for a stale plan revision")
+            self._verify_scheduler_lease(
+                conn, scheduler_name=scheduler_name,
+                scheduler_owner_id=scheduler_owner_id,
+                fencing_generation=fencing_generation,
+            )
+            for item in safe_jobs:
+                conn.execute(text("""
+                    INSERT INTO geolink_control_plan_jobs
+                        (goal_id,revision,step_id,job_id)
+                    VALUES (:goal_id,:revision,:step_id,:job_id)
+                    ON CONFLICT(goal_id,revision,step_id) DO NOTHING
+                """), {
+                    "goal_id": goal_id, "revision": revision,
+                    "step_id": item["step_id"], "job_id": item["job_id"],
+                })
+                existing = conn.execute(text("""
+                    SELECT job_id FROM geolink_control_plan_jobs
+                    WHERE goal_id=:goal_id AND revision=:revision AND step_id=:step_id
+                """), {
+                    "goal_id": goal_id, "revision": revision,
+                    "step_id": item["step_id"],
+                }).mappings().one()
+                if existing["job_id"] != item["job_id"]:
+                    raise InstitutionalStateConflict(
+                        "plan step is already mapped to a different queue job"
+                    )
+            changed = conn.execute(text("""
+                UPDATE geolink_control_plan_revisions
+                SET status=:status
+                WHERE goal_id=:goal_id AND revision=:revision
+            """), {
+                "status": status, "goal_id": goal_id, "revision": revision,
+            })
+            if changed.rowcount != 1:
+                raise PlanningError("plan revision was not found")
+            conn.execute(text("""
+                UPDATE geolink_control_goals
+                SET updated_at=clock_timestamp()
+                WHERE goal_id=:goal_id AND active_revision=:revision
+            """), {"goal_id": goal_id, "revision": revision})
+            self._event(
+                conn, event_id=event_id, goal_id=goal_id, revision=revision,
+                event_type="plan_dispatch_recorded", detail_json=detail_json,
+            )
+            self._insert_outbox(
+                conn, event_id=event_id, aggregate_id=goal_id,
+                event_type="plan_dispatch_recorded", payload_json=payload_json,
+            )
+
     def update_plan_status(
         self, *, goal_id: str, revision: int, status: str, event_id: str,
         details: dict[str, Any], scheduler_name: str, scheduler_owner_id: str,
@@ -657,6 +752,34 @@ class PostgreSQLInstitutionalStateStore:
                 "generation": fencing_generation,
             })
             return result.rowcount == 1
+
+    @staticmethod
+    def _insert_outbox(
+        conn: Any, *, event_id: str, aggregate_id: str,
+        event_type: str, payload_json: str,
+    ) -> bool:
+        inserted = conn.execute(text("""
+            INSERT INTO geolink_control_outbox
+                (event_id,aggregate_id,event_type,payload_json)
+            VALUES (:event_id,:aggregate_id,:event_type,CAST(:payload AS JSONB))
+            ON CONFLICT(event_id) DO NOTHING RETURNING event_id
+        """), {
+            "event_id": event_id, "aggregate_id": aggregate_id,
+            "event_type": event_type, "payload": payload_json,
+        }).first()
+        if inserted is not None:
+            return True
+        existing = conn.execute(text("""
+            SELECT aggregate_id,event_type,payload_json
+            FROM geolink_control_outbox WHERE event_id=:event_id
+        """), {"event_id": event_id}).mappings().one()
+        if (
+            existing["aggregate_id"] != aggregate_id
+            or existing["event_type"] != event_type
+            or existing["payload_json"] != json.loads(payload_json)
+        ):
+            raise InstitutionalStateConflict("outbox event_id was reused with different content")
+        return False
 
     def enqueue_outbox(
         self, *, event_id: str, aggregate_id: str, event_type: str,
