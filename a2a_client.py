@@ -216,7 +216,7 @@ class A2AClient:
         return self._request(self._endpoint(), method="POST", payload={
             "jsonrpc": "2.0", "id": "cancel-" + task_id[:90], "method": self._method("tasks/cancel", "CancelTask"),
             "params": {"id": task_id},
-        }, idempotency_key="cancel:" + task_id)
+        }, idempotency_key="cancel:" + __import__("hashlib").sha256(task_id.encode()).hexdigest())
 
     def poll_task(self, task_id: str, *, interval_seconds: float = 2.0,
                   timeout_seconds: float = 60.0, on_update: Callable[[dict[str, Any]], None] | None = None
