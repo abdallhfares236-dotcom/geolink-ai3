@@ -43,6 +43,7 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PROVIDER_SELECTION: ${{ inputs.providers || 'openai,gemini,groq,deepseek,anthropic,huggingface' }}
         run: >-
           python provider_live_check.py
-          --providers "${{ inputs.providers }}"
+          --providers "$PROVIDER_SELECTION"
