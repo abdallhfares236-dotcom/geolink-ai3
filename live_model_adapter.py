@@ -29,6 +29,7 @@ class LiveModelToolAdapter:
         "openai": ("OPENAI_API_KEY",),
         "groq": ("GROQ_API_KEY",),
         "deepseek": ("DEEPSEEK_API_KEY",),
+        "ollama": (),
     }
 
     def __init__(
@@ -39,7 +40,8 @@ class LiveModelToolAdapter:
         temperature: float = 0.2,
     ) -> None:
         provider = provider.strip().lower() if isinstance(provider, str) else ""
-        if provider not in ModelGateway.PROVIDER_DEFAULTS:
+        provider_defaults = {**ModelGateway.PROVIDER_DEFAULTS, "ollama": ("llama3.2", "http://127.0.0.1:11434")}
+        if provider not in provider_defaults:
             raise LiveProviderError("provider.not_supported")
         if allow_live is not True or allowed_providers is None or provider not in allowed_providers:
             raise LiveProviderError("provider.live_call_not_authorized")
@@ -52,16 +54,22 @@ class LiveModelToolAdapter:
         if isinstance(temperature, bool) or not isinstance(temperature, (int, float)) or not 0 <= temperature <= 2:
             raise ValueError("temperature must be between 0 and 2")
         self.provider = provider
-        self.model = model or ModelGateway.PROVIDER_DEFAULTS[provider][0]
+        self.model = model or provider_defaults[provider][0]
         self.interop = interop
         self.timeout_seconds = float(timeout_seconds)
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
         self.temperature = float(temperature)
         source = os.environ if environ is None else environ
         self.api_key = (api_key or next((source.get(k, "").strip() for k in self.ENV_KEYS[provider] if source.get(k, "").strip()), "")).strip()
-        if not self.api_key:
+        if provider != "ollama" and not self.api_key:
             raise LiveProviderError("provider.credentials_not_configured")
-        self.base_url = ModelGateway.PROVIDER_DEFAULTS[provider][1]
+        self.base_url = provider_defaults[provider][1]
+        if provider == "ollama":
+            supplied = str(source.get("OLLAMA_BASE_URL", self.base_url)).rstrip("/")
+            parsed = urllib.parse.urlsplit(supplied)
+            if parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"} or parsed.username or parsed.password:
+                raise LiveProviderError("provider.ollama_must_be_loopback")
+            self.base_url = supplied
 
     @staticmethod
     def _json(raw: bytes) -> dict[str, Any]:
@@ -77,6 +85,10 @@ class LiveModelToolAdapter:
         encoded = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
         if len(encoded) > 512_000:
             raise LiveProviderError("provider.request_too_large")
+        parsed = urllib.parse.urlsplit(url)
+        is_loopback_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if parsed.scheme != "https" and not is_loopback_http:
+            raise LiveProviderError("provider.insecure_endpoint")
         request = urllib.request.Request(url, data=encoded, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
@@ -178,7 +190,7 @@ class LiveModelToolAdapter:
                     continue
                 if isinstance(part.get("functionCall"), dict):
                     fc = part["functionCall"]
-                    calls.append({"name": fc.get("name"), "args": fc.get("args", {})})
+                    calls.append({"name": fc.get("name"), "args": fc.get("args", {}), "id": fc.get("id")})
                 if isinstance(part.get("text"), str):
                     texts.append(part["text"])
             return {"tool_calls": calls, "text": "".join(texts), "provider": self.provider,
@@ -188,8 +200,10 @@ class LiveModelToolAdapter:
         url = self.base_url + "/v1/chat/completions"
         body = {"model": self.model, "messages": self._openai_messages(messages),
                 "tools": tools, "tool_choice": "auto", "temperature": self.temperature}
-        response = self._post(url, body, {"Content-Type": "application/json",
-                                          "Authorization": "Bearer " + self.api_key})
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = "Bearer " + self.api_key
+        response = self._post(url, body, headers)
         choices = response.get("choices") or []
         if not choices or not isinstance(choices[0], dict):
             raise LiveProviderError("provider.empty_choices")
