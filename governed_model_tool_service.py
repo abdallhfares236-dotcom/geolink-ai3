@@ -60,7 +60,8 @@ class GovernedModelToolService:
                 required_capabilities: set[str] | None = None,
                 budget_available: bool = True,
                 approval_request_id: str | None = None,
-                actor_id: str | None = None) -> dict[str, Any]:
+                actor_id: str | None = None,
+                idempotency_namespace: str | None = None) -> dict[str, Any]:
         if not isinstance(messages, list) or not messages or not isinstance(actor_role, str):
             raise ModelToolServiceError("model_tool.invalid_input")
         candidates = set(self.allowed_providers)
@@ -114,6 +115,7 @@ class GovernedModelToolService:
             ).run(
                 adapter, messages, actor_role=actor_role,
                 approval_request_id=approval_request_id, actor_id=actor_id,
+                idempotency_namespace=idempotency_namespace,
             )
             return {"status": outcome["status"], "provider": provider, "model": adapter.model,
                     "budget_reserved": True, "result": outcome}
@@ -145,6 +147,7 @@ class GovernedModelToolService:
                 preferred_provider=payload.get("preferred_provider"),
                 required_capabilities=set(payload.get("required_capabilities", ["text"])),
                 approval_request_id=approval_request_id, actor_id=actor_id,
+                idempotency_namespace=context.job_id,
             )
             context.ensure_lease()
             return result
