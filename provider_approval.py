@@ -17,6 +17,7 @@ class TrustedProviderApproval:
     allowed_providers: frozenset[str]
     allow_paid_calls: bool = False
     allowed_models: frozenset[str] = frozenset()
+    allow_free_calls: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.approval_id, str) or not _ID.fullmatch(self.approval_id):
@@ -41,3 +42,7 @@ class TrustedProviderApproval:
         if any(not isinstance(item, str) or not _MODEL_NAME.fullmatch(item) for item in models):
             raise ValueError("allowed_models contains an invalid model identifier")
         object.__setattr__(self, "allowed_models", models)
+        if not isinstance(self.allow_free_calls, bool):
+            raise ValueError("allow_free_calls must be boolean")
+        if self.allow_free_calls and not providers:
+            raise ValueError("free approval requires an explicit provider allowlist")
