@@ -50,6 +50,7 @@ class MCPHTTPTransport:
     """One-request/one-response Streamable HTTP subset with session propagation."""
 
     def __init__(self, endpoint: str, *, bearer_token: str | None = None,
+                 token_provider: Any | None = None,
                  timeout: float = 10.0, max_response_bytes: int = 1_000_000):
         self.endpoint = _safe_endpoint(endpoint)
         if bearer_token is not None and (not isinstance(bearer_token, str) or "\r" in bearer_token or "\n" in bearer_token):
@@ -62,8 +63,11 @@ class MCPHTTPTransport:
 
     def request(self, message: Mapping[str, Any]) -> dict[str, Any]:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        if self.bearer_token:
-            headers["Authorization"] = "Bearer " + self.bearer_token
+        token = self.token_provider() if self.token_provider else self.bearer_token
+        if token is not None:
+            if not isinstance(token, str) or not token.strip() or "\\r" in token or "\\n" in token:
+                raise MCPError("mcp.invalid_bearer_token")
+            headers["Authorization"] = "Bearer " + token.strip()
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         req = urllib.request.Request(self.endpoint, data=_json_bytes(dict(message)),
