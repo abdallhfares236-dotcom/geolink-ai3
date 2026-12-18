@@ -14,12 +14,14 @@ on:
       - feature/postgres-planner-lease-fencing-v1
       - feature/postgres-planning-store-transactional-v1
       - test/cloud-multiprocess-planner-recovery-v1
+      - feature/cloud-persistent-runtime-and-backups-v1
   pull_request:
     branches:
       - main
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-planner-lease-fencing-v1
       - feature/postgres-planning-store-transactional-v1
+      - feature/cloud-persistent-runtime-and-backups-v1
   workflow_dispatch:
 
 permissions:
@@ -59,10 +61,33 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Compile all Python modules
         run: python -m compileall -q .
+      - name: Validate cloud deployment manifests and recovery scripts
+        env:
+          GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink@localhost:5432/geolink_test
+          GEOLINK_POSTGRES_PASSWORD: geolink
+        run: |
+          bash -n scripts/postgres_backup_loop.sh scripts/postgres_restore_rehearsal.sh
+          docker compose -f docker-compose.cloud.yml config --quiet
+          docker compose -f docker-compose.worker.yml config --quiet
+          docker compose -f docker-compose.cloud.yml -f docker-compose.selfhosted.yml config --quiet
       - name: Run offline and PostgreSQL integration test suite
         env:
           GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://geolink:geolink@localhost:5432/geolink_test
         run: python -m pytest -q
+      - name: Rehearse PostgreSQL backup restoration into an isolated database
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGDATABASE: geolink_test
+          PGUSER: geolink
+          PGPASSWORD: geolink
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS geolink_backup_restore_probe (id integer PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())"
+          psql -v ON_ERROR_STOP=1 -c "INSERT INTO geolink_backup_restore_probe(id) VALUES (1) ON CONFLICT DO NOTHING"
+          pg_dump --format=custom --no-owner --no-acl --file=/tmp/geolink-ci-restore.dump
+          bash scripts/postgres_restore_rehearsal.sh /tmp/geolink-ci-restore.dump
+          psql -v ON_ERROR_STOP=1 -c "DROP TABLE geolink_backup_restore_probe"
       - name: Execute guarded cloud evolution dry run
         env:
           EVOLUTION_DRY_RUN: "true"
