@@ -1,0 +1,156 @@
+"""Governed live model/tool service joining health, routing, budgets and workers."""
+from __future__ import annotations
+
+from typing import Any, Callable, Mapping
+
+from live_model_adapter import LiveModelToolAdapter
+from model_tool_loop import ModelToolLoop
+from worker_runtime import WorkerDefinition, WorkerRegistry, WorkerContext
+
+
+class ModelToolServiceError(RuntimeError):
+    pass
+
+
+class GovernedModelToolService:
+    """Select one healthy allowlisted provider, reserve budget, then run a governed tool loop.
+
+    Provider switching is intentionally absent: once selected, a failed provider call
+    fails the task rather than silently moving to a different vendor.
+    """
+
+    def __init__(
+        self, *, health_service: Any, interop: Any, execution_engine: Any,
+        allowed_providers: set[str], capabilities_by_provider: dict[str, set[str]],
+        metrics_by_provider: dict[str, dict[str, float]],
+        reserve_budget: Callable[[str, str], Any],
+        settle_budget: Callable[[Any, dict[str, Any] | None], None] | None = None,
+        model_by_provider: dict[str, str] | None = None,
+        environ: Mapping[str, str] | None = None,
+        max_rounds: int = 5, max_tool_calls: int = 12, deadline_seconds: float = 90,
+        actor_context: Callable[[WorkerContext, dict[str, Any]], tuple[str | None, str | None]] | None = None,
+    ):
+        if not isinstance(allowed_providers, set) or not allowed_providers:
+            raise ValueError("an explicit non-empty provider allowlist is required")
+        if not callable(reserve_budget):
+            raise TypeError("reserve_budget must be a trusted callable")
+        if settle_budget is not None and not callable(settle_budget):
+            raise TypeError("settle_budget must be callable")
+        if not callable(getattr(health_service, "probe", None)) or not callable(
+            getattr(health_service, "choose_route", None)
+        ):
+            raise TypeError("health_service must expose probe and choose_route")
+        self.health_service = health_service
+        self.interop = interop
+        self.execution_engine = execution_engine
+        self.allowed_providers = set(allowed_providers)
+        self.capabilities_by_provider = capabilities_by_provider
+        self.metrics_by_provider = metrics_by_provider
+        self.reserve_budget = reserve_budget
+        self.settle_budget = settle_budget
+        self.model_by_provider = dict(model_by_provider or {})
+        self.environ = environ
+        self.max_rounds = max_rounds
+        self.max_tool_calls = max_tool_calls
+        self.deadline_seconds = deadline_seconds
+        self.actor_context = actor_context
+
+    def execute(self, messages: list[dict[str, Any]], *, actor_role: str,
+                preferred_provider: str | None = None,
+                required_capabilities: set[str] | None = None,
+                budget_available: bool = True,
+                approval_request_id: str | None = None,
+                actor_id: str | None = None) -> dict[str, Any]:
+        if not isinstance(messages, list) or not messages or not isinstance(actor_role, str):
+            raise ModelToolServiceError("model_tool.invalid_input")
+        candidates = set(self.allowed_providers)
+        if preferred_provider is not None:
+            if preferred_provider not in candidates:
+                raise ModelToolServiceError("model_tool.provider_not_allowlisted")
+            candidates = {preferred_provider}
+        if not isinstance(budget_available, bool) or not budget_available:
+            raise ModelToolServiceError("model_tool.budget_denied")
+
+        for provider in sorted(candidates):
+            self.health_service.probe(provider)
+        metrics = {provider: self.metrics_by_provider[provider]
+                   for provider in candidates if provider in self.metrics_by_provider}
+        if not metrics:
+            raise ModelToolServiceError("model_tool.no_routing_metrics")
+        try:
+            selected = self.health_service.choose_route(
+                metrics, allowed_providers=candidates,
+                required_capabilities=set(required_capabilities or {"text"}),
+                capabilities_by_provider=self.capabilities_by_provider,
+                budget_available=True,
+            )
+        except Exception:
+            raise ModelToolServiceError("model_tool.no_healthy_authorized_provider") from None
+
+        provider = selected.provider_id
+        model = self.model_by_provider.get(provider)
+        try:
+            adapter = LiveModelToolAdapter(
+                provider, self.interop, model=model, environ=self.environ,
+                allow_live=True, allowed_providers={provider},
+                timeout_seconds=min(float(self.deadline_seconds), 60.0),
+            )
+        except Exception:
+            raise ModelToolServiceError("model_tool.provider_adapter_unavailable") from None
+
+        try:
+            reservation = self.reserve_budget(provider, adapter.model)
+        except Exception:
+            raise ModelToolServiceError("model_tool.budget_reservation_failed") from None
+        if reservation is None or reservation is False:
+            raise ModelToolServiceError("model_tool.budget_denied")
+
+        outcome = None
+        try:
+            outcome = ModelToolLoop(
+                self.interop, self.execution_engine,
+                max_rounds=self.max_rounds, max_tool_calls=self.max_tool_calls,
+                deadline_seconds=self.deadline_seconds,
+            ).run(
+                adapter, messages, actor_role=actor_role,
+                approval_request_id=approval_request_id, actor_id=actor_id,
+            )
+            return {"status": outcome["status"], "provider": provider, "model": adapter.model,
+                    "budget_reserved": True, "result": outcome}
+        except Exception:
+            raise ModelToolServiceError("model_tool.execution_failed") from None
+        finally:
+            if self.settle_budget is not None:
+                try:
+                    self.settle_budget(reservation, outcome)
+                except Exception:
+                    # The caller must reconcile its reservation; never trigger a second provider.
+                    pass
+
+    def register_worker(self, workers: WorkerRegistry, *, worker_id: str = "model-tool-worker",
+                        task_type: str = "model.tool", name: str = "Governed model tool worker",
+                        role: str = "researcher") -> None:
+        if not isinstance(workers, WorkerRegistry):
+            raise TypeError("workers must be a WorkerRegistry")
+
+        def handler(payload: dict[str, Any], context: WorkerContext) -> dict[str, Any]:
+            context.ensure_lease()
+            if not isinstance(payload, dict) or not isinstance(payload.get("messages"), list):
+                raise ModelToolServiceError("model_tool.invalid_worker_payload")
+            approval_request_id = actor_id = None
+            if self.actor_context is not None:
+                approval_request_id, actor_id = self.actor_context(context, payload)
+            result = self.execute(
+                payload["messages"], actor_role=context.definition.role,
+                preferred_provider=payload.get("preferred_provider"),
+                required_capabilities=set(payload.get("required_capabilities", ["text"])),
+                approval_request_id=approval_request_id, actor_id=actor_id,
+            )
+            context.ensure_lease()
+            return result
+
+        workers.register(
+            WorkerDefinition(worker_id, name, role, (task_type,),
+                             ("live_model_tool_loop", "provider_routing"), "mock"),
+            handler,
+        )
