@@ -82,12 +82,23 @@ class GovernedModelToolService:
         if not isinstance(budget_available, bool) or not budget_available:
             raise ModelToolServiceError("model_tool.budget_denied")
 
-        for provider in sorted(candidates):
-            self.health_service.probe(provider)
-        metrics = {provider: self.metrics_by_provider[provider]
-                   for provider in candidates if provider in self.metrics_by_provider}
+        adapters = {}
+        for candidate in sorted(candidates):
+            try:
+                self.health_service.probe(candidate)
+                if candidate not in self.metrics_by_provider:
+                    continue
+                adapters[candidate] = LiveModelToolAdapter(
+                    candidate, self.interop, model=self.model_by_provider.get(candidate),
+                    environ=self.environ, allow_live=True, allowed_providers={candidate},
+                    timeout_seconds=min(float(self.deadline_seconds), 60.0),
+                )
+            except Exception:
+                # Unconfigured or unreachable candidates are excluded before scoring.
+                continue
+        metrics = {provider: self.metrics_by_provider[provider] for provider in adapters}
         if not metrics:
-            raise ModelToolServiceError("model_tool.no_routing_metrics")
+            raise ModelToolServiceError("model_tool.no_routing_metrics_or_healthy_provider")
         try:
             selected = self.health_service.choose_route(
                 metrics, allowed_providers=candidates,
@@ -105,15 +116,8 @@ class GovernedModelToolService:
                     or not trusted_approval.allow_paid_calls
                     or provider not in trusted_approval.allowed_providers):
                 raise ModelToolServiceError("model_tool.provider_approval_required")
-        model = self.model_by_provider.get(provider)
-        try:
-            adapter = LiveModelToolAdapter(
-                provider, self.interop, model=model, environ=self.environ,
-                allow_live=True, allowed_providers={provider},
-                timeout_seconds=min(float(self.deadline_seconds), 60.0),
-            )
-        except Exception:
-            raise ModelToolServiceError("model_tool.provider_adapter_unavailable") from None
+        adapter = adapters[provider]
+        model = adapter.model
 
         if budget_already_reserved:
             reservation = {"reserved_by": "trusted_budgeted_model_task_adapter"}
@@ -215,9 +219,17 @@ class GovernedModelToolService:
                     or candidate not in approval.allowed_providers
                 ):
                     continue
-                self.health_service.probe(candidate)
-                if candidate in self.metrics_by_provider:
+                try:
+                    self.health_service.probe(candidate)
+                    if candidate not in self.metrics_by_provider:
+                        continue
+                    LiveModelToolAdapter(
+                        candidate, self.interop, model=self.model_by_provider.get(candidate),
+                        environ=self.environ, allow_live=True, allowed_providers={candidate},
+                    )
                     healthy_metrics[candidate] = self.metrics_by_provider[candidate]
+                except Exception:
+                    continue
             if not healthy_metrics:
                 raise ModelTaskExecutionError("model.no_approved_healthy_provider")
             try:
@@ -226,12 +238,6 @@ class GovernedModelToolService:
                     required_capabilities=set(request.requested_capabilities or ("text",)),
                     capabilities_by_provider=self.capabilities_by_provider,
                     budget_available=True,
-                )
-                LiveModelToolAdapter(
-                    selected.provider_id, self.interop,
-                    model=self.model_by_provider.get(selected.provider_id),
-                    environ=self.environ, allow_live=True,
-                    allowed_providers={selected.provider_id},
                 )
             except Exception:
                 raise ModelTaskExecutionError("model.provider_selection_failed") from None
