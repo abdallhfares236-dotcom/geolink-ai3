@@ -294,7 +294,7 @@ def test_live_anthropic_tool_use_round_trip(monkeypatch):
     )
     assert result["response"]["text"] == "Claude verified"
     assert len(requests) == 2
-    assert all("x-api-key" in headers for _, headers, _ in requests)
+    assert all(any(key.lower() == "x-api-key" for key in headers) for _, headers, _ in requests)
     assert any(block.get("type") == "tool_result"
                for block in requests[1][2]["messages"][-1]["content"])
 
