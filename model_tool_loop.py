@@ -1,24 +1,16 @@
-"""Bounded model/tool orchestration over injected provider adapters.
-
-Provider adapters return normalized tool-call envelopes; network/API credentials
-remain owned by the provider integration. All tool execution remains governed.
-"""
+"""Bounded model/tool orchestration over injected provider adapters."""
 from __future__ import annotations
-
 import time
 from typing import Any, Callable
-
 
 class ToolLoopError(RuntimeError):
     pass
 
-
 class ModelToolLoop:
-    def __init__(self, interop: Any, execution_engine: Any, *,
-                 max_rounds: int = 5, max_tool_calls: int = 12,
-                 deadline_seconds: float = 60.0):
-        if not callable(getattr(interop, "normalize_call", None)) or not callable(getattr(interop, "dispatch", None)):
-            raise TypeError("interop must expose normalize_call and dispatch")
+    def __init__(self, interop: Any, execution_engine: Any, *, max_rounds: int = 5,
+                 max_tool_calls: int = 12, deadline_seconds: float = 60.0):
+        if not callable(getattr(interop, "dispatch", None)) or not callable(getattr(interop, "format_result", None)):
+            raise TypeError("interop must expose dispatch and format_result")
         if not callable(getattr(execution_engine, "execute", None)):
             raise TypeError("execution_engine must expose execute")
         self.interop = interop
@@ -29,7 +21,7 @@ class ModelToolLoop:
 
     def run(self, generate: Callable[[list[dict[str, Any]], int], dict[str, Any]],
             initial_messages: list[dict[str, Any]], *, actor_role: str,
-            approval_id: str | None = None) -> dict[str, Any]:
+            approval_request_id: str | None = None, actor_id: str | None = None) -> dict[str, Any]:
         if not callable(generate) or not isinstance(initial_messages, list):
             raise ToolLoopError("loop.invalid_input")
         messages = list(initial_messages)
@@ -45,8 +37,8 @@ class ModelToolLoop:
             if not isinstance(calls, list):
                 raise ToolLoopError("loop.invalid_tool_calls")
             if not calls:
-                return {"status": "completed", "response": response,
-                        "rounds": round_index + 1, "tool_calls": count, "messages": messages}
+                return {"status": "completed", "response": response, "rounds": round_index + 1,
+                        "tool_calls": count, "messages": messages}
             for raw in calls:
                 count += 1
                 if count > self.max_tool_calls:
@@ -54,11 +46,9 @@ class ModelToolLoop:
                 if time.monotonic() - started > self.deadline_seconds:
                     raise ToolLoopError("loop.deadline_exceeded")
                 try:
-                    normalized = self.interop.normalize_call(raw)
                     call, result = self.interop.dispatch(
                         self.execution_engine, raw, actor_role=actor_role,
-                        approval_id=approval_id,
-                    )
+                        approval_request_id=approval_request_id, actor_id=actor_id)
                     output = self.interop.format_result(call, result)
                 except Exception:
                     raise ToolLoopError("loop.tool_dispatch_failed") from None
