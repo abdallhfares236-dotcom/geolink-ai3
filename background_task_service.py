@@ -53,7 +53,7 @@ def submit_background_task(
     )
 
 
-def recent_background_jobs(queue: SQLiteTaskQueue, limit: int = 10) -> list[dict[str, Any]]:
+def recent_background_jobs(queue: QueueBackend, limit: int = 10) -> list[dict[str, Any]]:
     """Return a compact, display-safe view of recent model jobs."""
     if not callable(getattr(queue, "list_jobs", None)):
         raise TypeError("queue must implement the durable QueueBackend contract")
