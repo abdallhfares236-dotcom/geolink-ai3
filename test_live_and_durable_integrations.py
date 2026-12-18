@@ -560,7 +560,7 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
     from provider_registry import ProviderRegistry
     from governed_model_tool_service import GovernedModelToolService
 
-    env = {"OPENAI_API_KEY": "test-openai-key"}
+    env = {"OPENAI_API_KEY": "test-openai-key", "ANTHROPIC_API_KEY": "test-anthropic-key"}
     ledger = BudgetLedger(str(tmp_path / "budget-ledger.sqlite3"))
     ledger.configure_budget(scope_type="project", scope_id="proj-1", limit_minor=1000,
                             currency="USD", policy_ref="policy-1")
@@ -569,22 +569,29 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
     registry = ProviderRegistry(environ=env)
     approval = TrustedProviderApproval(
         approval_id="approval-1", task_id="task-1", approved_by="operator-1",
-        allowed_providers=frozenset({"openai"}), allow_paid_calls=True,
+        allowed_providers=frozenset({"openai", "anthropic"}), allow_paid_calls=True,
     )
     _, interop, engine = _stack()
     health = ProviderHealthService(registry=registry, environ=env, timeout_seconds=1)
     calls = []
     def fake_urlopen(request, timeout):
         calls.append((request.get_method(), request.full_url))
+        if request.get_method() == "GET" and "api.anthropic.com" in request.full_url:
+            raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, None)
         if request.get_method() == "GET":
             return FakeResponse({"data": []})
         return FakeResponse({"choices": [{"message": {"content": "budgeted live result"}}]})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
-        allowed_providers={"openai"}, capabilities_by_provider={"openai": {"text"}},
-        metrics_by_provider={"openai": {"quality": .8, "reliability": .9,
-            "capability_fit": 1, "latency_efficiency": .8, "economic_efficiency": .7}},
+        allowed_providers={"openai", "anthropic"},
+        capabilities_by_provider={"openai": {"text"}, "anthropic": {"text"}},
+        metrics_by_provider={
+            "openai": {"quality": .8, "reliability": .9, "capability_fit": 1,
+                       "latency_efficiency": .8, "economic_efficiency": .7},
+            "anthropic": {"quality": .95, "reliability": .95, "capability_fit": 1,
+                          "latency_efficiency": .9, "economic_efficiency": .4},
+        },
         environ=env,
     )
     workers = WorkerRegistry()
@@ -601,7 +608,7 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
     task_request = {
         "task_id": "task-1", "task_type": "model.tool", "objective": "complete task",
         "project_id": "proj-1", "requested_capabilities": ["text"],
-        "preferred_provider": "openai",
+        "preferred_provider": None,
     }
     queue.enqueue("model.tool", {"task_request": task_request})
     dispatched = WorkerDispatcher(queue, workers).dispatch_once("budgeted-host")
