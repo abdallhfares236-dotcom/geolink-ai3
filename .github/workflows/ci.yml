@@ -70,6 +70,7 @@ jobs:
           bash -n scripts/postgres_backup_loop.sh scripts/postgres_restore_rehearsal.sh
           docker compose -f docker-compose.cloud.yml config --quiet
           docker compose -f docker-compose.worker.yml config --quiet
+          docker compose -f docker-compose.planner.yml config --quiet
           docker compose -f docker-compose.cloud.yml -f docker-compose.selfhosted.yml config --quiet
       - name: Run offline and PostgreSQL integration test suite
         env:
