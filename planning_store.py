@@ -45,6 +45,12 @@ class PlanningStore(Protocol):
         scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
     ) -> None: ...
 
+    def record_plan_dispatch(
+        self, *, goal_id: str, revision: int, jobs: list[dict[str, str]],
+        status: str, event_id: str, details: dict[str, Any],
+        scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
+    ) -> None: ...
+
     def update_plan_status(
         self, *, goal_id: str, revision: int, status: str, event_id: str,
         details: dict[str, Any], scheduler_name: str, scheduler_owner_id: str,
@@ -96,7 +102,7 @@ def require_planning_store(value: Any) -> PlanningStore:
     required = (
         "create_goal", "get_goal", "publish_revision",
         "get_plan_jobs", "get_completed_steps", "record_plan_jobs",
-        "update_plan_status", "list_goals", "append_event", "list_events",
+        "record_plan_dispatch", "update_plan_status", "list_goals", "append_event", "list_events",
         "acquire_scheduler_lease", "renew_scheduler_lease",
         "release_scheduler_lease", "enqueue_outbox", "claim_outbox",
         "mark_outbox_delivered", "close",
