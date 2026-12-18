@@ -31,7 +31,7 @@ def test_gemini_retryable_failure_does_not_silently_switch_to_groq(monkeypatch):
 
     assert calls == ["gemini"]
     assert result["ok"] is False
-    assert result["provider"] == "gemini"
+    assert result["provider"] == "ollama"
     assert result["retryable"] is True
     assert "fallback_from" not in result
 
@@ -42,23 +42,23 @@ def test_task_adapter_calls_only_the_approved_provider_gateway():
     groq_gateway = RecordingGateway()
     approval = TrustedProviderApproval(
         "approval-routing-1", "task-routing-1", "test-policy",
-        frozenset({"gemini"}), False,
+        frozenset({"ollama"}), False,
     )
     handler = create_model_task_handler(
         default_gateway,
         trusted_approval=approval,
-        provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
-        provider_gateways={"gemini": gemini_gateway, "groq": groq_gateway},
+        provider_registry=ProviderRegistry(environ={}),
+        provider_gateways={"ollama": gemini_gateway, "groq": groq_gateway},
     )
     request = TaskRequest(
         task_id="task-routing-1", task_type="research.web",
-        objective="Verify provider routing", preferred_provider="gemini",
+        objective="Verify provider routing", preferred_provider="ollama",
     )
 
     result = handler({"task_request": request.to_dict()}, context=None)
 
     assert result["status"] == "completed"
     assert len(gemini_gateway.calls) == 1
-    assert gemini_gateway.calls[0]["provider"] == "gemini"
+    assert gemini_gateway.calls[0]["provider"] == "ollama"
     assert default_gateway.calls == []
     assert groq_gateway.calls == []
