@@ -21,7 +21,8 @@ class ModelToolLoop:
 
     def run(self, generate: Callable[[list[dict[str, Any]], int], dict[str, Any]],
             initial_messages: list[dict[str, Any]], *, actor_role: str,
-            approval_request_id: str | None = None, actor_id: str | None = None) -> dict[str, Any]:
+            approval_request_id: str | None = None, actor_id: str | None = None,
+            idempotency_namespace: str | None = None) -> dict[str, Any]:
         if not callable(generate) or not isinstance(initial_messages, list):
             raise ToolLoopError("loop.invalid_input")
         messages = list(initial_messages)
@@ -49,7 +50,8 @@ class ModelToolLoop:
                 try:
                     call, result = self.interop.dispatch(
                         self.execution_engine, raw, actor_role=actor_role,
-                        approval_request_id=approval_request_id, actor_id=actor_id)
+                        approval_request_id=approval_request_id, actor_id=actor_id,
+                        idempotency_namespace=idempotency_namespace)
                     output = self.interop.format_result(call, result)
                 except Exception:
                     raise ToolLoopError("loop.tool_dispatch_failed") from None
