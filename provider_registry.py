@@ -47,6 +47,8 @@ class ProviderRegistry:
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",)),
         ProviderCapability("anthropic", "claude-haiku-4-5-20251001", "https", ("ANTHROPIC_API_KEY",)),
         ProviderCapability("huggingface", "explicit-model:provider", "https", ("HF_TOKEN",)),
+        # Credentialed route remains approval-gated; ModelGateway enforces :free IDs.
+        ProviderCapability("openrouter", "explicit-model:free", "https", ("OPENROUTER_API_KEY",)),
     )
 
     def __init__(self, environ=None) -> None:
