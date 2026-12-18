@@ -153,10 +153,14 @@ class A2AClient:
             raise A2AError("a2a.invalid_message_id")
         if not isinstance(message, dict):
             raise A2AError("a2a.invalid_message")
+        message_payload = dict(message)
+        message_payload.setdefault("messageId", message_id)
+        if message_payload.get("role") not in {"user", "agent"} or not isinstance(message_payload.get("parts"), list):
+            raise A2AError("a2a.invalid_message_shape")
         return self._request(
             self._endpoint(), method="POST",
             payload={"jsonrpc": "2.0", "id": message_id,
-                     "method": self._method("message/send", "SendMessage"), "params": {"message": message}},
+                     "method": self._method("message/send", "SendMessage"), "params": {"message": message_payload}},
             idempotency_key=message_id,
         )
 
