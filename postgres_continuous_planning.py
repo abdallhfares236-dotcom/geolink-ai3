@@ -189,6 +189,24 @@ class PostgreSQLContinuousPlanningEngine:
             for item in scheduled
         ]
         refreshed = self._snapshot(goal_id, plan, revision)
+        refreshed_steps = {
+            step["step_id"]: step for step in refreshed["steps"]
+        }
+        for item in scheduled:
+            state = refreshed_steps[item["step_id"]]
+            state["job_id"] = item["job"]["id"]
+            state["status"] = item["job"]["status"]
+        statuses = [step["status"] for step in refreshed["steps"]]
+        if all(status == "completed" for status in statuses):
+            refreshed["status"] = "completed"
+        elif any(status in {"failed", "missing", "blocked"} for status in statuses):
+            refreshed["status"] = "blocked"
+        elif any(status == "running" for status in statuses):
+            refreshed["status"] = "running"
+        elif any(status == "queued" for status in statuses):
+            refreshed["status"] = "queued"
+        else:
+            refreshed["status"] = "pending"
         self.state_store.record_plan_dispatch(
             goal_id=goal_id,
             revision=revision,
