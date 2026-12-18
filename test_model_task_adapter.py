@@ -82,6 +82,18 @@ def test_task_contract_rejects_invalid_model_names(model_name):
         )
 
 
+def test_openrouter_provider_and_free_model_id_are_valid_task_fields():
+    request = TaskRequest(
+        task_id="task-openrouter-1",
+        task_type="research.web",
+        objective="Use an explicitly selected free model",
+        preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    )
+    assert request.to_dict()["preferred_provider"] == "openrouter"
+    assert request.to_dict()["model_name"] == "openai/gpt-oss-20b:free"
+
+
 def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
     handler = create_model_task_handler(
