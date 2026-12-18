@@ -608,3 +608,71 @@ def test_trusted_paid_approval_without_budget_dependencies_is_rejected(tmp_path,
         build_default_service()
     assert not (tmp_path / "no-budget-jobs.sqlite3").exists()
     assert not (tmp_path / "no-budget-usage.sqlite3").exists()
+
+
+def test_default_worker_executes_explicitly_approved_openrouter_free_model_without_budget(tmp_path, monkeypatch):
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "Approved free-only test result",
+                "provider": "openrouter", "model": "openai/gpt-oss-20b:free",
+                "is_mock": False,
+            }
+
+    import worker_service
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "openrouter-free-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "openrouter-free-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "openrouter-free-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-openrouter-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-openrouter-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "openrouter-free-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "openrouter")
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="openrouter-free-task", task_type="ai.task",
+        objective="Use a free-only model route", preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "openrouter"
+    assert fake.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+    assert not (tmp_path / "openrouter-free-budget.sqlite3").exists()
+
+
+def test_default_worker_rejects_openrouter_free_route_without_free_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "openrouter-no-approval.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "openrouter-no-approval-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "configured-test-value")
+    monkeypatch.delenv("GEOLINK_ALLOW_FREE_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="openrouter-no-approval-task", task_type="ai.task",
+        objective="Must be denied", preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_failed"] == 1
