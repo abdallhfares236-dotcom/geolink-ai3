@@ -7,6 +7,7 @@ persists credentials and never follows redirects across origins.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +29,7 @@ class A2AClient:
 
     def __init__(self, base_url: str, *, bearer_token: str | None = None,
                  token_provider: Callable[[], str] | None = None,
+                 api_key: str | None = None, api_key_header: str | None = None,
                  timeout: float = 10.0, max_response_bytes: int = 1_000_000):
         parsed = urllib.parse.urlsplit(base_url)
         if parsed.scheme != "https" and not (
@@ -36,8 +38,18 @@ class A2AClient:
             raise A2AError("a2a.insecure_endpoint")
         if not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
             raise A2AError("a2a.invalid_endpoint")
-        if bearer_token is not None and token_provider is not None:
+        auth_sources = sum(value is not None for value in (bearer_token, token_provider, api_key))
+        if auth_sources > 1:
             raise A2AError("a2a.choose_one_auth_source")
+        if api_key is not None:
+            if not isinstance(api_key, str) or not api_key.strip() or "\r" in api_key or "\n" in api_key:
+                raise A2AError("a2a.invalid_api_key")
+            if not isinstance(api_key_header, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}", api_key_header):
+                raise A2AError("a2a.invalid_api_key_header")
+        elif api_key_header is not None:
+            raise A2AError("a2a.api_key_header_without_key")
+        self.api_key = api_key.strip() if api_key else None
+        self.api_key_header = api_key_header
         self.base_url = base_url.rstrip("/")
         self.bearer_token = self._validate_token(bearer_token) if bearer_token is not None else None
         if token_provider is not None and not callable(token_provider):
@@ -68,6 +80,8 @@ class A2AClient:
         token = self.token_provider() if self.token_provider else self.bearer_token
         if token is not None:
             headers["Authorization"] = "Bearer " + self._validate_token(token)
+        if self.api_key is not None and self.api_key_header is not None:
+            headers[self.api_key_header] = self.api_key
         if idempotency_key is not None:
             if not isinstance(idempotency_key, str) or not idempotency_key or len(idempotency_key) > 128:
                 raise A2AError("a2a.invalid_idempotency_key")
@@ -135,7 +149,15 @@ class A2AClient:
                 raise A2AError("a2a.invalid_security_requirement")
             for name in requirement:
                 scheme = schemes[name]
-                if not isinstance(scheme, dict) or not any(
+                if not isinstance(scheme, dict):
+                    raise A2AError("a2a.unsupported_auth_scheme")
+                api_scheme = scheme.get("apiKeySecurityScheme")
+                if api_scheme is not None:
+                    if not isinstance(api_scheme, dict) or api_scheme.get("in") != "header" or not isinstance(api_scheme.get("name"), str):
+                        raise A2AError("a2a.unsupported_api_key_scheme")
+                    if self.api_key_header != api_scheme["name"]:
+                        raise A2AError("a2a.api_key_header_mismatch")
+                elif not any(
                     kind in scheme for kind in ("httpAuthSecurityScheme", "oauth2SecurityScheme",
                                                 "openIdConnectSecurityScheme")
                 ):
@@ -151,7 +173,7 @@ class A2AClient:
     def _endpoint(self) -> str:
         if self.agent_card is None:
             self.discover()
-        if self.security_requirements and self.bearer_token is None and self.token_provider is None:
+        if self.security_requirements and self.bearer_token is None and self.token_provider is None and self.api_key is None:
             raise A2AError("a2a.auth_required")
         return self.endpoint_url or self.agent_card["url"]
 
