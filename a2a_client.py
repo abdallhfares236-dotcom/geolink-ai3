@@ -47,6 +47,9 @@ class A2AClient:
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
         self._opener = urllib.request.build_opener(_NoRedirect())
         self.agent_card: dict[str, Any] | None = None
+        self.endpoint_url: str | None = None
+        self.protocol_version = "0.2"
+        self.security_requirements: list[dict[str, Any]] = []
 
     @staticmethod
     def _validate_token(token: Any) -> str:
@@ -96,9 +99,26 @@ class A2AClient:
 
     def discover(self) -> dict[str, Any]:
         card = self._request(self.base_url + "/.well-known/agent-card.json")
-        if not isinstance(card.get("name"), str) or not isinstance(card.get("url"), str):
+        if not isinstance(card.get("name"), str):
             raise A2AError("a2a.invalid_agent_card")
-        endpoint = urllib.parse.urlsplit(card["url"])
+        interfaces = card.get("supportedInterfaces")
+        if isinstance(interfaces, list) and interfaces:
+            selected = next((item for item in interfaces
+                             if isinstance(item, dict)
+                             and str(item.get("protocolBinding", "")).lower() in {"jsonrpc", "json-rpc"}), None)
+            if selected is None or not isinstance(selected.get("url"), str):
+                raise A2AError("a2a.no_supported_jsonrpc_interface")
+            endpoint_url = selected["url"]
+            version = selected.get("protocolVersion", "1.0")
+            if not isinstance(version, str):
+                raise A2AError("a2a.invalid_protocol_version")
+            self.protocol_version = version
+        else:
+            endpoint_url = card.get("url")
+            if not isinstance(endpoint_url, str):
+                raise A2AError("a2a.invalid_agent_card")
+            self.protocol_version = "0.2"
+        endpoint = urllib.parse.urlsplit(endpoint_url)
         origin = urllib.parse.urlsplit(self.base_url)
         if (endpoint.scheme != origin.scheme or endpoint.netloc != origin.netloc
                 or endpoint.username or endpoint.password or endpoint.fragment):
@@ -106,13 +126,27 @@ class A2AClient:
         skills = card.get("skills", [])
         if not isinstance(skills, list) or len(skills) > 200:
             raise A2AError("a2a.invalid_skills")
+        security = card.get("security", [])
+        schemes = card.get("securitySchemes", {})
+        if not isinstance(security, list) or not isinstance(schemes, dict):
+            raise A2AError("a2a.invalid_security_declaration")
+        for requirement in security:
+            if not isinstance(requirement, dict) or any(name not in schemes for name in requirement):
+                raise A2AError("a2a.invalid_security_requirement")
+        self.security_requirements = security
+        self.endpoint_url = endpoint_url
         self.agent_card = card
         return card
 
     def _endpoint(self) -> str:
         if self.agent_card is None:
             self.discover()
-        return self.agent_card["url"]
+        if self.security_requirements and self.bearer_token is None and self.token_provider is None:
+            raise A2AError("a2a.auth_required")
+        return self.endpoint_url or self.agent_card["url"]
+
+    def _method(self, legacy: str, current: str) -> str:
+        return current if self.protocol_version.split(".", 1)[0] == "1" else legacy
 
     def send_message(self, message: dict[str, Any], *, message_id: str) -> dict[str, Any]:
         if not isinstance(message_id, str) or not message_id or len(message_id) > 128:
@@ -122,7 +156,7 @@ class A2AClient:
         return self._request(
             self._endpoint(), method="POST",
             payload={"jsonrpc": "2.0", "id": message_id,
-                     "method": "message/send", "params": {"message": message}},
+                     "method": self._method("message/send", "SendMessage"), "params": {"message": message}},
             idempotency_key=message_id,
         )
 
@@ -137,14 +171,14 @@ class A2AClient:
         if isinstance(history_length, bool) or not isinstance(history_length, int) or not 0 <= history_length <= 100:
             raise A2AError("a2a.invalid_history_length")
         return self._request(self._endpoint(), method="POST", payload={
-            "jsonrpc": "2.0", "id": "get-" + task_id[:100], "method": "tasks/get",
+            "jsonrpc": "2.0", "id": "get-" + task_id[:100], "method": self._method("tasks/get", "GetTask"),
             "params": {"id": task_id, "historyLength": history_length},
         })
 
     def cancel_task(self, task_id: str) -> dict[str, Any]:
         task_id = self._task_id(task_id)
         return self._request(self._endpoint(), method="POST", payload={
-            "jsonrpc": "2.0", "id": "cancel-" + task_id[:90], "method": "tasks/cancel",
+            "jsonrpc": "2.0", "id": "cancel-" + task_id[:90], "method": self._method("tasks/cancel", "CancelTask"),
             "params": {"id": task_id},
         }, idempotency_key="cancel:" + task_id)
 
@@ -170,6 +204,8 @@ class A2AClient:
                 raise A2AError("a2a.invalid_task_snapshot")
             state = ((task.get("status") or {}).get("state")
                      if isinstance(task.get("status"), dict) else task.get("state"))
+            if isinstance(state, str) and state.startswith("TASK_STATE_"):
+                state = state[len("TASK_STATE_"):].lower()
             fingerprint = json.dumps(task, sort_keys=True, ensure_ascii=False, default=str)
             if fingerprint != previous:
                 updates.append(task)
