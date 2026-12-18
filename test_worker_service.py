@@ -739,3 +739,18 @@ def test_free_only_worker_can_resolve_approval_per_task_without_budget():
     )
     assert result["status"] == "completed"
     assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+
+
+def test_service_stops_after_a_bounded_runtime(tmp_path):
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    stats = service.run_forever(max_runtime_seconds=1)
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_runtime"
+    assert stats["processed_tasks"] == 0
+    assert stats["duration_seconds"] >= 1
+
+
+def test_service_rejects_invalid_runtime_limit(tmp_path):
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    with pytest.raises(ValueError, match="between 1 and 21600"):
+        service.run_forever(max_runtime_seconds=0.5)
