@@ -23,6 +23,11 @@ class ProviderCapability:
     credential_env: tuple[str, ...] = ()
     local_only: bool = False
     text_generation: bool = True
+    billing_mode: str = "none"
+
+    @property
+    def requires_budget(self) -> bool:
+        return self.billing_mode == "paid"
 
     @property
     def requires_credential(self) -> bool:
@@ -41,14 +46,14 @@ class ProviderRegistry:
         ProviderCapability("local", "local-model", "in-process", local_only=True),
         ProviderCapability("offline", "offline-model", "in-process", local_only=True),
         ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
-        ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
-        ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",)),
-        ProviderCapability("groq", "openai/gpt-oss-120b", "https", ("GROQ_API_KEY",)),
-        ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",)),
-        ProviderCapability("anthropic", "claude-haiku-4-5-20251001", "https", ("ANTHROPIC_API_KEY",)),
-        ProviderCapability("huggingface", "explicit-model:provider", "https", ("HF_TOKEN",)),
+        ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), billing_mode="paid"),
+        ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",), billing_mode="paid"),
+        ProviderCapability("groq", "openai/gpt-oss-120b", "https", ("GROQ_API_KEY",), billing_mode="paid"),
+        ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",), billing_mode="paid"),
+        ProviderCapability("anthropic", "claude-haiku-4-5-20251001", "https", ("ANTHROPIC_API_KEY",), billing_mode="paid"),
+        ProviderCapability("huggingface", "explicit-model:provider", "https", ("HF_TOKEN",), billing_mode="paid"),
         # Credentialed route remains approval-gated; ModelGateway enforces :free IDs.
-        ProviderCapability("openrouter", "explicit-model:free", "https", ("OPENROUTER_API_KEY",)),
+        ProviderCapability("openrouter", "explicit-model:free", "https", ("OPENROUTER_API_KEY",), billing_mode="free_only"),
     )
 
     def __init__(self, environ=None) -> None:
@@ -77,6 +82,8 @@ class ProviderRegistry:
         *,
         allowed_providers: Iterable[str] | None = None,
         allow_paid_calls: bool = False,
+        allow_free_calls: bool = False,
+        model_name: str | None = None,
     ) -> ProviderCapability:
         """Resolve one explicit task choice; default safely to mock.
 
@@ -84,8 +91,8 @@ class ProviderRegistry:
         explicit allowlist containing that provider. No silent paid fallback
         or credential-dependent provider switching is performed.
         """
-        if not isinstance(allow_paid_calls, bool):
-            raise ProviderPolicyError("allow_paid_calls must be boolean")
+        if not isinstance(allow_paid_calls, bool) or not isinstance(allow_free_calls, bool):
+            raise ProviderPolicyError("provider approvals must be boolean")
         if not isinstance(preferred_provider, str) or not preferred_provider.strip():
             raise ProviderPolicyError("preferred provider must be a non-empty string")
         selected = preferred_provider.strip().lower()
@@ -104,7 +111,17 @@ class ProviderRegistry:
             if any(not _PROVIDER_ID.fullmatch(item) for item in allowed):
                 raise ProviderPolicyError("allowed_providers contains an invalid provider id")
 
-        if capability.requires_credential:
+        if capability.billing_mode == "free_only":
+            if not allow_free_calls:
+                raise ProviderPolicyError("free provider calls are not authorized")
+            if allowed is None or selected not in allowed:
+                raise ProviderPolicyError("free provider must be explicitly allowlisted for this task")
+            if (not isinstance(model_name, str) or not model_name.strip().endswith(":free")
+                    or model_name.strip() == "explicit-model:free"):
+                raise ProviderPolicyError("free provider requires an explicit :free model id")
+            if not self.is_configured(selected):
+                raise ProviderPolicyError("provider credentials are not configured")
+        elif capability.requires_credential:
             if not allow_paid_calls:
                 raise ProviderPolicyError("paid provider calls are not authorized")
             if allowed is None or selected not in allowed:
