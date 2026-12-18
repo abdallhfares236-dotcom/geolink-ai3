@@ -1,3 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+
 from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
 from continuous_planning import ContinuousPlanningEngine
 from task_queue import SQLiteTaskQueue
@@ -220,3 +224,44 @@ def test_advance_defers_replan_until_other_revision_jobs_are_terminal(tmp_path):
     assert recovered["revision"] == 2
     assert [step["status"] for step in recovered["steps"]] == ["queued", "completed"]
     assert len(queue.list_jobs()) == 3
+
+
+
+def test_concurrent_dispatch_calls_are_serialized_per_engine_instance(tmp_path):
+    _, engine = _engine(tmp_path)
+
+    def wide_builder(objective, context):
+        return tuple(
+            TeamPlanStep(f"step_{index}", "worker_a", "work.task",
+                         {"objective": objective, "index": index})
+            for index in range(6)
+        )
+
+    engine.create_goal("goal_threaded", "Serialize planner transitions",
+                       "core_team", wide_builder)
+    original_snapshot = engine._snapshot
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    def observed_snapshot(*args, **kwargs):
+        nonlocal active, max_active
+        with guard:
+            active += 1
+            max_active = max(max_active, active)
+        try:
+            time.sleep(0.04)
+            return original_snapshot(*args, **kwargs)
+        finally:
+            with guard:
+                active -= 1
+
+    engine._snapshot = observed_snapshot
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _: engine.dispatch_ready("goal_threaded"),
+            range(2),
+        ))
+
+    assert max_active == 1
+    assert all(result["goal_id"] == "goal_threaded" for result in results)

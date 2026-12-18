@@ -10,11 +10,27 @@ import json
 from contextlib import closing
 import re
 import sqlite3
+import threading
 import time
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from agent_team_manager import AgentTeamManager, TeamPlan, TeamPlanStep
+
+
+def _serialize_transition(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Serialize state-changing planner operations within one control-plane process.
+
+    This lock protects threads sharing one engine instance. It is deliberately not
+    presented as a distributed lock: multiple hosts still require shared PostgreSQL
+    planning metadata and a database-backed planner lease before concurrent operation.
+    """
+    @wraps(method)
+    def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with self._transition_lock:
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 class PlanningError(RuntimeError):
@@ -45,6 +61,9 @@ class ContinuousPlanningEngine:
         self.manager = manager
         self.queue = manager.queue
         self.database_path = database_path
+        # Prevent overlapping snapshots/dispatch/replan transitions from threads
+        # sharing this control-plane instance. RLock permits nested transitions.
+        self._transition_lock = threading.RLock()
         Path(database_path).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
@@ -142,6 +161,7 @@ class ContinuousPlanningEngine:
             (goal_id, revision, event_type, safe, time.time()),
         )
 
+    @_serialize_transition
     def create_goal(self, goal_id: str, objective: str, team_id: str, builder: PlanBuilder) -> dict[str, Any]:
         goal_id = self._goal_id(goal_id)
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000:
@@ -235,6 +255,7 @@ class ContinuousPlanningEngine:
                     {"step_id": s.step_id, **states[s.step_id]} for s in plan.steps
                 ]}
 
+    @_serialize_transition
     def dispatch_ready(self, goal_id: str, *, max_parallel_steps: int = 4) -> dict[str, Any]:
         goal_id = self._goal_id(goal_id)
         if (not isinstance(max_parallel_steps, int) or isinstance(max_parallel_steps, bool)
@@ -275,6 +296,7 @@ class ContinuousPlanningEngine:
             conn.commit()
         return refreshed
 
+    @_serialize_transition
     def replan(self, goal_id: str, builder: PlanBuilder, *, reason: str) -> dict[str, Any]:
         goal_id = self._goal_id(goal_id)
         if not callable(builder) or not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
@@ -329,6 +351,7 @@ class ContinuousPlanningEngine:
             conn.commit()
         return self.dispatch_ready(goal_id)
 
+    @_serialize_transition
     def advance(self, goal_id: str, builder: PlanBuilder) -> dict[str, Any]:
         """Refresh queue evidence and replan only after prior revision work is quiescent.
 
@@ -371,6 +394,7 @@ class ContinuousPlanningEngine:
             rows = conn.execute(query, (safe_limit,)).fetchall()
         return [dict(row) for row in rows]
 
+    @_serialize_transition
     def advance_all(self, builder: PlanBuilder, *, max_goals: int = 20) -> dict[str, Any]:
         """Run one bounded planning cycle across active goals; suitable for a scheduler."""
         if not callable(builder):
