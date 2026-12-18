@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import selectors
 import subprocess
 import time
@@ -186,6 +187,7 @@ class MCPClient:
         self.initialized = False
         self._proposed_tools: set[str] = set()
         self._approved_tools: set[str] = set()
+        self._tool_proposals: dict[str, dict[str, Any]] = {}
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         request_id = self._next_id
@@ -224,6 +226,7 @@ class MCPClient:
         proposals = []
         self._proposed_tools = set()
         self._approved_tools.clear()
+        self._tool_proposals = {}
         for item in tools:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 continue
@@ -231,10 +234,12 @@ class MCPClient:
             if not isinstance(schema, dict) or schema.get("type") != "object":
                 continue
             self._proposed_tools.add(item["name"])
-            proposals.append({
+            proposal = {
                 "name": item["name"], "description": str(item.get("description", ""))[:2000],
                 "input_schema": schema, "status": "quarantined_review_required",
-            })
+            }
+            self._tool_proposals[item["name"]] = proposal
+            proposals.append(proposal)
         return proposals
 
     def approve_tool(self, name: str) -> None:
@@ -259,3 +264,48 @@ class MCPClient:
         close = getattr(self.transport, "close", None)
         if callable(close):
             close()
+
+
+class MCPToolBridge:
+    """Expose explicitly approved remote MCP tools through the local governed registry."""
+
+    def __init__(self, client: MCPClient, registry: Any, *, server_id: str):
+        from tool_runtime import ToolRegistry
+        if not isinstance(client, MCPClient) or not isinstance(registry, ToolRegistry):
+            raise TypeError("MCPToolBridge requires MCPClient and ToolRegistry")
+        if not isinstance(server_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,23}", server_id):
+            raise ValueError("server_id must be a short lowercase slug")
+        self.client = client
+        self.registry = registry
+        self.server_id = server_id
+
+    def register_approved_tool(self, remote_name: str) -> str:
+        from tool_runtime import ToolDefinition
+        if remote_name not in self.client._approved_tools:
+            raise MCPError("mcp.tool_not_approved")
+        proposal = self.client._tool_proposals.get(remote_name)
+        if not isinstance(proposal, dict):
+            raise MCPError("mcp.tool_not_proposed")
+        safe_name = re.sub(r"[^a-z0-9_.-]+", "-", remote_name.lower()).strip("-.")
+        digest = __import__("hashlib").sha256(remote_name.encode("utf-8")).hexdigest()[:8]
+        local_name = f"mcp.{self.server_id}.{safe_name}"
+        if len(local_name) > 64:
+            local_name = f"mcp.{self.server_id}.{safe_name[:40]}.{digest}"
+        schema = proposal["input_schema"]
+        definition = ToolDefinition(
+            name=local_name,
+            description=f"MCP {self.server_id} remote tool {remote_name}: {proposal['description'] or 'Reviewed remote tool'}",
+            input_schema=schema,
+            permission="execute_safe",
+            requires_approval=True,
+            idempotent=False,
+        )
+
+        def handler(**arguments: Any) -> dict[str, Any]:
+            return self.client.call_tool(remote_name, arguments)
+
+        try:
+            self.registry.register(definition, handler=handler)
+        except (TypeError, ValueError):
+            raise MCPError("mcp.local_tool_registration_failed") from None
+        return local_name
