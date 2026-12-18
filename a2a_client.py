@@ -1,6 +1,5 @@
-"""A2A client with authenticated message send, task polling, updates and cancellation.
+"""A2A client with authenticated task lifecycle, polling and bounded SSE updates.
 
-The client intentionally uses polling (tasks/get) rather than claiming SSE support.
 Authentication is injected by the trusted caller; this module never discovers or
 persists credentials and never follows redirects across origins.
 """
@@ -296,18 +295,46 @@ class A2AClient:
                         if not isinstance(event, dict) or "error" in event:
                             raise A2AError("a2a.remote_task_stream_error")
                         result = event.get("result", event)
-                        task = result.get("task", result) if isinstance(result, dict) else None
-                        if not isinstance(task, dict):
-                            raise A2AError("a2a.invalid_task_snapshot")
-                        updates.append(task)
+                        if not isinstance(result, dict):
+                            raise A2AError("a2a.invalid_stream_response")
+                        # A2A 1.0 StreamResponse is a one-of Task, statusUpdate,
+                        # or artifactUpdate. Retain compatibility with early
+                        # implementations that emitted the Task directly.
+                        variants = [key for key in ("task", "statusUpdate", "artifactUpdate")
+                                    if key in result]
+                        if variants:
+                            if len(variants) != 1:
+                                raise A2AError("a2a.invalid_stream_response")
+                            kind = variants[0]
+                            item = result[kind]
+                            if not isinstance(item, dict):
+                                raise A2AError("a2a.invalid_stream_response")
+                            update = {kind: item}
+                            if kind == "task":
+                                last = item
+                            elif kind == "statusUpdate":
+                                status = item.get("status")
+                                if not isinstance(status, dict):
+                                    raise A2AError("a2a.invalid_stream_response")
+                                state = status.get("state")
+                            else:
+                                state = None
+                        elif isinstance(result.get("id"), str) and isinstance(result.get("status"), dict):
+                            # Compatibility form: bare Task object.
+                            last = result
+                            update = result
+                            state = result["status"].get("state")
+                        else:
+                            raise A2AError("a2a.invalid_stream_response")
+                        updates.append(update)
                         if on_update:
-                            on_update(task)
-                        state = ((task.get("status") or {}).get("state")
-                                 if isinstance(task.get("status"), dict) else task.get("state"))
+                            on_update(update)
+                        if kind == "task" if variants else isinstance(result.get("status"), dict):
+                            state = item.get("status", {}).get("state") if variants else result.get("status", {}).get("state")
                         if isinstance(state, str) and state.startswith("TASK_STATE_"):
                             state = state[len("TASK_STATE_"):].lower()
                         if state in self.TERMINAL_STATES:
-                            return {"status": state, "task": task, "updates": updates}
+                            return {"status": state, "task": last, "updates": updates}
                     elif line.startswith(b"data:"):
                         data_lines.append(line[5:].strip())
         except A2AError:
