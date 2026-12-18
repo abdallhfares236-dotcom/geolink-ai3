@@ -671,3 +671,19 @@ def test_durable_consensus_rehydrates_from_postgres_multi_host_queue(pg_engine):
     assert result["status"] == "approved"
     assert len(result["opinions"]) == 3
     assert set(result["evidence"]) == {"proposal:1", "review:1", "verify:1"}
+
+
+def test_paid_provider_worker_cannot_bypass_trusted_budgeted_registration():
+    from governed_model_tool_service import GovernedModelToolService
+    _, interop, engine = _stack()
+    service = GovernedModelToolService(
+        health_service=ProviderHealthService(environ={"OPENAI_API_KEY": "fake"}),
+        interop=interop, execution_engine=engine,
+        allowed_providers={"openai"}, capabilities_by_provider={"openai": {"text"}},
+        metrics_by_provider={"openai": {"quality": .8, "reliability": .8,
+            "capability_fit": 1, "latency_efficiency": .8, "economic_efficiency": .8}},
+        reserve_budget=lambda provider, model: {"reserved": True},
+        environ={"OPENAI_API_KEY": "fake"},
+    )
+    with pytest.raises(ValueError, match="register_budgeted_worker"):
+        service.register_worker(WorkerRegistry())
