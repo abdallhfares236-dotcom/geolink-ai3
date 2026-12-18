@@ -32,3 +32,17 @@ Use `--require-all` only when every selected provider is expected to be configur
 - No deployment, production migration or changes to `main`.
 
 For a complete live acceptance test, run this preflight first, then separately authorize one bounded generation/tool-call test per provider and one A2A/MCP lifecycle test per remote endpoint. Those latter tests may incur provider charges and must remain behind explicit task approvals and budget reservations.
+
+
+## GitHub Actions configuration
+
+For the hosted workflow, provider API credentials must be configured as GitHub Actions **Secrets** (repository or organization secrets available to this repository), using the exact names below:
+
+- `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `HF_TOKEN`.
+- A2A/MCP bearer credentials: `GEOLINK_A2A_BEARER_TOKEN`, `GEOLINK_MCP_BEARER_TOKEN`.
+
+A2A/MCP endpoint URLs may be configured either as Actions Secrets or as repository/organization Actions Variables, using the exact names `GEOLINK_A2A_BASE_URL` and `GEOLINK_MCP_ENDPOINT`. Bearer tokens and provider API keys must not be stored as Actions Variables.
+
+The current workflow does not bind a GitHub Environment. Environment-scoped secrets therefore will not be available unless the workflow job is explicitly assigned to that environment. A successful workflow with a provider reported as `not_configured` means the corresponding credential was not injected into that run; it does not test whether an unprovided key is valid.
+
+Never print, commit, or send secret values in logs, repository files, or chat.
