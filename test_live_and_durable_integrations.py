@@ -371,7 +371,7 @@ def test_oauth_client_credentials_caches_bearer_token_in_memory(monkeypatch):
 def test_governed_model_tool_service_routes_reserves_budget_and_runs_in_worker(monkeypatch, tmp_path):
     from governed_model_tool_service import GovernedModelToolService
     _, interop, engine = _stack()
-    env = {"OPENAI_API_KEY": "test-openai-key"}
+    env = {}
     health = ProviderHealthService(environ=env, timeout_seconds=1)
     requests = []
     responses = [
@@ -384,15 +384,15 @@ def test_governed_model_tool_service_routes_reserves_budget_and_runs_in_worker(m
     def fake_urlopen(request, timeout):
         requests.append((request.get_method(), request.full_url))
         if request.get_method() == "GET":
-            return FakeResponse({"data": []})
+            return FakeResponse({"models": []})
         return FakeResponse(responses.pop(0))
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     reservations = []
     settlements = []
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
-        allowed_providers={"openai"}, capabilities_by_provider={"openai": {"text"}},
-        metrics_by_provider={"openai": {"quality": .8, "reliability": .9,
+        allowed_providers={"ollama"}, capabilities_by_provider={"ollama": {"text"}},
+        metrics_by_provider={"ollama": {"quality": .8, "reliability": .9,
             "capability_fit": 1, "latency_efficiency": .8, "economic_efficiency": .7}},
         reserve_budget=lambda provider, model: reservations.append((provider, model)) or {"reservation": "r1"},
         settle_budget=lambda reservation, result: settlements.append((reservation, result is not None)),
@@ -402,13 +402,13 @@ def test_governed_model_tool_service_routes_reserves_budget_and_runs_in_worker(m
     service.register_worker(workers)
     queue = SQLiteTaskQueue(str(tmp_path / "model-tool-worker.sqlite3"))
     created = queue.enqueue("model.tool", {"messages": [{"role": "user", "content": "use a tool"}],
-                                            "preferred_provider": "openai"})
+                                            "preferred_provider": "ollama"})
     dispatched = WorkerDispatcher(queue, workers).dispatch_once("model-host")
     assert dispatched["status"] == "completed"
     assert dispatched["job"]["id"] == created["job"]["id"]
-    assert dispatched["job"]["result"]["provider"] == "openai"
+    assert dispatched["job"]["result"]["provider"] == "ollama"
     assert dispatched["job"]["result"]["result"]["response"]["text"] == "worker model finished"
-    assert reservations == [("openai", "gpt-4o-mini")]
+    assert reservations == [("ollama", "llama3.2")]
     assert settlements == [({"reservation": "r1"}, True)]
     assert len(requests) == 3
     assert requests[0][0] == "GET"
@@ -432,8 +432,15 @@ def test_governed_model_tool_service_denies_budget_before_model_post(monkeypatch
             "capability_fit": 1, "latency_efficiency": .8, "economic_efficiency": .8}},
         reserve_budget=lambda provider, model: None, environ=env,
     )
+    from provider_approval import TrustedProviderApproval
+    approval = TrustedProviderApproval(
+        approval_id="budget-check-approval", task_id="budget-check",
+        approved_by="operator", allowed_providers=frozenset({"openai"}),
+        allow_paid_calls=True,
+    )
     with pytest.raises(ModelToolServiceError, match="budget_denied"):
-        service.execute([{"role": "user", "content": "hello"}], actor_role="researcher")
+        service.execute([{"role": "user", "content": "hello"}], actor_role="researcher",
+                        trusted_approval=approval)
     assert methods == ["GET"]
 
 
