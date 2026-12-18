@@ -1,11 +1,17 @@
-"""Small A2A Agent Card discovery and task client with explicit trust boundaries."""
+"""A2A client with authenticated message send, task polling, updates and cancellation.
+
+The client intentionally uses polling (tasks/get) rather than claiming SSE support.
+Authentication is injected by the trusted caller; this module never discovers or
+persists credentials and never follows redirects across origins.
+"""
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Callable
 
 
 class A2AError(RuntimeError):
@@ -18,30 +24,52 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class A2AClient:
+    TERMINAL_STATES = frozenset({"completed", "failed", "canceled", "rejected"})
+
     def __init__(self, base_url: str, *, bearer_token: str | None = None,
+                 token_provider: Callable[[], str] | None = None,
                  timeout: float = 10.0, max_response_bytes: int = 1_000_000):
         parsed = urllib.parse.urlsplit(base_url)
         if parsed.scheme != "https" and not (
             parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         ):
             raise A2AError("a2a.insecure_endpoint")
-        if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+        if not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
             raise A2AError("a2a.invalid_endpoint")
+        if bearer_token is not None and token_provider is not None:
+            raise A2AError("a2a.choose_one_auth_source")
         self.base_url = base_url.rstrip("/")
-        if bearer_token is not None and (not isinstance(bearer_token, str) or "\r" in bearer_token or "\n" in bearer_token):
-            raise A2AError("a2a.invalid_bearer_token")
-        self.bearer_token = bearer_token
+        self.bearer_token = self._validate_token(bearer_token) if bearer_token is not None else None
+        if token_provider is not None and not callable(token_provider):
+            raise A2AError("a2a.invalid_token_provider")
+        self.token_provider = token_provider
         self.timeout = max(0.2, min(float(timeout), 30.0))
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
         self._opener = urllib.request.build_opener(_NoRedirect())
         self.agent_card: dict[str, Any] | None = None
 
+    @staticmethod
+    def _validate_token(token: Any) -> str:
+        if not isinstance(token, str) or not token.strip() or "\r" in token or "\n" in token:
+            raise A2AError("a2a.invalid_bearer_token")
+        return token.strip()
+
     def _request(self, url: str, *, method: str = "GET",
-                 payload: dict[str, Any] | None = None) -> dict[str, Any]:
+                 payload: dict[str, Any] | None = None,
+                 idempotency_key: str | None = None) -> dict[str, Any]:
+        target = urllib.parse.urlsplit(url)
+        origin = urllib.parse.urlsplit(self.base_url)
+        if target.scheme != origin.scheme or target.netloc != origin.netloc or target.username or target.password or target.fragment:
+            raise A2AError("a2a.request_origin_mismatch")
         headers = {"Accept": "application/json"}
+        token = self.token_provider() if self.token_provider else self.bearer_token
+        if token is not None:
+            headers["Authorization"] = "Bearer " + self._validate_token(token)
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not idempotency_key or len(idempotency_key) > 128:
+                raise A2AError("a2a.invalid_idempotency_key")
+            headers["Idempotency-Key"] = idempotency_key
         data = None
-        if self.bearer_token:
-            headers["Authorization"] = "Bearer " + self.bearer_token
         if payload is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -56,10 +84,14 @@ class A2AClient:
             result = json.loads(raw.decode("utf-8"))
         except A2AError:
             raise
+        except urllib.error.HTTPError as exc:
+            raise A2AError(f"a2a.http_{exc.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError):
             raise A2AError("a2a.transport_failed") from None
         if not isinstance(result, dict) or "error" in result:
             raise A2AError("a2a.invalid_response")
+        if result.get("jsonrpc") == "2.0" and "result" not in result:
+            raise A2AError("a2a.missing_result")
         return result
 
     def discover(self) -> dict[str, Any]:
@@ -68,7 +100,8 @@ class A2AClient:
             raise A2AError("a2a.invalid_agent_card")
         endpoint = urllib.parse.urlsplit(card["url"])
         origin = urllib.parse.urlsplit(self.base_url)
-        if endpoint.scheme != origin.scheme or endpoint.netloc != origin.netloc:
+        if (endpoint.scheme != origin.scheme or endpoint.netloc != origin.netloc
+                or endpoint.username or endpoint.password or endpoint.fragment):
             raise A2AError("a2a.agent_endpoint_origin_mismatch")
         skills = card.get("skills", [])
         if not isinstance(skills, list) or len(skills) > 200:
@@ -76,16 +109,76 @@ class A2AClient:
         self.agent_card = card
         return card
 
-    def send_message(self, message: dict[str, Any], *, message_id: str) -> dict[str, Any]:
+    def _endpoint(self) -> str:
         if self.agent_card is None:
             self.discover()
+        return self.agent_card["url"]
+
+    def send_message(self, message: dict[str, Any], *, message_id: str) -> dict[str, Any]:
         if not isinstance(message_id, str) or not message_id or len(message_id) > 128:
             raise A2AError("a2a.invalid_message_id")
         if not isinstance(message, dict):
             raise A2AError("a2a.invalid_message")
-        # A2A JSON-RPC message/send envelope; the caller supplies authenticated identity.
         return self._request(
-            self.agent_card["url"], method="POST",
+            self._endpoint(), method="POST",
             payload={"jsonrpc": "2.0", "id": message_id,
                      "method": "message/send", "params": {"message": message}},
+            idempotency_key=message_id,
         )
+
+    @staticmethod
+    def _task_id(task_id: str) -> str:
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
+            raise A2AError("a2a.invalid_task_id")
+        return task_id.strip()
+
+    def get_task(self, task_id: str, *, history_length: int = 20) -> dict[str, Any]:
+        task_id = self._task_id(task_id)
+        if isinstance(history_length, bool) or not isinstance(history_length, int) or not 0 <= history_length <= 100:
+            raise A2AError("a2a.invalid_history_length")
+        return self._request(self._endpoint(), method="POST", payload={
+            "jsonrpc": "2.0", "id": "get-" + task_id[:100], "method": "tasks/get",
+            "params": {"id": task_id, "historyLength": history_length},
+        })
+
+    def cancel_task(self, task_id: str) -> dict[str, Any]:
+        task_id = self._task_id(task_id)
+        return self._request(self._endpoint(), method="POST", payload={
+            "jsonrpc": "2.0", "id": "cancel-" + task_id[:90], "method": "tasks/cancel",
+            "params": {"id": task_id},
+        }, idempotency_key="cancel:" + task_id)
+
+    def poll_task(self, task_id: str, *, interval_seconds: float = 2.0,
+                  timeout_seconds: float = 60.0, on_update: Callable[[dict[str, Any]], None] | None = None
+                  ) -> dict[str, Any]:
+        """Poll task state and emit each distinct snapshot until terminal or deadline."""
+        self._task_id(task_id)
+        if isinstance(interval_seconds, bool) or not 0.1 <= float(interval_seconds) <= 15:
+            raise A2AError("a2a.invalid_poll_interval")
+        if isinstance(timeout_seconds, bool) or not 0.1 <= float(timeout_seconds) <= 300:
+            raise A2AError("a2a.invalid_poll_timeout")
+        if on_update is not None and not callable(on_update):
+            raise A2AError("a2a.invalid_update_callback")
+        deadline = time.monotonic() + float(timeout_seconds)
+        updates: list[dict[str, Any]] = []
+        previous = None
+        while True:
+            snapshot = self.get_task(task_id)
+            result = snapshot.get("result", snapshot)
+            task = result.get("task", result) if isinstance(result, dict) else {}
+            if not isinstance(task, dict):
+                raise A2AError("a2a.invalid_task_snapshot")
+            state = ((task.get("status") or {}).get("state")
+                     if isinstance(task.get("status"), dict) else task.get("state"))
+            fingerprint = json.dumps(task, sort_keys=True, ensure_ascii=False, default=str)
+            if fingerprint != previous:
+                updates.append(task)
+                previous = fingerprint
+                if on_update:
+                    on_update(task)
+            if state in self.TERMINAL_STATES:
+                return {"status": state, "task": task, "updates": updates}
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {"status": "deadline_exceeded", "task": task, "updates": updates}
+            time.sleep(min(float(interval_seconds), remaining))
