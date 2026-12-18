@@ -104,7 +104,12 @@ class ToolInteropAdapter:
         """Normalize Gemini, OpenAI Responses, or Chat Completions call objects."""
         call_type = _read(raw_call, "type")
         function = _read(raw_call, "function")
-        if function is not None and (_read(raw_call, "tool_call_id") or call_type == "function"):
+        if call_type == "tool_use":
+            protocol = "anthropic"
+            name = _read(raw_call, "name")
+            arguments = _read(raw_call, "input", {})
+            call_id = _read(raw_call, "id")
+        elif function is not None and (_read(raw_call, "tool_call_id") or call_type == "function"):
             protocol = "openai_chat_completions"
             name = _read(function, "name")
             arguments = _read(function, "arguments", {})
@@ -161,6 +166,10 @@ class ToolInteropAdapter:
     def format_result(call: NormalizedToolCall, result: dict[str, Any]) -> dict[str, Any]:
         """Format a governed execution result for the originating model protocol."""
         payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        if call.protocol == "anthropic":
+            if not call.call_id:
+                raise ToolInteropError("Anthropic tool_use id is required for tool output")
+            return {"type": "tool_result", "tool_use_id": call.call_id, "content": payload}
         if call.protocol == "openai_responses":
             if not call.call_id:
                 raise ToolInteropError("OpenAI Responses call_id is required for tool output")
