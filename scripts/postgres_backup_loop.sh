@@ -22,8 +22,10 @@ while true; do
   trap 'rm -f "$temp"' EXIT
   pg_dump --format=custom --no-owner --no-acl --file="$temp"
   pg_restore --list "$temp" >/dev/null
+  checksum_temp="$final.sha256.tmp"
+  sha256sum "$temp" | awk '{print $1}' > "$checksum_temp"
   mv "$temp" "$final"
-  sha256sum "$final" > "$final.sha256"
+  mv "$checksum_temp" "$final.sha256"
   chmod 600 "$final" "$final.sha256"
   find "$BACKUP_DIR" -maxdepth 1 -type f -name 'geolink-*.dump' -mtime +"$RETENTION" -print0 |
     while IFS= read -r -d '' old; do rm -f "$old" "$old.sha256"; done
