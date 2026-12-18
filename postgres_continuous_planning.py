@@ -15,10 +15,8 @@ from uuid import uuid4
 
 from agent_team_manager import AgentTeamManager, TeamPlan, TeamPlanStep
 from continuous_planning import ContinuousPlanningEngine, PlanBuilder, PlanningError
-from postgres_institutional_state import (
-    InstitutionalStateConflict,
-    PostgreSQLInstitutionalStateStore,
-)
+from planning_store import PlanningStore, require_planning_store
+from postgres_institutional_state import InstitutionalStateConflict
 
 
 class PostgreSQLContinuousPlanningEngine:
@@ -32,7 +30,7 @@ class PostgreSQLContinuousPlanningEngine:
     def __init__(
         self,
         manager: AgentTeamManager,
-        state_store: PostgreSQLInstitutionalStateStore,
+        state_store: PlanningStore,
         *,
         scheduler_name: str = "continuous-planner",
         owner_id: str | None = None,
@@ -40,8 +38,7 @@ class PostgreSQLContinuousPlanningEngine:
     ) -> None:
         if not isinstance(manager, AgentTeamManager):
             raise TypeError("manager must be an AgentTeamManager")
-        if not isinstance(state_store, PostgreSQLInstitutionalStateStore):
-            raise TypeError("state_store must be a PostgreSQLInstitutionalStateStore")
+        state_store = require_planning_store(state_store)
         if not isinstance(scheduler_name, str) or not scheduler_name.strip():
             raise ValueError("scheduler_name is required")
         if owner_id is None:
