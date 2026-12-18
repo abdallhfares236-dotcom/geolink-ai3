@@ -48,7 +48,7 @@ GEOLINK_DB_PATH=data/geolink_jobs.sqlite3
 - `test_continuous_planning.py` يغطي الجذور والاعتماديات والتوازي المحدود وإعادة التخطيط وحفظ الإنجاز المثبت.
 - `test_model_plan_builder.py` يغطي مخطط JSON المقترح من النموذج ورفض البنى غير الموثوقة.
 - `test_planning_service.py` يغطي دورات التشغيل المتكررة وحدود الإعدادات.
-- `test_postgres_task_queue.py` و`test_postgres_budget_ledger.py` اختبارات تكامل حقيقية؛ تتخطى نفسها ما لم تضبط `GEOLINK_TEST_POSTGRES_URL` على قاعدة اختبار مخصصة قابلة لإنشاء/حذف schema فيها.
+- `test_postgres_task_queue.py` و`test_postgres_budget_ledger.py` و`test_postgres_planner_lease.py` اختبارات تكامل حقيقية؛ تتخطى نفسها ما لم تضبط `GEOLINK_TEST_POSTGRES_URL` على قاعدة اختبار مخصصة قابلة لإنشاء/حذف schema فيها.
 - لا تُعد اختبارات PostgreSQL ناجحة لمجرد أن الاختبارات تخطتها. يلزم تشغيلها على خدمة PostgreSQL فعلية قبل اعتماد التعدد متعدد الخوادم إنتاجياً.
 
 ## الحدود الحالية
@@ -67,3 +67,10 @@ planning control-plane process until goals, revisions, job mappings, completion
 evidence, and append-only events are moved to PostgreSQL and protected by a
 database-backed planner lease/fencing protocol. PostgreSQL queue workers may still run
 on multiple hosts independently of that single planner process.
+
+
+## PostgreSQL planner lease primitive
+
+يوفر `postgres_planner_lease.py` طبقة ملكية موزعة مستقلة باسم lease ثابت، باستخدام ساعة PostgreSQL وعمليات ذرية. كل استحواذ بعد انتهاء lease يزيد `fencing_token` رتيباً؛ لا يستطيع المالك القديم تجديد lease أو تحريره بعد انتقال الملكية. يجب أن يحتفظ المنسّق بالرمز ويعيد التحقق منه قبل كل انتقال حالة محمي.
+
+**تنبيه تكاملي مهم:** هذه الطبقة حالياً primitive مختبرة وليست موصولة بعد بـ`ContinuousPlanningEngine`. لذلك لا تفعّل تشغيل أكثر من منسّق واحد، ولا تجعل SQLite planning metadata متعددة المضيفين. الخطوة التالية هي نقل goals/revisions/job mappings/completion evidence/events إلى PostgreSQL، ثم إحاطة معاملات الانتقال والتحقق من fencing token داخل المعاملة نفسها. اختبارات lease تستخدم مخطط PostgreSQL معزولاً لكل حالة، ولا تنفذ أي migration إنتاجية.

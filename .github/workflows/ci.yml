@@ -11,10 +11,12 @@ on:
       - feature/distributed-agent-coordination-phase-3
       - feature/continuous-planning-postgres-model-teams
       - feature/planner-transition-serialization-v1
+      - feature/postgres-planner-lease-fencing-v1
   pull_request:
     branches:
       - main
       - feature/continuous-planning-postgres-model-teams
+      - feature/postgres-planner-lease-fencing-v1
   workflow_dispatch:
 
 permissions:
