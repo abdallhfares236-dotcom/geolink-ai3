@@ -49,7 +49,7 @@ def test_mcp_discovers_quarantined_tools_and_calls_only_explicit_names():
         client.call_tool("search.web", {"q": "again"})
     assert [call["method"] for call in transport.calls] == [
         "initialize", "notifications/initialized", "tools/list",
-        "tools/call",
+        "tools/call", "tools/list",
     ]
 
 
