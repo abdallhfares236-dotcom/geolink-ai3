@@ -209,3 +209,24 @@ def test_gateway_requires_pinned_huggingface_provider(monkeypatch):
     assert result["ok"] is True
     assert result["text"] == "HF gateway"
     assert calls == ["https://router.huggingface.co/v1/chat/completions"]
+
+ 
+def test_openrouter_requires_explicit_free_model_before_network(monkeypatch):
+    calls = []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    def fake_urlopen(request, timeout=25.0):
+        calls.append(request)
+        return FakeResponse({"choices": [{"message": {"content": "free route"}}]})
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    gateway = ModelGateway(default_max_retries=1, backoff_base=0)
+    for model in (None, "openai/gpt-4o", "openrouter/auto", "example/model:paid"):
+        result = gateway.generate(prompt="test", provider="openrouter", model_name=model)
+        assert result["ok"] is False
+        assert result["attempts"] == 0
+    assert calls == []
+    result = gateway.generate(prompt="test", provider="openrouter",
+        model_name="meta-llama/llama-3.3-8b-instruct:free")
+    assert result["ok"] is True
+    assert result["provider"] == "openrouter"
+    assert result["model"].endswith(":free")
+    assert calls[0].full_url == "https://openrouter.ai/api/v1/chat/completions"
