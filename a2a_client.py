@@ -133,6 +133,16 @@ class A2AClient:
         for requirement in security:
             if not isinstance(requirement, dict) or any(name not in schemes for name in requirement):
                 raise A2AError("a2a.invalid_security_requirement")
+            for name in requirement:
+                scheme = schemes[name]
+                if not isinstance(scheme, dict) or not any(
+                    kind in scheme for kind in ("httpAuthSecurityScheme", "oauth2SecurityScheme",
+                                                "openIdConnectSecurityScheme")
+                ):
+                    raise A2AError("a2a.unsupported_auth_scheme")
+                http_auth = scheme.get("httpAuthSecurityScheme")
+                if isinstance(http_auth, dict) and str(http_auth.get("scheme", "")).lower() != "bearer":
+                    raise A2AError("a2a.unsupported_http_auth_scheme")
         self.security_requirements = security
         self.endpoint_url = endpoint_url
         self.agent_card = card
