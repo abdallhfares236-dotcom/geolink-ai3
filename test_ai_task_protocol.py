@@ -134,3 +134,24 @@ def test_validators_reject_non_mapping_inputs():
         validate_task_request("not a request")
     with pytest.raises(TypeError):
         validate_task_result("not a result")
+
+
+
+def test_task_request_model_name_round_trips_through_serialization():
+    request = TaskRequest(
+        task_id="task-model-route", task_type="ai.task",
+        objective="Route to an explicitly selected model",
+        preferred_provider="gemini", model_name="gemini-2.5-flash",
+    )
+    restored = validate_task_request(request.to_dict())
+    assert restored.model_name == "gemini-2.5-flash"
+    assert restored.to_dict()["model_name"] == "gemini-2.5-flash"
+
+
+@pytest.mark.parametrize("model_name", ["", "model name", "bad?query", "x" * 129])
+def test_task_request_rejects_invalid_model_names(model_name):
+    with pytest.raises(ValueError, match="model_name"):
+        TaskRequest(
+            task_id="task-model-invalid", task_type="ai.task",
+            objective="Reject invalid model id", model_name=model_name,
+        )
