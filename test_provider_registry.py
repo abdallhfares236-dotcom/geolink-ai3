@@ -160,3 +160,15 @@ def test_provider_capability_rejects_unknown_billing_modes():
         ProviderCapability("example", "model", "https", ("EXAMPLE_KEY",), billing_mode="unknown")
     with pytest.raises(ValueError, match="credential"):
         ProviderCapability("example", "model", "https", billing_mode="paid")
+
+
+
+def test_openrouter_rejects_malformed_model_ids_at_registry_boundary():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    for model in ("model with spaces:free", "model/with\\nnewline:free", "../unsafe:free", "x" * 129 + ":free"):
+        try:
+            registry.select("openrouter", model_name=model, allow_free_calls=True, allowed_providers={"openrouter"})
+        except ProviderPolicyError:
+            pass
+        else:
+            raise AssertionError("malformed model ID must be rejected before gateway access")
