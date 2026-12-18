@@ -57,6 +57,9 @@ class ProviderHealthService:
         elif provider == "gemini":
             url = base + "/v1beta/models?pageSize=1"
             headers = {"x-goog-api-key": key}
+        elif provider == "anthropic":
+            url = base + "/v1/models"
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
         else:
             url = base + "/v1/models"
             headers = {"Authorization": "Bearer " + key}
