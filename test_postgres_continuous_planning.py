@@ -13,6 +13,7 @@ from postgres_institutional_state import (
     InstitutionalStateConflict,
     PostgreSQLInstitutionalStateStore,
 )
+from planning_store import PlanningStore, require_planning_store
 from postgres_task_queue import PostgreSQLTaskQueue
 from worker_runtime import WorkerDefinition, WorkerRegistry
 
@@ -192,3 +193,9 @@ def test_postgres_planner_enforces_the_existing_max_parallel_limit(postgres_runt
     assert sum(step["status"] == "queued" for step in state["steps"]) == 4
     assert sum(step["status"] == "pending" for step in state["steps"]) == 1
     assert len(queue.list_jobs()) == 4
+
+
+def test_postgres_state_store_satisfies_the_expanded_planning_contract(postgres_runtime):
+    _, store, _ = postgres_runtime
+    assert isinstance(store, PlanningStore)
+    assert require_planning_store(store) is store
