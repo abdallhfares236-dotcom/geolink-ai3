@@ -94,3 +94,7 @@
 2. ثبّت الحزم المطلوبة:
    ```bash
    pip install -r requirements.txt
+
+## تكامل النماذج والأدوات متعدد البروتوكولات
+
+أُضيف `tool_interop.py` لتحويل تعريفات الأدوات المراجعة إلى صيغ OpenAI Responses وChat Completions وGemini، وتوحيد طلبات استدعاء الأدوات ثم إرجاع نتائجها بصيغة المزود الأصلي. جميع الطلبات تمر عبر `ToolExecutionEngine` ولا يستطيع النموذج استدعاء أداة غير مسجلة أو تجاوز RBAC والموافقات والتدقيق. هذا محول محلي لعقود الأدوات وليس بعدُ اتصال MCP بعيداً أو نقل A2A؛ التفاصيل والحدود والمراحل التالية في [docs/model-tool-interoperability.md](docs/model-tool-interoperability.md).

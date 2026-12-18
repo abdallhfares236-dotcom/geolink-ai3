@@ -55,15 +55,13 @@ def test_gateway_retries_transient_503(monkeypatch):
     assert calls["count"] == 3
 
 
-def test_gateway_falls_back_from_gemini_to_groq(monkeypatch):
+def test_gateway_does_not_fall_back_from_gemini_to_groq(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "GROQ_TEST_KEY")
+    requested_hosts = []
 
     def fake_urlopen(request, timeout=25.0):
-        if "generativelanguage.googleapis.com" in request.full_url:
-            _http_503(request)
-        return FakeResponse(
-            {"choices": [{"message": {"content": "OK_FROM_GROQ_FALLBACK"}}]}
-        )
+        requested_hosts.append(request.full_url)
+        _http_503(request)
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     gateway = ModelGateway(default_timeout=5, default_max_retries=2, backoff_base=0)
@@ -71,10 +69,12 @@ def test_gateway_falls_back_from_gemini_to_groq(monkeypatch):
         prompt="ping", provider="gemini", api_key="GEMINI_TEST_KEY", timeout=5
     )
 
-    assert result["ok"] is True
-    assert result["provider"] == "groq"
-    assert result["fallback_from"] == "gemini"
-    assert result["text"] == "OK_FROM_GROQ_FALLBACK"
+    assert result["ok"] is False
+    assert result["provider"] == "gemini"
+    assert result["attempts"] == 2
+    assert len(requested_hosts) == 2
+    assert all("generativelanguage.googleapis.com" in url for url in requested_hosts)
+    assert "fallback_from" not in result
 
 
 def test_gateway_uses_mock_without_credentials(monkeypatch):
@@ -87,7 +87,7 @@ def test_gateway_uses_mock_without_credentials(monkeypatch):
     assert result["attempts"] == 0
     assert "offline test" in result["text"]
 
- 
+
 def test_gateway_rejects_noncanonical_base_url_without_network(monkeypatch):
     calls = {"count": 0}
 
@@ -125,7 +125,6 @@ def test_gateway_accepts_only_canonical_provider_origin(monkeypatch):
 
     assert result["ok"] is True
     assert result["text"] == "SAFE"
-
 
 
 def test_gateway_rejects_invalid_request_contract_without_network(monkeypatch):
