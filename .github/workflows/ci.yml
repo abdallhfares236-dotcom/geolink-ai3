@@ -22,6 +22,7 @@ on:
       - feature/postgres-planner-lease-fencing-v1
       - feature/postgres-planning-store-transactional-v1
       - feature/cloud-persistent-runtime-and-backups-v1
+      - test/cloud-multiprocess-planner-recovery-v1
   workflow_dispatch:
 
 permissions:
