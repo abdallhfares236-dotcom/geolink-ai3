@@ -2,13 +2,13 @@
 
 ## Purpose
 
-\`tool_interop.py\` is the first executable bridge between the reviewed \`ToolRegistry\` and provider-specific tool calling. It does not create an MCP network client or claim that a remote service is connected. It translates registered contracts and normalizes model-generated call envelopes; execution remains inside \`ToolExecutionEngine\`.
+`tool_interop.py` is the first executable bridge between the reviewed `ToolRegistry` and provider-specific tool calling. It does not create an MCP network client or claim that a remote service is connected. It translates registered contracts and normalizes model-generated call envelopes; execution remains inside `ToolExecutionEngine`.
 
 ## Supported envelopes
 
-- OpenAI Responses function tools and \`function_call\` / \`function_call_output\` items.
-- OpenAI Chat Completions function tools and \`tool_calls\` / \`tool\` result messages.
-- Gemini function declarations and \`function_call\` / \`function_response\` parts.
+- OpenAI Responses function tools and `function_call` / `function_call_output` items.
+- OpenAI Chat Completions function tools and `tool_calls` / `tool` result messages.
+- Gemini function declarations and `function_call` / `function_response` parts.
 
 ## Security invariants
 
@@ -25,10 +25,10 @@ This increment is a local protocol adapter, not yet a remote MCP client, A2A tra
 
 ## Next integration stages
 
-1. Add MCP client transport (stdio and Streamable HTTP) with protocol negotiation, \`tools/list\`, and \`tools/call\`; map discovered definitions to a quarantined proposal registry until reviewed.
+1. Add MCP client transport (stdio and Streamable HTTP) with protocol negotiation, `tools/list`, and `tools/call`; map discovered definitions to a quarantined proposal registry until reviewed.
 2. Add remote agent discovery through A2A Agent Cards and task lifecycle, preserving tenant identity and authorization.
-3. Add provider-specific \`generate_with_tools\` loops for Gemini and OpenAI Responses, with bounded rounds, call-count caps, deadlines, and tool-output correlation.
-4. Add endpoint health probes that distinguish \`configured\`, \`reachable\`, \`degraded\`, and \`unknown\`; credential presence alone must never mean reachable.
+3. Add provider-specific `generate_with_tools` loops for Gemini and OpenAI Responses, with bounded rounds, call-count caps, deadlines, and tool-output correlation.
+4. Add endpoint health probes that distinguish `configured`, `reachable`, `degraded`, and `unknown`; credential presence alone must never mean reachable.
 5. Add connector contract tests and provider mocks before any live external side effect.
 
 ## Research basis
