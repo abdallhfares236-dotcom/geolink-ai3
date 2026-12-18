@@ -273,3 +273,93 @@ def test_tool_engine_uses_postgres_durable_idempotency_and_audit(pg_engine):
     assert second["result"] == first["result"]
     assert calls["count"] == 1
     assert any(event["status"] == "started" for event in store.list_events())
+
+
+def test_live_anthropic_tool_use_round_trip(monkeypatch):
+    _, interop, engine = _stack()
+    responses = [
+        {"content": [{"type": "tool_use", "id": "toolu-1", "name": "research.lookup",
+                      "input": {"query": "Claude"}}]},
+        {"content": [{"type": "text", "text": "Claude verified"}]},
+    ]
+    requests = []
+    def fake_urlopen(request, timeout):
+        requests.append((request.full_url, request.headers, json.loads(request.data.decode())))
+        return FakeResponse(responses.pop(0))
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    adapter = LiveModelToolAdapter("anthropic", interop, api_key="test-secret",
+                                   allow_live=True, allowed_providers={"anthropic"})
+    result = ModelToolLoop(interop, engine).run(
+        adapter, [{"role": "user", "content": "research"}], actor_role="researcher"
+    )
+    assert result["response"]["text"] == "Claude verified"
+    assert len(requests) == 2
+    assert all("x-api-key" in headers for _, headers, _ in requests)
+    assert any(block.get("type") == "tool_result"
+               for block in requests[1][2]["messages"][-1]["content"])
+
+
+def test_huggingface_requires_pinned_provider_and_uses_compatible_endpoint(monkeypatch):
+    _, interop, _ = _stack()
+    with pytest.raises(Exception, match="pinned_inference_provider"):
+        LiveModelToolAdapter("huggingface", interop, api_key="hf-test",
+                             allow_live=True, allowed_providers={"huggingface"})
+    seen = []
+    def fake_urlopen(request, timeout):
+        seen.append((request.full_url, request.headers))
+        return FakeResponse({"choices": [{"message": {"content": "HF response"}}]})
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    adapter = LiveModelToolAdapter(
+        "huggingface", interop, model="deepseek-ai/DeepSeek-V4.1-Flash:novita",
+        api_key="hf-test", allow_live=True, allowed_providers={"huggingface"},
+    )
+    result = adapter([{"role": "user", "content": "hello"}], 0)
+    assert result["text"] == "HF response"
+    assert seen[0][0] == "https://router.huggingface.co/v1/chat/completions"
+    assert "Authorization" in seen[0][1]
+
+
+def test_a2a_v1_uses_current_jsonrpc_method_names_and_auth_requirements(monkeypatch):
+    client = A2AClient("https://agent.example", bearer_token="injected")
+    client.agent_card = {"name": "agent"}
+    client.endpoint_url = "https://agent.example/rpc"
+    client.protocol_version = "1.0"
+    client.security_requirements = [{"bearer": []}]
+    calls = []
+    def request(url, *, method="GET", payload=None, idempotency_key=None):
+        calls.append(payload["method"])
+        return {"jsonrpc": "2.0", "id": payload["id"],
+                "result": {"id": "task-v1", "status": {"state": "TASK_STATE_WORKING"}}}
+    monkeypatch.setattr(client, "_request", request)
+    client.send_message({"role": "user", "parts": [{"text": "work"}]}, message_id="msg-v1")
+    client.get_task("task-v1")
+    client.cancel_task("task-v1")
+    assert calls == ["SendMessage", "GetTask", "CancelTask"]
+
+
+def test_a2a_rejects_missing_credentials_when_card_requires_auth(monkeypatch):
+    client = A2AClient("https://agent.example")
+    client.agent_card = {"name": "agent"}
+    client.endpoint_url = "https://agent.example/rpc"
+    client.security_requirements = [{"oauth": ["tasks:read"]}]
+    with pytest.raises(Exception, match="auth_required"):
+        client.get_task("task-1")
+
+
+def test_oauth_client_credentials_caches_bearer_token_in_memory(monkeypatch):
+    from oauth_token_provider import OAuth2ClientCredentials
+    provider = OAuth2ClientCredentials(
+        "https://auth.example/token", "client-id", "client-secret",
+        scopes=("a2a:invoke",), timeout_seconds=2,
+    )
+    requests = []
+    def fake_open(request, timeout):
+        requests.append((request.full_url, request.headers, request.data, timeout))
+        return FakeResponse({"access_token": "short-lived-token", "token_type": "Bearer",
+                             "expires_in": 3600})
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    assert provider() == "short-lived-token"
+    assert provider() == "short-lived-token"
+    assert len(requests) == 1
+    assert "Authorization" in requests[0][1]
+    assert b"grant_type=client_credentials" in requests[0][2]
