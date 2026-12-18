@@ -43,8 +43,10 @@ class ProviderRegistry:
         ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
         ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
         ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",)),
-        ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",)),
+        ProviderCapability("groq", "openai/gpt-oss-120b", "https", ("GROQ_API_KEY",)),
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",)),
+        ProviderCapability("anthropic", "claude-haiku-4-5-20251001", "https", ("ANTHROPIC_API_KEY",)),
+        ProviderCapability("huggingface", "explicit-model:provider", "https", ("HF_TOKEN",)),
     )
 
     def __init__(self, environ=None) -> None:

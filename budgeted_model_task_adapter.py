@@ -18,6 +18,7 @@ from provider_registry import ProviderPolicyError, ProviderRegistry
 
 QuoteResolver = Callable[[Any, str], Mapping[str, Any]]
 SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
+ProviderSelector = Callable[[Any, TrustedProviderApproval | None], str]
 
 
 def create_budgeted_model_task_handler(
@@ -29,6 +30,7 @@ def create_budgeted_model_task_handler(
     trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
     quote_resolver: QuoteResolver,
     settlement_resolver: SettlementResolver,
+    provider_selector: ProviderSelector | None = None,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Wrap a model handler with trusted, per-task budget reservation/settlement.
 
@@ -52,6 +54,8 @@ def create_budgeted_model_task_handler(
         raise TypeError("trusted_approval_resolver must be callable")
     if not callable(quote_resolver) or not callable(settlement_resolver):
         raise TypeError("trusted quote and settlement resolvers are required")
+    if provider_selector is not None and not callable(provider_selector):
+        raise TypeError("provider_selector must be callable")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload, dict) or set(payload) != {"task_request"}:
@@ -61,10 +65,6 @@ def create_budgeted_model_task_handler(
         except (TypeError, ValueError):
             raise ModelTaskExecutionError("task.invalid_request") from None
 
-        # Require an explicit provider so the wrapped handler default cannot bypass this budget gate.
-        if request.preferred_provider is None:
-            raise ModelTaskExecutionError("task.explicit_provider_required")
-        provider = request.preferred_provider.strip().lower()
         approval = trusted_approval
         if trusted_approval_resolver is not None:
             try:
@@ -75,17 +75,31 @@ def create_budgeted_model_task_handler(
             raise ModelTaskExecutionError("model.provider_approval_invalid")
         if approval is not None and request.task_id != approval.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
+        if request.preferred_provider is not None:
+            provider = request.preferred_provider.strip().lower()
+        elif provider_selector is not None:
+            try:
+                provider = provider_selector(request, approval)
+            except ModelTaskExecutionError:
+                raise
+            except Exception:
+                raise ModelTaskExecutionError("model.provider_selection_failed") from None
+        else:
+            raise ModelTaskExecutionError("task.explicit_provider_required")
+        if not isinstance(provider, str) or not provider.strip():
+            raise ModelTaskExecutionError("model.provider_selection_failed")
+        provider = provider.strip().lower()
         try:
             selected = provider_registry.select(
                 provider,
-                allowed_providers=approval.allowed_providers if approval is not None else None,
+                allowed_providers=(set(approval.allowed_providers) | {"ollama"}) if approval is not None else None,
                 allow_paid_calls=bool(approval and approval.allow_paid_calls),
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
         # Local/mock execution does not need approval or a monetary reservation.
-        resolved_context = _with_trusted_approval_context(context, approval)
+        resolved_context = _with_trusted_approval_context(context, approval, selected.provider_id)
         if not selected.requires_credential:
             return handler(payload, resolved_context)
         if approval is None:

@@ -5,8 +5,10 @@ registration, or credential discovery. Remote tools are returned as proposals.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import selectors
 import subprocess
 import time
@@ -50,11 +52,17 @@ class MCPHTTPTransport:
     """One-request/one-response Streamable HTTP subset with session propagation."""
 
     def __init__(self, endpoint: str, *, bearer_token: str | None = None,
+                 token_provider: Any | None = None,
                  timeout: float = 10.0, max_response_bytes: int = 1_000_000):
         self.endpoint = _safe_endpoint(endpoint)
         if bearer_token is not None and (not isinstance(bearer_token, str) or "\r" in bearer_token or "\n" in bearer_token):
             raise MCPError("mcp.invalid_bearer_token")
+        if bearer_token is not None and token_provider is not None:
+            raise MCPError("mcp.choose_one_auth_source")
+        if token_provider is not None and not callable(token_provider):
+            raise MCPError("mcp.invalid_token_provider")
         self.bearer_token = bearer_token
+        self.token_provider = token_provider
         self.timeout = max(0.2, min(float(timeout), 30.0))
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
         self.session_id: str | None = None
@@ -62,8 +70,11 @@ class MCPHTTPTransport:
 
     def request(self, message: Mapping[str, Any]) -> dict[str, Any]:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        if self.bearer_token:
-            headers["Authorization"] = "Bearer " + self.bearer_token
+        token = self.token_provider() if self.token_provider else self.bearer_token
+        if token is not None:
+            if not isinstance(token, str) or not token.strip() or "\r" in token or "\n" in token:
+                raise MCPError("mcp.invalid_bearer_token")
+            headers["Authorization"] = "Bearer " + token.strip()
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         req = urllib.request.Request(self.endpoint, data=_json_bytes(dict(message)),
@@ -177,6 +188,7 @@ class MCPClient:
         self.initialized = False
         self._proposed_tools: set[str] = set()
         self._approved_tools: set[str] = set()
+        self._tool_proposals: dict[str, dict[str, Any]] = {}
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         request_id = self._next_id
@@ -215,6 +227,7 @@ class MCPClient:
         proposals = []
         self._proposed_tools = set()
         self._approved_tools.clear()
+        self._tool_proposals = {}
         for item in tools:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 continue
@@ -222,10 +235,12 @@ class MCPClient:
             if not isinstance(schema, dict) or schema.get("type") != "object":
                 continue
             self._proposed_tools.add(item["name"])
-            proposals.append({
+            proposal = {
                 "name": item["name"], "description": str(item.get("description", ""))[:2000],
                 "input_schema": schema, "status": "quarantined_review_required",
-            })
+            }
+            self._tool_proposals[item["name"]] = proposal
+            proposals.append(proposal)
         return proposals
 
     def approve_tool(self, name: str) -> None:
@@ -250,3 +265,46 @@ class MCPClient:
         close = getattr(self.transport, "close", None)
         if callable(close):
             close()
+
+
+class MCPToolBridge:
+    """Expose explicitly approved remote MCP tools through the local governed registry."""
+
+    def __init__(self, client: MCPClient, registry: Any, *, server_id: str):
+        from tool_runtime import ToolRegistry
+        if not isinstance(client, MCPClient) or not isinstance(registry, ToolRegistry):
+            raise TypeError("MCPToolBridge requires MCPClient and ToolRegistry")
+        if not isinstance(server_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,23}", server_id):
+            raise ValueError("server_id must be a short lowercase slug")
+        self.client = client
+        self.registry = registry
+        self.server_id = server_id
+
+    def register_approved_tool(self, remote_name: str, *, permission: str = "execute_safe") -> str:
+        from tool_runtime import ToolDefinition
+        if remote_name not in self.client._approved_tools:
+            raise MCPError("mcp.tool_not_approved")
+        proposal = self.client._tool_proposals.get(remote_name)
+        if not isinstance(proposal, dict):
+            raise MCPError("mcp.tool_not_proposed")
+        safe_name = re.sub(r"[^a-z0-9_.-]+", "-", remote_name.lower()).strip("-.") or "remote"
+        digest = hashlib.sha256(remote_name.encode("utf-8")).hexdigest()[:8]
+        local_name = f"mcp.{self.server_id}.{safe_name[:26]}.{digest}"
+        schema = proposal["input_schema"]
+        definition = ToolDefinition(
+            name=local_name,
+            description=f"MCP {self.server_id} remote tool {remote_name}: {proposal['description'] or 'Reviewed remote tool'}",
+            input_schema=schema,
+            permission=permission,
+            requires_approval=True,
+            idempotent=False,
+        )
+
+        def handler(**arguments: Any) -> dict[str, Any]:
+            return self.client.call_tool(remote_name, arguments)
+
+        try:
+            self.registry.register(definition, handler=handler)
+        except (TypeError, ValueError):
+            raise MCPError("mcp.local_tool_registration_failed") from None
+        return local_name

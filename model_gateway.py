@@ -90,8 +90,10 @@ class ModelGateway:
     PROVIDER_DEFAULTS = {
         "gemini": ("gemini-2.5-flash", "https://generativelanguage.googleapis.com"),
         "openai": ("gpt-4o-mini", "https://api.openai.com"),
-        "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
+        "groq": ("openai/gpt-oss-120b", "https://api.groq.com/openai"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
+        "anthropic": ("claude-haiku-4-5-20251001", "https://api.anthropic.com"),
+        "huggingface": ("explicit-model:provider", "https://router.huggingface.co"),
     }
 
     def __init__(self, default_timeout: float = 25.0, default_max_retries: int = 3,
@@ -110,6 +112,8 @@ class ModelGateway:
         if explicit_key and explicit_key.strip():
             return explicit_key.strip()
         env_names = {
+            "anthropic": ("ANTHROPIC_API_KEY",),
+            "huggingface": ("HF_TOKEN",),
             "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
             "openai": ("OPENAI_API_KEY",),
             "groq": ("GROQ_API_KEY",),
@@ -123,6 +127,10 @@ class ModelGateway:
 
     @staticmethod
     def _extract_text(provider: str, payload: dict[str, Any]) -> str:
+        if provider == "anthropic":
+            blocks = payload.get("content") or []
+            return "".join(str(block.get("text") or "") for block in blocks
+                           if isinstance(block, dict) and block.get("type") == "text")
         if provider == "gemini":
             candidates = payload.get("candidates") or []
             if not candidates:
@@ -145,6 +153,8 @@ class ModelGateway:
     def _extract_usage(provider: str, payload: dict[str, Any]) -> dict[str, int]:
         """Normalize only documented token counters; absent counters stay absent."""
         usage = payload.get("usageMetadata") if provider == "gemini" else payload.get("usage")
+        if provider == "anthropic":
+            usage = payload.get("usage")
         if not isinstance(usage, dict):
             return {}
         if provider == "gemini":
@@ -153,6 +163,8 @@ class ModelGateway:
                 "output_tokens": "candidatesTokenCount",
                 "total_tokens": "totalTokenCount",
             }
+        elif provider == "anthropic":
+            names = {"input_tokens": "input_tokens", "output_tokens": "output_tokens"}
         else:
             names = {
                 "input_tokens": "prompt_tokens",
@@ -179,7 +191,15 @@ class ModelGateway:
 
         default_model, base_url = self.PROVIDER_DEFAULTS[provider]
         model = (model_name or default_model).strip()
-        if provider == "gemini":
+        if provider == "anthropic":
+            url = f"{base_url}/v1/messages"
+            body = {"model": model, "max_tokens": 2048,
+                    "messages": [{"role": "user", "content": prompt}]}
+            if system_prompt:
+                body["system"] = system_prompt
+            headers = {"Content-Type": "application/json", "x-api-key": api_key,
+                       "anthropic-version": "2023-06-01"}
+        elif provider == "gemini":
             query = urllib.parse.urlencode({"key": api_key})
             url = f"{base_url}/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent?{query}"
             body: dict[str, Any] = {
@@ -190,6 +210,9 @@ class ModelGateway:
                 body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
             headers = {"Content-Type": "application/json"}
         else:
+            if provider == "huggingface" and (model_name is None or ":" not in model_name.rsplit("/", 1)[-1]):
+                return {"ok": False, "error": "يجب تحديد مزود استدلال صريح في معرف نموذج Hugging Face مثل model:provider.",
+                        "retryable": False}
             url = f"{base_url}/v1/chat/completions"
             messages = ([{"role": "system", "content": system_prompt}] if system_prompt else [])
             messages.append({"role": "user", "content": prompt})
@@ -290,6 +313,12 @@ class ModelGateway:
                     "model": model_name or "mock-model", "attempts": 0, "is_mock": True}
         if selected not in self.PROVIDER_DEFAULTS:
             return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
+                    "provider": selected, "attempts": 0, "retryable": False}
+        if selected == "huggingface" and (
+            model_name is None or model_name == "explicit-model:provider"
+            or ":" not in model_name.rsplit("/", 1)[-1]
+        ):
+            return {"ok": False, "error": "يجب تحديد نموذج Hugging Face مع مزود استدلال صريح.",
                     "provider": selected, "attempts": 0, "retryable": False}
 
         _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]

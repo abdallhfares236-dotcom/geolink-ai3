@@ -52,7 +52,7 @@ DEFAULT_OPEN_PROVIDERS: dict[str, OpenProviderConfig] = {
         name="groq_free",
         env_key="GROQ_API_KEY",
         base_url=os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
-        default_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        default_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         live_enabled=os.getenv("GEOLINK_LIVE_NETWORK", "0") == "1",
     ),
     "openrouter_free": OpenProviderConfig(

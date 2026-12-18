@@ -62,7 +62,7 @@ def test_mcp_rejects_insecure_remote_endpoint():
 def test_a2a_agent_card_discovery_and_task_submission(monkeypatch):
     client = A2AClient("https://agent.example")
     seen = []
-    def fake_request(url, *, method="GET", payload=None):
+    def fake_request(url, *, method="GET", payload=None, idempotency_key=None):
         seen.append((url, method, payload))
         if method == "GET":
             return {"name": "research-agent", "url": "https://agent.example/rpc", "skills": []}
@@ -175,3 +175,25 @@ def test_agent_consensus_rejects_or_requires_revision_without_unanimity():
     result = AgentConsensus(agents).review({"change": "x"})
     assert result["status"] == "needs_revision"
     assert result["approved"] is False
+
+
+def test_approved_mcp_tools_bridge_into_governed_registry_and_revoke_on_refresh():
+    from mcp_client import MCPClient, MCPError, MCPToolBridge
+    transport = FakeMCPTransport()
+    client = MCPClient(transport)
+    client.list_tool_proposals()
+    registry = ToolRegistry()
+    bridge = MCPToolBridge(client, registry, server_id="research")
+    with pytest.raises(MCPError, match="mcp.tool_not_approved"):
+        bridge.register_approved_tool("search.web")
+    client.approve_tool("search.web")
+    local_name = bridge.register_approved_tool("search.web")
+    registered = registry.get(local_name)
+    assert registered is not None
+    assert registered.definition.requires_approval is True
+    assert registered.definition.idempotent is False
+    assert registered.handler is not None
+    assert registered.handler(q="MCP")["content"][0]["text"] == "ok"
+    client.list_tool_proposals()
+    with pytest.raises(MCPError, match="mcp.tool_not_approved"):
+        registered.handler(q="MCP")

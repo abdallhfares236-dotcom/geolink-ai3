@@ -14,19 +14,22 @@ _APPROVAL_CONTEXT_TOKEN = object()
 class _TrustedApprovalContext:
     """Internal context wrapper carrying a single task-scoped approval resolution."""
 
-    def __init__(self, context: Any, approval: TrustedProviderApproval | None) -> None:
+    def __init__(self, context: Any, approval: TrustedProviderApproval | None,
+                 selected_provider: str | None = None) -> None:
         self._context = context
         self._geolink_approval_token = _APPROVAL_CONTEXT_TOKEN
         self._geolink_approval = approval
+        self._geolink_selected_provider = selected_provider
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._context, name)
 
 
 def _with_trusted_approval_context(
-    context: Any, approval: TrustedProviderApproval | None
+    context: Any, approval: TrustedProviderApproval | None,
+    selected_provider: str | None = None,
 ) -> Any:
-    return _TrustedApprovalContext(context, approval)
+    return _TrustedApprovalContext(context, approval, selected_provider)
 
 
 class ModelTaskExecutionError(RuntimeError):

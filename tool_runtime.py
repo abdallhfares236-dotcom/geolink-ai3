@@ -174,6 +174,7 @@ class ToolExecutionEngine:
         max_runtime_sec: float = 30.0,
         audit_store: Any | None = None,
         approval_store: Any | None = None,
+        idempotency_store: Any | None = None,
     ) -> None:
         if mode not in {"mock", "live"}:
             raise ValueError("mode must be 'mock' or 'live'")
@@ -184,6 +185,12 @@ class ToolExecutionEngine:
         if audit_store is not None and not callable(getattr(audit_store, "record", None)):
             raise TypeError("audit_store must expose a callable record method")
         self.audit_store = audit_store
+        if idempotency_store is not None and not all(
+            callable(getattr(idempotency_store, method, None))
+            for method in ("reserve", "complete", "fail", "release")
+        ):
+            raise TypeError("idempotency_store must expose reserve, complete, fail and release")
+        self.idempotency_store = idempotency_store
         if approval_store is not None and not all(
             callable(getattr(approval_store, method, None))
             for method in ("create_request", "consume")
@@ -365,7 +372,20 @@ class ToolExecutionEngine:
             if not definition.idempotent:
                 return {"ok": False, "status": "invalid", "error": "الأداة لا تعلن دعم idempotency."}
             key = hashlib.sha256(f"{tool_name}:{idempotency_key}".encode()).hexdigest()
-            if key in self._idempotency:
+            if self.idempotency_store is not None:
+                try:
+                    reservation = self.idempotency_store.reserve(key, tool_name, args)
+                except Exception:
+                    return {"ok": False, "status": "idempotency_store_unavailable",
+                            "error": "تعذر حجز مفتاح التنفيذ الدائم؛ رُفض التنفيذ."}
+                state = reservation.get("status") if isinstance(reservation, dict) else None
+                if state == "replay":
+                    self._record(actor_role, tool_name, "replayed", {"idempotency": True, "durable": True})
+                    return dict(reservation["result"])
+                if state != "acquired":
+                    return {"ok": False, "status": "idempotency_" + str(state or "invalid"),
+                            "error": "مفتاح التنفيذ مستخدم أو قيد التنفيذ؛ رُفض التكرار."}
+            elif key in self._idempotency:
                 self._record(actor_role, tool_name, "replayed", {"idempotency": True})
                 return dict(self._idempotency[key])
 
@@ -378,16 +398,27 @@ class ToolExecutionEngine:
             }
             self._record(actor_role, tool_name, "simulated", {"argument_keys": list(args)})
             if key:
-                self._idempotency[key] = dict(result)
+                if self.idempotency_store is not None:
+                    try:
+                        self.idempotency_store.complete(key, result)
+                    except Exception:
+                        return {"ok": False, "status": "idempotency_persistence_failed",
+                                "error": "تعذر تثبيت نتيجة التنفيذ الدائمة."}
+                else:
+                    self._idempotency[key] = dict(result)
             return result
 
         if registered.handler is None:
+            if key and self.idempotency_store is not None:
+                self.idempotency_store.release(key)
             self._record(actor_role, tool_name, "unavailable", {"reason": "no_handler"})
             return {"ok": False, "status": "unavailable", "error": "لا يوجد منفذ موثوق مسجل لهذه الأداة."}
 
         # Persist the intent before a live side effect. If durable audit is
         # configured but unavailable, fail closed and do not invoke the handler.
         if not self._record(actor_role, tool_name, "started", {"argument_keys": list(args)}):
+            if key and self.idempotency_store is not None:
+                self.idempotency_store.release(key)
             return {"ok": False, "status": "audit_unavailable",
                     "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
 
@@ -401,6 +432,8 @@ class ToolExecutionEngine:
                 "ok": False, "status": "approval_required"
             }
             if not decision.get("ok"):
+                if key and self.idempotency_store is not None:
+                    self.idempotency_store.release(key)
                 self._record(actor_role, tool_name, "approval_denied", {"reason": decision.get("status", "denied")})
                 return {"ok": False, "status": "approval_" + str(decision.get("status", "denied")),
                         "error": "الموافقة غير صالحة لهذه العملية أو سبق استخدامها."}
@@ -409,26 +442,58 @@ class ToolExecutionEngine:
         try:
             result_value = registered.handler(**args)
         except Exception as exc:
+            failure = {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة."}
+            if key and self.idempotency_store is not None:
+                try:
+                    self.idempotency_store.fail(key, failure)
+                except Exception:
+                    pass
             self._record(actor_role, tool_name, "failed", {"exception_type": type(exc).__name__})
-            return {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة."}
+            return failure
 
         elapsed = time.monotonic() - started
         if elapsed > self.max_runtime_sec:
+            failure = {"ok": False, "status": "timeout_exceeded", "error": "تجاوز التنفيذ حد الزمن بعد عودة المنفذ."}
+            if key and self.idempotency_store is not None:
+                try:
+                    self.idempotency_store.fail(key, failure)
+                except Exception:
+                    pass
             self._record(actor_role, tool_name, "timeout_exceeded", {"elapsed_sec": round(elapsed, 3)})
-            return {"ok": False, "status": "timeout_exceeded", "error": "تجاوز التنفيذ حد الزمن بعد عودة المنفذ."}
+            return failure
 
         try:
             result_bytes = json.dumps(result_value, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (TypeError, ValueError):
+            failure = {"ok": False, "status": "failed", "error": "أعاد المنفذ نتيجة غير قابلة للتسلسل."}
+            if key and self.idempotency_store is not None:
+                try:
+                    self.idempotency_store.fail(key, failure)
+                except Exception:
+                    pass
             self._record(actor_role, tool_name, "failed", {"reason": "non_json_result"})
-            return {"ok": False, "status": "failed", "error": "أعاد المنفذ نتيجة غير قابلة للتسلسل."}
+            return failure
         if len(result_bytes) > _MAX_RESULT_BYTES:
+            failure = {"ok": False, "status": "failed", "error": "تجاوزت نتيجة الأداة الحد الأقصى للحجم."}
+            if key and self.idempotency_store is not None:
+                try:
+                    self.idempotency_store.fail(key, failure)
+                except Exception:
+                    pass
             self._record(actor_role, tool_name, "failed", {"reason": "result_too_large"})
-            return {"ok": False, "status": "failed", "error": "تجاوزت نتيجة الأداة الحد الأقصى للحجم."}
+            return failure
 
         result = {"ok": True, "status": "completed", "result": result_value}
         if key:
-            self._idempotency[key] = dict(result)
+            if self.idempotency_store is not None:
+                try:
+                    self.idempotency_store.complete(key, result)
+                    result["idempotency_persisted"] = True
+                except Exception:
+                    result["idempotency_persisted"] = False
+                    result["idempotency_warning"] = "تعذر تثبيت نتيجة التنفيذ؛ يمنع النظام إعادة الأثر."
+            else:
+                self._idempotency[key] = dict(result)
         if not self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)}):
             # The handler has already returned successfully; report that fact
             # while explicitly exposing the audit persistence gap.

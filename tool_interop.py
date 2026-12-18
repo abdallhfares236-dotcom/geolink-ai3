@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -104,7 +105,12 @@ class ToolInteropAdapter:
         """Normalize Gemini, OpenAI Responses, or Chat Completions call objects."""
         call_type = _read(raw_call, "type")
         function = _read(raw_call, "function")
-        if function is not None and (_read(raw_call, "tool_call_id") or call_type == "function"):
+        if call_type == "tool_use":
+            protocol = "anthropic"
+            name = _read(raw_call, "name")
+            arguments = _read(raw_call, "input", {})
+            call_id = _read(raw_call, "id")
+        elif function is not None and (_read(raw_call, "tool_call_id") or call_type == "function"):
             protocol = "openai_chat_completions"
             name = _read(function, "name")
             arguments = _read(function, "arguments", {})
@@ -137,6 +143,7 @@ class ToolInteropAdapter:
         *,
         actor_role: str,
         idempotency_key: str | None = None,
+        idempotency_namespace: str | None = None,
         approval_request_id: str | None = None,
         actor_id: str | None = None,
     ) -> tuple[NormalizedToolCall, dict[str, Any]]:
@@ -145,8 +152,16 @@ class ToolInteropAdapter:
             raise TypeError("engine must be a ToolExecutionEngine")
         call = self.normalize_call(raw_call)
         registered = engine.router.resolve(call.name)
-        if idempotency_key is None and registered.definition.idempotent and call.call_id:
-            idempotency_key = f"{call.protocol}:{call.call_id}"
+        if idempotency_key is None and registered.definition.idempotent:
+            if idempotency_namespace:
+                args_json = json.dumps(call.arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                identity = f"{idempotency_namespace}:{call.name}:{args_json}"
+            elif call.call_id:
+                identity = f"{call.protocol}:{call.call_id}"
+            else:
+                identity = ""
+            if identity:
+                idempotency_key = "toolcall:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
         result = engine.execute(
             call.name,
             arguments=call.arguments,
@@ -161,6 +176,10 @@ class ToolInteropAdapter:
     def format_result(call: NormalizedToolCall, result: dict[str, Any]) -> dict[str, Any]:
         """Format a governed execution result for the originating model protocol."""
         payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        if call.protocol == "anthropic":
+            if not call.call_id:
+                raise ToolInteropError("Anthropic tool_use id is required for tool output")
+            return {"type": "tool_result", "tool_use_id": call.call_id, "content": payload}
         if call.protocol == "openai_responses":
             if not call.call_id:
                 raise ToolInteropError("OpenAI Responses call_id is required for tool output")

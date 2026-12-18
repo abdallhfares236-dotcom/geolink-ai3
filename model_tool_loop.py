@@ -21,16 +21,24 @@ class ModelToolLoop:
 
     def run(self, generate: Callable[[list[dict[str, Any]], int], dict[str, Any]],
             initial_messages: list[dict[str, Any]], *, actor_role: str,
-            approval_request_id: str | None = None, actor_id: str | None = None) -> dict[str, Any]:
+            approval_request_id: str | None = None, actor_id: str | None = None,
+            idempotency_namespace: str | None = None,
+            lease_guard: Callable[[], None] | None = None) -> dict[str, Any]:
         if not callable(generate) or not isinstance(initial_messages, list):
             raise ToolLoopError("loop.invalid_input")
+        if lease_guard is not None and not callable(lease_guard):
+            raise ToolLoopError("loop.invalid_lease_guard")
         messages = list(initial_messages)
         started = time.monotonic()
         count = 0
         for round_index in range(self.max_rounds):
             if time.monotonic() - started > self.deadline_seconds:
                 raise ToolLoopError("loop.deadline_exceeded")
+            if lease_guard is not None:
+                lease_guard()
             response = generate(messages, round_index)
+            if lease_guard is not None:
+                lease_guard()
             if not isinstance(response, dict):
                 raise ToolLoopError("loop.invalid_model_response")
             calls = response.get("tool_calls", [])
@@ -47,11 +55,16 @@ class ModelToolLoop:
                 if time.monotonic() - started > self.deadline_seconds:
                     raise ToolLoopError("loop.deadline_exceeded")
                 try:
+                    if lease_guard is not None:
+                        lease_guard()
                     call, result = self.interop.dispatch(
                         self.execution_engine, raw, actor_role=actor_role,
-                        approval_request_id=approval_request_id, actor_id=actor_id)
+                        approval_request_id=approval_request_id, actor_id=actor_id,
+                        idempotency_namespace=idempotency_namespace)
                     output = self.interop.format_result(call, result)
                 except Exception:
                     raise ToolLoopError("loop.tool_dispatch_failed") from None
+                if lease_guard is not None:
+                    lease_guard()
                 messages.append({"role": "tool", "content": output})
         raise ToolLoopError("loop.round_limit")
