@@ -85,7 +85,7 @@ The durable background path is now:
 
 Docker uses `restart: unless-stopped`; multiple worker hosts can connect to the same database. This provides durable queued work and recoverable worker execution. It does not guarantee exactly-once external side effects; handlers must remain idempotent. The continuous planner and its PostgreSQL fencing are available in the codebase, but this compose stack does not silently create strategic goals or authorize model inference.
 
-GitHub Actions remains a bounded supplementary scheduler, not an always-on daemon. For continuous background processing, use the persistent worker containers above.
+GitHub Actions remains a bounded supplementary scheduler, not an always-on daemon. The optional `.github/workflows/cloud-queue-worker.yml` polls a configured persistent PostgreSQL queue every 15 minutes and can also be dispatched manually. It skips safely when the `GEOLINK_DATABASE_URL` secret is absent, runs in mock mode, and stops after a task/runtime budget. Use persistent worker containers above for continuous processing. The worker CLI supports `--max-tasks` and `--max-runtime-seconds`; persistent containers omit both limits.
 
 ## Security and operational limits
 
