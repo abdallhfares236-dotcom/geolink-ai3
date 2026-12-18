@@ -13,6 +13,7 @@ from typing import Iterable
 
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ class ProviderRegistry:
         *,
         allowed_providers: Iterable[str] | None = None,
         allow_paid_calls: bool = False,
+        model_name: str | None = None,
     ) -> ProviderCapability:
         """Resolve one explicit task choice; default safely to mock.
 
@@ -85,6 +87,10 @@ class ProviderRegistry:
         if not isinstance(preferred_provider, str) or not preferred_provider.strip():
             raise ProviderPolicyError("preferred provider must be a non-empty string")
         selected = preferred_provider.strip().lower()
+        if model_name is not None and (
+            not isinstance(model_name, str) or not _MODEL_NAME.fullmatch(model_name)
+        ):
+            raise ProviderPolicyError("model identifier is invalid")
         capability = self.get(selected)
         if capability is None:
             raise ProviderPolicyError("provider is not registered")
