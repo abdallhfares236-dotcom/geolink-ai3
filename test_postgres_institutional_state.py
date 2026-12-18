@@ -343,7 +343,7 @@ def test_record_plan_dispatch_atomically_persists_mapping_status_event_and_outbo
         fencing_generation=lease["fencing_generation"],
     )
     assert state_store.get_plan_jobs("goal-alpha", 1) == [
-        {"goal_id": "goal-alpha", "revision": 1, "step_id": "research", "job_id": "job-research"}
+        {"step_id": "research", "job_id": "job-research"}
     ]
     assert state_store.get_goal("goal-alpha")["status"] == "queued"
     events = state_store.list_events("goal-alpha")
