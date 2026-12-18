@@ -173,6 +173,8 @@ class MCPClient:
         self.client_version = client_version
         self._next_id = 1
         self.initialized = False
+        self._proposed_tools: set[str] = set()
+        self._approved_tools: set[str] = set()
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         request_id = self._next_id
@@ -209,23 +211,33 @@ class MCPClient:
         if not isinstance(tools, list) or len(tools) > 500:
             raise MCPError("mcp.invalid_tool_list")
         proposals = []
+        self._proposed_tools = set()
         for item in tools:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 continue
             schema = item.get("inputSchema", {"type": "object", "properties": {}})
             if not isinstance(schema, dict) or schema.get("type") != "object":
                 continue
+            self._proposed_tools.add(item["name"])
             proposals.append({
                 "name": item["name"], "description": str(item.get("description", ""))[:2000],
                 "input_schema": schema, "status": "quarantined_review_required",
             })
         return proposals
 
+    def approve_tool(self, name: str) -> None:
+        """Explicitly approve a tool discovered from this server's latest list."""
+        if not isinstance(name, str) or name not in self._proposed_tools:
+            raise MCPError("mcp.tool_not_proposed")
+        self._approved_tools.add(name)
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.initialized:
             self.initialize()
         if not isinstance(name, str) or not name or not isinstance(arguments, dict):
             raise MCPError("mcp.invalid_tool_call")
+        if name not in self._approved_tools:
+            raise MCPError("mcp.tool_not_approved")
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError") is True:
             raise MCPError("mcp.tool_execution_failed")
