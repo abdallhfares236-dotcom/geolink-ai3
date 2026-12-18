@@ -1,0 +1,140 @@
+"""PostgreSQL integration tests for shared continuous-planning metadata and fenced writes."""
+import os
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
+from continuous_planning import ContinuousPlanningEngine
+from postgres_planner_lease import PlannerLeaseUnavailable, PlannerLeaseLost
+from postgres_planning_store import PostgreSQLPlanningConnection
+from postgres_task_queue import PostgreSQLTaskQueue
+from worker_runtime import WorkerDefinition, WorkerRegistry
+
+
+def _builder(objective, context):
+    return (
+        TeamPlanStep("step_a", "worker_a", "work.task", {"objective": objective}),
+        TeamPlanStep("step_b", "worker_a", "work.task", {"objective": objective, "phase": 2},
+                     depends_on=("step_a",)),
+    )
+
+
+@pytest.fixture
+def postgres_planning():
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    parsed = make_url(url)
+    if parsed.drivername in {"postgresql", "postgres"}:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    schema = "geolink_plan_" + uuid.uuid4().hex[:12]
+    admin = create_engine(parsed, future=True)
+    with admin.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+
+    def build(owner):
+        queue = PostgreSQLTaskQueue(scoped_url)
+        workers = WorkerRegistry()
+        workers.register(
+            WorkerDefinition("worker_a", "Worker A", "general", ("work.task",), model_provider="mock"),
+            lambda payload, context: {"ok": True},
+        )
+        manager = AgentTeamManager(workers, queue)
+        manager.register_team(TeamDefinition("core_team", "Core team", ("worker_a",)))
+        engine = ContinuousPlanningEngine(
+            manager, database_url=scoped_url, planner_owner_id=owner,
+            planner_lease_name="integration-planner",
+        )
+        return queue, engine
+
+    try:
+        yield build
+    finally:
+        with admin.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def test_postgres_planning_state_and_events_survive_engine_recreation(postgres_planning):
+    queue1, engine1 = postgres_planning("planner-host-a")
+    created = engine1.create_goal("goal_shared", "Persist shared planning state", "core_team", _builder)
+    assert created["status"] == "queued"
+    first_job = queue1.claim_next("worker-host-1", task_types=("work.task",))
+    assert first_job is not None
+    engine1.close()
+    queue1.close()
+
+    queue2, engine2 = postgres_planning("planner-host-b")
+    restored = engine2.get_goal("goal_shared")
+    assert restored["revision"] == 1
+    assert restored["steps"][0]["job_id"] == first_job["id"]
+    assert any(event["event_type"] == "goal_created" for event in engine2.list_events("goal_shared"))
+
+    queue2.complete(first_job["id"], "worker-host-1", {"verified": True},
+                     lease_token=first_job["lease_token"])
+    advanced = engine2.dispatch_ready("goal_shared")
+    assert [step["status"] for step in advanced["steps"]] == ["completed", "queued"]
+    assert len(queue2.list_jobs()) == 2
+    engine2.close()
+    queue2.close()
+
+
+def test_second_planner_cannot_transition_while_another_owner_holds_lease(postgres_planning):
+    queue_a, engine_a = postgres_planning("planner-host-a")
+    queue_b, engine_b = postgres_planning("planner-host-b")
+    held = engine_a._planner_lease.acquire(
+        engine_a._planner_lease_name, engine_a._planner_owner_id, lease_seconds=60,
+    )
+    try:
+        with pytest.raises(PlannerLeaseUnavailable):
+            engine_b.create_goal("goal_contended", "Must not race", "core_team", _builder)
+    finally:
+        engine_a._planner_lease.release(
+            engine_a._planner_lease_name, engine_a._planner_owner_id, held["fencing_token"],
+        )
+    state = engine_b.create_goal("goal_contended", "Can proceed after lease release", "core_team", _builder)
+    assert state["goal_id"] == "goal_contended"
+    engine_a.close()
+    engine_b.close()
+    queue_a.close()
+    queue_b.close()
+
+
+def test_stale_fencing_token_cannot_write_planning_metadata(postgres_planning):
+    queue, engine = postgres_planning("planner-host-a")
+    stale = engine._planner_lease.acquire(
+        engine._planner_lease_name, engine._planner_owner_id, lease_seconds=60,
+    )
+    with engine._pg_engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_planner_leases
+            SET expires_at=EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE lease_name=:name
+        """), {"name": engine._planner_lease_name})
+    successor = engine._planner_lease.acquire(
+        engine._planner_lease_name, "planner-host-successor", lease_seconds=60,
+    )
+    assert successor["fencing_token"] > stale["fencing_token"]
+    connection = PostgreSQLPlanningConnection(
+        engine._pg_engine, lease_name=engine._planner_lease_name,
+        owner_id=engine._planner_owner_id, fencing_token=stale["fencing_token"],
+    )
+    try:
+        with pytest.raises(PlannerLeaseLost):
+            connection.execute(
+                "INSERT INTO geolink_goals VALUES(?,?,?,?,?,?)",
+                ("goal_stale", "stale write", "core_team", 1, 1.0, 1.0),
+            )
+    finally:
+        connection.close()
+        engine._planner_lease.release(
+            engine._planner_lease_name, "planner-host-successor", successor["fencing_token"],
+        )
+        engine.close()
+        queue.close()
