@@ -95,3 +95,18 @@ The integration tests create and drop an isolated PostgreSQL schema. They verify
 survives engine recreation, two planner owners cannot transition concurrently, and a
 stale fencing token cannot write metadata. Do not point these tests at a production
 database.
+
+
+## Model selection persistence and approval
+
+`TaskRequest.model_name` is part of the validated task contract and its serialized
+representation. Queue payload persistence therefore preserves the selected model through
+worker retries and recovery on both SQLite and PostgreSQL queue backends. The model
+adapter forwards that identifier to the gateway only after provider policy checks.
+
+For credentialed providers, an explicit model identifier must also appear in the trusted
+task approval's `allowed_models` set. The worker environment can provide this exact
+allowlist through `GEOLINK_APPROVED_MODELS` (comma-separated). The trusted budget quote
+resolver receives the complete TaskRequest, including `model_name`, and must price the
+specific approved model. A provider approval without an explicit model allowlist cannot
+authorize arbitrary model overrides. No model inference is performed by these tests.
