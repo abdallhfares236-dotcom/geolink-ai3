@@ -6,7 +6,7 @@ def test_registry_lists_only_adapters_with_existing_implementations():
     names = {item.provider_id for item in registry.list_capabilities()}
     assert names == {
         "mock", "local", "offline", "ollama",
-        "gemini", "openai", "groq", "deepseek", "anthropic", "huggingface",
+        "gemini", "openai", "groq", "deepseek", "anthropic", "huggingface", "openrouter",
     }
 
 
@@ -88,3 +88,14 @@ def test_provider_configuration_reports_presence_not_secret_content():
     assert registry.is_configured("gemini") is True
     assert registry.is_configured("openai") is False
     assert registry.is_configured("not-registered") is False
+
+ 
+def test_openrouter_is_registered_but_remains_approval_gated():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    assert registry.is_configured("openrouter") is True
+    try:
+        registry.select("openrouter")
+    except ProviderPolicyError as exc:
+        assert "not authorized" in str(exc)
+    else:
+        raise AssertionError("OpenRouter must not bypass task approval gates")

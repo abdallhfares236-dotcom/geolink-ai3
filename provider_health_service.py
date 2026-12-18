@@ -12,6 +12,12 @@ from provider_registry import ProviderRegistry
 from provider_health import ProviderHealthRegistry, RouteCandidate, choose_route
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward provider credentials to a redirect target."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class ProviderHealthService:
     """Connect provider configuration, actual HTTPS reachability and route health."""
 
@@ -25,6 +31,7 @@ class ProviderHealthService:
         self.registry = registry or ProviderRegistry(environ=self.environ)
         self.health = health or ProviderHealthRegistry()
         self.timeout_seconds = float(timeout_seconds)
+        self._opener = urllib.request.build_opener(_NoRedirect())
 
     def _key(self, provider: str) -> str:
         capability = self.registry.get(provider)
@@ -71,7 +78,7 @@ class ProviderHealthService:
         def check() -> bool:
             request = urllib.request.Request(url, headers=headers, method="GET")
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                with self._opener.open(request, timeout=self.timeout_seconds) as response:
                     if response.status != 200:
                         return False
                     # Do not retain or log provider payloads; cap bytes to bound work.
