@@ -199,3 +199,61 @@ def test_postgres_state_store_satisfies_the_expanded_planning_contract(postgres_
     _, store, _ = postgres_runtime
     assert isinstance(store, PlanningStore)
     assert require_planning_store(store) is store
+
+def test_record_plan_dispatch_commits_mapping_status_and_event_atomically(postgres_runtime):
+    _, store, _ = postgres_runtime
+    store.create_goal(
+        goal_id="goal_atomic", objective="Atomic dispatch", team_id="core_team",
+        run_id="goal_atomic-r1",
+        plan={"team_id": "core_team", "run_id": "goal_atomic-r1",
+              "steps": [{"step_id": "step_a"}]},
+        event_id="goal-atomic-created",
+    )
+    lease = store.acquire_scheduler_lease(
+        scheduler_name="atomic-test", owner_id="planner-host", lease_seconds=30,
+    )
+    assert lease is not None
+    store.record_plan_dispatch(
+        goal_id="goal_atomic", revision=1,
+        jobs=[{"step_id": "step_a", "job_id": "job-atomic"}],
+        status="queued", event_id="atomic-dispatch-event",
+        details={"enqueued_count": 1, "status": "queued"},
+        scheduler_name="atomic-test", scheduler_owner_id="planner-host",
+        fencing_generation=lease["fencing_generation"],
+    )
+    assert store.get_plan_jobs("goal_atomic", 1) == [
+        {"step_id": "step_a", "job_id": "job-atomic"}
+    ]
+    assert store.get_goal("goal_atomic")["status"] == "queued"
+    events = store.list_events("goal_atomic")
+    assert any(event["event_id"] == "atomic-dispatch-event" for event in events)
+
+
+def test_record_plan_dispatch_rolls_back_every_write_when_event_conflicts(postgres_runtime):
+    _, store, _ = postgres_runtime
+    store.create_goal(
+        goal_id="goal_rollback", objective="Rollback dispatch", team_id="core_team",
+        run_id="goal_rollback-r1",
+        plan={"team_id": "core_team", "run_id": "goal_rollback-r1",
+              "steps": [{"step_id": "step_a"}]},
+        event_id="goal-rollback-created",
+    )
+    store.append_event(
+        event_id="dispatch-conflict", goal_id="goal_rollback", revision=1,
+        event_type="preexisting_event", details={"source": "test"},
+    )
+    lease = store.acquire_scheduler_lease(
+        scheduler_name="rollback-test", owner_id="planner-host", lease_seconds=30,
+    )
+    assert lease is not None
+    with pytest.raises(InstitutionalStateConflict, match="event_id was reused"):
+        store.record_plan_dispatch(
+            goal_id="goal_rollback", revision=1,
+            jobs=[{"step_id": "step_a", "job_id": "job-should-rollback"}],
+            status="queued", event_id="dispatch-conflict",
+            details={"enqueued_count": 1, "status": "queued"},
+            scheduler_name="rollback-test", scheduler_owner_id="planner-host",
+            fencing_generation=lease["fencing_generation"],
+        )
+    assert store.get_plan_jobs("goal_rollback", 1) == []
+    assert store.get_goal("goal_rollback")["status"] == "pending"
