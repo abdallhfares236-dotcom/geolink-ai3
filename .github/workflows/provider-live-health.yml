@@ -9,7 +9,7 @@ on:
       providers:
         description: "Comma-separated provider IDs: openai,gemini,groq,deepseek,anthropic,huggingface,openrouter"
         required: true
-        default: "openai,gemini,groq,deepseek,anthropic,huggingface,openrouter,ollama"
+        default: "openai,gemini,groq,deepseek,anthropic,huggingface,openrouter"
         type: string
 
 permissions:
