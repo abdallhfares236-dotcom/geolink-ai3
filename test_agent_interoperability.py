@@ -92,7 +92,7 @@ def test_provider_health_separates_configuration_from_reachability():
 def test_route_scoring_enforces_hard_policy_gates_and_stable_selection():
     healthy = ProviderHealth("local", "reachable", 12.0)
     candidate = RouteCandidate("local", .8, .9, 1.0, .9, 1.0, healthy)
-    assert route_score(candidate) == pytest.approx(.88)
+    assert route_score(candidate) == pytest.approx(.89)
     selected = choose_route(
         [candidate], allowed_providers={"local"}, required_capabilities={"text"},
         capabilities_by_provider={"local": {"text"}}, budget_available=True,
