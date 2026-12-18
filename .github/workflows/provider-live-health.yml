@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       providers:
-        description: "Comma-separated provider IDs: openai,gemini,groq,deepseek,anthropic,huggingface,ollama"
+        description: "Comma-separated provider IDs: openai,gemini,groq,deepseek,anthropic,huggingface"
         required: true
         default: "openai,gemini,groq,deepseek,anthropic,huggingface,ollama"
         type: string
