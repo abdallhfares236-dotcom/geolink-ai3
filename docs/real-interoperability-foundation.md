@@ -23,3 +23,6 @@ The live adapters cover the providers registered in the current model gateway: G
 - A2A task updates are obtained by polling; streaming resubscription and OAuth discovery remain outside this increment.
 - All new provider, A2A and consensus tests use local fakes; PostgreSQL store tests run only against the disposable CI test schema.
 
+
+
+> Current implementation details, supported provider matrix, security boundaries and validation are maintained in [live-provider-a2a-and-durable-execution.md](live-provider-a2a-and-durable-execution.md).
