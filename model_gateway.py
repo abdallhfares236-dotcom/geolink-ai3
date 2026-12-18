@@ -332,18 +332,6 @@ class ModelGateway:
                 break
             time.sleep(min(self.backoff_base * (2 ** (attempt - 1)), 1.0))
 
-        groq_key = os.getenv("GROQ_API_KEY", "").strip()
-        if selected == "gemini" and groq_key and last.get("retryable"):
-            fallback = self._request_provider(
-                provider="groq", api_key=groq_key, prompt=str(prompt),
-                system_prompt=str(system_prompt or ""), model_name=None,
-                temperature=temperature, timeout=safe_timeout,
-            )
-            if fallback.get("ok"):
-                fallback["attempts"] = attempts_limit + 1
-                fallback["fallback_from"] = "gemini"
-                fallback["total_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
-                return fallback
 
         return {
             "ok": False, "error": last.get("error", "فشل استدعاء مزود النموذج."),
