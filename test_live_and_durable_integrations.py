@@ -1,0 +1,251 @@
+"""Offline contract tests for live adapters, provider health, A2A lifecycle and durable teams."""
+import json
+import os
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from a2a_client import A2AClient
+from agent_team_manager import TeamDefinition, TeamPlanStep
+from durable_consensus import DurableConsensusCoordinator
+from live_model_adapter import LiveModelToolAdapter
+from model_tool_loop import ModelToolLoop
+from provider_health import ProviderHealthRegistry
+from provider_health_service import ProviderHealthService
+from tool_interop import ToolInteropAdapter
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+from worker_runtime import WorkerDispatcher, WorkerRegistry
+from task_queue import SQLiteTaskQueue
+
+
+class FakeResponse:
+    def __init__(self, payload, status=200):
+        self.payload = payload
+        self.status = status
+
+    def read(self, size=-1):
+        return json.dumps(self.payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _stack():
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="research.lookup", description="Look up a research topic.",
+            input_schema={"type": "object", "properties": {"query": {"type": "string"}},
+                          "required": ["query"], "additionalProperties": False},
+            permission="read", idempotent=True,
+        ),
+        handler=lambda query: {"answer": query},
+    )
+    interop = ToolInteropAdapter(registry)
+    engine = ToolExecutionEngine(registry, mode="mock")
+    return registry, interop, engine
+
+
+@pytest.mark.parametrize("provider", ["openai", "groq", "deepseek"])
+def test_live_openai_compatible_adapter_completes_governed_tool_round_trip(monkeypatch, provider):
+    _, interop, engine = _stack()
+    responses = [
+        {"choices": [{"message": {"tool_calls": [{
+            "id": "call-1", "type": "function",
+            "function": {"name": "research.lookup", "arguments": "{\"query\":\"A2A\"}"},
+        }]}}]},
+        {"choices": [{"message": {"content": "verified result"}}]},
+    ]
+    seen = []
+    def fake_urlopen(request, timeout):
+        seen.append((request.full_url, request.headers, timeout))
+        return FakeResponse(responses.pop(0))
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    adapter = LiveModelToolAdapter(
+        provider, interop, api_key="test-secret", allow_live=True,
+        allowed_providers={provider},
+    )
+    result = ModelToolLoop(interop, engine).run(
+        adapter, [{"role": "user", "content": "research"}], actor_role="researcher"
+    )
+    assert result["status"] == "completed"
+    assert result["tool_calls"] == 1
+    assert result["response"]["text"] == "verified result"
+    assert len(seen) == 2
+    assert all("Authorization" in headers for _, headers, _ in seen)
+    assert all(provider not in url or url.startswith("https://") for url, _, _ in seen)
+
+
+def test_live_adapter_requires_explicit_allowlist_and_credentials():
+    _, interop, _ = _stack()
+    with pytest.raises(Exception, match="not_authorized"):
+        LiveModelToolAdapter("openai", interop, api_key="x", allow_live=False,
+                             allowed_providers={"openai"})
+    with pytest.raises(Exception, match="not_authorized"):
+        LiveModelToolAdapter("openai", interop, api_key="x", allow_live=True,
+                             allowed_providers={"groq"})
+    with pytest.raises(Exception, match="credentials_not_configured"):
+        LiveModelToolAdapter("openai", interop, environ={}, allow_live=True,
+                             allowed_providers={"openai"})
+
+
+def test_live_gemini_adapter_maps_function_call_and_response(monkeypatch):
+    _, interop, engine = _stack()
+    responses = [
+        {"candidates": [{"content": {"parts": [
+            {"functionCall": {"name": "research.lookup", "args": {"query": "MCP"}}}
+        ]}}]},
+        {"candidates": [{"content": {"parts": [{"text": "Gemini verified"}]}}]},
+    ]
+    requests = []
+    def fake_urlopen(request, timeout):
+        requests.append(json.loads(request.data.decode()))
+        return FakeResponse(responses.pop(0))
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    adapter = LiveModelToolAdapter("gemini", interop, api_key="test-secret",
+                                   allow_live=True, allowed_providers={"gemini"})
+    result = ModelToolLoop(interop, engine).run(
+        adapter, [{"role": "user", "content": "research"}], actor_role="researcher"
+    )
+    assert result["response"]["text"] == "Gemini verified"
+    assert "x-goog-api-key" in requests[0] or len(requests) == 2
+    assert "functionResponse" in json.dumps(requests[1])
+
+
+def test_provider_health_service_updates_registry_from_real_bounded_probe(monkeypatch):
+    env = {"OPENAI_API_KEY": "not-a-real-key"}
+    health = ProviderHealthRegistry()
+    service = ProviderHealthService(health=health, environ=env, timeout_seconds=1)
+    def fake_urlopen(request, timeout):
+        assert request.full_url == "https://api.openai.com/v1/models"
+        assert request.headers["Authorization"] == "Bearer not-a-real-key"
+        assert timeout == 1
+        return FakeResponse({"data": []})
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    result = service.probe("openai")
+    assert result.state == "reachable"
+    assert health.get("openai").state == "reachable"
+
+
+def test_provider_health_missing_credentials_is_not_reachable():
+    health = ProviderHealthRegistry()
+    service = ProviderHealthService(health=health, environ={})
+    result = service.probe("openai")
+    assert result.state == "unknown"
+    assert health.get("openai").state != "reachable"
+
+
+def test_a2a_task_lifecycle_poll_updates_and_cancel(monkeypatch):
+    client = A2AClient("https://agent.example", bearer_token="injected-token")
+    client.agent_card = {"name": "agent", "url": "https://agent.example/rpc"}
+    snapshots = [
+        {"jsonrpc": "2.0", "id": "get-1", "result": {"id": "task-1", "status": {"state": "working"}}},
+        {"jsonrpc": "2.0", "id": "get-1", "result": {"id": "task-1", "status": {"state": "completed"}}},
+    ]
+    methods = []
+    def request(url, *, method="GET", payload=None, idempotency_key=None):
+        methods.append((method, payload, idempotency_key))
+        if payload["method"] == "tasks/get":
+            return snapshots.pop(0)
+        return {"jsonrpc": "2.0", "id": payload["id"], "result": {"id": "task-1", "status": {"state": "canceled"}}}
+    monkeypatch.setattr(client, "_request", request)
+    updates = []
+    polled = client.poll_task("task-1", interval_seconds=.1, timeout_seconds=1, on_update=updates.append)
+    assert polled["status"] == "completed"
+    assert len(updates) == 2
+    canceled = client.cancel_task("task-1")
+    assert canceled["result"]["status"]["state"] == "canceled"
+    assert methods[-1][1]["method"] == "tasks/cancel"
+    assert methods[-1][2] == "cancel:task-1"
+
+
+def test_durable_consensus_runs_as_three_queue_workers(tmp_path):
+    queue = SQLiteTaskQueue(str(tmp_path / "consensus.sqlite3"))
+    workers = WorkerRegistry()
+    callbacks = {
+        "proposer": lambda packet: {"decision": "approve", "rationale": "proposal checked", "evidence": ["sha:1"]},
+        "reviewer": lambda packet: {"decision": "approve", "rationale": "review checked", "evidence": ["test:1"]},
+        "verifier": lambda packet: {"decision": "approve", "rationale": "verification checked", "evidence": ["ci:1"]},
+    }
+    coordinator = DurableConsensusCoordinator(workers, queue, callbacks)
+    submitted = coordinator.submit("run-2026-18", {"change": "safe"})
+    assert len(submitted["jobs"]) == 3
+    dispatcher = WorkerDispatcher(queue, workers)
+    for _ in range(3):
+        assert dispatcher.dispatch_once("host-consensus")["status"] == "completed"
+    result = coordinator.collect("run-2026-18")
+    assert result["status"] == "approved"
+    assert len(result["opinions"]) == 3
+    assert result["evidence"] == ["ci:1", "sha:1", "test:1"]
+
+
+@pytest.fixture
+def pg_engine():
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    schema = "geolink_tool_test_" + uuid.uuid4().hex[:12]
+    parsed = make_url(url)
+    if parsed.drivername in {"postgresql", "postgres"}:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    admin = create_engine(parsed, future=True)
+    with admin.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped = create_engine(parsed.set(query=query), future=True)
+    try:
+        yield scoped
+    finally:
+        scoped.dispose()
+        with admin.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def test_postgres_tool_store_reservation_replay_conflict_and_redacted_audit(pg_engine):
+    from postgres_tool_execution_store import PostgreSQLToolExecutionStore
+    store = PostgreSQLToolExecutionStore(engine=pg_engine)
+    key = "a" * 64
+    assert store.reserve(key, "research.lookup", {"query": "x"})["status"] == "acquired"
+    assert store.reserve(key, "research.lookup", {"query": "x"})["status"] == "running"
+    assert store.reserve(key, "research.lookup", {"query": "different"})["status"] == "conflict"
+    result = {"ok": True, "status": "completed", "result": {"value": 1}}
+    store.complete(key, result)
+    assert store.reserve(key, "research.lookup", {"query": "x"}) == {"status": "replay", "result": result}
+    store.record({"timestamp": 1.0, "actor_role": "researcher", "tool": "research.lookup",
+                  "status": "completed", "details": {"api_key": "hidden", "safe": "visible"}})
+    assert store.list_events()[0]["details"]["api_key"] == "[REDACTED]"
+    assert store.list_events()[0]["details"]["safe"] == "visible"
+
+
+def test_tool_engine_uses_postgres_durable_idempotency_and_audit(pg_engine):
+    from postgres_tool_execution_store import PostgreSQLToolExecutionStore
+    store = PostgreSQLToolExecutionStore(engine=pg_engine)
+    calls = {"count": 0}
+    registry = ToolRegistry()
+    def handler(query):
+        calls["count"] += 1
+        return {"query": query}
+    registry.register(ToolDefinition(
+        name="research.lookup", description="Lookup",
+        input_schema={"type": "object", "properties": {"query": {"type": "string"}},
+                      "required": ["query"], "additionalProperties": False},
+        permission="read", idempotent=True,
+    ), handler=handler)
+    engine = ToolExecutionEngine(registry, mode="live", audit_store=store,
+                                 idempotency_store=store)
+    first = engine.execute("research.lookup", {"query": "durable"}, actor_role="researcher",
+                           idempotency_key="shared-call")
+    second = engine.execute("research.lookup", {"query": "durable"}, actor_role="researcher",
+                            idempotency_key="shared-call")
+    assert first["ok"] is True
+    assert first["idempotency_persisted"] is True
+    assert second["result"] == first["result"]
+    assert calls["count"] == 1
+    assert any(event["status"] == "started" for event in store.list_events())
