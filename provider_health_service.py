@@ -9,7 +9,7 @@ from typing import Mapping, Any
 
 from model_gateway import ModelGateway
 from provider_registry import ProviderRegistry
-from provider_health import ProviderHealthRegistry
+from provider_health import ProviderHealthRegistry, RouteCandidate, choose_route
 
 
 class ProviderHealthService:
@@ -37,15 +37,24 @@ class ProviderHealthService:
         return ""
 
     def probe(self, provider: str):
-        if provider not in ModelGateway.PROVIDER_DEFAULTS:
+        defaults = {**ModelGateway.PROVIDER_DEFAULTS, "ollama": ("llama3.2", "http://127.0.0.1:11434")}
+        if provider not in defaults:
             return self.health.set_configured(provider, False)
         capability = self.registry.get(provider)
         key = self._key(provider)
         if capability is None or (capability.requires_credential and not key):
             return self.health.set_configured(provider, False)
 
-        base = ModelGateway.PROVIDER_DEFAULTS[provider][1]
-        if provider == "gemini":
+        base = defaults[provider][1]
+        if provider == "ollama":
+            supplied = str(self.environ.get("OLLAMA_BASE_URL", base)).rstrip("/")
+            parsed_local = urllib.parse.urlsplit(supplied)
+            if parsed_local.scheme != "http" or parsed_local.hostname not in {"localhost", "127.0.0.1", "::1"}:
+                return self.health.set_configured(provider, False)
+            base = supplied
+            url = base + "/api/tags"
+            headers = {}
+        elif provider == "gemini":
             url = base + "/v1beta/models?pageSize=1"
             headers = {"x-goog-api-key": key}
         else:
@@ -74,4 +83,22 @@ class ProviderHealthService:
 
     def probe_all(self) -> dict[str, Any]:
         return {provider: self.probe(provider).__dict__
-                for provider in sorted(ModelGateway.PROVIDER_DEFAULTS)}
+                for provider in sorted({**ModelGateway.PROVIDER_DEFAULTS, "ollama": ("llama3.2", "http://127.0.0.1:11434")})}
+
+    def choose_route(self, metrics_by_provider: dict[str, dict[str, float]], *,
+                     allowed_providers: set[str], required_capabilities: set[str],
+                     capabilities_by_provider: dict[str, set[str]], budget_available: bool) -> RouteCandidate:
+        candidates = []
+        for provider, metrics in metrics_by_provider.items():
+            health = self.health.get(provider)
+            candidates.append(RouteCandidate(
+                provider, metrics["quality"], metrics["reliability"],
+                metrics["capability_fit"], metrics["latency_efficiency"],
+                metrics["economic_efficiency"], health,
+            ))
+        return choose_route(
+            candidates, allowed_providers=allowed_providers,
+            required_capabilities=required_capabilities,
+            capabilities_by_provider=capabilities_by_provider,
+            budget_available=budget_available,
+        )
