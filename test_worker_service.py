@@ -248,10 +248,28 @@ def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_pat
     monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
 
     from worker_service import build_default_service
-    service = build_default_service()
+    ledger = BudgetLedger(str(tmp_path / "approved-budget.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="approved-project",
+        limit_minor=500, currency="USD", policy_ref="approved-policy",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="paid-approved-task",
+        limit_minor=300, currency="USD", policy_ref="approved-policy",
+    )
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "approved-quote",
+        },
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 80, "settlement_ref": "approved-settlement",
+        },
+    )
     request = TaskRequest(
         task_id="paid-approved-task", task_type="ai.task",
         objective="Use the approved test adapter", preferred_provider="gemini",
+        project_id="approved-project",
     )
     service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
     stats = service.run_forever(max_tasks=1)
@@ -415,15 +433,16 @@ def test_service_external_handoff_uses_same_registered_queue_and_executes(tmp_pa
     )
 
     assert bridge.task_queue is service.dispatcher.queue is queue
+    envelope = _external_envelope()
     submitted = bridge.submit(
-        _external_envelope(), authenticated_actor_id="external-service-actor"
+        envelope, authenticated_actor_id="external-service-actor"
     )
     assert submitted["enqueued"] is True
     assert submitted["job"]["task_type"] == "service.task"
 
     stats = service.run_forever(max_tasks=1)
     refreshed = bridge.refresh_status(
-        _external_envelope(), authenticated_actor_id="external-service-actor"
+        envelope, authenticated_actor_id="external-service-actor"
     )
 
     assert stats["jobs_completed"] == 1
@@ -448,3 +467,144 @@ def test_service_external_handoff_rejects_unregistered_routes(tmp_path):
 
     assert queue.list_jobs() == []
     assert store.get("external-service-correlation")["state"] == "authorized"
+
+
+def test_default_service_registers_additional_specialist_workers(tmp_path, monkeypatch):
+    from worker_runtime import WorkerDefinition
+    from worker_service import build_default_service
+
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "specialists.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "specialists-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    service = build_default_service(additional_workers=[(
+        WorkerDefinition(
+            "research-specialist", "Research specialist", "researcher",
+            ("research.specialist",), ("web-research",), "gemini",
+        ),
+        lambda payload, context: {"specialist": True},
+    )])
+    registered = service.dispatcher.registry.for_task_type("research.specialist")
+    assert registered is not None
+    assert registered.definition.worker_id == "research-specialist"
+
+
+def test_invalid_budget_backend_fails_before_runtime_database_creation(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    jobs_path = tmp_path / "invalid-ledger-jobs.sqlite3"
+    usage_path = tmp_path / "invalid-ledger-usage.sqlite3"
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(jobs_path))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(usage_path))
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+
+    with pytest.raises(TypeError, match="BudgetLedgerBackend"):
+        build_default_service(
+            budget_ledger=object(),
+            quote_resolver=lambda request, provider: {},
+            settlement_resolver=lambda request, provider, result: {},
+            trusted_approval_resolver=lambda request: None,
+        )
+    assert not jobs_path.exists()
+    assert not usage_path.exists()
+
+
+def test_worker_service_closes_injected_budget_backend(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    class ClosableLedger:
+        def __init__(self):
+            self.closed = 0
+        def configure_budget(self, **kwargs): pass
+        def reserve(self, **kwargs): pass
+        def settle(self, *args, **kwargs): pass
+        def release(self, *args, **kwargs): pass
+        def summary(self, **kwargs): pass
+        def close(self): self.closed += 1
+
+    ledger = ClosableLedger()
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "close-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "close-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {},
+        settlement_resolver=lambda request, provider, result: {},
+        trusted_approval_resolver=lambda request: None,
+    )
+    service.close()
+    assert ledger.closed == 1
+
+
+def test_specialist_model_handler_defaults_to_its_registered_provider():
+    from types import SimpleNamespace
+    from ai_task_protocol import TaskRequest
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "local specialist result",
+                    "provider": "ollama", "model": "local-test", "is_mock": False}
+
+    definition = WorkerDefinition(
+        "local-specialist", "Local specialist", "general",
+        ("ai.task",), ("local-model",), "ollama",
+    )
+    gateway = FakeGateway()
+    handler = create_model_worker_handler(definition, gateway=gateway)
+    request = TaskRequest(
+        task_id="local-specialist-task", task_type="ai.task",
+        objective="Run a local specialist task",
+    )
+    result = handler(
+        {"task_request": request.to_dict()},
+        SimpleNamespace(definition=definition),
+    )
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "ollama"
+
+
+def test_paid_specialist_model_requires_trusted_approval_and_budget():
+    import pytest
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    definition = WorkerDefinition(
+        "paid-specialist", "Paid specialist", "general",
+        ("ai.task",), ("analysis",), "gemini",
+    )
+    with pytest.raises(ValueError, match="budget enforcement"):
+        create_model_worker_handler(definition)
+
+
+def test_trusted_paid_approval_without_budget_dependencies_is_rejected(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "no-budget-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "no-budget-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-no-budget")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-no-budget")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "task-no-budget")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+
+    with pytest.raises(ValueError, match="requires budget_ledger"):
+        build_default_service()
+    assert not (tmp_path / "no-budget-jobs.sqlite3").exists()
+    assert not (tmp_path / "no-budget-usage.sqlite3").exists()

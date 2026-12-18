@@ -2,8 +2,8 @@
 
 Authentication and authorization are injected by the hosting application. This
 module never treats actor_id as proof of identity and never executes a task.
-The handoff journal and queue are separate SQLite databases: retries use a
-stable queue idempotency key to recover safely from the enqueue/transition gap.
+The handoff journal is SQLite; the worker queue is any configured QueueBackend.
+Retries use a stable queue idempotency key to recover safely from the enqueue/transition gap.
 """
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import re
 
 from external_handoff_store import ExternalHandoffStore, HandoffConflict
 from external_task_protocol import ExternalTaskEnvelope, validate_external_task
-from task_queue import SQLiteTaskQueue
+from queue_backend import QueueBackend
+from task_queue import TaskQueueError
 
 
 class ExternalHandoffAuthorizationError(PermissionError):
@@ -23,14 +24,14 @@ class ExternalHandoffQueueBridge:
     """Validate, authorize, journal, and enqueue external tasks idempotently by key.
 
     This provides idempotent queue submission, not exactly-once execution. The
-    worker queue remains single-host SQLite and task handlers must still be
+    worker queue may be PostgreSQL across hosts or local SQLite; task handlers must still be
     idempotent for external side effects.
     """
 
     def __init__(
         self,
         handoff_store: ExternalHandoffStore,
-        task_queue: SQLiteTaskQueue,
+        task_queue: QueueBackend,
         *,
         authenticate: Callable[[str], bool],
         authorize: Callable[[str, Any], bool],
@@ -39,8 +40,10 @@ class ExternalHandoffQueueBridge:
     ) -> None:
         if not isinstance(handoff_store, ExternalHandoffStore):
             raise TypeError("handoff_store must be an ExternalHandoffStore")
-        if not isinstance(task_queue, SQLiteTaskQueue):
-            raise TypeError("task_queue must be a SQLiteTaskQueue")
+        required = ("enqueue", "claim_next", "heartbeat", "complete", "fail", "get",
+                    "get_by_idempotency_key", "list_jobs")
+        if any(not callable(getattr(task_queue, name, None)) for name in required):
+            raise TypeError("task_queue must implement the QueueBackend contract")
         if not callable(authenticate) or not callable(authorize) or not callable(route_task_type):
             raise TypeError("authenticate, authorize, and route_task_type must be callable")
         if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 20:
@@ -253,12 +256,15 @@ class ExternalHandoffQueueBridge:
 
         queue_task_type = self._resolve_queue_task_type(parsed.request.task_type)
         task_payload = self._queue_payload(parsed)
-        queued = self.task_queue.enqueue(
-            queue_task_type,
-            task_payload,
-            idempotency_key=f"handoff:{parsed.idempotency_key}",
-            max_attempts=self.max_attempts,
-        )
+        try:
+            queued = self.task_queue.enqueue(
+                queue_task_type,
+                task_payload,
+                idempotency_key=f"handoff:{parsed.idempotency_key}",
+                max_attempts=self.max_attempts,
+            )
+        except TaskQueueError:
+            raise HandoffConflict("idempotency key conflicts with existing task content") from None
         self._verify_queue_job(queued.get("job"), parsed, queue_task_type)
         try:
             record = self.handoff_store.transition(
@@ -277,7 +283,10 @@ class ExternalHandoffQueueBridge:
                 raise
             existing_job = self._existing_verified_job(parsed)
             return {
-                "ok": True, "enqueued": False,
+                "ok": True,
+                # The queue insertion may have succeeded in this call even if
+                # another submit won the handoff journal compare-and-swap.
+                "enqueued": bool(queued.get("created")),
                 "handoff": record, "job": existing_job,
             }
         return {

@@ -1,6 +1,6 @@
 import pytest
 
-from task_queue import LeaseError, SQLiteTaskQueue
+from task_queue import LeaseError, SQLiteTaskQueue, TaskQueueError
 
 
 def make_queue(tmp_path):
@@ -11,11 +11,15 @@ def test_enqueue_is_persistent_and_idempotent(tmp_path):
     path = str(tmp_path / "jobs.sqlite3")
     queue = SQLiteTaskQueue(path)
     first = queue.enqueue("research", {"topic": "agents"}, idempotency_key="req-1")
-    second = queue.enqueue("research", {"topic": "different"}, idempotency_key="req-1")
+    second = queue.enqueue("research", {"topic": "agents"}, idempotency_key="req-1")
 
     assert first["created"] is True
     assert second["created"] is False
     assert second["job"]["id"] == first["job"]["id"]
+    with pytest.raises(TaskQueueError):
+        queue.enqueue("research", {"topic": "different"}, idempotency_key="req-1")
+    with pytest.raises(TaskQueueError):
+        queue.enqueue("different-task", {"topic": "agents"}, idempotency_key="req-1")
     assert SQLiteTaskQueue(path).get(first["job"]["id"])["payload"] == {"topic": "agents"}
 
 

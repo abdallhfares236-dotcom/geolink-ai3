@@ -133,6 +133,9 @@ class SQLiteTaskQueue:
                     (idempotency_key,),
                 ).fetchone()
                 if existing is not None:
+                    if existing["task_type"] != task_type.strip() or existing["payload_json"] != payload_json:
+                        conn.rollback()
+                        raise TaskQueueError("idempotency_key was reused with different task content")
                     conn.commit()
                     return {"created": False, "job": self._decode(existing)}
             conn.execute(
