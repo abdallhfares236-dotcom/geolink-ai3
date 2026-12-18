@@ -618,7 +618,7 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
     summary = ledger.summary(scope_type="project", scope_id="proj-1")
     assert summary["reserved_minor"] == 0
     assert summary["spent_minor"] == 75
-    assert [method for method, _ in calls] == ["GET", "GET", "POST"]
+    assert [method for method, _ in calls] == ["GET", "GET", "GET", "GET", "POST"]
 
 
 def test_a2a_v1_streams_task_updates_and_stops_at_terminal_state(monkeypatch):
