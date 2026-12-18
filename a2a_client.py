@@ -269,6 +269,7 @@ class A2AClient:
         total_bytes = 0
         data_lines: list[bytes] = []
         deadline = time.monotonic() + float(timeout_seconds)
+        last: dict[str, Any] | None = None
         try:
             with self._opener.open(request, timeout=min(self.timeout, float(timeout_seconds))) as response:
                 content_type = response.headers.get("Content-Type", "")
@@ -329,8 +330,9 @@ class A2AClient:
                         updates.append(update)
                         if on_update:
                             on_update(update)
-                        if kind == "task" if variants else isinstance(result.get("status"), dict):
-                            state = item.get("status", {}).get("state") if variants else result.get("status", {}).get("state")
+                        if variants and kind == "task":
+                            status = item.get("status")
+                            state = status.get("state") if isinstance(status, dict) else None
                         if isinstance(state, str) and state.startswith("TASK_STATE_"):
                             state = state[len("TASK_STATE_"):].lower()
                         if state in self.TERMINAL_STATES:
