@@ -64,7 +64,8 @@ class GovernedModelToolService:
                 idempotency_namespace: str | None = None,
                 lease_guard: Callable[[], None] | None = None,
                 allowed_providers_override: set[str] | None = None,
-                budget_already_reserved: bool = False) -> dict[str, Any]:
+                budget_already_reserved: bool = False,
+                trusted_approval: Any | None = None) -> dict[str, Any]:
         if not isinstance(messages, list) or not messages or not isinstance(actor_role, str):
             raise ModelToolServiceError("model_tool.invalid_input")
         candidates = set(self.allowed_providers)
@@ -98,6 +99,12 @@ class GovernedModelToolService:
             raise ModelToolServiceError("model_tool.no_healthy_authorized_provider") from None
 
         provider = selected.provider_id
+        if provider != "ollama":
+            from provider_approval import TrustedProviderApproval
+            if (not isinstance(trusted_approval, TrustedProviderApproval)
+                    or not trusted_approval.allow_paid_calls
+                    or provider not in trusted_approval.allowed_providers):
+                raise ModelToolServiceError("model_tool.provider_approval_required")
         model = self.model_by_provider.get(provider)
         try:
             adapter = LiveModelToolAdapter(
@@ -186,6 +193,7 @@ class GovernedModelToolService:
                 lease_guard=context.ensure_lease,
                 allowed_providers_override=allowed,
                 budget_already_reserved=True,
+                trusted_approval=approval,
             )
 
         def preflight_quote(request: Any, provider: str) -> Mapping[str, Any]:
@@ -234,6 +242,8 @@ class GovernedModelToolService:
     def register_worker(self, workers: WorkerRegistry, *, worker_id: str = "model-tool-worker",
                         task_type: str = "model.tool", name: str = "Governed model tool worker",
                         role: str = "researcher") -> None:
+        if not self.allowed_providers.issubset({"ollama"}):
+            raise ValueError("paid providers must use register_budgeted_worker with trusted approval")
         if not isinstance(workers, WorkerRegistry):
             raise TypeError("workers must be a WorkerRegistry")
 
