@@ -174,3 +174,36 @@ def test_gateway_clamps_valid_numeric_ranges(monkeypatch):
     assert result["ok"] is True
     assert result["text"] == "VALID"
     assert result["attempts"] == 1
+
+
+def test_gateway_supports_native_anthropic_messages_api(monkeypatch):
+    seen = []
+    def fake_urlopen(request, timeout=25.0):
+        seen.append((request.full_url, request.headers, json.loads(request.data.decode())))
+        return FakeResponse({"content": [{"type": "text", "text": "Claude gateway"}],
+                             "usage": {"input_tokens": 10, "output_tokens": 5}})
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    result = ModelGateway().generate(prompt="hello", provider="anthropic",
+                                     api_key="test-key", model_name="claude-haiku-4-5-20251001")
+    assert result["ok"] is True
+    assert result["text"] == "Claude gateway"
+    assert result["input_tokens"] == 10
+    assert seen[0][0] == "https://api.anthropic.com/v1/messages"
+    assert any(key.lower() == "x-api-key" for key in seen[0][1])
+
+
+def test_gateway_requires_pinned_huggingface_provider(monkeypatch):
+    calls = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: calls.append(a))
+    gateway = ModelGateway()
+    denied = gateway.generate(prompt="hello", provider="huggingface", api_key="hf-test")
+    assert denied["ok"] is False
+    assert calls == []
+    result = gateway.generate(
+        prompt="hello", provider="huggingface", api_key="hf-test",
+        model_name="deepseek-ai/DeepSeek-V4.1-Flash:novita",
+    )
+    # The mock above records rather than returns; the contract is that an explicit
+    # provider pin is accepted and reaches the canonical Hugging Face router.
+    assert result["ok"] is False
+    assert len(calls) == 1
