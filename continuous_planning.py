@@ -131,9 +131,29 @@ class ContinuousPlanningEngine:
         )
         self._lease_local.depth = 1
         self._lease_local.fencing_token = lease["fencing_token"]
+        stop_heartbeat = threading.Event()
+        interval = max(0.5, min(float(self._planner_lease_seconds) / 3.0, 30.0))
+
+        def renew_lease() -> None:
+            while not stop_heartbeat.wait(interval):
+                try:
+                    self._planner_lease.heartbeat(
+                        self._planner_lease_name, self._planner_owner_id,
+                        lease["fencing_token"], lease_seconds=self._planner_lease_seconds,
+                    )
+                except Exception:
+                    # The next planning write revalidates the token inside PostgreSQL.
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=renew_lease, name="geolink-planner-lease-heartbeat", daemon=True,
+        )
+        heartbeat_thread.start()
         try:
             yield
         finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=max(1.0, min(interval + 1.0, 5.0)))
             self._lease_local.depth = 0
             self._lease_local.fencing_token = None
             self._planner_lease.release(
