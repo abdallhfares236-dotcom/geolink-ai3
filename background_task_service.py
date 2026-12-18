@@ -7,7 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from ai_task_protocol import TaskRequest
-from task_queue import SQLiteTaskQueue
+from queue_backend import QueueBackend
 
 
 _SECRET_ASSIGNMENT = re.compile(
@@ -17,15 +17,15 @@ _SECRET_ASSIGNMENT = re.compile(
 
 
 def submit_background_task(
-    queue: SQLiteTaskQueue,
+    queue: QueueBackend,
     objective: str,
     *,
     mode: str = "متكيف",
     role: str = "general",
 ) -> dict[str, Any]:
     """Validate and enqueue one user-requested task without calling a model in the UI."""
-    if not isinstance(queue, SQLiteTaskQueue):
-        raise TypeError("queue must be a SQLiteTaskQueue")
+    if not callable(getattr(queue, "enqueue", None)) or not callable(getattr(queue, "list_jobs", None)):
+        raise TypeError("queue must implement the durable QueueBackend contract")
     if not isinstance(objective, str) or not objective.strip() or len(objective.strip()) > 4000:
         raise ValueError("اكتب مهمة غير فارغة لا تتجاوز 4000 حرف.")
     objective = objective.strip()
@@ -53,10 +53,10 @@ def submit_background_task(
     )
 
 
-def recent_background_jobs(queue: SQLiteTaskQueue, limit: int = 10) -> list[dict[str, Any]]:
+def recent_background_jobs(queue: QueueBackend, limit: int = 10) -> list[dict[str, Any]]:
     """Return a compact, display-safe view of recent model jobs."""
-    if not isinstance(queue, SQLiteTaskQueue):
-        raise TypeError("queue must be a SQLiteTaskQueue")
+    if not callable(getattr(queue, "list_jobs", None)):
+        raise TypeError("queue must implement the durable QueueBackend contract")
     safe_limit = max(1, min(int(limit), 50))
     selected = []
     for job in queue.list_jobs(limit=500):

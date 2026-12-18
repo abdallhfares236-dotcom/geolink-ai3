@@ -6,8 +6,10 @@ for a worker running on the same host as its loopback Ollama service.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import signal
+import socket
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -24,8 +26,7 @@ from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
-from task_queue import SQLiteTaskQueue
-from postgres_task_queue import PostgreSQLTaskQueue
+from queue_backend_factory import create_queue_from_environment
 from usage_ledger import UsageLedger
 from worker_runtime import (
     WorkerDefinition,
@@ -144,15 +145,25 @@ class WorkerService:
         """Process at most one supported job, or return idle."""
         return self.dispatcher.dispatch_once(self.worker_id)
 
-    def run_forever(self, *, max_tasks: int | None = None) -> dict[str, Any]:
+    def run_forever(
+        self, *, max_tasks: int | None = None, max_runtime_seconds: float | None = None,
+    ) -> dict[str, Any]:
         """Poll until stopped; max_tasks is intended for smoke tests and one-shot jobs."""
         if max_tasks is not None and (
             not isinstance(max_tasks, int) or isinstance(max_tasks, bool) or max_tasks < 1
         ):
             raise ValueError("max_tasks must be a positive integer or None")
 
+        if max_runtime_seconds is not None and (
+            isinstance(max_runtime_seconds, bool)
+            or not isinstance(max_runtime_seconds, (int, float))
+            or not 1 <= float(max_runtime_seconds) <= 21600
+        ):
+            raise ValueError("max_runtime_seconds must be between 1 and 21600")
         started = time.time()
+        deadline = time.monotonic() + float(max_runtime_seconds) if max_runtime_seconds is not None else None
         processed = 0
+        stop_reason = "requested"
         stats: dict[str, Any] = {
             "worker_id": self.worker_id,
             "status": "running",
@@ -167,20 +178,28 @@ class WorkerService:
         backoff = self.initial_error_backoff_seconds
 
         while not self._stop_event.is_set():
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                stop_reason = "max_runtime"
+                break
             try:
                 result = self.run_once()
                 backoff = self.initial_error_backoff_seconds
             except Exception as exc:
                 stats["dispatch_errors"] += 1
                 stats["last_error_type"] = type(exc).__name__
-                self._stop_event.wait(backoff)
+                wait_for = backoff if remaining is None else min(backoff, max(0.0, remaining))
+                self._stop_event.wait(wait_for)
                 backoff = min(backoff * 2.0, self.max_error_backoff_seconds)
                 continue
 
             status = result.get("status") if isinstance(result, dict) else None
             if status == "idle":
                 stats["idle_polls"] += 1
-                self._stop_event.wait(self.idle_poll_seconds)
+                wait_for = self.idle_poll_seconds if remaining is None else min(
+                    self.idle_poll_seconds, max(0.0, remaining)
+                )
+                self._stop_event.wait(wait_for)
                 continue
 
             processed += 1
@@ -195,9 +214,13 @@ class WorkerService:
                 stats["last_error_type"] = "UnexpectedDispatchStatus"
 
             if max_tasks is not None and processed >= max_tasks:
+                stop_reason = "max_tasks"
                 break
 
+        if self._stop_event.is_set():
+            stop_reason = "requested"
         stats["status"] = "stopped"
+        stats["stop_reason"] = stop_reason
         stats["processed_tasks"] = processed
         stats["stopped_at"] = time.time()
         stats["duration_seconds"] = round(stats["stopped_at"] - started, 3)
@@ -310,6 +333,10 @@ def build_default_service(
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
+    if os.getenv("GEOLINK_WORKER_ID_SUFFIX_HOSTNAME", "").strip().lower() in {"1", "true", "yes"}:
+        worker_id = f"{worker_id}-{socket.gethostname()}"
+    if not worker_id or len(worker_id) > 120:
+        raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     # Paid routing is authorized only by an explicit deployment-injected approval
     # record with a non-empty allowlist; a boolean environment flag is insufficient.
@@ -384,16 +411,7 @@ def build_default_service(
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
-    queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
-    if queue_backend == "postgresql":
-        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
-        if not database_url:
-            raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL queue mode")
-        queue = PostgreSQLTaskQueue(database_url)
-    elif queue_backend == "sqlite":
-        queue = SQLiteTaskQueue(database_path)
-    else:
-        raise ValueError("GEOLINK_QUEUE_BACKEND must be sqlite or postgresql")
+    queue = create_queue_from_environment(database_path=database_path)
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
@@ -436,7 +454,13 @@ def build_default_service(
     )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Run a durable GeoLink background worker.")
+    parser.add_argument("--max-tasks", type=int, default=None,
+                        help="Stop after processing this many tasks (default: run continuously).")
+    parser.add_argument("--max-runtime-seconds", type=float, default=None,
+                        help="Stop after this bounded runtime (1-21600 seconds).")
+    args = parser.parse_args(argv)
     service = build_default_service()
 
     def stop_service(_signum: int, _frame: Any) -> None:
@@ -445,11 +469,14 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop_service)
     signal.signal(signal.SIGINT, stop_service)
     try:
-        stats = service.run_forever()
+        stats = service.run_forever(
+            max_tasks=args.max_tasks, max_runtime_seconds=args.max_runtime_seconds,
+        )
     finally:
         service.close()
     print(
         "GeoLink worker stopped: "
+        f"reason={stats['stop_reason']} "
         f"completed={stats['jobs_completed']} "
         f"failed={stats['jobs_failed']} "
         f"lease_lost={stats['jobs_lease_lost']} "

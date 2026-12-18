@@ -1,0 +1,58 @@
+services:
+  geolink-web:
+    build: .
+    image: geolink-ai3:cloud
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${GEOLINK_WEB_BIND:-127.0.0.1}:8501:8501"
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:-}
+      GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
+      GEOLINK_MEMORY_DB: /app/data/platform_memory.sqlite3
+      GEOLINK_CONTINUITY_DB: /app/data/institutional_continuity.sqlite3
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - geolink_data:/app/data
+      - geolink_workspace:/app/workspace_data
+      - geolink_skills:/app/custom_skills
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  geolink-planner:
+    build: .
+    image: geolink-ai3:cloud
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "cloud_planner_service", "run"]
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:-}
+      GEOLINK_PLANNER_INTERVAL_SECONDS: "5"
+
+  geolink-worker:
+    build: .
+    image: geolink-ai3:cloud
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "worker_service"]
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:-}
+      GEOLINK_DB_PATH: /tmp/geolink-unused.sqlite3
+      GEOLINK_USAGE_DB_PATH: /tmp/geolink-usage.sqlite3
+      GEOLINK_WORKER_ID: ${GEOLINK_WORKER_ID:-geolink-worker}
+      GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
+      GEOLINK_WORKER_PROVIDER: mock
+      GEOLINK_ALLOW_PAID_CALLS: "false"
+      GEOLINK_ALLOW_FREE_CALLS: "false"
+
+volumes:
+  geolink_data:
+  geolink_workspace:
+  geolink_skills:

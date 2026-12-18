@@ -1,0 +1,12 @@
+services:
+  geolink-planner:
+    build:
+      context: .
+    image: geolink-ai3:planner
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "cloud_planner_service", "run"]
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:?Set GEOLINK_DATABASE_URL to the shared PostgreSQL database}
+      GEOLINK_PLANNER_INTERVAL_SECONDS: "5"
