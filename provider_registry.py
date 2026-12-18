@@ -13,6 +13,7 @@ from typing import Iterable
 
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ class ProviderCapability:
             raise ValueError("billing_mode must be none, paid, or free_only")
         if self.billing_mode != "none" and not self.credential_env:
             raise ValueError("credentialed billing modes require a credential environment variable")
+        if self.billing_mode == "none" and self.credential_env:
+            raise ValueError("credentialed providers must declare paid or free_only billing mode")
 
     @property
     def requires_budget(self) -> bool:
@@ -123,8 +126,8 @@ class ProviderRegistry:
                 raise ProviderPolicyError("free provider calls are not authorized")
             if allowed is None or selected not in allowed:
                 raise ProviderPolicyError("free provider must be explicitly allowlisted for this task")
-            if (not isinstance(model_name, str) or not model_name.strip().endswith(":free")
-                    or model_name.strip() == "explicit-model:free"):
+            if (not isinstance(model_name, str) or not _MODEL_NAME.fullmatch(model_name)
+                    or not model_name.endswith(":free") or model_name == "explicit-model:free"):
                 raise ProviderPolicyError("free provider requires an explicit :free model id")
             if not self.is_configured(selected):
                 raise ProviderPolicyError("provider credentials are not configured")
