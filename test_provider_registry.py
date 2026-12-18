@@ -99,3 +99,54 @@ def test_openrouter_is_registered_but_remains_approval_gated():
         assert "not authorized" in str(exc)
     else:
         raise AssertionError("OpenRouter must not bypass task approval gates")
+
+
+def test_openrouter_free_route_requires_separate_trusted_free_approval():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    model = "openai/gpt-oss-20b:free"
+    for kwargs in (
+        {"allow_paid_calls": True, "allowed_providers": {"openrouter"}},
+        {"allow_free_calls": False, "allowed_providers": {"openrouter"}},
+        {"allow_free_calls": True, "allowed_providers": {"openai"}},
+        {"allow_free_calls": True, "allowed_providers": {"openrouter"}},
+    ):
+        try:
+            registry.select("openrouter", model_name=model, **kwargs)
+        except ProviderPolicyError:
+            pass
+        else:
+            raise AssertionError("free route must require explicit free approval")
+
+    selected = registry.select(
+        "openrouter", model_name=model, allow_free_calls=True,
+        allowed_providers={"openrouter"},
+    )
+    assert selected.billing_mode == "free_only"
+    assert selected.requires_budget is False
+
+
+def test_openrouter_rejects_paid_or_implicit_model_ids_even_with_paid_approval():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    for model in (None, "", "openai/gpt-4o", "explicit-model:free"):
+        try:
+            registry.select(
+                "openrouter", model_name=model, allow_free_calls=True,
+                allow_paid_calls=True, allowed_providers={"openrouter"},
+            )
+        except ProviderPolicyError:
+            pass
+        else:
+            raise AssertionError("OpenRouter must reject paid or implicit model ids")
+
+
+def test_openrouter_free_route_requires_configured_credential():
+    registry = ProviderRegistry(environ={})
+    try:
+        registry.select(
+            "openrouter", model_name="openai/gpt-oss-20b:free",
+            allow_free_calls=True, allowed_providers={"openrouter"},
+        )
+    except ProviderPolicyError as exc:
+        assert "credentials" in str(exc)
+    else:
+        raise AssertionError("missing OpenRouter key must be denied")
