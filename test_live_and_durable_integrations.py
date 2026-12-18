@@ -512,3 +512,23 @@ def test_postgres_tool_store_operator_reconciliation_releases_stuck_reservation(
     store.reconcile(key, result={"ok": True, "status": "completed", "result": "verified"},
                     outcome="completed")
     assert store.reserve(key, "research.lookup", {"query": "interrupted"})["status"] == "replay"
+
+
+def test_a2a_supports_declared_header_api_key_auth(monkeypatch):
+    client = A2AClient("https://agent.example", api_key="agent-secret", api_key_header="X-Agent-Key")
+    card = {
+        "name": "api-key-agent", "url": "https://agent.example/rpc", "skills": [],
+        "securitySchemes": {"agentKey": {"apiKeySecurityScheme": {
+            "name": "X-Agent-Key", "in": "header", "description": "Agent access key"
+        }}},
+        "security": [{"agentKey": []}],
+    }
+    monkeypatch.setattr(client, "_request", lambda url, **kwargs: card)
+    client.discover()
+    assert client._endpoint() == "https://agent.example/rpc"
+
+
+def test_a2a_rejects_api_key_query_parameter_security():
+    client = A2AClient("https://agent.example", api_key="secret", api_key_header="X-Agent-Key")
+    with pytest.raises(Exception, match="unsupported_api_key_scheme"):
+        client.discover()
