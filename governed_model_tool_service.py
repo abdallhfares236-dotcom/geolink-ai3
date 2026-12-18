@@ -23,7 +23,7 @@ class GovernedModelToolService:
         self, *, health_service: Any, interop: Any, execution_engine: Any,
         allowed_providers: set[str], capabilities_by_provider: dict[str, set[str]],
         metrics_by_provider: dict[str, dict[str, float]],
-        reserve_budget: Callable[[str, str], Any],
+        reserve_budget: Callable[[str, str], Any] | None = None,
         settle_budget: Callable[[Any, dict[str, Any] | None], None] | None = None,
         model_by_provider: dict[str, str] | None = None,
         environ: Mapping[str, str] | None = None,
@@ -32,7 +32,7 @@ class GovernedModelToolService:
     ):
         if not isinstance(allowed_providers, set) or not allowed_providers:
             raise ValueError("an explicit non-empty provider allowlist is required")
-        if not callable(reserve_budget):
+        if reserve_budget is not None and not callable(reserve_budget):
             raise TypeError("reserve_budget must be a trusted callable")
         if settle_budget is not None and not callable(settle_budget):
             raise TypeError("settle_budget must be callable")
@@ -62,10 +62,18 @@ class GovernedModelToolService:
                 approval_request_id: str | None = None,
                 actor_id: str | None = None,
                 idempotency_namespace: str | None = None,
-                lease_guard: Callable[[], None] | None = None) -> dict[str, Any]:
+                lease_guard: Callable[[], None] | None = None,
+                allowed_providers_override: set[str] | None = None,
+                budget_already_reserved: bool = False) -> dict[str, Any]:
         if not isinstance(messages, list) or not messages or not isinstance(actor_role, str):
             raise ModelToolServiceError("model_tool.invalid_input")
         candidates = set(self.allowed_providers)
+        if allowed_providers_override is not None:
+            if not isinstance(allowed_providers_override, set) or not allowed_providers_override.issubset(candidates):
+                raise ModelToolServiceError("model_tool.approval_provider_scope_invalid")
+            candidates.intersection_update(allowed_providers_override)
+        if not candidates:
+            raise ModelToolServiceError("model_tool.no_approved_provider")
         if preferred_provider is not None:
             if preferred_provider not in candidates:
                 raise ModelToolServiceError("model_tool.provider_not_allowlisted")
@@ -100,12 +108,17 @@ class GovernedModelToolService:
         except Exception:
             raise ModelToolServiceError("model_tool.provider_adapter_unavailable") from None
 
-        try:
-            reservation = self.reserve_budget(provider, adapter.model)
-        except Exception:
-            raise ModelToolServiceError("model_tool.budget_reservation_failed") from None
-        if reservation is None or reservation is False or reservation == "":
-            raise ModelToolServiceError("model_tool.budget_denied")
+        if budget_already_reserved:
+            reservation = {"reserved_by": "trusted_budgeted_model_task_adapter"}
+        else:
+            if self.reserve_budget is None:
+                raise ModelToolServiceError("model_tool.budget_reservation_unavailable")
+            try:
+                reservation = self.reserve_budget(provider, adapter.model)
+            except Exception:
+                raise ModelToolServiceError("model_tool.budget_reservation_failed") from None
+            if reservation is None or reservation is False or reservation == "":
+                raise ModelToolServiceError("model_tool.budget_denied")
 
         outcome = None
         try:
@@ -123,12 +136,92 @@ class GovernedModelToolService:
         except Exception:
             raise ModelToolServiceError("model_tool.execution_failed") from None
         finally:
-            if self.settle_budget is not None:
+            if self.settle_budget is not None and not budget_already_reserved:
                 try:
                     self.settle_budget(reservation, outcome)
                 except Exception:
                     if outcome is not None:
                         outcome["budget_settlement_warning"] = "manual_budget_reconciliation_required"
+
+    def register_budgeted_worker(
+        self, workers: WorkerRegistry, *, ledger: Any, provider_registry: Any,
+        quote_resolver: Callable[[Any, str], Mapping[str, Any]],
+        settlement_resolver: Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]],
+        trusted_approval: Any | None = None,
+        trusted_approval_resolver: Callable[[Any], Any | None] | None = None,
+        worker_id: str = "budgeted-model-tool-worker",
+        task_type: str = "model.tool",
+        name: str = "Budgeted governed model tool worker",
+        role: str = "researcher",
+    ) -> None:
+        """Register this service behind the existing trusted approval + budget ledger gate."""
+        from ai_task_protocol import validate_task_request
+        from budgeted_model_task_adapter import create_budgeted_model_task_handler
+        from model_task_adapter import ModelTaskExecutionError
+        from provider_approval import TrustedProviderApproval
+
+        if not isinstance(workers, WorkerRegistry):
+            raise TypeError("workers must be a WorkerRegistry")
+        if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
+            raise TypeError("trusted_approval must be a TrustedProviderApproval")
+        if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+            raise TypeError("trusted_approval_resolver must be callable")
+
+        def inner(payload: dict[str, Any], context: WorkerContext) -> dict[str, Any]:
+            request = validate_task_request(payload["task_request"])
+            approval = getattr(context, "_geolink_approval", None)
+            allowed = set(approval.allowed_providers) if isinstance(approval, TrustedProviderApproval) else None
+            if self.actor_context is not None:
+                approval_request_id, actor_id = self.actor_context(context, payload)
+            else:
+                approval_request_id = actor_id = None
+            return self.execute(
+                [{"role": "user", "content": request.objective}],
+                actor_role=context.definition.role,
+                preferred_provider=request.preferred_provider,
+                required_capabilities=set(request.requested_capabilities or ("text",)),
+                approval_request_id=approval_request_id,
+                actor_id=actor_id,
+                idempotency_namespace=context.job_id,
+                lease_guard=context.ensure_lease,
+                allowed_providers_override=allowed,
+                budget_already_reserved=True,
+            )
+
+        def preflight_quote(request: Any, provider: str) -> Mapping[str, Any]:
+            if provider not in self.allowed_providers:
+                raise ModelTaskExecutionError("model.provider_not_allowlisted")
+            self.health_service.probe(provider)
+            metrics = self.metrics_by_provider.get(provider)
+            if metrics is None:
+                raise ModelTaskExecutionError("model.provider_metrics_unavailable")
+            try:
+                self.health_service.choose_route(
+                    {provider: metrics}, allowed_providers={provider},
+                    required_capabilities=set(request.requested_capabilities or ("text",)),
+                    capabilities_by_provider=self.capabilities_by_provider,
+                    budget_available=True,
+                )
+                LiveModelToolAdapter(
+                    provider, self.interop, model=self.model_by_provider.get(provider),
+                    environ=self.environ, allow_live=True, allowed_providers={provider},
+                )
+            except Exception:
+                raise ModelTaskExecutionError("model.provider_preflight_denied") from None
+            return quote_resolver(request, provider)
+
+        budgeted_handler = create_budgeted_model_task_handler(
+            inner, ledger=ledger, provider_registry=provider_registry,
+            trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
+            quote_resolver=preflight_quote,
+            settlement_resolver=settlement_resolver,
+        )
+        workers.register(
+            WorkerDefinition(worker_id, name, role, (task_type,),
+                             ("live_model_tool_loop", "provider_routing", "budget_reserved"), "mock"),
+            budgeted_handler,
+        )
 
     @staticmethod
     def _required_capabilities(value: Any) -> set[str]:
