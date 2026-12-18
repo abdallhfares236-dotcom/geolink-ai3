@@ -189,7 +189,8 @@ class GovernedModelToolService:
         def inner(payload: dict[str, Any], context: WorkerContext) -> dict[str, Any]:
             request = validate_task_request(payload["task_request"])
             approval = getattr(context, "_geolink_approval", None)
-            allowed = (set(approval.allowed_providers) | {"ollama"}
+            allowed = (set(approval.allowed_providers)
+                       | ({"ollama"} if "ollama" in self.allowed_providers else set())
                        if isinstance(approval, TrustedProviderApproval) else None)
             if self.actor_context is not None:
                 approval_request_id, actor_id = self.actor_context(context, payload)
