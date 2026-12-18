@@ -2,7 +2,7 @@ name: GeoLink Cloud Queue Worker
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "0 * * * *"
   workflow_dispatch:
     inputs:
       max_tasks:
@@ -20,10 +20,10 @@ on:
         required: true
         type: choice
         options:
+          - "60"
           - "120"
           - "300"
-          - "540"
-        default: "540"
+        default: "60"
 
 permissions:
   contents: read
@@ -77,7 +77,7 @@ jobs:
           GEOLINK_ALLOW_FREE_CALLS: "false"
           GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
           MAX_TASKS: ${{ inputs.max_tasks || 20 }}
-          MAX_RUNTIME_SECONDS: ${{ inputs.max_runtime_seconds || '540' }}
+          MAX_RUNTIME_SECONDS: ${{ inputs.max_runtime_seconds || '60' }}
         run: |
           set -euo pipefail
           python -m worker_service \
