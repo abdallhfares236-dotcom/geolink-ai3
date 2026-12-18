@@ -113,7 +113,7 @@ def test_live_gemini_adapter_maps_function_call_and_response(monkeypatch):
         adapter, [{"role": "user", "content": "research"}], actor_role="researcher"
     )
     assert result["response"]["text"] == "Gemini verified"
-    assert "x-goog-api-key" in requests[0] or len(requests) == 2
+    assert len(requests) == 2
     assert "functionResponse" in json.dumps(requests[1])
 
 
