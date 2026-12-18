@@ -8,7 +8,7 @@ services:
       - "${GEOLINK_WEB_BIND:-127.0.0.1}:8501:8501"
     environment:
       GEOLINK_QUEUE_BACKEND: postgresql
-      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:?Set GEOLINK_DATABASE_URL to a persistent PostgreSQL database}
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:-}
       GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
       GEOLINK_MEMORY_DB: /app/data/platform_memory.sqlite3
       GEOLINK_CONTINUITY_DB: /app/data/institutional_continuity.sqlite3
@@ -32,7 +32,7 @@ services:
     command: ["python", "-m", "worker_service"]
     environment:
       GEOLINK_QUEUE_BACKEND: postgresql
-      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:?Set GEOLINK_DATABASE_URL to a persistent PostgreSQL database}
+      GEOLINK_DATABASE_URL: ${GEOLINK_DATABASE_URL:-}
       GEOLINK_DB_PATH: /tmp/geolink-unused.sqlite3
       GEOLINK_USAGE_DB_PATH: /tmp/geolink-usage.sqlite3
       GEOLINK_WORKER_ID: ${GEOLINK_WORKER_ID:-geolink-worker}
