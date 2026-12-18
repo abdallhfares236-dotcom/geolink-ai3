@@ -528,7 +528,15 @@ def test_a2a_supports_declared_header_api_key_auth(monkeypatch):
     assert client._endpoint() == "https://agent.example/rpc"
 
 
-def test_a2a_rejects_api_key_query_parameter_security():
+def test_a2a_rejects_api_key_query_parameter_security(monkeypatch):
     client = A2AClient("https://agent.example", api_key="secret", api_key_header="X-Agent-Key")
+    card = {
+        "name": "query-key-agent", "url": "https://agent.example/rpc", "skills": [],
+        "securitySchemes": {"agentKey": {"apiKeySecurityScheme": {
+            "name": "key", "in": "query"
+        }}},
+        "security": [{"agentKey": []}],
+    }
+    monkeypatch.setattr(client, "_request", lambda url, **kwargs: card)
     with pytest.raises(Exception, match="unsupported_api_key_scheme"):
         client.discover()
