@@ -389,6 +389,7 @@ def test_governed_model_tool_service_routes_reserves_budget_and_runs_in_worker(m
         if request.get_method() == "GET":
             return FakeResponse({"models": []})
         return FakeResponse(responses.pop(0))
+    monkeypatch.setattr(health._opener, "open", fake_urlopen)
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     reservations = []
     settlements = []
@@ -427,6 +428,7 @@ def test_governed_model_tool_service_denies_budget_before_model_post(monkeypatch
     def fake_urlopen(request, timeout):
         methods.append(request.get_method())
         return FakeResponse({"data": []})
+    monkeypatch.setattr(health._opener, "open", fake_urlopen)
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
@@ -508,7 +510,7 @@ def test_provider_health_probes_claude_and_huggingface_with_native_auth(monkeypa
     def fake_urlopen(request, timeout):
         seen.append((request.full_url, request.headers))
         return FakeResponse({"data": []})
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(service._opener, "open", fake_urlopen)
     assert service.probe("anthropic").state == "reachable"
     assert service.probe("huggingface").state == "reachable"
     assert seen[0][0] == "https://api.anthropic.com/v1/models"
@@ -582,6 +584,7 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
         if request.get_method() == "GET":
             return FakeResponse({"data": []})
         return FakeResponse({"choices": [{"message": {"content": "budgeted live result"}}]})
+    monkeypatch.setattr(health._opener, "open", fake_urlopen)
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
