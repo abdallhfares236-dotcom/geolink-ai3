@@ -1,26 +1,25 @@
-# Real tool and agent interoperability foundation
+# Live provider, A2A lifecycle and durable coordination
 
-This increment adds five connected, deliberately bounded foundations:
+This increment wires the previous interoperability foundation into real, explicitly authorized provider requests and durable worker infrastructure.
 
-1. **MCP client** — JSON-RPC initialization, protocol-version negotiation, tool listing and invocation over stdio or constrained Streamable HTTP. Remote tools remain quarantined proposals; listing never mutates the local ToolRegistry.
-2. **A2A client** — discovers the well-known Agent Card and submits a JSON-RPC `message/send` request. It validates the advertised endpoint origin and blocks redirects. Streaming task updates, cancellation, task polling, OAuth discovery and remote-agent trust onboarding remain future work.
-3. **Provider health and routing** — separates configured credentials from reachable/degraded/unknown health. Routing requires a successful probe, explicit allowlisting, capability fit and an available budget. Score: 0.35 quality + 0.30 reliability + 0.15 capability fit + 0.10 latency efficiency + 0.10 economic efficiency.
-4. **Model/tool loop** — bounded orchestration over an injected provider-generation adapter. Calls are dispatched only through `ToolInteropAdapter` and `ToolExecutionEngine`, with limits on rounds, tool count and elapsed time.
-5. **Multi-agent review** — proposer, reviewer and verifier produce structured decisions and evidence. Approval requires unanimity; rejection is fail-closed; mixed approve/revise outcomes require revision or an explicit adjudicator.
+## Live adapters and durable execution follow-up
 
-## Security and operational boundaries
+- `live_model_adapter.py` implements one-round network calls for Gemini native function calling and OpenAI-compatible Chat Completions endpoints (OpenAI, Groq and DeepSeek). Ollama is supported only through a loopback HTTP endpoint. Every live adapter requires `allow_live=True`, an explicit provider allowlist and caller-supplied or documented environment credentials. It performs no provider fallback and makes no calls at construction time.
+- `provider_health_service.py` probes the provider's authenticated model-list endpoint with a bounded timeout, updates the shared health registry and exposes a route method that rejects providers not currently marked reachable.
+- `a2a_client.py` now supports authenticated `message/send`, `tasks/get` polling with change callbacks and `tasks/cancel`. It uses polling, not server-sent-event streaming. Bearer credentials are injected by the application or a token callback; OAuth discovery and refresh protocol negotiation are not implemented.
+- `durable_consensus.py` registers trusted proposer/reviewer/verifier workers, places their opinions on the supplied QueueBackend and reconstructs the final decision from durable queue results by run ID.
+- `postgres_tool_execution_store.py` stores unique idempotency reservations, completed results and redacted audit events in PostgreSQL. Interrupted reservations remain `running` and fail closed; they are not automatically replayed because the external effect may already have occurred. Operators must reconcile them explicitly.
+- The existing PostgreSQL task queue already supplies multi-host task dispatch, unique queue idempotency keys and fenced worker leases. The new tool store extends durable deduplication to external tool side effects.
 
-- Stdio commands are explicit argv with `shell=False`.
-- HTTP transports accept HTTPS, or HTTP loopback only, and reject redirects.
-- Bearer credentials are injected by the caller; no secrets are read from payloads, logged, persisted or discovered automatically.
-- MCP-discovered tools are not executable until application review registers them in the trusted registry.
-- Model output cannot bypass RBAC, approval, schema validation, mock/live mode, idempotency policy or audit behavior.
-- The model loop is a provider-neutral controller, not yet a concrete OpenAI Responses/Gemini HTTP adapter. Provider-specific `generate_with_tools` implementations are still required to close the live model-to-tool-to-model cycle.
-- A2A discovery and one-shot message submission are implemented; full task lifecycle, streaming, authentication profile negotiation and trust policy remain follow-up work.
-- Health probe callbacks must themselves use bounded provider-specific requests. A configured API key is not proof of reachability.
-- Tool engine idempotency remains process-local unless a durable shared store is injected; no exactly-once external side-effect claim is made.
-- No provider secrets, paid calls, deployment, production database migration or main-branch write was used.
+## Provider coverage and limits
 
-## Validation
+The live adapters cover the providers registered in the current model gateway: Gemini, OpenAI, Groq and DeepSeek, plus local Ollama. Other names in `ProviderRegistry` such as `mock`, `local` and `offline` are simulation/local execution modes, not remote model APIs. This is not universal connectivity to every model vendor or every SaaS service. Additional providers require a separately reviewed adapter and contract tests.
 
-Run `python -m compileall -q .` and `python -m pytest -q`. Dedicated tests use in-memory fakes and do not contact external providers or agents.
+## Operational guarantees
+
+- No paid request is made unless the caller explicitly enables live mode, allowlists the provider and supplies a credential. The code does not enable these options on its own.
+- Provider health is based on a successful authenticated HTTP probe, not credential presence.
+- A tool execution idempotency reservation prevents another worker from repeating the same declared-idempotent operation. An abandoned reservation remains blocked for manual reconciliation; this is safer than claiming exactly-once external side effects.
+- A2A task updates are obtained by polling; streaming resubscription and OAuth discovery remain outside this increment.
+- All new provider, A2A and consensus tests use local fakes; PostgreSQL store tests run only against the disposable CI test schema.
+
