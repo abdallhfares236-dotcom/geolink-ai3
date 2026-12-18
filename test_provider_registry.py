@@ -150,3 +150,13 @@ def test_openrouter_free_route_requires_configured_credential():
         assert "credentials" in str(exc)
     else:
         raise AssertionError("missing OpenRouter key must be denied")
+
+
+
+def test_provider_capability_rejects_unknown_billing_modes():
+    import pytest
+    from provider_registry import ProviderCapability
+    with pytest.raises(ValueError, match="billing_mode"):
+        ProviderCapability("example", "model", "https", ("EXAMPLE_KEY",), billing_mode="unknown")
+    with pytest.raises(ValueError, match="credential"):
+        ProviderCapability("example", "model", "https", billing_mode="paid")
