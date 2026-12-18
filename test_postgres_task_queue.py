@@ -142,3 +142,29 @@ def test_postgres_idempotency_lookup_supports_handoff_reconciliation(pg_queue):
     assert found["id"] == created["job"]["id"]
     assert found["payload"]["correlation_id"] == "corr-lookup"
     assert pg_queue.get_by_idempotency_key("handoff:missing") is None
+
+
+
+def test_postgres_queue_preserves_explicit_model_name_across_retry(pg_queue):
+    from ai_task_protocol import TaskRequest, validate_task_request
+
+    request = TaskRequest(
+        task_id="pg-model-retry", task_type="work.task",
+        objective="Retain model selection through worker recovery",
+        preferred_provider="mock", model_name="local-code-model-v3",
+    )
+    created = pg_queue.enqueue(
+        "work.task", {"task_request": request.to_dict()},
+        idempotency_key="pg-model-retry", max_attempts=3,
+    )
+    first = pg_queue.claim_next("host-first", task_types=("work.task",))
+    assert first["id"] == created["job"]["id"]
+    assert validate_task_request(first["payload"]["task_request"]).model_name == "local-code-model-v3"
+    pg_queue.fail(first["id"], "host-first", "simulated retryable interruption",
+                  retryable=True, lease_token=first["lease_token"])
+    recovered = pg_queue.claim_next("host-recovery", task_types=("work.task",))
+    assert recovered is not None
+    restored = validate_task_request(recovered["payload"]["task_request"])
+    assert restored.model_name == "local-code-model-v3"
+    assert restored.preferred_provider == "mock"
+    assert recovered["attempts"] == 2
