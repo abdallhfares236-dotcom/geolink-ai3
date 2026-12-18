@@ -49,3 +49,7 @@ def test_live_check_fails_for_configured_but_unreachable_provider(monkeypatch):
 
     monkeypatch.setattr(provider_live_check, "ProviderHealthService", FakeHealth)
     assert provider_live_check.main(["--providers", "openai"]) == 1
+
+ 
+def test_openrouter_is_in_live_provider_allowlist():
+    assert "openrouter" in provider_live_check.registered_provider_ids()
