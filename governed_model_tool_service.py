@@ -61,7 +61,8 @@ class GovernedModelToolService:
                 budget_available: bool = True,
                 approval_request_id: str | None = None,
                 actor_id: str | None = None,
-                idempotency_namespace: str | None = None) -> dict[str, Any]:
+                idempotency_namespace: str | None = None,
+                lease_guard: Callable[[], None] | None = None) -> dict[str, Any]:
         if not isinstance(messages, list) or not messages or not isinstance(actor_role, str):
             raise ModelToolServiceError("model_tool.invalid_input")
         candidates = set(self.allowed_providers)
@@ -103,7 +104,7 @@ class GovernedModelToolService:
             reservation = self.reserve_budget(provider, adapter.model)
         except Exception:
             raise ModelToolServiceError("model_tool.budget_reservation_failed") from None
-        if reservation is None or reservation is False:
+        if reservation is None or reservation is False or reservation == "":
             raise ModelToolServiceError("model_tool.budget_denied")
 
         outcome = None
@@ -115,7 +116,7 @@ class GovernedModelToolService:
             ).run(
                 adapter, messages, actor_role=actor_role,
                 approval_request_id=approval_request_id, actor_id=actor_id,
-                idempotency_namespace=idempotency_namespace,
+                idempotency_namespace=idempotency_namespace, lease_guard=lease_guard,
             )
             return {"status": outcome["status"], "provider": provider, "model": adapter.model,
                     "budget_reserved": True, "result": outcome}
@@ -126,8 +127,16 @@ class GovernedModelToolService:
                 try:
                     self.settle_budget(reservation, outcome)
                 except Exception:
-                    # The caller must reconcile its reservation; never trigger a second provider.
-                    pass
+                    if outcome is not None:
+                        outcome["budget_settlement_warning"] = "manual_budget_reconciliation_required"
+
+    @staticmethod
+    def _required_capabilities(value: Any) -> set[str]:
+        if not isinstance(value, (list, tuple, set, frozenset)) or any(
+            not isinstance(item, str) or not item.strip() for item in value
+        ):
+            raise ModelToolServiceError("model_tool.invalid_required_capabilities")
+        return set(value)
 
     def register_worker(self, workers: WorkerRegistry, *, worker_id: str = "model-tool-worker",
                         task_type: str = "model.tool", name: str = "Governed model tool worker",
@@ -145,9 +154,9 @@ class GovernedModelToolService:
             result = self.execute(
                 payload["messages"], actor_role=context.definition.role,
                 preferred_provider=payload.get("preferred_provider"),
-                required_capabilities=set(payload.get("required_capabilities", ["text"])),
+                required_capabilities=self._required_capabilities(payload.get("required_capabilities", ["text"])),
                 approval_request_id=approval_request_id, actor_id=actor_id,
-                idempotency_namespace=context.job_id,
+                idempotency_namespace=context.job_id, lease_guard=context.ensure_lease,
             )
             context.ensure_lease()
             return result
