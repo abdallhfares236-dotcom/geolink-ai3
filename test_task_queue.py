@@ -236,7 +236,7 @@ def test_explicit_model_name_survives_queue_retry_and_recovery(tmp_path):
     queued = queue.enqueue("ai.task", {"task_request": request.to_dict()},
                            idempotency_key="task-model-retry")
     first = queue.claim_next("worker-a", task_types=("ai.task",))
-    assert first["id"] == queued["id"]
+    assert first["id"] == queued["job"]["id"]
     assert validate_task_request(first["payload"]["task_request"]).model_name == "local-specialist-v2"
     queue.fail(first["id"], "worker-a", "temporary worker interruption",
                retryable=True, lease_token=first["lease_token"])
