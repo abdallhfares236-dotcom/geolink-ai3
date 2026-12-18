@@ -54,3 +54,16 @@ GEOLINK_DB_PATH=data/geolink_jobs.sqlite3
 ## الحدود الحالية
 
 محرك `ContinuousPlanningEngine` يحفظ مراجعاته في SQLite مستقلة؛ لذلك قاعدة بيانات سجل التخطيط ليست بعد خدمة metadata موزعة متعددة المضيفين. المنسق القديم `TeamRunCoordinator` ما زال مرتبطاً ببيانات SQLite المحلية ويرفض طوابير PostgreSQL صراحة؛ استخدم `ContinuousPlanningEngine` مع PostgreSQL. طابور PostgreSQL هو الجزء المشترك بين المضيفين. كما أن سجل الخطط وسجل تسليم المهام الخارجي وسجل استخدام النماذج ما زالت SQLite محلية؛ لا تشغّل عدة منسّقات مستقلة عليها ولا تعتبر بيانات الاستخدام مجمعة عالمياً قبل نقل هذه السجلات إلى مخزن مشترك. التوسع إلى فرق متعددة يتطلب تسجيل handlers موثوقة لكل task type، وحقن موافقات ومصادر عروض وتسوية موثوقة لكل مهمة. لا يفعّل هذا التغيير اتصالات مزودين مدفوعة من تلقاء نفسه.
+
+
+### Local planner transition serialization
+
+The planning engine serializes state-changing operations with a re-entrant lock shared
+by threads using the same engine instance. This closes the in-process race where two
+threads could read the same active-plan snapshot and independently calculate dispatch
+capacity. It does **not** coordinate separate processes or hosts, and it does not make
+the SQLite planning metadata a shared distributed control plane. Keep exactly one
+planning control-plane process until goals, revisions, job mappings, completion
+evidence, and append-only events are moved to PostgreSQL and protected by a
+database-backed planner lease/fencing protocol. PostgreSQL queue workers may still run
+on multiple hosts independently of that single planner process.
