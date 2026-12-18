@@ -21,6 +21,13 @@ services:
       geolink-postgres:
         condition: service_healthy
 
+  geolink-planner:
+    environment:
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD}@geolink-postgres:5432/geolink
+    depends_on:
+      geolink-postgres:
+        condition: service_healthy
+
   geolink-worker:
     environment:
       GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD}@geolink-postgres:5432/geolink
