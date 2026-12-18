@@ -1,0 +1,53 @@
+services:
+  geolink-postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: geolink
+      POSTGRES_USER: geolink
+      POSTGRES_PASSWORD: ${GEOLINK_POSTGRES_PASSWORD:?Set a random URL-safe GEOLINK_POSTGRES_PASSWORD}
+    volumes:
+      - geolink_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U geolink -d geolink"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  geolink-web:
+    environment:
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD}@geolink-postgres:5432/geolink
+    depends_on:
+      geolink-postgres:
+        condition: service_healthy
+
+  geolink-worker:
+    environment:
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD}@geolink-postgres:5432/geolink
+    depends_on:
+      geolink-postgres:
+        condition: service_healthy
+
+  geolink-postgres-backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      geolink-postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: geolink-postgres
+      PGPORT: "5432"
+      PGDATABASE: geolink
+      PGUSER: geolink
+      PGPASSWORD: ${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD}
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_SECONDS: "86400"
+      BACKUP_RETENTION_DAYS: "14"
+    volumes:
+      - geolink_postgres_backups:/backups
+      - ./scripts/postgres_backup_loop.sh:/usr/local/bin/postgres_backup_loop.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/postgres_backup_loop.sh"]
+
+volumes:
+  geolink_postgres_data:
+  geolink_postgres_backups:
