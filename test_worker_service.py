@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from ai_task_protocol import TaskRequest
@@ -6,7 +9,7 @@ from model_gateway import ModelGateway
 from task_queue import SQLiteTaskQueue
 from usage_ledger import UsageLedger
 from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
-from worker_service import WorkerService
+from worker_service import WorkerFleet, WorkerService
 
 
 def make_service(tmp_path, handler, *, idle_poll_seconds=0.01):
@@ -176,3 +179,38 @@ def test_default_worker_rejects_unknown_provider_without_fallback(tmp_path, monk
 
     with pytest.raises(ValueError, match="not a supported provider"):
         build_default_service()
+
+
+def test_worker_fleet_executes_jobs_concurrently_with_bounded_workers(tmp_path):
+    lock = threading.Lock()
+    active = {"count": 0, "peak": 0}
+
+    def handler(payload, context):
+        with lock:
+            active["count"] += 1
+            active["peak"] = max(active["peak"], active["count"])
+        time.sleep(0.2)
+        with lock:
+            active["count"] -= 1
+        return {"value": payload["value"]}
+
+    queue, service = make_service(tmp_path, handler)
+    queue.enqueue("service.task", {"value": 1})
+    queue.enqueue("service.task", {"value": 2})
+
+    fleet = WorkerFleet(service, concurrency=2)
+    stats = fleet.run_forever(max_tasks_per_worker=1)
+
+    assert stats["status"] == "stopped"
+    assert stats["concurrency"] == 2
+    assert stats["jobs_completed"] == 2
+    assert stats["processed_tasks"] == 2
+    assert active["peak"] == 2
+    assert len({worker["worker_id"] for worker in stats["workers"]}) == 2
+
+
+def test_worker_fleet_rejects_unbounded_or_invalid_concurrency(tmp_path):
+    _, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    for invalid in (0, -1, 33, True, 1.5, "2"):
+        with pytest.raises(ValueError, match="concurrency"):
+            WorkerFleet(service, concurrency=invalid)
