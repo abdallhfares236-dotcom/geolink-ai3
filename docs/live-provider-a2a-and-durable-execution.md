@@ -34,13 +34,13 @@ Mock, local and offline entries in `ProviderRegistry` remain simulation/executio
 - Read task: `tasks/get` or `GetTask`
 - Cancel task: `tasks/cancel` or `CancelTask`
 
-The client can poll task state, report distinct updates through `on_update`, stop on terminal states, and return a deadline result. The client validates the Agent Card security declaration and supports bearer tokens supplied directly or through a token callback. `OAuth2ClientCredentials` provides in-memory OAuth 2.0 client-credentials token acquisition and caching for services that support that grant. Credentials are never persisted or logged.
+The client can poll task state, report distinct updates through `on_update`, stop on terminal states, and return a deadline result. The client validates the Agent Card security declaration and supports bearer tokens supplied directly or through a token callback, OAuth2 client credentials via the provided token provider, and declared API keys in HTTP headers (query-string and cookie API keys are rejected). `OAuth2ClientCredentials` provides in-memory OAuth 2.0 client-credentials token acquisition and caching for services that support that grant. Credentials are never persisted or logged.
 
 Not implemented in this increment: A2A SSE streaming / `SubscribeToTask`, interactive authorization-code/OIDC browser flows, mTLS, API-key security schemes, task push-notification configuration and cross-origin interface allowlists. Polling is the supported update mechanism; it is not represented as streaming.
 
 ## MCP client
 
-`MCPClient` supports stdio (explicit argv, `shell=False`) and Streamable HTTP request/response transport with session propagation. HTTP supports a caller-supplied bearer token or token callback, no redirects, HTTPS or loopback-only HTTP. Discovered tools are quarantined; they cannot be called until explicitly approved. Refreshing the server tool inventory clears approvals. The HTTP SSE parser currently accepts only the final JSON-RPC data event; full multi-event streaming is future work.
+`MCPClient` supports stdio (explicit argv, `shell=False`) and Streamable HTTP request/response transport with session propagation. HTTP supports a caller-supplied bearer token or token callback, no redirects, HTTPS or loopback-only HTTP. Discovered tools are quarantined; they cannot be called until explicitly approved. `MCPToolBridge` can register an approved remote tool into the local `ToolRegistry` with approval required on every governed execution and idempotency disabled by default. Refreshing the server tool inventory clears approvals, so previously registered bridge handlers become non-executable until reviewed and approved again. The HTTP SSE parser currently accepts only the final JSON-RPC data event; full multi-event streaming is future work.
 
 ## Durable multi-agent consultation
 
