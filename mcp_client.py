@@ -75,7 +75,7 @@ class MCPHTTPTransport:
                 raw = response.read(self.max_response_bytes + 1)
             if len(raw) > self.max_response_bytes:
                 raise MCPError("mcp.response_too_large")
-            if "text/event-stream" in content_type:
+            if "id" not in message:\n                return {}\n            if "text/event-stream" in content_type:
                 # Accept only a single terminal JSON-RPC data event; multi-event
                 # streaming is intentionally left to a dedicated streaming adapter.
                 events = [line[5:].strip() for line in raw.decode("utf-8").splitlines()
@@ -128,7 +128,7 @@ class MCPStdioTransport:
         try:
             self.process.stdin.write(_json_bytes(dict(message)) + b"\n")
             self.process.stdin.flush()
-            selector = selectors.DefaultSelector()
+            if "id" not in message:\n                return {}\n            selector = selectors.DefaultSelector()
             selector.register(self.process.stdout, selectors.EVENT_READ)
             try:
                 ready = selector.select(self.timeout)
