@@ -90,7 +90,7 @@ class ModelGateway:
     PROVIDER_DEFAULTS = {
         "gemini": ("gemini-2.5-flash", "https://generativelanguage.googleapis.com"),
         "openai": ("gpt-4o-mini", "https://api.openai.com"),
-        "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
+        "groq": ("openai/gpt-oss-120b", "https://api.groq.com/openai"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
     }
 
