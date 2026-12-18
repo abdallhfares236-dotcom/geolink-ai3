@@ -7,6 +7,7 @@ from ai_task_protocol import (
     TaskResult,
     validate_task_request,
     validate_task_result,
+    validate_task_payload,
 )
 
 
