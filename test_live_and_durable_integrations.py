@@ -637,3 +637,27 @@ def test_a2a_v1_streams_task_updates_and_stops_at_terminal_state(monkeypatch):
     assert len(updates) == 2
     assert seen[0][2]["method"] == "SubscribeToTask"
     assert any(key.lower() == "authorization" for key in seen[0][1])
+
+
+def test_durable_consensus_rehydrates_from_postgres_multi_host_queue(pg_engine):
+    from postgres_task_queue import PostgreSQLTaskQueue
+    from durable_consensus import DurableConsensusCoordinator
+    from worker_runtime import WorkerDispatcher, WorkerRegistry
+
+    queue = PostgreSQLTaskQueue(os.environ["GEOLINK_TEST_POSTGRES_URL"], engine=pg_engine)
+    workers = WorkerRegistry()
+    agents = {
+        "proposer": lambda packet: {"decision": "approve", "rationale": "proposed", "evidence": ["proposal:1"]},
+        "reviewer": lambda packet: {"decision": "approve", "rationale": "reviewed", "evidence": ["review:1"]},
+        "verifier": lambda packet: {"decision": "approve", "rationale": "verified", "evidence": ["verify:1"]},
+    }
+    coordinator = DurableConsensusCoordinator(workers, queue, agents)
+    coordinator.submit("pg-consensus-run", {"change": "postgres durable"})
+    dispatcher = WorkerDispatcher(queue, workers)
+    for _ in range(3):
+        assert dispatcher.dispatch_once("pg-consensus-host")["status"] == "completed"
+    recovered = DurableConsensusCoordinator(WorkerRegistry(), queue, agents)
+    result = recovered.collect("pg-consensus-run")
+    assert result["status"] == "approved"
+    assert len(result["opinions"]) == 3
+    assert set(result["evidence"]) == {"proposal:1", "review:1", "verify:1"}
