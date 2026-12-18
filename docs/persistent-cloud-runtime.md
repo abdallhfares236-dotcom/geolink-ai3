@@ -23,6 +23,27 @@ docker compose -f docker-compose.cloud.yml up -d --build
 
 Keep the database URL in the host secret manager or protected environment, never in Git. Put a TLS-enabled URL in production. The web process persists workspace and institutional memory in its named volume; the durable task queue is PostgreSQL.
 
+The cloud compose stack also starts a fenced continuous planner. Submit a durable multi-step goal from the running planner container:
+
+```bash
+docker compose -f docker-compose.cloud.yml exec geolink-planner \
+  python -m cloud_planner_service create-goal \
+  --goal-id research_report_01 \
+  --objective "Prepare a verified research report" \
+  --step "Collect and organize source material" \
+  --step "Analyze evidence and identify gaps" \
+  --step "Write and check the final report"
+```
+
+Steps are persisted in PostgreSQL and released sequentially as prior queue jobs complete. Check progress with:
+
+```bash
+docker compose -f docker-compose.cloud.yml exec geolink-planner \
+  python -m cloud_planner_service status
+```
+
+The planner uses the shared database lease/fencing and can be restarted or deployed on a separate host with `docker-compose.planner.yml`; only the current lease owner performs planning transitions. The default planner payloads explicitly select `mock`, so this runtime validates durable orchestration without spending model credits. Model-driven planning/inference remains behind task-scoped provider approvals.
+
 To scale workers on this host:
 
 ```bash
