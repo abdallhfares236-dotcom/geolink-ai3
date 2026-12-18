@@ -1,0 +1,233 @@
+"""Minimal, fail-closed MCP client transports (stdio and Streamable HTTP).
+
+Only explicit argv/URL endpoints are used. No shell, redirects, automatic tool
+registration, or credential discovery. Remote tools are returned as proposals.
+"""
+from __future__ import annotations
+
+import json
+import os
+import selectors
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Mapping
+
+
+class MCPError(RuntimeError):
+    pass
+
+
+def _json_bytes(value: Any, limit: int = 1_000_000) -> bytes:
+    try:
+        raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError):
+        raise MCPError("mcp.invalid_json") from None
+    if len(raw) > limit:
+        raise MCPError("mcp.message_too_large")
+    return raw
+
+
+def _safe_endpoint(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+    ):
+        raise MCPError("mcp.insecure_endpoint")
+    if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+        raise MCPError("mcp.invalid_endpoint")
+    return url
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise MCPError("mcp.redirect_rejected")
+
+
+class MCPHTTPTransport:
+    """One-request/one-response Streamable HTTP subset with session propagation."""
+
+    def __init__(self, endpoint: str, *, bearer_token: str | None = None,
+                 timeout: float = 10.0, max_response_bytes: int = 1_000_000):
+        self.endpoint = _safe_endpoint(endpoint)
+        self.bearer_token = bearer_token
+        self.timeout = max(0.2, min(float(timeout), 30.0))
+        self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
+        self.session_id: str | None = None
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def request(self, message: Mapping[str, Any]) -> dict[str, Any]:
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        if self.bearer_token:
+            headers["Authorization"] = "Bearer " + self.bearer_token
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        req = urllib.request.Request(self.endpoint, data=_json_bytes(dict(message)),
+                                     headers=headers, method="POST")
+        try:
+            with self._opener.open(req, timeout=self.timeout) as response:
+                session = response.headers.get("Mcp-Session-Id")
+                if session:
+                    self.session_id = session
+                content_type = response.headers.get("Content-Type", "").lower()
+                raw = response.read(self.max_response_bytes + 1)
+            if len(raw) > self.max_response_bytes:
+                raise MCPError("mcp.response_too_large")
+            if "text/event-stream" in content_type:
+                # Accept only a single terminal JSON-RPC data event; multi-event
+                # streaming is intentionally left to a dedicated streaming adapter.
+                events = [line[5:].strip() for line in raw.decode("utf-8").splitlines()
+                          if line.startswith("data:")]
+                if not events:
+                    raise MCPError("mcp.empty_sse_response")
+                payload = json.loads(events[-1])
+            else:
+                payload = json.loads(raw.decode("utf-8"))
+        except MCPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError):
+            raise MCPError("mcp.transport_failed") from None
+        if not isinstance(payload, dict):
+            raise MCPError("mcp.invalid_response")
+        return payload
+
+
+class MCPStdioTransport:
+    """Launch an explicitly configured MCP server without a shell."""
+
+    def __init__(self, argv: list[str], *, env: Mapping[str, str] | None = None,
+                 timeout: float = 10.0, max_response_bytes: int = 1_000_000):
+        if not isinstance(argv, list) or not argv or any(not isinstance(x, str) or not x for x in argv):
+            raise MCPError("mcp.invalid_command")
+        self.argv = list(argv)
+        self.env = {k: str(v) for k, v in (env or {}).items()
+                    if isinstance(k, str) and k.replace("_", "").isalnum()}
+        self.timeout = max(0.2, min(float(timeout), 30.0))
+        self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
+        self.process: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        if self.process and self.process.poll() is None:
+            return
+        child_env = {"PATH": os.environ.get("PATH", "")}
+        child_env.update(self.env)
+        try:
+            self.process = subprocess.Popen(
+                self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, shell=False, close_fds=True, env=child_env,
+                bufsize=0,
+            )
+        except OSError:
+            raise MCPError("mcp.server_start_failed") from None
+
+    def request(self, message: Mapping[str, Any]) -> dict[str, Any]:
+        self.start()
+        assert self.process and self.process.stdin and self.process.stdout
+        try:
+            self.process.stdin.write(_json_bytes(dict(message)) + b"\n")
+            self.process.stdin.flush()
+            selector = selectors.DefaultSelector()
+            selector.register(self.process.stdout, selectors.EVENT_READ)
+            try:
+                ready = selector.select(self.timeout)
+                if not ready:
+                    raise MCPError("mcp.request_timeout")
+                raw = self.process.stdout.readline(self.max_response_bytes + 1)
+            finally:
+                selector.close()
+            if not raw or len(raw) > self.max_response_bytes:
+                raise MCPError("mcp.invalid_stdio_response")
+            payload = json.loads(raw.decode("utf-8"))
+        except MCPError:
+            raise
+        except (OSError, ValueError, UnicodeError, json.JSONDecodeError):
+            raise MCPError("mcp.stdio_failed") from None
+        if not isinstance(payload, dict):
+            raise MCPError("mcp.invalid_response")
+        return payload
+
+    def close(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=1.0)
+        self.process = None
+
+
+class MCPClient:
+    def __init__(self, transport: Any, *, client_name: str = "geolink-ai",
+                 client_version: str = "0.1.0"):
+        if not callable(getattr(transport, "request", None)):
+            raise TypeError("transport must expose request")
+        self.transport = transport
+        self.client_name = client_name
+        self.client_version = client_version
+        self._next_id = 1
+        self.initialized = False
+
+    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        request_id = self._next_id
+        self._next_id += 1
+        result = self.transport.request({
+            "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}
+        })
+        if result.get("id") != request_id:
+            raise MCPError("mcp.response_id_mismatch")
+        if "error" in result:
+            raise MCPError("mcp.remote_error")
+        value = result.get("result")
+        if not isinstance(value, dict):
+            raise MCPError("mcp.invalid_result")
+        return value
+
+    def initialize(self) -> dict[str, Any]:
+        result = self._rpc("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": self.client_name, "version": self.client_version},
+        })
+        if not isinstance(result.get("protocolVersion"), str):
+            raise MCPError("mcp.protocol_negotiation_failed")
+        self.transport.request({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.initialized = True
+        return result
+
+    def list_tool_proposals(self) -> list[dict[str, Any]]:
+        if not self.initialized:
+            self.initialize()
+        result = self._rpc("tools/list")
+        tools = result.get("tools")
+        if not isinstance(tools, list) or len(tools) > 500:
+            raise MCPError("mcp.invalid_tool_list")
+        proposals = []
+        for item in tools:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                continue
+            schema = item.get("inputSchema", {"type": "object", "properties": {}})
+            if not isinstance(schema, dict) or schema.get("type") != "object":
+                continue
+            proposals.append({
+                "name": item["name"], "description": str(item.get("description", ""))[:2000],
+                "input_schema": schema, "status": "quarantined_review_required",
+            })
+        return proposals
+
+    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if not self.initialized:
+            self.initialize()
+        if not isinstance(name, str) or not name or not isinstance(arguments, dict):
+            raise MCPError("mcp.invalid_tool_call")
+        result = self._rpc("tools/call", {"name": name, "arguments": arguments})
+        if result.get("isError") is True:
+            raise MCPError("mcp.tool_execution_failed")
+        return result
+
+    def close(self) -> None:
+        close = getattr(self.transport, "close", None)
+        if callable(close):
+            close()
