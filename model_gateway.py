@@ -314,6 +314,12 @@ class ModelGateway:
         if selected not in self.PROVIDER_DEFAULTS:
             return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
                     "provider": selected, "attempts": 0, "retryable": False}
+        if selected == "huggingface" and (
+            model_name is None or model_name == "explicit-model:provider"
+            or ":" not in model_name.rsplit("/", 1)[-1]
+        ):
+            return {"ok": False, "error": "يجب تحديد نموذج Hugging Face مع مزود استدلال صريح.",
+                    "provider": selected, "attempts": 0, "retryable": False}
 
         _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]
         if base_url is not None:
