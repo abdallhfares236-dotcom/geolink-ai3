@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import signal
+import socket
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -309,6 +310,10 @@ def build_default_service(
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
+    if os.getenv("GEOLINK_WORKER_ID_SUFFIX_HOSTNAME", "").strip().lower() in {"1", "true", "yes"}:
+        worker_id = f"{worker_id}-{socket.gethostname()}"
+    if not worker_id or len(worker_id) > 120:
+        raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     # Paid routing is authorized only by an explicit deployment-injected approval
     # record with a non-empty allowlist; a boolean environment flag is insufficient.
