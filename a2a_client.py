@@ -179,7 +179,9 @@ class A2AClient:
             for requirement in self.security_requirements:
                 requirement_satisfied = True
                 for name in requirement:
-                    scheme = schemes[name]
+                    scheme = schemes.get(name)
+                    if not isinstance(scheme, dict):
+                        raise A2AError("a2a.invalid_security_requirement")
                     if "apiKeySecurityScheme" in scheme:
                         requirement_satisfied = requirement_satisfied and (
                             self.api_key is not None and self.api_key_header == scheme["apiKeySecurityScheme"].get("name")
