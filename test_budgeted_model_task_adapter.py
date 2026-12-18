@@ -253,3 +253,58 @@ def test_dynamic_approval_resolver_allows_local_mock_without_reservation(tmp_pat
     result = wrapped(payload(preferred_provider="mock"), context=None)
     assert result["status"] == "completed"
     assert gateway.calls[0]["provider"] == "mock"
+
+
+def test_approved_openrouter_free_call_skips_monetary_budget(tmp_path):
+    gateway = FakeGateway({
+        "ok": True, "text": "Free model result", "provider": "openrouter",
+        "model": "openai/gpt-oss-20b:free", "is_mock": False,
+    })
+    ledger = BudgetLedger(str(tmp_path / "free-no-budget.sqlite3"))
+    approval = TrustedProviderApproval(
+        "approval-free-task", "task-budget-1", "operator-1",
+        frozenset({"openrouter"}), False, True,
+    )
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", trusted_approval=approval,
+        provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval=approval,
+        quote_resolver=lambda req, provider: (_ for _ in ()).throw(AssertionError("free route must not quote")),
+        settlement_resolver=lambda req, provider, result: (_ for _ in ()).throw(AssertionError("free route must not settle")),
+    )
+    result = wrapped(payload(
+        preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+        project_id=None,
+    ), context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "openrouter"
+    assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+
+
+def test_openrouter_paid_model_is_denied_before_gateway_and_without_fallback(tmp_path):
+    gateway = FakeGateway()
+    ledger = BudgetLedger(str(tmp_path / "free-paid-denied.sqlite3"))
+    approval = TrustedProviderApproval(
+        "approval-free-task-2", "task-budget-1", "operator-1",
+        frozenset({"openrouter"}), True, True,
+    )
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", trusted_approval=approval,
+        provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval=approval,
+        quote_resolver=lambda req, provider: {"amount_minor": 10, "currency": "USD", "quote_ref": "q"},
+        settlement_resolver=lambda req, provider, result: {"actual_minor": 10, "settlement_ref": "s"},
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        wrapped(payload(preferred_provider="openrouter", model_name="openai/gpt-4o"), context=None)
+    assert exc.value.error_code == "model.provider_policy_denied"
+    assert gateway.calls == []

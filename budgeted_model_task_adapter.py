@@ -94,13 +94,16 @@ def create_budgeted_model_task_handler(
                 provider,
                 allowed_providers=(set(approval.allowed_providers) | {"ollama"}) if approval is not None else None,
                 allow_paid_calls=bool(approval and approval.allow_paid_calls),
+                allow_free_calls=bool(approval and approval.allow_free_calls),
+                model_name=request.model_name,
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
         # Local/mock execution does not need approval or a monetary reservation.
         resolved_context = _with_trusted_approval_context(context, approval, selected.provider_id)
-        if not selected.requires_credential:
+        if not selected.requires_budget:
+            # Explicitly approved free-only providers do not reserve monetary budget.
             return handler(payload, resolved_context)
         if approval is None:
             raise ModelTaskExecutionError("model.provider_approval_missing")

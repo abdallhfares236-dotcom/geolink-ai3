@@ -14,7 +14,11 @@ It is an opt-in composition layer; it does not alter default worker behavior.
 6. Resolve actual settlement from a trusted application callback and settle the reservation.
 
 The legacy floating-point `TaskRequest.budget` is not accepted as a price quote.
-Local/mock execution bypasses monetary reservation.
+Local/mock execution bypasses monetary reservation. An OpenRouter `free_only` route
+also bypasses monetary reservation, but only after a separate trusted
+`allow_free_calls` approval, explicit `openrouter` allowlist entry, configured
+credential, and explicit `:free` model ID are validated. This does not authorize
+paid models or enable fallback to them.
 
 ## Ambiguous outcomes
 

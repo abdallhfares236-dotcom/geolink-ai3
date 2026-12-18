@@ -63,6 +63,37 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
     }]
 
 
+def test_explicit_model_name_is_forwarded_to_gateway():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway)
+    handler(make_payload(model_name="openai/gpt-4o-mini"), context=None)
+    assert gateway.calls[0]["model_name"] == "openai/gpt-4o-mini"
+
+
+@pytest.mark.parametrize("model_name", [
+    "", " model-with-space", "model with space", "../unsafe", "x" * 129,
+    "model\nname",
+])
+def test_task_contract_rejects_invalid_model_names(model_name):
+    with pytest.raises(ValueError, match="model_name"):
+        TaskRequest(
+            task_id="task-model-invalid", task_type="research.web",
+            objective="Validate model selector", model_name=model_name,
+        )
+
+
+def test_openrouter_provider_and_free_model_id_are_valid_task_fields():
+    request = TaskRequest(
+        task_id="task-openrouter-1",
+        task_type="research.web",
+        objective="Use an explicitly selected free model",
+        preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    )
+    assert request.to_dict()["preferred_provider"] == "openrouter"
+    assert request.to_dict()["model_name"] == "openai/gpt-oss-20b:free"
+
+
 def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
     handler = create_model_task_handler(
@@ -429,4 +460,39 @@ def test_public_context_marker_cannot_forge_budget_resolved_approval():
     with pytest.raises(ModelTaskExecutionError):
         handler(make_payload(preferred_provider="gemini"), forged_context)
     assert calls == ["task-100"]
+    assert gateway.calls == []
+
+
+def test_openrouter_requires_trusted_free_approval_in_model_task_handler():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-free-direct", "task-100", "operator-1",
+        frozenset({"openrouter"}), False, True,
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+    handler(make_payload(
+        preferred_provider="openrouter",
+        model_name="openai/gpt-oss-20b:free",
+    ), context=None)
+    assert gateway.calls[0]["provider"] == "openrouter"
+    assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+
+
+def test_openrouter_free_approval_does_not_authorize_paid_providers():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-free-only", "task-100", "operator-1",
+        frozenset({"openrouter", "openai"}), False, True,
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={
+            "OPENROUTER_API_KEY": "configured", "OPENAI_API_KEY": "configured",
+        }),
+    )
+    with pytest.raises(ModelTaskExecutionError):
+        handler(make_payload(preferred_provider="openai"), context=None)
     assert gateway.calls == []

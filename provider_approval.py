@@ -14,6 +14,7 @@ class TrustedProviderApproval:
     approved_by: str
     allowed_providers: frozenset[str]
     allow_paid_calls: bool = False
+    allow_free_calls: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.approval_id, str) or not _ID.fullmatch(self.approval_id):
@@ -32,3 +33,7 @@ class TrustedProviderApproval:
         object.__setattr__(self, "allowed_providers", providers)
         if self.allow_paid_calls and not providers:
             raise ValueError("paid approval requires an explicit provider allowlist")
+        if not isinstance(self.allow_free_calls, bool):
+            raise ValueError("allow_free_calls must be boolean")
+        if self.allow_free_calls and not providers:
+            raise ValueError("free approval requires an explicit provider allowlist")

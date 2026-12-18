@@ -235,8 +235,14 @@ def create_model_worker_handler(
     budget_configured = all(item is not None for item in budget_dependencies)
     if any(item is not None for item in budget_dependencies) and not budget_configured:
         raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
-    paid_provider = provider in {"gemini", "openai", "groq", "deepseek"}
-    if (paid_provider or trusted_approval is not None or trusted_approval_resolver is not None) and not budget_configured:
+    registry = provider_registry if provider_registry is not None else ProviderRegistry()
+    if not isinstance(registry, ProviderRegistry):
+        raise TypeError("provider_registry must be a ProviderRegistry")
+    capability = registry.get(provider)
+    paid_provider = capability is not None and capability.requires_budget
+    free_only_provider = capability is not None and capability.billing_mode == "free_only"
+    if (paid_provider or (trusted_approval is not None and trusted_approval.allow_paid_calls)
+            or trusted_approval_resolver is not None) and not budget_configured:
         raise ValueError("model workers with paid-provider authorization require budget enforcement")
     if paid_provider and trusted_approval is None and trusted_approval_resolver is None:
         raise ValueError("paid model workers require trusted task approval")
@@ -244,9 +250,12 @@ def create_model_worker_handler(
         not trusted_approval.allow_paid_calls or provider not in trusted_approval.allowed_providers
     ):
         raise ValueError("trusted approval must allow the worker's declared provider")
-    registry = provider_registry if provider_registry is not None else ProviderRegistry()
-    if not isinstance(registry, ProviderRegistry):
-        raise TypeError("provider_registry must be a ProviderRegistry")
+    if free_only_provider and trusted_approval is not None and (
+        not trusted_approval.allow_free_calls or provider not in trusted_approval.allowed_providers
+    ):
+        raise ValueError("trusted approval must allow free calls for the worker's declared provider")
+    if free_only_provider and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("free-only model workers require trusted free-call approval")
     if gateway is None:
         gateway = OllamaGateway() if provider == "ollama" else ModelGateway()
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
@@ -307,6 +316,9 @@ def build_default_service(
     allow_paid_requested = os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {
         "1", "true", "yes",
     }
+    allow_free_requested = os.getenv("GEOLINK_ALLOW_FREE_CALLS", "").strip().lower() in {
+        "1", "true", "yes",
+    }
     approved_by = os.getenv("GEOLINK_PROVIDER_APPROVED_BY", "").strip()
     approval_task_id = os.getenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "").strip()
     approval_id = os.getenv("GEOLINK_PROVIDER_APPROVAL_ID", "").strip()
@@ -318,15 +330,16 @@ def build_default_service(
     trusted_approval = None
     if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
         raise TypeError("trusted_approval_resolver must be callable")
-    if trusted_approval_resolver is not None and allow_paid_requested:
+    if trusted_approval_resolver is not None and (allow_paid_requested or allow_free_requested):
         raise ValueError("use either environment approval or trusted_approval_resolver, not both")
-    if allow_paid_requested and approved_by and approval_id and approval_task_id and allowed_providers:
+    if (allow_paid_requested or allow_free_requested) and approved_by and approval_id and approval_task_id and allowed_providers:
         trusted_approval = TrustedProviderApproval(
             approval_id=approval_id,
             task_id=approval_task_id,
             approved_by=approved_by,
             allowed_providers=allowed_providers,
-            allow_paid_calls=True,
+            allow_paid_calls=allow_paid_requested,
+            allow_free_calls=allow_free_requested,
         )
 
     # Validate the complete budget configuration before constructing gateways,
@@ -338,7 +351,8 @@ def build_default_service(
         raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
     if budget_ledger is not None and trusted_approval is None and trusted_approval_resolver is None:
         raise ValueError("budgeted paid execution requires trusted provider approval or resolver")
-    if (trusted_approval is not None or trusted_approval_resolver is not None) and budget_ledger is None:
+    if ((trusted_approval is not None and trusted_approval.allow_paid_calls)
+            or trusted_approval_resolver is not None) and budget_ledger is None:
         raise ValueError("trusted paid model execution requires budget_ledger, quote_resolver, and settlement_resolver")
     if budget_ledger is not None:
         required_ledger_methods = ("configure_budget", "reserve", "settle", "release", "summary")

@@ -99,3 +99,75 @@ def test_openrouter_is_registered_but_remains_approval_gated():
         assert "not authorized" in str(exc)
     else:
         raise AssertionError("OpenRouter must not bypass task approval gates")
+
+
+def test_openrouter_free_route_requires_separate_trusted_free_approval():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    model = "openai/gpt-oss-20b:free"
+    for kwargs in (
+        {"allow_paid_calls": True, "allowed_providers": {"openrouter"}},
+        {"allow_free_calls": False, "allowed_providers": {"openrouter"}},
+        {"allow_free_calls": True, "allowed_providers": {"openai"}},
+    ):
+        try:
+            registry.select("openrouter", model_name=model, **kwargs)
+        except ProviderPolicyError:
+            pass
+        else:
+            raise AssertionError("free route must require explicit free approval")
+
+    selected = registry.select(
+        "openrouter", model_name=model, allow_free_calls=True,
+        allowed_providers={"openrouter"},
+    )
+    assert selected.billing_mode == "free_only"
+    assert selected.requires_budget is False
+
+
+def test_openrouter_rejects_paid_or_implicit_model_ids_even_with_paid_approval():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    for model in (None, "", "openai/gpt-4o", "explicit-model:free"):
+        try:
+            registry.select(
+                "openrouter", model_name=model, allow_free_calls=True,
+                allow_paid_calls=True, allowed_providers={"openrouter"},
+            )
+        except ProviderPolicyError:
+            pass
+        else:
+            raise AssertionError("OpenRouter must reject paid or implicit model ids")
+
+
+def test_openrouter_free_route_requires_configured_credential():
+    registry = ProviderRegistry(environ={})
+    try:
+        registry.select(
+            "openrouter", model_name="openai/gpt-oss-20b:free",
+            allow_free_calls=True, allowed_providers={"openrouter"},
+        )
+    except ProviderPolicyError as exc:
+        assert "credentials" in str(exc)
+    else:
+        raise AssertionError("missing OpenRouter key must be denied")
+
+
+
+def test_provider_capability_rejects_unknown_billing_modes():
+    import pytest
+    from provider_registry import ProviderCapability
+    with pytest.raises(ValueError, match="billing_mode"):
+        ProviderCapability("example", "model", "https", ("EXAMPLE_KEY",), billing_mode="unknown")
+    with pytest.raises(ValueError, match="credential"):
+        ProviderCapability("example", "model", "https", billing_mode="paid")
+
+
+
+def test_openrouter_rejects_malformed_model_ids_at_registry_boundary():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    for model in ("model with spaces:free", "model/with\\nnewline:free", "../unsafe:free", "x" * 129 + ":free"):
+        try:
+            registry.select("openrouter", model_name=model, allow_free_calls=True, allowed_providers={"openrouter"})
+        except ProviderPolicyError:
+            pass
+        else:
+            raise AssertionError("malformed model ID must be rejected before gateway access")

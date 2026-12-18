@@ -13,6 +13,7 @@ on:
       - fix/explicit-provider-routing-no-hidden-fallback-v1
       - feature/real-tool-agent-interoperability-v1
       - feature/live-provider-a2a-durable-coordination-v1
+      - feature/model-id-task-routing-v1
       - ops/live-provider-connectivity-check-v1
       - ops/live-provider-connectivity-check-v1
   pull_request:
