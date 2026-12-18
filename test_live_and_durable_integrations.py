@@ -130,6 +130,30 @@ def test_provider_health_service_updates_registry_from_real_bounded_probe(monkey
     result = service.probe("openai")
     assert result.state == "reachable"
     assert health.get("openai").state == "reachable"
+    selected = service.choose_route(
+        {"openai": {"quality": .9, "reliability": .9, "capability_fit": 1.0,
+                    "latency_efficiency": .8, "economic_efficiency": .5}},
+        allowed_providers={"openai"}, required_capabilities={"text"},
+        capabilities_by_provider={"openai": {"text"}}, budget_available=True,
+    )
+    assert selected.provider_id == "openai"
+
+
+def test_ollama_adapter_is_loopback_only_and_needs_no_api_key(monkeypatch):
+    _, interop, _ = _stack()
+    seen = []
+    def fake_urlopen(request, timeout):
+        seen.append(request.full_url)
+        return FakeResponse({"choices": [{"message": {"content": "local answer"}}]})
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    adapter = LiveModelToolAdapter("ollama", interop, environ={}, allow_live=True,
+                                   allowed_providers={"ollama"})
+    result = adapter([{"role": "user", "content": "hello"}], 0)
+    assert result["text"] == "local answer"
+    assert seen[0].startswith("http://127.0.0.1:11434/")
+    with pytest.raises(Exception, match="ollama_must_be_loopback"):
+        LiveModelToolAdapter("ollama", interop, environ={"OLLAMA_BASE_URL": "http://remote.example"},
+                             allow_live=True, allowed_providers={"ollama"})
 
 
 def test_provider_health_missing_credentials_is_not_reachable():
