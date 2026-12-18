@@ -692,3 +692,50 @@ def test_default_worker_rejects_free_only_route_without_free_approval(tmp_path, 
     assert stats["jobs_failed"] == 1
     assert fake.calls == []
     service.close()
+
+
+
+def test_free_only_worker_can_resolve_approval_per_task_without_budget():
+    from types import SimpleNamespace
+    from provider_approval import TrustedProviderApproval
+    from provider_registry import ProviderRegistry
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "resolver-authorized free result",
+                "provider": "openrouter", "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    definition = WorkerDefinition(
+        "openrouter-specialist", "OpenRouter specialist", "researcher",
+        ("ai.task",), ("free-model-routing",), "openrouter",
+    )
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    handler = create_model_worker_handler(
+        definition, gateway=gateway, provider_registry=registry,
+        trusted_approval_resolver=lambda request: TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"openrouter"}), False,
+            allowed_models=frozenset({"openai/gpt-oss-20b:free"}),
+            allow_free_calls=True,
+        ),
+    )
+    request = TaskRequest(
+        task_id="resolver-free-task", task_type="ai.task",
+        objective="Execute only the approved free model",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    result = handler(
+        {"task_request": request.to_dict()},
+        SimpleNamespace(definition=definition),
+    )
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
