@@ -90,7 +90,8 @@ def test_postgres_cloud_planner_dispatches_and_advances_a_multistep_goal(monkeyp
                        lease_token=first["lease_token"])
 
         planner = PlanningService(engine, build_goal_steps, interval_seconds=1)
-        planner.run_forever(max_cycles=1)
+        first_cycle = planner.run_forever(max_cycles=1)
+        assert first_cycle["errors"] == 0
         advanced = engine.get_goal(goal_id)
         assert advanced["steps"][0]["status"] == "completed"
         assert advanced["steps"][1]["status"] == "queued"
@@ -99,7 +100,8 @@ def test_postgres_cloud_planner_dispatches_and_advances_a_multistep_goal(monkeyp
         assert second is not None
         queue.complete(second["id"], "integration-worker-b", {"summary": "second complete"},
                        lease_token=second["lease_token"])
-        planner.run_forever(max_cycles=1)
+        second_cycle = planner.run_forever(max_cycles=1)
+        assert second_cycle["errors"] == 0
         assert engine.get_goal(goal_id)["status"] == "completed"
         planner.close()
     finally:
