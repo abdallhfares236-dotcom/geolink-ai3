@@ -63,6 +63,25 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
     }]
 
 
+def test_explicit_model_name_is_forwarded_to_gateway():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(gateway)
+    handler(make_payload(model_name="openai/gpt-4o-mini"))
+    assert gateway.calls[0]["model_name"] == "openai/gpt-4o-mini"
+
+
+@pytest.mark.parametrize("model_name", [
+    "", " model-with-space", "model with space", "../unsafe", "x" * 129,
+    "model\nname",
+])
+def test_task_contract_rejects_invalid_model_names(model_name):
+    with pytest.raises(ValueError, match="model_name"):
+        TaskRequest(
+            task_id="task-model-invalid", task_type="research.web",
+            objective="Validate model selector", model_name=model_name,
+        )
+
+
 def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
     handler = create_model_task_handler(
