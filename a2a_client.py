@@ -66,7 +66,7 @@ class A2AClient:
             raise A2AError("a2a.invalid_agent_card")
         endpoint = urllib.parse.urlsplit(card["url"])
         origin = urllib.parse.urlsplit(self.base_url)
-        if endpoint.scheme != origin.scheme or endpoint.hostname != origin.hostname:
+        if endpoint.scheme != origin.scheme or endpoint.netloc != origin.netloc:
             raise A2AError("a2a.agent_endpoint_origin_mismatch")
         skills = card.get("skills", [])
         if not isinstance(skills, list) or len(skills) > 200:
