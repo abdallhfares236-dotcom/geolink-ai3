@@ -329,3 +329,67 @@ def test_postgres_dispatch_recovers_queue_job_after_mapping_write_interruption(p
     assert jobs[0]["status"] == "queued"
     engine.close()
     queue.close()
+
+
+def _drain_postgres_queue_from_process(database_url, worker_id, result_queue):
+    """Claim and complete all currently available jobs using an independent worker pool."""
+    queue = PostgreSQLTaskQueue(database_url)
+    claimed = []
+    try:
+        while True:
+            job = queue.claim_next(worker_id, task_types=("work.task",))
+            if job is None:
+                break
+            claimed.append(job["id"])
+            queue.complete(
+                job["id"], worker_id, {"worker": worker_id},
+                lease_token=job["lease_token"],
+            )
+        result_queue.put(claimed)
+    finally:
+        queue.close()
+
+
+def test_postgres_queue_distributes_jobs_across_independent_worker_processes(postgres_planning):
+    """Several processes sharing PostgreSQL must claim every job once and complete it."""
+    import multiprocessing
+
+    queue, engine = postgres_planning("planner-worker-distribution")
+    expected = {
+        queue.enqueue(
+            "work.task", {"sequence": index},
+            idempotency_key=f"multiprocess-worker-job-{index}",
+        )["job"]["id"]
+        for index in range(12)
+    }
+    database_url = queue.engine.url.render_as_string(hide_password=False)
+    context = multiprocessing.get_context("spawn")
+    results = context.Queue()
+    processes = [
+        context.Process(
+            target=_drain_postgres_queue_from_process,
+            args=(database_url, f"worker-process-{index}", results),
+        )
+        for index in range(4)
+    ]
+    try:
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=30)
+            assert not process.is_alive(), "worker process did not exit"
+            assert process.exitcode == 0
+        claimed = []
+        for _ in processes:
+            claimed.extend(results.get(timeout=5))
+        assert set(claimed) == expected
+        assert len(claimed) == len(set(claimed)) == len(expected)
+        assert all(job["status"] == "completed" for job in queue.list_jobs())
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+        results.close()
+        engine.close()
+        queue.close()
