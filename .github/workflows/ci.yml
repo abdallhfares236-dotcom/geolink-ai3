@@ -12,7 +12,6 @@ on:
       - feature/continuous-planning-postgres-model-teams
       - integration/postgres-institutional-state-on-planning-v1
       - architecture/unified-scheduler-lease-contract-rebased-v1
-      - architecture/unified-scheduler-lease-contract-rebased-v1
   pull_request:
     branches:
       - main
