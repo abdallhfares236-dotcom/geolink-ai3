@@ -220,3 +220,29 @@ def test_lease_mutations_require_a_fencing_token(tmp_path):
     assert queue.complete(
         job_id, "worker", {"ok": True}, lease_token=claimed["lease_token"]
     )["status"] == "completed"
+
+
+
+def test_explicit_model_name_survives_queue_retry_and_recovery(tmp_path):
+    from ai_task_protocol import TaskRequest, validate_task_request
+
+    queue = SQLiteTaskQueue(str(tmp_path / "model-route-retry.sqlite3"))
+    request = TaskRequest(
+        task_id="task-model-retry", task_type="ai.task",
+        objective="Retry with the same selected model",
+        preferred_provider="mock", model_name="local-specialist-v2",
+        idempotency_key="task-model-retry",
+    )
+    queued = queue.enqueue("ai.task", {"task_request": request.to_dict()},
+                           idempotency_key="task-model-retry")
+    first = queue.claim_next("worker-a", task_types=("ai.task",))
+    assert first["id"] == queued["id"]
+    assert validate_task_request(first["payload"]["task_request"]).model_name == "local-specialist-v2"
+    queue.fail(first["id"], "worker-a", "temporary worker interruption",
+               retryable=True, lease_token=first["lease_token"])
+    recovered = queue.claim_next("worker-b", task_types=("ai.task",))
+    assert recovered is not None
+    restored = validate_task_request(recovered["payload"]["task_request"])
+    assert restored.model_name == "local-specialist-v2"
+    assert restored.preferred_provider == "mock"
+    assert recovered["attempts"] == 2
