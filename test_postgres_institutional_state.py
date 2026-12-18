@@ -176,6 +176,29 @@ def test_scheduler_lease_fences_new_owner_and_stale_renewal(state_store):
     )
 
 
+def test_active_scheduler_lease_cannot_be_reacquired_by_same_owner(state_store):
+    first = state_store.acquire_scheduler_lease(
+        scheduler_name="planner-same-owner", owner_id="host-a", lease_seconds=30,
+    )
+    assert first is not None
+    assert state_store.acquire_scheduler_lease(
+        scheduler_name="planner-same-owner", owner_id="host-a", lease_seconds=30,
+    ) is None
+    assert state_store.renew_scheduler_lease(
+        scheduler_name="planner-same-owner", owner_id="host-a",
+        fencing_generation=first["fencing_generation"], lease_seconds=30,
+    )
+    assert state_store.release_scheduler_lease(
+        scheduler_name="planner-same-owner", owner_id="host-a",
+        fencing_generation=first["fencing_generation"],
+    )
+    reacquired = state_store.acquire_scheduler_lease(
+        scheduler_name="planner-same-owner", owner_id="host-a", lease_seconds=30,
+    )
+    assert reacquired is not None
+    assert reacquired["fencing_generation"] == first["fencing_generation"] + 1
+
+
 def test_expired_scheduler_lease_increments_fencing_generation_even_same_owner(state_store):
     first = state_store.acquire_scheduler_lease(
         scheduler_name="planner", owner_id="host-a", lease_seconds=1,
