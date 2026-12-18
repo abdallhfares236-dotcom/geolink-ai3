@@ -600,3 +600,40 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
     assert summary["reserved_minor"] == 0
     assert summary["spent_minor"] == 75
     assert [method for method, _ in calls] == ["GET", "GET", "POST"]
+
+
+def test_a2a_v1_streams_task_updates_and_stops_at_terminal_state(monkeypatch):
+    client = A2AClient("https://agent.example", bearer_token="stream-token")
+    client.agent_card = {"name": "stream-agent"}
+    client.endpoint_url = "https://agent.example/rpc"
+    client.protocol_version = "1.0"
+    events = [
+        {"jsonrpc": "2.0", "id": "sub", "result": {"id": "task-stream",
+         "status": {"state": "TASK_STATE_WORKING"}}},
+        {"jsonrpc": "2.0", "id": "sub", "result": {"id": "task-stream",
+         "status": {"state": "TASK_STATE_COMPLETED"}}},
+    ]
+    lines = []
+    for event in events:
+        lines.extend([b"data: " + json.dumps(event).encode() + b"\n", b"\n"])
+    class FakeSSE:
+        headers = {"Content-Type": "text/event-stream"}
+        def __init__(self):
+            self._lines = list(lines)
+        def readline(self):
+            return self._lines.pop(0) if self._lines else b""
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+    seen = []
+    def fake_open(request, timeout):
+        seen.append((request.full_url, request.headers, json.loads(request.data.decode())))
+        return FakeSSE()
+    monkeypatch.setattr(client._opener, "open", fake_open)
+    updates = []
+    result = client.subscribe_task("task-stream", on_update=updates.append, timeout_seconds=2)
+    assert result["status"] == "completed"
+    assert len(updates) == 2
+    assert seen[0][2]["method"] == "SubscribeToTask"
+    assert any(key.lower() == "authorization" for key in seen[0][1])
