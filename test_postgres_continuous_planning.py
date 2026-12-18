@@ -186,7 +186,6 @@ def test_sqlite_queue_and_planning_state_migrate_idempotently_to_postgres(
     assert legacy_running is not None
     old_lease_token = legacy_running["lease_token"]
     source_engine.close()
-    source_queue.close()
 
     target_queue, target_engine = postgres_planning("migration-target")
     target_url = target_queue.engine.url.render_as_string(hide_password=False)
