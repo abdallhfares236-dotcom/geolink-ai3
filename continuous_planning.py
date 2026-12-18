@@ -330,10 +330,21 @@ class ContinuousPlanningEngine:
         return self.dispatch_ready(goal_id)
 
     def advance(self, goal_id: str, builder: PlanBuilder) -> dict[str, Any]:
-        """Refresh queue evidence; automatically create a new revision after a failed step."""
+        """Refresh queue evidence and replan only after prior revision work is quiescent.
+
+        A failed step does not imply that independent queued/running steps have stopped.
+        Waiting for those jobs to reach terminal states prevents a new revision from
+        dispatching duplicate work while the previous revision still owns active jobs.
+        """
         current = self.get_goal(goal_id)
-        if any(step["status"] in {"failed", "missing"} for step in current["steps"]):
-            return self.replan(goal_id, builder, reason="automatic recovery after failed or missing queue job")
+        statuses = {step["status"] for step in current["steps"]}
+        if statuses.intersection({"failed", "missing"}):
+            if statuses.intersection({"queued", "running"}):
+                return current
+            return self.replan(
+                goal_id, builder,
+                reason="automatic recovery after failed or missing queue job",
+            )
         return self.dispatch_ready(goal_id)
 
     def get_goal(self, goal_id: str) -> dict[str, Any]:
