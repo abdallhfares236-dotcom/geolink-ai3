@@ -177,3 +177,46 @@ def test_list_events_rejects_boolean_and_non_integer_limits(tmp_path):
         engine.list_events("goal_events", True)
     with pytest.raises(ValueError):
         engine.list_events("goal_events", "10")
+
+
+def test_advance_defers_replan_until_other_revision_jobs_are_terminal(tmp_path):
+    queue, engine = _engine(tmp_path)
+
+    def parallel_builder(objective, context):
+        return (
+            TeamPlanStep("step_a", "worker_a", "work.task",
+                         {"objective": objective, "branch": "a"}),
+            TeamPlanStep("step_b", "worker_a", "work.task",
+                         {"objective": objective, "branch": "b"}),
+        )
+
+    engine.create_goal("goal_parallel_recovery", "Coordinate independent work",
+                       "core_team", parallel_builder)
+    failed = queue.claim_next("worker-host-1", task_types=("work.task",))
+    assert failed["payload"]["_geolink"]["step_id"] == "step_a"
+    queue.fail(failed["id"], "worker-host-1", "permanent failure",
+               retryable=False, lease_token=failed["lease_token"])
+
+    def revised_builder(objective, context):
+        assert context["verified_completed_step_ids"] == ["step_b"]
+        return (
+            TeamPlanStep("step_a", "worker_a", "work.task",
+                         {"objective": objective, "branch": "a-revised"}),
+            TeamPlanStep("step_b", "worker_a", "work.task",
+                         {"objective": objective, "branch": "b"}),
+        )
+
+    waiting = engine.advance("goal_parallel_recovery", revised_builder)
+    assert waiting["revision"] == 1
+    assert [step["status"] for step in waiting["steps"]] == ["failed", "queued"]
+    assert len(queue.list_jobs()) == 2
+
+    remaining = queue.claim_next("worker-host-2", task_types=("work.task",))
+    assert remaining["payload"]["_geolink"]["step_id"] == "step_b"
+    queue.complete(remaining["id"], "worker-host-2", {"verified": True},
+                   lease_token=remaining["lease_token"])
+
+    recovered = engine.advance("goal_parallel_recovery", revised_builder)
+    assert recovered["revision"] == 2
+    assert [step["status"] for step in recovered["steps"]] == ["queued", "completed"]
+    assert len(queue.list_jobs()) == 3
