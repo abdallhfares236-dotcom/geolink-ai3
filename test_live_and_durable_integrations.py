@@ -540,3 +540,63 @@ def test_a2a_rejects_api_key_query_parameter_security(monkeypatch):
     monkeypatch.setattr(client, "_request", lambda url, **kwargs: card)
     with pytest.raises(Exception, match="unsupported_api_key_scheme"):
         client.discover()
+
+
+def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlement(monkeypatch, tmp_path):
+    from budget_ledger import BudgetLedger
+    from provider_approval import TrustedProviderApproval
+    from provider_registry import ProviderRegistry
+    from governed_model_tool_service import GovernedModelToolService
+
+    env = {"OPENAI_API_KEY": "test-openai-key"}
+    ledger = BudgetLedger(str(tmp_path / "budget-ledger.sqlite3"))
+    ledger.configure_budget(scope_type="project", scope_id="proj-1", limit_minor=1000,
+                            currency="USD", policy_ref="policy-1")
+    ledger.configure_budget(scope_type="run", scope_id="task-1", limit_minor=1000,
+                            currency="USD", policy_ref="policy-1")
+    registry = ProviderRegistry(environ=env)
+    approval = TrustedProviderApproval(
+        approval_id="approval-1", task_id="task-1", approved_by="operator-1",
+        allowed_providers=frozenset({"openai"}), allow_paid_calls=True,
+    )
+    _, interop, engine = _stack()
+    health = ProviderHealthService(registry=registry, environ=env, timeout_seconds=1)
+    calls = []
+    def fake_urlopen(request, timeout):
+        calls.append((request.get_method(), request.full_url))
+        if request.get_method() == "GET":
+            return FakeResponse({"data": []})
+        return FakeResponse({"choices": [{"message": {"content": "budgeted live result"}}]})
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    service = GovernedModelToolService(
+        health_service=health, interop=interop, execution_engine=engine,
+        allowed_providers={"openai"}, capabilities_by_provider={"openai": {"text"}},
+        metrics_by_provider={"openai": {"quality": .8, "reliability": .9,
+            "capability_fit": 1, "latency_efficiency": .8, "economic_efficiency": .7}},
+        environ=env,
+    )
+    workers = WorkerRegistry()
+    service.register_budgeted_worker(
+        workers, ledger=ledger, provider_registry=registry, trusted_approval=approval,
+        quote_resolver=lambda request, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "quote-1"
+        },
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 75, "settlement_ref": "settlement-1"
+        },
+    )
+    queue = SQLiteTaskQueue(str(tmp_path / "budgeted-worker.sqlite3"))
+    task_request = {
+        "task_id": "task-1", "task_type": "model.tool", "objective": "complete task",
+        "project_id": "proj-1", "requested_capabilities": ["text"],
+        "preferred_provider": "openai",
+    }
+    queue.enqueue("model.tool", {"task_request": task_request})
+    dispatched = WorkerDispatcher(queue, workers).dispatch_once("budgeted-host")
+    assert dispatched["status"] == "completed"
+    assert dispatched["job"]["result"]["provider"] == "openai"
+    assert dispatched["job"]["result"]["result"]["response"]["text"] == "budgeted live result"
+    summary = ledger.summary(scope_type="project", scope_id="proj-1")
+    assert summary["reserved_minor"] == 0
+    assert summary["spent_minor"] == 75
+    assert [method for method, _ in calls] == ["GET", "GET", "POST"]
