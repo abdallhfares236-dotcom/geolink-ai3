@@ -315,6 +315,12 @@ class ModelGateway:
 
         key = self._provider_key(selected, api_key)
         if not key:
+            if selected == "openrouter":
+                return {
+                    "ok": False, "error": "OpenRouter credential is not configured.",
+                    "provider": selected, "model": model_name,
+                    "attempts": 0, "retryable": False,
+                }
             return {
                 "ok": True, "text": f"[MOCK:{selected}] {prompt}", "provider": selected,
                 "model": model_name or self.PROVIDER_DEFAULTS[selected][0],
