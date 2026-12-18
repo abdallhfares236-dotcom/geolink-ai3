@@ -446,3 +446,69 @@ def test_tool_call_idempotency_is_stable_across_provider_call_id_changes():
                                  idempotency_namespace="durable-job-1")
     assert first == second
     assert any(event["status"] == "replayed" for event in engine.list_audit_events())
+
+
+def test_a2a_discovery_selects_v1_jsonrpc_interface_and_oauth_security(monkeypatch):
+    from oauth_token_provider import OAuth2ClientCredentials
+    client = A2AClient("https://agent.example", token_provider=lambda: "oauth-access-token")
+    card = {
+        "name": "secure-agent",
+        "supportedInterfaces": [{
+            "url": "https://agent.example/a2a/rpc",
+            "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
+        }],
+        "securitySchemes": {"oauth": {"oauth2SecurityScheme": {"flows": {
+            "clientCredentials": {"tokenUrl": "https://auth.example/token", "scopes": {"tasks:read": "Read tasks"}}
+        }}}},
+        "security": [{"oauth": ["tasks:read"]}],
+        "skills": [],
+    }
+    monkeypatch.setattr(client, "_request", lambda url, **kwargs: card)
+    discovered = client.discover()
+    assert discovered["name"] == "secure-agent"
+    assert client.protocol_version == "1.0"
+    assert client._endpoint() == "https://agent.example/a2a/rpc"
+
+
+def test_mcp_http_transport_uses_dynamic_oauth_token(monkeypatch):
+    from mcp_client import MCPHTTPTransport
+    transport = MCPHTTPTransport("https://mcp.example/rpc", token_provider=lambda: "rotating-token")
+    seen = []
+    class FakeHeaders(dict):
+        pass
+    class FakeHTTPResponse(FakeResponse):
+        headers = FakeHeaders({"Content-Type": "application/json"})
+    def fake_open(request, timeout):
+        seen.append(request.headers)
+        return FakeHTTPResponse({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}})
+    monkeypatch.setattr(transport._opener, "open", fake_open)
+    result = transport.request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert result["result"]["tools"] == []
+    assert any(k.lower() == "authorization" and v == "Bearer rotating-token"
+               for k, v in seen[0].items())
+
+
+def test_provider_health_probes_claude_and_huggingface_with_native_auth(monkeypatch):
+    env = {"ANTHROPIC_API_KEY": "claude-test", "HF_TOKEN": "hf-test"}
+    service = ProviderHealthService(environ=env, timeout_seconds=1)
+    seen = []
+    def fake_urlopen(request, timeout):
+        seen.append((request.full_url, request.headers))
+        return FakeResponse({"data": []})
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    assert service.probe("anthropic").state == "reachable"
+    assert service.probe("huggingface").state == "reachable"
+    assert seen[0][0] == "https://api.anthropic.com/v1/models"
+    assert any(k.lower() == "x-api-key" for k in seen[0][1])
+    assert seen[1][0] == "https://router.huggingface.co/v1/models"
+    assert any(k.lower() == "authorization" for k in seen[1][1])
+
+
+def test_postgres_tool_store_operator_reconciliation_releases_stuck_reservation(pg_engine):
+    from postgres_tool_execution_store import PostgreSQLToolExecutionStore
+    store = PostgreSQLToolExecutionStore(engine=pg_engine)
+    key = "b" * 64
+    assert store.reserve(key, "research.lookup", {"query": "interrupted"})["status"] == "acquired"
+    store.reconcile(key, result={"ok": True, "status": "completed", "result": "verified"},
+                    outcome="completed")
+    assert store.reserve(key, "research.lookup", {"query": "interrupted"})["status"] == "replay"
