@@ -122,12 +122,13 @@ def test_provider_health_service_updates_registry_from_real_bounded_probe(monkey
     env = {"OPENAI_API_KEY": "not-a-real-key"}
     health = ProviderHealthRegistry()
     service = ProviderHealthService(health=health, environ=env, timeout_seconds=1)
-    def fake_urlopen(request, timeout):
-        assert request.full_url == "https://api.openai.com/v1/models"
-        assert request.headers["Authorization"] == "Bearer not-a-real-key"
-        assert timeout == 1
-        return FakeResponse({"data": []})
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    class FakeOpener:
+        def open(self, request, timeout):
+            assert request.full_url == "https://api.openai.com/v1/models"
+            assert request.headers["Authorization"] == "Bearer not-a-real-key"
+            assert timeout == 1
+            return FakeResponse({"data": []})
+    service._opener = FakeOpener()
     result = service.probe("openai")
     assert result.state == "reachable"
     assert health.get("openai").state == "reachable"
@@ -388,6 +389,7 @@ def test_governed_model_tool_service_routes_reserves_budget_and_runs_in_worker(m
         if request.get_method() == "GET":
             return FakeResponse({"models": []})
         return FakeResponse(responses.pop(0))
+    monkeypatch.setattr(health._opener, "open", fake_urlopen)
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     reservations = []
     settlements = []
@@ -426,6 +428,7 @@ def test_governed_model_tool_service_denies_budget_before_model_post(monkeypatch
     def fake_urlopen(request, timeout):
         methods.append(request.get_method())
         return FakeResponse({"data": []})
+    monkeypatch.setattr(health._opener, "open", fake_urlopen)
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
@@ -507,7 +510,7 @@ def test_provider_health_probes_claude_and_huggingface_with_native_auth(monkeypa
     def fake_urlopen(request, timeout):
         seen.append((request.full_url, request.headers))
         return FakeResponse({"data": []})
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(service._opener, "open", fake_urlopen)
     assert service.probe("anthropic").state == "reachable"
     assert service.probe("huggingface").state == "reachable"
     assert seen[0][0] == "https://api.anthropic.com/v1/models"
@@ -581,6 +584,7 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
         if request.get_method() == "GET":
             return FakeResponse({"data": []})
         return FakeResponse({"choices": [{"message": {"content": "budgeted live result"}}]})
+    monkeypatch.setattr(health._opener, "open", fake_urlopen)
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
@@ -627,10 +631,10 @@ def test_a2a_v1_streams_task_updates_and_stops_at_terminal_state(monkeypatch):
     client.endpoint_url = "https://agent.example/rpc"
     client.protocol_version = "1.0"
     events = [
-        {"jsonrpc": "2.0", "id": "sub", "result": {"id": "task-stream",
-         "status": {"state": "TASK_STATE_WORKING"}}},
-        {"jsonrpc": "2.0", "id": "sub", "result": {"id": "task-stream",
-         "status": {"state": "TASK_STATE_COMPLETED"}}},
+        {"jsonrpc": "2.0", "id": "sub", "result": {"task": {"id": "task-stream",
+         "status": {"state": "TASK_STATE_WORKING"}}}},
+        {"jsonrpc": "2.0", "id": "sub", "result": {"statusUpdate": {"taskId": "task-stream",
+         "status": {"state": "TASK_STATE_COMPLETED"}}}},
     ]
     lines = []
     for event in events:
@@ -696,3 +700,63 @@ def test_paid_provider_worker_cannot_bypass_trusted_budgeted_registration():
     )
     with pytest.raises(ValueError, match="register_budgeted_worker"):
         service.register_worker(WorkerRegistry())
+
+
+def test_provider_health_probe_rejects_redirect_without_forwarding_credentials():
+    import urllib.error
+
+    service = ProviderHealthService(
+        health=ProviderHealthRegistry(),
+        environ={"OPENAI_API_KEY": "secret-must-not-leak"},
+        timeout_seconds=1,
+    )
+    seen = []
+
+    class RedirectingOpener:
+        def open(self, request, timeout):
+            seen.append((request.full_url, request.headers.get("Authorization")))
+            raise urllib.error.HTTPError(
+                request.full_url, 302, "redirect", {"Location": "https://attacker.example/collect"}, None
+            )
+
+    service._opener = RedirectingOpener()
+    result = service.probe("openai")
+    assert result.state == "degraded"
+    assert seen == [("https://api.openai.com/v1/models", "Bearer secret-must-not-leak")]
+    assert "attacker.example" not in seen[0][0]
+
+
+def test_a2a_v1_sse_accepts_artifact_updates_and_rejects_ambiguous_stream_response(monkeypatch):
+    client = A2AClient("https://agent.example", bearer_token="stream-token")
+    client.agent_card = {"name": "stream-agent"}
+    client.endpoint_url = "https://agent.example/rpc"
+    client.protocol_version = "1.0"
+    event = {"jsonrpc": "2.0", "id": "sub", "result": {
+        "artifactUpdate": {"taskId": "task-artifact", "artifact": {"name": "report"}}
+    }}
+    raw = b"data: " + json.dumps(event).encode() + b"\n\n"
+
+    class FakeSSE:
+        headers = {"Content-Type": "text/event-stream"}
+        def __init__(self, payload):
+            self._lines = list(payload.splitlines(keepends=True))
+        def readline(self):
+            return self._lines.pop(0) if self._lines else b""
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(client._opener, "open", lambda request, timeout: FakeSSE(raw))
+    result = client.subscribe_task("task-artifact", timeout_seconds=2)
+    assert result["status"] == "stream_ended"
+    assert result["updates"] == [{"artifactUpdate": event["result"]["artifactUpdate"]}]
+
+    ambiguous = {"jsonrpc": "2.0", "id": "sub", "result": {
+        "task": {"id": "task-artifact", "status": {"state": "working"}},
+        "statusUpdate": {"taskId": "task-artifact", "status": {"state": "completed"}},
+    }}
+    bad_raw = b"data: " + json.dumps(ambiguous).encode() + b"\n\n"
+    monkeypatch.setattr(client._opener, "open", lambda request, timeout: FakeSSE(bad_raw))
+    with pytest.raises(Exception, match="invalid_stream_response"):
+        client.subscribe_task("task-artifact", timeout_seconds=2)

@@ -1,0 +1,57 @@
+name: GeoLink AI - Live Provider Health
+
+on:
+  push:
+    branches:
+      - ops/live-provider-connectivity-check-v1
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: "Comma-separated provider IDs: openai,gemini,groq,deepseek,anthropic,huggingface"
+        required: true
+        default: "openai,gemini,groq,deepseek,anthropic,huggingface,ollama"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-live-provider-health
+  cancel-in-progress: false
+
+jobs:
+  provider-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install minimal runtime dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Probe configured providers without inference
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PROVIDER_SELECTION: ${{ inputs.providers || 'openai,gemini,groq,deepseek,anthropic,huggingface' }}
+        run: >-
+          python provider_live_check.py
+          --providers "$PROVIDER_SELECTION"
+      - name: Discover configured A2A and MCP endpoints without tool execution
+        env:
+          # Endpoint URLs are non-secret configuration; tokens remain GitHub Secrets only.
+          GEOLINK_A2A_BASE_URL: ${{ secrets.GEOLINK_A2A_BASE_URL || vars.GEOLINK_A2A_BASE_URL }}
+          GEOLINK_A2A_BEARER_TOKEN: ${{ secrets.GEOLINK_A2A_BEARER_TOKEN }}
+          GEOLINK_MCP_ENDPOINT: ${{ secrets.GEOLINK_MCP_ENDPOINT || vars.GEOLINK_MCP_ENDPOINT }}
+          GEOLINK_MCP_BEARER_TOKEN: ${{ secrets.GEOLINK_MCP_BEARER_TOKEN }}
+        run: python external_agent_live_check.py --timeout 5
