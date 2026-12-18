@@ -185,7 +185,7 @@ class GovernedModelToolService:
             return self.execute(
                 [{"role": "user", "content": request.objective}],
                 actor_role=context.definition.role,
-                preferred_provider=request.preferred_provider,
+                preferred_provider=getattr(context, "_geolink_selected_provider", None) or request.preferred_provider,
                 required_capabilities=set(request.requested_capabilities or ("text",)),
                 approval_request_id=approval_request_id,
                 actor_id=actor_id,
