@@ -1,3 +1,5 @@
+import pytest
+
 from provider_registry import ProviderPolicyError, ProviderRegistry
 
 
