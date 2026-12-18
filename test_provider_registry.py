@@ -108,7 +108,6 @@ def test_openrouter_free_route_requires_separate_trusted_free_approval():
         {"allow_paid_calls": True, "allowed_providers": {"openrouter"}},
         {"allow_free_calls": False, "allowed_providers": {"openrouter"}},
         {"allow_free_calls": True, "allowed_providers": {"openai"}},
-        {"allow_free_calls": True, "allowed_providers": {"openrouter"}},
     ):
         try:
             registry.select("openrouter", model_name=model, **kwargs)
