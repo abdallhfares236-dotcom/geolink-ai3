@@ -24,7 +24,9 @@ def test_queue_factory_defaults_to_sqlite_and_ui_can_enqueue(tmp_path, monkeypat
     assert submitted["created"] is True
     assert len(jobs) == 1
     assert jobs[0]["objective"] == "Prepare a durable project report"
-    queue.close()
+    close = getattr(queue, "close", None)
+    if callable(close):
+        close()
 
 
 def test_queue_factory_fails_closed_when_postgres_url_is_missing(monkeypatch):
