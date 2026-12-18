@@ -315,6 +315,11 @@ def build_default_service(
         for item in os.getenv("GEOLINK_APPROVED_PROVIDERS", "").split(",")
         if item.strip()
     )
+    allowed_models = frozenset(
+        item.strip()
+        for item in os.getenv("GEOLINK_APPROVED_MODELS", "").split(",")
+        if item.strip()
+    )
     trusted_approval = None
     if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
         raise TypeError("trusted_approval_resolver must be callable")
@@ -327,6 +332,7 @@ def build_default_service(
             approved_by=approved_by,
             allowed_providers=allowed_providers,
             allow_paid_calls=True,
+            allowed_models=allowed_models,
         )
 
     # Validate the complete budget configuration before constructing gateways,
