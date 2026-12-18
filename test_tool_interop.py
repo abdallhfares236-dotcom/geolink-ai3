@@ -46,9 +46,9 @@ def test_registry_exports_provider_neutral_tool_contracts():
     ("raw", "protocol", "call_id"),
     [
         ({"type": "function_call", "call_id": "resp_1", "name": "research.lookup",
-          "arguments": "{\\"query\\":\\"MCP\\"}"}, "openai_responses", "resp_1"),
+          "arguments": '{"query":"MCP"}'}, "openai_responses", "resp_1"),
         ({"id": "call_1", "type": "function", "function": {
-            "name": "research.lookup", "arguments": "{\\"query\\":\\"A2A\\"}"}},
+            "name": "research.lookup", "arguments": '{"query":"A2A"}'}},
          "openai_chat_completions", "call_1"),
         ({"name": "research.lookup", "args": {"query": "Gemini"}}, "gemini", None),
     ],
