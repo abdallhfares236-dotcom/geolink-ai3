@@ -731,7 +731,7 @@ def test_a2a_v1_sse_accepts_artifact_updates_and_rejects_ambiguous_stream_respon
     event = {"jsonrpc": "2.0", "id": "sub", "result": {
         "artifactUpdate": {"taskId": "task-artifact", "artifact": {"name": "report"}}
     }}
-    raw = b"data: " + json.dumps(event).encode() + b"\\n\\n"
+    raw = b"data: " + json.dumps(event).encode() + b"\n\n"
 
     class FakeSSE:
         headers = {"Content-Type": "text/event-stream"}
@@ -748,3 +748,12 @@ def test_a2a_v1_sse_accepts_artifact_updates_and_rejects_ambiguous_stream_respon
     result = client.subscribe_task("task-artifact", timeout_seconds=2)
     assert result["status"] == "stream_ended"
     assert result["updates"] == [{"artifactUpdate": event["result"]["artifactUpdate"]}]
+
+    ambiguous = {"jsonrpc": "2.0", "id": "sub", "result": {
+        "task": {"id": "task-artifact", "status": {"state": "working"}},
+        "statusUpdate": {"taskId": "task-artifact", "status": {"state": "completed"}},
+    }}
+    bad_raw = b"data: " + json.dumps(ambiguous).encode() + b"\n\n"
+    monkeypatch.setattr(client._opener, "open", lambda request, timeout: FakeSSE(bad_raw))
+    with pytest.raises(Exception, match="invalid_stream_response"):
+        client.subscribe_task("task-artifact", timeout_seconds=2)
