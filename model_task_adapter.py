@@ -118,9 +118,14 @@ def create_model_task_handler(
         provider = (request.preferred_provider or default_provider).strip().lower()
         allowed = approval.allowed_providers if approval is not None else None
         paid_authorized = bool(approval and approval.allow_paid_calls)
+        free_authorized = bool(approval and approval.allow_free_calls)
         try:
-            selected = registry.select(provider, allowed_providers=allowed,
-                                       allow_paid_calls=paid_authorized)
+            selected = registry.select(
+                provider, allowed_providers=allowed,
+                allow_paid_calls=paid_authorized,
+                allow_free_calls=free_authorized,
+                model_name=request.model_name,
+            )
         except ProviderPolicyError as exc:
             message = str(exc)
             code = ("model.paid_provider_not_authorized"
