@@ -55,7 +55,12 @@ class MCPHTTPTransport:
         self.endpoint = _safe_endpoint(endpoint)
         if bearer_token is not None and (not isinstance(bearer_token, str) or "\r" in bearer_token or "\n" in bearer_token):
             raise MCPError("mcp.invalid_bearer_token")
+        if bearer_token is not None and token_provider is not None:
+            raise MCPError("mcp.choose_one_auth_source")
+        if token_provider is not None and not callable(token_provider):
+            raise MCPError("mcp.invalid_token_provider")
         self.bearer_token = bearer_token
+        self.token_provider = token_provider
         self.timeout = max(0.2, min(float(timeout), 30.0))
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 4_000_000))
         self.session_id: str | None = None
@@ -65,7 +70,7 @@ class MCPHTTPTransport:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         token = self.token_provider() if self.token_provider else self.bearer_token
         if token is not None:
-            if not isinstance(token, str) or not token.strip() or "\\r" in token or "\\n" in token:
+            if not isinstance(token, str) or not token.strip() or "\r" in token or "\n" in token:
                 raise MCPError("mcp.invalid_bearer_token")
             headers["Authorization"] = "Bearer " + token.strip()
         if self.session_id:
