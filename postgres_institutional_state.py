@@ -462,6 +462,94 @@ class PostgreSQLInstitutionalStateStore:
                 if existing["job_id"] != job_id:
                     raise InstitutionalStateConflict("plan step is already mapped to a different queue job")
 
+    def record_plan_dispatch(
+        self, *, goal_id: str, revision: int, jobs: list[dict[str, str]],
+        status: str, event_id: str, details: dict[str, Any],
+        scheduler_name: str, scheduler_owner_id: str, fencing_generation: int,
+    ) -> None:
+        """Atomically persist dispatch mappings, revision status, and its event.
+
+        Queue enqueue happens before this metadata transaction and uses stable
+        idempotency keys. If this transaction rolls back, a retry reuses those
+        same queue jobs and safely retries the complete metadata publication.
+        """
+        goal_id = self._identifier(goal_id, "goal_id")
+        event_id = self._identifier(event_id, "event_id")
+        scheduler_name = self._identifier(scheduler_name, "scheduler_name")
+        scheduler_owner_id = self._identifier(scheduler_owner_id, "scheduler_owner_id")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        if isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int) or fencing_generation < 1:
+            raise ValueError("fencing_generation must be a positive integer")
+        if status not in {"pending", "queued", "running", "blocked", "completed"}:
+            raise ValueError("unsupported plan status")
+        if not isinstance(jobs, list):
+            raise ValueError("jobs must be a list")
+        _, detail_json = self._json_object(details, "details")
+        safe_jobs: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for item in jobs:
+            if not isinstance(item, dict):
+                raise ValueError("each job mapping must be an object")
+            step_id = self._identifier(item.get("step_id"), "step_id")
+            job_id = self._identifier(item.get("job_id"), "job_id")
+            if step_id in seen:
+                raise ValueError("duplicate step_id in job mappings")
+            seen.add(step_id)
+            safe_jobs.append((step_id, job_id))
+
+        with self.engine.begin() as conn:
+            goal = conn.execute(text("""
+                SELECT active_revision FROM geolink_control_goals
+                WHERE goal_id=:goal_id FOR UPDATE
+            """), {"goal_id": goal_id}).mappings().first()
+            if goal is None or goal["active_revision"] != revision:
+                raise InstitutionalStateConflict("cannot publish dispatch for a stale plan revision")
+            self._verify_scheduler_lease(
+                conn, scheduler_name=scheduler_name,
+                scheduler_owner_id=scheduler_owner_id,
+                fencing_generation=fencing_generation,
+            )
+            for step_id, job_id in safe_jobs:
+                conn.execute(text("""
+                    INSERT INTO geolink_control_plan_jobs
+                        (goal_id,revision,step_id,job_id)
+                    VALUES (:goal_id,:revision,:step_id,:job_id)
+                    ON CONFLICT(goal_id,revision,step_id) DO NOTHING
+                """), {
+                    "goal_id": goal_id, "revision": revision,
+                    "step_id": step_id, "job_id": job_id,
+                })
+                existing = conn.execute(text("""
+                    SELECT job_id FROM geolink_control_plan_jobs
+                    WHERE goal_id=:goal_id AND revision=:revision AND step_id=:step_id
+                """), {
+                    "goal_id": goal_id, "revision": revision, "step_id": step_id,
+                }).mappings().one()
+                if existing["job_id"] != job_id:
+                    raise InstitutionalStateConflict(
+                        "plan step is already mapped to a different queue job"
+                    )
+
+            changed = conn.execute(text("""
+                UPDATE geolink_control_plan_revisions
+                SET status=:status
+                WHERE goal_id=:goal_id AND revision=:revision
+            """), {
+                "status": status, "goal_id": goal_id, "revision": revision,
+            })
+            if changed.rowcount != 1:
+                raise PlanningError("plan revision was not found")
+            conn.execute(text("""
+                UPDATE geolink_control_goals
+                SET updated_at=clock_timestamp()
+                WHERE goal_id=:goal_id AND active_revision=:revision
+            """), {"goal_id": goal_id, "revision": revision})
+            self._event(
+                conn, event_id=event_id, goal_id=goal_id, revision=revision,
+                event_type="plan_refreshed", detail_json=detail_json,
+            )
+
     def update_plan_status(
         self, *, goal_id: str, revision: int, status: str, event_id: str,
         details: dict[str, Any], scheduler_name: str, scheduler_owner_id: str,
