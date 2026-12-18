@@ -40,6 +40,9 @@ def test_mcp_discovers_quarantined_tools_and_calls_only_explicit_names():
     client = MCPClient(transport)
     proposals = client.list_tool_proposals()
     assert proposals[0]["status"] == "quarantined_review_required"
+    with pytest.raises(MCPError, match="mcp.tool_not_approved"):
+        client.call_tool("search.web", {"q": "MCP"})
+    client.approve_tool("search.web")
     assert client.call_tool("search.web", {"q": "MCP"})["content"][0]["text"] == "ok"
     assert [call["method"] for call in transport.calls] == [
         "initialize", "notifications/initialized", "tools/list",
