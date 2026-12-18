@@ -137,3 +137,39 @@ accepts only this exact metadata shape; it is used for tracing and planning-stat
 reconciliation only and never grants provider permissions, model allowlists, or budget
 authority. This keeps the planner-to-worker path compatible with the same approval
 and budget checks used for directly submitted model tasks.
+
+
+## Explicit SQLite-to-PostgreSQL cutover
+
+`postgres_planning_migration.migrate_sqlite_planning_to_postgres` copies the five
+planning metadata tables and, when supplied, the SQLite `geolink_jobs` table into the
+same PostgreSQL database. It preserves job IDs so plan mappings remain valid, checks
+for conflicting target rows, and is idempotent when source and target records match.
+If a queue database is not supplied, every planning job mapping must already resolve
+to a job in the target PostgreSQL queue.
+
+Before a real cutover, stop the SQLite planner and all SQLite queue workers, take
+backups of both SQLite files, then run the migration from a trusted operator process
+using the PostgreSQL URL from environment configuration. Running SQLite jobs are
+requeued and their old lease tokens are discarded; exhausted jobs are marked failed.
+This prevents an old worker from completing a job in the new queue. After migration,
+start the PostgreSQLTaskQueue workers and ContinuousPlanningEngine against the same
+PostgreSQL database. Do not run this migration against production until a separate
+operator-approved maintenance window and backup/restore rehearsal.
+
+Example invocation:
+
+```python
+import os
+from postgres_planning_migration import migrate_sqlite_planning_to_postgres
+
+report = migrate_sqlite_planning_to_postgres(
+    "data/continuous_plans.sqlite3",
+    os.environ["GEOLINK_DATABASE_URL"],
+    source_queue_path="data/geolink_jobs.sqlite3",
+)
+print(report)
+```
+
+The migration code is covered by PostgreSQL integration tests using disposable schemas;
+no real user database was migrated during development.
