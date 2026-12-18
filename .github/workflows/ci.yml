@@ -87,7 +87,7 @@ jobs:
               psql -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS geolink_backup_restore_probe (id integer PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())"
               psql -v ON_ERROR_STOP=1 -c "INSERT INTO geolink_backup_restore_probe(id) VALUES (1) ON CONFLICT DO NOTHING"
               pg_dump --format=custom --no-owner --no-acl --file=/tmp/geolink-ci-restore.dump
-              sha256sum /tmp/geolink-ci-restore.dump | awk "{print \\$1}" > /tmp/geolink-ci-restore.dump.sha256
+              sha256sum /tmp/geolink-ci-restore.dump | awk "{print \$1}" > /tmp/geolink-ci-restore.dump.sha256
               bash /workspace/scripts/postgres_restore_rehearsal.sh /tmp/geolink-ci-restore.dump
               psql -v ON_ERROR_STOP=1 -c "DROP TABLE geolink_backup_restore_probe"
             '
