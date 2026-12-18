@@ -38,7 +38,7 @@ def postgres_planning():
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
 
-    def build(owner):
+    def build(owner, lease_seconds=30.0):
         queue = PostgreSQLTaskQueue(scoped_url)
         workers = WorkerRegistry()
         workers.register(
@@ -50,6 +50,7 @@ def postgres_planning():
         engine = ContinuousPlanningEngine(
             manager, database_url=scoped_url, planner_owner_id=owner,
             planner_lease_name="integration-planner",
+            planner_lease_seconds=lease_seconds,
         )
         return queue, engine
 
@@ -138,3 +139,23 @@ def test_stale_fencing_token_cannot_write_planning_metadata(postgres_planning):
         )
         engine.close()
         queue.close()
+
+
+
+def test_planner_lease_heartbeat_supports_long_model_plan_builder(postgres_planning):
+    import time
+
+    queue, engine = postgres_planning("planner-long-builder", lease_seconds=1.0)
+
+    def slow_builder(objective, context):
+        time.sleep(1.3)
+        return _builder(objective, context)
+
+    state = engine.create_goal(
+        "goal_long_builder", "Hold planner ownership during a slow model plan",
+        "core_team", slow_builder,
+    )
+    assert state["status"] == "queued"
+    assert len(queue.list_jobs()) == 1
+    engine.close()
+    queue.close()
