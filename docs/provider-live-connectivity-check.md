@@ -1,0 +1,34 @@
+# Live provider connectivity check (no inference)
+
+GeoLink can verify configured provider reachability without sending a model prompt.
+
+Run from the repository root:
+
+```bash
+python provider_live_check.py
+python provider_live_check.py --providers openai,gemini,anthropic
+python provider_live_check.py --providers openai,groq --require-all
+```
+
+The command uses `ProviderHealthService` and its bounded provider-specific HTTPS model-list probes (or the loopback-only Ollama tags endpoint). It reports provider ID, reachability state, latency, timestamp and a non-secret reason. It never prints credential values, sends prompts, invokes tools, or performs model inference. Thus it is suitable as a zero-inference connectivity preflight, but it does not prove that a generation request, tool call, budget settlement or remote agent workflow will succeed.
+
+Remote provider credentials are read only from the documented environment variables:
+
+- OpenAI: `OPENAI_API_KEY`
+- Groq: `GROQ_API_KEY`
+- DeepSeek: `DEEPSEEK_API_KEY`
+- Gemini: `GEMINI_API_KEY` or `GOOGLE_API_KEY`
+- Anthropic: `ANTHROPIC_API_KEY`
+- Hugging Face: `HF_TOKEN`
+- Ollama: no key; local service must be available at loopback `OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`)
+
+Use `--require-all` only when every selected provider is expected to be configured. Without it, missing credentials are reported as unconfigured and do not fail the preflight. A configured provider that is unreachable returns a non-zero exit status.
+
+## What this does not do
+
+- No paid inference or model-generation requests.
+- No provider key setup, retrieval or persistence.
+- No A2A/MCP endpoint calls; those require their own trusted endpoint configuration and authentication.
+- No deployment, production migration or changes to `main`.
+
+For a complete live acceptance test, run this preflight first, then separately authorize one bounded generation/tool-call test per provider and one A2A/MCP lifecycle test per remote endpoint. Those latter tests may incur provider charges and must remain behind explicit task approvals and budget reservations.
