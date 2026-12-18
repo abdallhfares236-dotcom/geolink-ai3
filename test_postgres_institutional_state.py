@@ -327,3 +327,57 @@ def test_concurrent_duplicate_event_appends_converge(state_store):
     assert outcomes == ["ok", "ok"]
     assert len([event for event in state_store.list_events("goal-alpha")
                 if event["event_id"] == "shared-event"]) == 1
+
+
+def test_record_plan_dispatch_atomically_persists_mapping_status_event_and_outbox(state_store):
+    create_goal(state_store)
+    lease = state_store.acquire_scheduler_lease(
+        scheduler_name="planner-dispatch", owner_id="planner-host", lease_seconds=30,
+    )
+    state_store.record_plan_dispatch(
+        goal_id="goal-alpha", revision=1,
+        jobs=[{"step_id": "research", "job_id": "job-research"}],
+        status="queued", event_id="dispatch-event-1",
+        details={"status": "queued", "enqueued_count": 1},
+        scheduler_name="planner-dispatch", scheduler_owner_id="planner-host",
+        fencing_generation=lease["fencing_generation"],
+    )
+    assert state_store.get_plan_jobs("goal-alpha", 1) == [
+        {"goal_id": "goal-alpha", "revision": 1, "step_id": "research", "job_id": "job-research"}
+    ]
+    assert state_store.get_goal("goal-alpha")["status"] == "queued"
+    events = state_store.list_events("goal-alpha")
+    assert [event["event_id"] for event in events].count("dispatch-event-1") == 1
+    claimed = state_store.claim_outbox(owner_id="dispatcher", limit=10)
+    assert len(claimed) == 1
+    assert claimed[0]["event_id"] == "dispatch-event-1"
+    assert claimed[0]["payload_json"]["jobs"] == [
+        {"step_id": "research", "job_id": "job-research"}
+    ]
+
+
+def test_record_plan_dispatch_rolls_back_when_outbox_insert_fails(state_store, monkeypatch):
+    create_goal(state_store)
+    lease = state_store.acquire_scheduler_lease(
+        scheduler_name="planner-dispatch-rollback", owner_id="planner-host", lease_seconds=30,
+    )
+
+    def fail_outbox(*args, **kwargs):
+        raise RuntimeError("simulated outbox insert failure")
+
+    monkeypatch.setattr(
+        PostgreSQLInstitutionalStateStore, "_insert_outbox", staticmethod(fail_outbox)
+    )
+    with pytest.raises(RuntimeError, match="simulated outbox insert failure"):
+        state_store.record_plan_dispatch(
+            goal_id="goal-alpha", revision=1,
+            jobs=[{"step_id": "research", "job_id": "job-rollback"}],
+            status="queued", event_id="dispatch-rollback",
+            details={"status": "queued", "enqueued_count": 1},
+            scheduler_name="planner-dispatch-rollback", scheduler_owner_id="planner-host",
+            fencing_generation=lease["fencing_generation"],
+        )
+    assert state_store.get_plan_jobs("goal-alpha", 1) == []
+    assert state_store.get_goal("goal-alpha")["status"] == "pending"
+    assert [event["event_type"] for event in state_store.list_events("goal-alpha")] == ["goal_created"]
+    assert state_store.claim_outbox(owner_id="dispatcher", limit=10) == []
