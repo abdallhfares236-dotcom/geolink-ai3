@@ -38,6 +38,11 @@ def test_cloud_planner_rejects_empty_or_excessive_steps():
         encode_goal("goal_cloud_03", "A goal", ["step"] * 21)
 
 
-def test_cloud_planner_rejects_oversized_persisted_goal():
+def test_cloud_planner_rejects_oversized_step():
     with pytest.raises(ValueError, match="1-1000"):
         encode_goal("goal_cloud_04", "A goal", ["y" * 2000])
+
+
+def test_cloud_planner_rejects_oversized_persisted_goal():
+    with pytest.raises(ValueError, match="limit"):
+        encode_goal("goal_cloud_05", "x" * 2000, ["y" * 1000, "z" * 1000])
