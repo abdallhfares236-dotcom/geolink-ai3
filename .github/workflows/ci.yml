@@ -17,6 +17,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/live-provider-a2a-durable-coordination-v1
   workflow_dispatch:
 
 permissions:
