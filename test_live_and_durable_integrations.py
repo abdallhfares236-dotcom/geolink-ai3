@@ -1,4 +1,5 @@
 """Offline contract tests for live adapters, provider health, A2A lifecycle and durable teams."""
+import hashlib
 import json
 import os
 import uuid
@@ -185,7 +186,7 @@ def test_a2a_task_lifecycle_poll_updates_and_cancel(monkeypatch):
     canceled = client.cancel_task("task-1")
     assert canceled["result"]["status"]["state"] == "canceled"
     assert methods[-1][1]["method"] == "tasks/cancel"
-    assert methods[-1][2] == "cancel:task-1"
+    assert methods[-1][2] == "cancel:" + hashlib.sha256(b"task-1").hexdigest()
 
 
 def test_durable_consensus_runs_as_three_queue_workers(tmp_path):
@@ -339,7 +340,9 @@ def test_a2a_v1_uses_current_jsonrpc_method_names_and_auth_requirements(monkeypa
 
 def test_a2a_rejects_missing_credentials_when_card_requires_auth(monkeypatch):
     client = A2AClient("https://agent.example")
-    client.agent_card = {"name": "agent"}
+    client.agent_card = {"name": "agent", "securitySchemes": {
+        "oauth": {"oauth2SecurityScheme": {"flows": {}}}
+    }}
     client.endpoint_url = "https://agent.example/rpc"
     client.security_requirements = [{"oauth": ["tasks:read"]}]
     with pytest.raises(Exception, match="auth_required"):
