@@ -21,3 +21,14 @@ def test_scheduled_cloud_planner_allows_only_explicit_free_model_selection():
     assert 'echo "allowed_providers=openrouter"' in workflow
     assert 'echo "free_enabled=false"' in workflow
     assert "GEOLINK_ALLOWED_PROVIDERS" in workflow
+
+
+
+def test_scheduled_cloud_planner_publishes_bounded_cycle_metrics():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert 'tee "$RUNNER_TEMP/geolink-planner-cycle.json"' in workflow
+    assert "GITHUB_STEP_SUMMARY" in workflow
+    assert "processed_goals" in workflow
+    assert "completed_goals" in workflow
+    assert "blocked_goals" in workflow
+    assert "result.get('errors', 0)" in workflow
