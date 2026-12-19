@@ -126,3 +126,64 @@ def test_openapi_requires_path_parameters_to_be_required():
     spec["paths"]["/items/{item_id}"]["parameters"][0]["required"] = False
     with pytest.raises(OpenAPIDiscoveryError):
         ApiIntegrationEngine().preview_and_register(spec)
+
+
+
+def test_openapi_rejects_unbound_global_authentication_requirements():
+    spec = valid_spec()
+    spec["security"] = [{"BearerAuth": []}]
+    with pytest.raises(OpenAPIDiscoveryError, match="secret-store adapter"):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_operation_level_authentication_requirements():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["get"]["security"] = [{"ApiKey": []}]
+    with pytest.raises(OpenAPIDiscoveryError, match="secret-store adapter"):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_credentials_as_plain_header_arguments():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["get"]["parameters"].append({
+        "name": "Authorization", "in": "header", "required": True,
+        "schema": {"type": "string"}
+    })
+    with pytest.raises(OpenAPIDiscoveryError, match="secret store"):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_invalid_server_port_and_url_credentials():
+    for url in ("https://user:pass@api.example.com", "https://api.example.com:99999"):
+        spec = valid_spec()
+        spec["servers"] = [{"url": url}]
+        with pytest.raises((OpenAPIDiscoveryError, ValueError)):
+            ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_duplicate_operation_parameter_keys():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["get"]["parameters"] = [
+        {"name": "item_id", "in": "path", "required": True, "schema": {"type": "string"}},
+        {"name": "item_id", "in": "path", "required": True, "schema": {"type": "string"}}
+    ]
+    with pytest.raises(OpenAPIDiscoveryError, match="duplicate parameter"):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_mismatched_path_placeholders():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["parameters"] = [
+        {"name": "other_id", "in": "path", "required": True, "schema": {"type": "string"}}
+    ]
+    with pytest.raises(OpenAPIDiscoveryError, match="template variables"):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_oversized_document_before_registration():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["get"]["description"] = "x" * (513 * 1024)
+    engine = ApiIntegrationEngine()
+    with pytest.raises(OpenAPIDiscoveryError, match="512 KiB"):
+        engine.preview_and_register(spec)
+    assert engine.registry.list_tools() == []
