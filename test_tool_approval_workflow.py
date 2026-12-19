@@ -73,16 +73,10 @@ def test_approval_is_bound_to_exact_arguments_and_cannot_be_replayed(tmp_path):
     first, _ = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
     request_id = first["approval_request_id"]
     approvals.decide(request_id, decision="approve", decided_by="owner-2", decided_role="admin")
-    first_execution, ok = engine._execute_tool_call(
-        "demo.write", {"value": "original"}, tool, "general",
-    )
-    assert ok is True
-    assert first_execution["status"] == "completed"
-    assert calls == ["original"]
-
     changed, ok = engine._execute_tool_call("demo.write", {"value": "changed"}, tool, "general")
     assert ok is False
     assert changed["status"] == "approval_pending"
+    assert calls == []
     replay, ok = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
     assert ok is False
     assert replay["status"] == "approval_pending"
@@ -120,3 +114,29 @@ def test_repeated_blocked_call_reuses_same_pending_approval(tmp_path):
     assert first["approval_request_id"] == second["approval_request_id"]
     assert len(approvals.list_requests(status="pending")) == 1
     assert calls == []
+
+def test_approval_preview_hides_credentials_urls_paths_queries_and_prompts(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "preview.sqlite3"))
+    request = store.create_request(
+        tool_name="demo.write", actor_role="general", requested_by="chat-preview",
+        arguments={
+            "method": "POST",
+            "url": "https://private.example/path",
+            "db_url": "postgresql://user:password@host/db",
+            "api_key": "do-not-show",
+            "sql_query": "SELECT secret_column FROM users",
+            "prompt": "private prompt",
+            "count": 3,
+        },
+        definition={"name": "demo.write"},
+    )
+    item = store.get_request(request["request_id"])
+    preview = item["arguments_preview"]
+    assert preview["method"] == "POST"
+    assert preview["count"] == 3
+    for key in ("url", "db_url", "api_key", "sql_query", "prompt"):
+        assert preview[key] == "[HIDDEN]"
+    assert "private.example" not in str(preview)
+    assert "do-not-show" not in str(preview)

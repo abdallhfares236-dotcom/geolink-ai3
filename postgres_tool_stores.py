@@ -4,7 +4,7 @@ import json, math, time
 from typing import Any, Mapping
 from uuid import uuid4
 from sqlalchemy import create_engine, text
-from approval_store import _ID, _TOOL, _MAX_TTL_SECONDS, _canonical_digest
+from approval_store import _ID, _TOOL, _MAX_TTL_SECONDS, _canonical_digest, _safe_arguments_preview
 from tool_audit_store import _MAX_DETAILS_BYTES, _TOOL_NAME, _redact
 
 class PostgresApprovalStore:
@@ -23,9 +23,12 @@ class PostgresApprovalStore:
                     status VARCHAR(16) NOT NULL CHECK (status IN ('pending','approved','rejected','expired','consumed')),
                     requested_at DOUBLE PRECISION NOT NULL, expires_at DOUBLE PRECISION NOT NULL,
                     decided_by VARCHAR(128), decided_role VARCHAR(64), decided_at DOUBLE PRECISION,
-                    decision_reason VARCHAR(500), consumed_at DOUBLE PRECISION
+                    decision_reason VARCHAR(500), consumed_at DOUBLE PRECISION,
+                    arguments_preview_json TEXT NOT NULL DEFAULT '{}'
                 )
             """))
+            conn.execute(text("""ALTER TABLE geolink_tool_approvals
+                ADD COLUMN IF NOT EXISTS arguments_preview_json TEXT NOT NULL DEFAULT '{}'"""))
             conn.execute(text("""CREATE INDEX IF NOT EXISTS idx_geolink_approvals_status_expiry
                                  ON geolink_tool_approvals(status, expires_at)"""))
 
@@ -48,10 +51,11 @@ class PostgresApprovalStore:
         request_id, expires_at = str(uuid4()), timestamp + ttl_seconds
         with self.engine.begin() as conn:
             conn.execute(text("""INSERT INTO geolink_tool_approvals
-                (request_id,tool_name,actor_role,requested_by,arguments_digest,definition_digest,status,requested_at,expires_at)
-                VALUES (:id,:tool,:role,:requester,:args,:definition,'pending',:requested,:expires)"""),
+                (request_id,tool_name,actor_role,requested_by,arguments_digest,definition_digest,status,requested_at,expires_at,arguments_preview_json)
+                VALUES (:id,:tool,:role,:requester,:args,:definition,'pending',:requested,:expires,:preview)"""),
                 {"id":request_id,"tool":tool_name,"role":actor_role,"requester":requested_by,
-                 "args":args_digest,"definition":definition_digest,"requested":timestamp,"expires":expires_at})
+                 "args":args_digest,"definition":definition_digest,"requested":timestamp,"expires":expires_at,
+                 "preview":json.dumps(_safe_arguments_preview(arguments),ensure_ascii=False)})
         return {"request_id":request_id,"tool_name":tool_name,"actor_role":actor_role,"requested_by":requested_by,
                 "status":"pending","requested_at":timestamp,"expires_at":expires_at,
                 "arguments_digest":args_digest,"definition_digest":definition_digest}
@@ -133,20 +137,28 @@ class PostgresApprovalStore:
         allowed={"pending","approved","rejected","expired","consumed"}
         if status is not None and status not in allowed: raise ValueError("invalid status")
         if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=500: raise ValueError("invalid limit")
-        fields="request_id,tool_name,actor_role,requested_by,status,requested_at,expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at"
+        fields="request_id,tool_name,actor_role,requested_by,status,requested_at,expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at,arguments_preview_json"
         query=f"SELECT {fields} FROM geolink_tool_approvals"
         params={"limit":limit}
         if status is not None: query+=" WHERE status=:status"; params["status"]=status
         query+=" ORDER BY requested_at DESC LIMIT :limit"
         with self.engine.connect() as conn: rows=conn.execute(text(query),params).mappings().all()
-        return [dict(row) for row in rows]
+        results=[]
+        for row in rows:
+            item=dict(row)
+            item["arguments_preview"]=json.loads(item.pop("arguments_preview_json","{}") or "{}")
+            results.append(item)
+        return results
 
     def get_request(self, request_id: str) -> dict[str,Any] | None:
         with self.engine.connect() as conn:
             row=conn.execute(text("""SELECT request_id,tool_name,actor_role,requested_by,status,requested_at,
-                expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at
+                expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at,arguments_preview_json
                 FROM geolink_tool_approvals WHERE request_id=:id"""),{"id":request_id}).mappings().first()
-        return dict(row) if row else None
+        if not row: return None
+        item=dict(row)
+        item["arguments_preview"]=json.loads(item.pop("arguments_preview_json","{}") or "{}")
+        return item
 
 
 class PostgresToolAuditStore:

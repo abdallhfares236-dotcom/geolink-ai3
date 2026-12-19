@@ -429,6 +429,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         tool_items = tool_approval_store.list_requests(status="pending", limit=20)
         lines = [
             f"- أداة: {i.get('tool_name')} · الدور: {i.get('actor_role')} · "
+            f"المعاينة الآمنة: {json.dumps(i.get('arguments_preview') or {}, ensure_ascii=False)} · "
             f"الطلب: {i.get('request_id')}"
             for i in tool_items
         ]
