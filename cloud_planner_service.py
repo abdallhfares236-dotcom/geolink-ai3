@@ -303,12 +303,20 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                     or not isinstance(objective, str) or not objective.strip()
                     or len(objective) > 2000):
                 raise ValueError("goal request fields are invalid")
-            existing = next((item for item in engine.list_goals(include_completed=True, limit=100)
-                             if item.get("goal_id") == goal_id), None)
-            if existing is not None:
-                if existing.get("objective") != objective.strip():
-                    raise ValueError("goal ID already belongs to a different objective")
+
+            # A bounded recent-goals listing is not an identity lookup: an older goal
+            # may have been committed before a crash but no longer appear in that page.
+            # Read by the durable primary key so replay recovery remains correct at scale.
+            try:
                 result = engine.get_goal(goal_id)
+            except PlanningError as exc:
+                if str(exc) != "goal was not found":
+                    raise
+                result = None
+
+            if result is not None:
+                if result.get("objective") != objective.strip():
+                    raise ValueError("goal ID already belongs to a different objective")
             else:
                 steps, strategy = select_goal_plan(objective, environ=environ, gateway_factory=gateway_factory)
                 encoded = encode_goal(goal_id, objective, steps, planner_strategy=strategy)
