@@ -360,3 +360,49 @@ def test_oversized_free_model_plan_falls_back_before_persistence():
     )
     assert strategy == "deterministic_fallback"
     assert len(steps) == 3
+
+
+def test_goal_intake_failure_is_surfaced_to_planner_health():
+    from cloud_planner_service import process_goal_intake_or_raise
+
+    class Queue:
+        def claim_next(self, *args, **kwargs):
+            return None
+    class Engine:
+        pass
+
+    class FailedQueue(Queue):
+        def claim_next(self, *args, **kwargs):
+            return {"id": "goal-request", "lease_token": "lease", "payload": {}}
+        def fail(self, *args, **kwargs):
+            self.failed = True
+        def complete(self, *args, **kwargs):
+            raise AssertionError("invalid goal requests must not complete")
+
+    queue = FailedQueue()
+    with pytest.raises(RuntimeError, match="failed intake"):
+        process_goal_intake_or_raise(queue, Engine(), limit=1)
+    assert queue.failed is True
+
+
+def test_planner_cli_returns_nonzero_when_a_cycle_reports_errors(monkeypatch):
+    import cloud_planner_service as planner
+
+    class Queue:
+        def close(self):
+            pass
+
+    class Service:
+        def __init__(self, *args, **kwargs):
+            pass
+        def request_stop(self):
+            pass
+        def run_forever(self, *, max_cycles=None):
+            return {"status": "stopped", "cycles": 1, "errors": 1}
+        def close(self):
+            pass
+
+    monkeypatch.setattr(planner, "build_runtime", lambda: (Queue(), object()))
+    monkeypatch.setattr(planner, "PlanningService", Service)
+    monkeypatch.setattr(planner.signal, "signal", lambda *args: None)
+    assert planner.main(["run", "--max-cycles", "1"]) == 1
