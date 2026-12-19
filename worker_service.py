@@ -347,6 +347,24 @@ def build_default_service(
             "mock workers cannot claim a shared PostgreSQL queue unless "
             "GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true is explicitly set for a dedicated mock/test queue"
         )
+    approval_backend = os.getenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none").strip().lower()
+    if approval_backend not in {"none", "postgresql"}:
+        raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
+    approval_store = None
+    if approval_backend == "postgresql":
+        if trusted_approval_resolver is not None:
+            raise ValueError("configure either GEOLINK_PROVIDER_APPROVAL_BACKEND or an injected resolver, not both")
+        if queue_backend != "postgresql" or provider != "openrouter":
+            raise ValueError(
+                "PostgreSQL provider approvals currently require a PostgreSQL queue and "
+                "the free-only OpenRouter worker; paid providers require the budgeted worker integration"
+            )
+        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+        if not database_url:
+            raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL provider approvals")
+        from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
+        approval_store = PostgreSQLProviderApprovalStore(database_url)
+        trusted_approval_resolver = approval_store.resolve_for_task
     # Paid routing is authorized only by an explicit deployment-injected approval
     # record with a non-empty allowlist; a boolean environment flag is insufficient.
     allow_paid_requested = os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {
@@ -456,7 +474,9 @@ def build_default_service(
     )
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
-    closable_resources = (budget_ledger,) if budget_ledger is not None else ()
+    closable_resources = tuple(
+        resource for resource in (budget_ledger, approval_store) if resource is not None
+    )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
