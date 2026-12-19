@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from agent_engine import GeoLinkAgentEngine
-from background_task_service import recent_background_jobs, submit_background_task
+from background_task_service import recent_background_jobs, submit_background_task, submit_background_goal
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from agent_tool_catalog import build_agent_tool_runtime
@@ -597,7 +597,7 @@ if user_prompt:
     with st.chat_message("assistant"):
         if decision.lane == "command" and command_data:
             command, payload = command_data
-            if command in {"team", "background"}:
+            if command in {"team", "background", "goal"}:
                 if not payload:
                     answer = f"أرسل الهدف بعد /{command}."
                 elif command == "team":
@@ -608,6 +608,18 @@ if user_prompt:
                         result = engine.run_team_workflow(goal=payload, roles_order=TEAM_ROLES_DEFAULT,
                             mode=current_chat.get("mode", "تخطيط ومهام طويلة"))
                         answer, trace = result.get("answer", "انتهى تشغيل الفريق."), result.get("trace") or []
+                elif command == "goal":
+                    try:
+                        queued = submit_background_goal(
+                            background_queue, payload, chat_id=current_chat["id"],
+                            mode=current_chat.get("mode", "متكيف"),
+                            role=current_chat.get("role", "general"),
+                        )
+                        job = queued["job"]
+                        goal_id = (job.get("payload") or {}).get("goal_id", "قيد التسجيل")
+                        answer = f"أُرسل الهدف إلى طابور التخطيط السحابي. معرّف الطلب: {job['id']}، معرّف الهدف: {goal_id}. سيقوم المخطط بتقسيمه إلى خطوات مترابطة ثم يوزعها على العمال."
+                    except Exception as exc:
+                        answer = f"تعذر إرسال الهدف إلى المخطط السحابي ({type(exc).__name__}). تحقق من اتصال PostgreSQL وخدمة المخطط."
                 else:
                     try:
                         queued = submit_background_task(background_queue, payload,

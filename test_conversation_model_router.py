@@ -144,3 +144,10 @@ def test_all_paid_providers_fail_closed_before_network_call(provider, environmen
     assert result["ok"] is False
     assert "مقفل" in result["error"] or "سقف تكلفة" in result["error"]
     assert gateway.calls == []
+
+
+def test_goal_slash_command_routes_to_cloud_planner_intake():
+    assert parse_chat_command("/goal Build a multi-step cloud service") == (
+        "goal", "Build a multi-step cloud service"
+    )
+    assert classify_request("/goal Build a multi-step cloud service").lane == "command"

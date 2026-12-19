@@ -39,3 +39,17 @@ def test_planning_service_rejects_invalid_cycle_limits(max_cycles):
     service = PlanningService(FakePlanningEngine(), lambda objective, context: ())
     with pytest.raises(ValueError):
         service.run_forever(max_cycles=max_cycles)
+
+
+def test_planning_service_runs_goal_intake_before_each_planning_cycle():
+    engine = FakePlanningEngine()
+    calls = []
+    service = PlanningService(
+        engine, lambda objective, context: (),
+        interval_seconds=1, max_goals_per_cycle=3,
+        before_cycle=lambda: calls.append("intake"),
+    )
+    result = service.run_forever(max_cycles=2)
+    assert calls == ["intake", "intake"]
+    assert engine.calls == 2
+    assert result["cycles"] == 2
