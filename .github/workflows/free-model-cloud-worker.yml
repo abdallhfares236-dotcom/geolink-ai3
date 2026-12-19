@@ -30,6 +30,8 @@ jobs:
     name: Bounded PostgreSQL worker (free-only OpenRouter)
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    # Secrets are usable only after the workflow is present on the protected default branch.
+    if: github.ref == 'refs/heads/main'
     steps:
       - name: Require explicit enablement and credentials
         id: config
