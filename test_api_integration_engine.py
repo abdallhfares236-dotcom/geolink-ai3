@@ -221,3 +221,34 @@ def test_api_contract_registry_load_rejects_invalid_tool_contract(tmp_path):
     )
     with pytest.raises(OpenAPIDiscoveryError, match="invalid tool contract"):
         ApiIntegrationEngine(registry_path=registry_path)
+
+
+@pytest.mark.parametrize("location", ["query", "header"])
+def test_openapi_rejects_credential_like_parameters_in_every_location(location):
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["get"].setdefault("parameters", []).append({
+        "name": "api_token", "in": location, "required": False,
+        "schema": {"type": "string"}
+    })
+    with pytest.raises(OpenAPIDiscoveryError, match="credential-like parameters"):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_rejects_credential_like_nested_request_body_properties():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["post"] = {
+        "operationId": "updateItem",
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {
+                "schema": {"type": "object", "properties": {
+                    "profile": {"type": "object", "properties": {
+                        "password": {"type": "string"}
+                    }}
+                }}
+            }}
+        },
+        "responses": {"200": {"description": "ok"}}
+    }
+    with pytest.raises(OpenAPIDiscoveryError, match="credential-like schema fields"):
+        ApiIntegrationEngine().preview_and_register(spec)
