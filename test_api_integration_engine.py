@@ -108,6 +108,6 @@ def test_openapi_registration_preflights_conflicts_without_partial_writes():
 
 
 def test_openapi_chat_commands_are_local_and_preserve_json():
-    command = "/openapi-preview || {\\"openapi\\": \\"3.1.0\\"}"
-    assert parse_chat_command(command) == ("openapi-preview", '{\\"openapi\\": \\"3.1.0\\"}')
+    command = '/openapi-preview || {"openapi": "3.1.0"}'
+    assert parse_chat_command(command) == ("openapi-preview", '{"openapi": "3.1.0"}')
     assert classify_request("/api-tools").lane == "command"
