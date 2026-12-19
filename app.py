@@ -334,7 +334,8 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         )
         proposal = result.get("proposal") or result.get("staged_skill") or {}
         if result.get("ok") and proposal.get("sandbox_passed"):
-            return (f"اجتازت المهارة {skill_name} بيئة الاختبار. تم إنشاء طلب مراجعة بشرية؛ لم تُعتمد تلقائياً.", trace)
+            approval_id = proposal.get("approval_id") or "طلب محفوظ في سجل الموافقات"
+            return (f"اجتازت المهارة {skill_name} بيئة الاختبار. طلب المراجعة البشرية: {approval_id}. لم تُعتمد أو تُفعّل تلقائياً.", trace)
         return (f"لم تجتز المهارة الاختبار أو لم تُسجّل: {result.get('error') or proposal.get('error') or 'راجع تفاصيل السجل عبر /sandbox' }", trace)
     if command == "promote-skill":
         if not payload.strip():
@@ -367,8 +368,10 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     if command == "resume-job":
         if not payload.strip():
             return ("أرسل معرّف المهمة بعد /resume-job.", trace)
-        store.resume_job(payload.strip(), actor_role=current_chat.get("role", "general"))
-        return (f"تم طلب استئناف المهمة {payload.strip()}.", trace)
+        resumed = store.resume_job(payload.strip(), actor_role=current_chat.get("role", "general"))
+        if not resumed:
+            return ("لم أعثر على المهمة بهذا المعرّف.", trace)
+        return (f"تم استئناف المهمة {payload.strip()} من أول خطوة غير مكتملة.", trace)
     if command == "run-job":
         job = next((j for j in store.list_jobs() if j.get("id") == payload.strip()), None)
         if not job:
