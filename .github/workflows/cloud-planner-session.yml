@@ -1,0 +1,91 @@
+name: GeoLink Bounded PostgreSQL Planner
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-bounded-cloud-planner
+  cancel-in-progress: false
+
+jobs:
+  bounded-planner:
+    name: Process durable goals and advance plans
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require explicit opt-in and validate provider configuration
+        id: config
+        env:
+          ENABLE_PLANNER: ${{ vars.GEOLINK_ENABLE_CLOUD_PLANNER }}
+          DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          PLANNER_MODEL: ${{ vars.GEOLINK_PLANNER_MODEL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${ENABLE_PLANNER,,}" != "true" || -z "$DATABASE_URL" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Cloud planner is disabled or PostgreSQL is not configured; safely skipping."
+            exit 0
+          fi
+
+          model="${PLANNER_MODEL//[[:space:]]/}"
+          if [[ -n "$model" ]]; then
+            if [[ "$model" != *:free ]]; then
+              echo "::error::GEOLINK_PLANNER_MODEL must be an explicitly free model ending in :free."
+              exit 2
+            fi
+            if [[ -z "$OPENROUTER_API_KEY" ]]; then
+              echo "::error::A free planner model was selected but OPENROUTER_API_KEY is missing."
+              exit 2
+            fi
+            echo "free_enabled=true" >> "$GITHUB_OUTPUT"
+            echo "allowed_providers=openrouter" >> "$GITHUB_OUTPUT"
+            echo "model=$model" >> "$GITHUB_OUTPUT"
+            echo "selection=OpenRouter مجاني — $model" >> "$GITHUB_OUTPUT"
+          else
+            echo "free_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "allowed_providers=" >> "$GITHUB_OUTPUT"
+            echo "model=" >> "$GITHUB_OUTPUT"
+            echo "selection=" >> "$GITHUB_OUTPUT"
+            echo "::notice::No free planner model configured; deterministic planning fallback will be used."
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out repository
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install planner runtime dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Process one bounded planner cycle
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_QUEUE_BACKEND: postgresql
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
+          GEOLINK_PLANNER_MODEL: ${{ steps.config.outputs.selection }}
+          GEOLINK_OPENROUTER_FREE_MODEL: ${{ steps.config.outputs.model }}
+          GEOLINK_ALLOW_FREE_CALLS: ${{ steps.config.outputs.free_enabled }}
+          GEOLINK_ALLOWED_PROVIDERS: ${{ steps.config.outputs.allowed_providers }}
+          GEOLINK_ALLOW_PAID_CALLS: "false"
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          python -m cloud_planner_service run --max-cycles 1
