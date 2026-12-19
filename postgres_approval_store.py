@@ -1,0 +1,145 @@
+"""Shared PostgreSQL single-use human approvals for multi-host tool workers."""
+from __future__ import annotations
+import math,re,time
+from typing import Any,Mapping
+from uuid import uuid4
+from sqlalchemy import create_engine,text
+from sqlalchemy.engine import Engine
+from approval_store import ApprovalStore,_canonical_digest,_ID,_TOOL,_MAX_TTL_SECONDS
+
+class PostgreSQLApprovalStore:
+    """PostgreSQL implementation of ApprovalStore's exact binding/consume contract."""
+    def __init__(self,database_url:str,*,engine:Engine|None=None)->None:
+        if not isinstance(database_url,str) or not database_url.strip():
+            raise ValueError("PostgreSQL approval database URL is required")
+        if not database_url.startswith(("postgresql://","postgresql+psycopg://","postgres://")):
+            raise ValueError("PostgreSQLApprovalStore requires a PostgreSQL URL")
+        normalized=database_url.replace("postgres://","postgresql+psycopg://",1).replace(
+            "postgresql://","postgresql+psycopg://",1)
+        self.engine=engine or create_engine(normalized,pool_pre_ping=True,future=True)
+        with self.engine.begin() as conn:
+            conn.execute(text("""CREATE TABLE IF NOT EXISTS geolink_tool_approvals (
+                request_id VARCHAR(36) PRIMARY KEY,
+                tool_name VARCHAR(64) NOT NULL,
+                actor_role VARCHAR(64) NOT NULL,
+                requested_by VARCHAR(128) NOT NULL,
+                arguments_digest VARCHAR(64) NOT NULL,
+                definition_digest VARCHAR(64) NOT NULL,
+                status VARCHAR(16) NOT NULL CHECK(status IN ('pending','approved','rejected','expired','consumed')),
+                requested_at DOUBLE PRECISION NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL,
+                decided_by VARCHAR(128),
+                decided_role VARCHAR(64),
+                decided_at DOUBLE PRECISION,
+                decision_reason VARCHAR(500),
+                consumed_at DOUBLE PRECISION
+            )"""))
+            conn.execute(text("""CREATE INDEX IF NOT EXISTS idx_geolink_approvals_status_expiry
+                ON geolink_tool_approvals(status,expires_at)"""))
+
+    @staticmethod
+    def definition_payload(definition:Any)->dict[str,Any]:
+        return ApprovalStore.definition_payload(definition)
+
+    def create_request(self,*,tool_name:str,actor_role:str,requested_by:str,
+                       arguments:Mapping[str,Any],definition:Mapping[str,Any],
+                       ttl_seconds:int=900,now:float|None=None)->dict[str,Any]:
+        if not isinstance(tool_name,str) or not _TOOL.fullmatch(tool_name):
+            raise ValueError("invalid tool name")
+        if not isinstance(actor_role,str) or not actor_role.strip() or len(actor_role)>64:
+            raise ValueError("actor_role is required")
+        if not isinstance(requested_by,str) or not _ID.fullmatch(requested_by):
+            raise ValueError("requested_by must be a trusted identity identifier")
+        if not isinstance(arguments,Mapping) or not isinstance(definition,Mapping):
+            raise ValueError("arguments and definition must be objects")
+        if isinstance(ttl_seconds,bool) or not isinstance(ttl_seconds,int) or not 1<=ttl_seconds<=_MAX_TTL_SECONDS:
+            raise ValueError("ttl_seconds must be between 1 second and 7 days")
+        timestamp=float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):raise ValueError("now must be finite")
+        args_digest=_canonical_digest(dict(arguments));definition_digest=_canonical_digest(dict(definition))
+        request_id=str(uuid4());expires_at=timestamp+ttl_seconds
+        with self.engine.begin() as conn:
+            conn.execute(text("""INSERT INTO geolink_tool_approvals
+                (request_id,tool_name,actor_role,requested_by,arguments_digest,definition_digest,
+                 status,requested_at,expires_at)
+                VALUES (:id,:tool,:role,:requester,:args,:definition,'pending',:requested,:expires)"""),
+                {"id":request_id,"tool":tool_name,"role":actor_role,"requester":requested_by,
+                 "args":args_digest,"definition":definition_digest,"requested":timestamp,"expires":expires_at})
+        return {"request_id":request_id,"tool_name":tool_name,"actor_role":actor_role,
+                "requested_by":requested_by,"status":"pending","requested_at":timestamp,
+                "expires_at":expires_at,"arguments_digest":args_digest,"definition_digest":definition_digest}
+
+    def decide(self,request_id:str,*,decision:str,decided_by:str,decided_role:str,
+               reason:str="",now:float|None=None)->dict[str,Any]:
+        if not isinstance(request_id,str) or not _ID.fullmatch(request_id):return {"ok":False,"status":"invalid"}
+        if not isinstance(decision,str) or decision not in {"approve","reject"}:return {"ok":False,"status":"invalid"}
+        if not isinstance(decided_by,str) or not _ID.fullmatch(decided_by):return {"ok":False,"status":"invalid"}
+        if decided_role!="admin":return {"ok":False,"status":"denied"}
+        if not isinstance(reason,str) or len(reason)>500:return {"ok":False,"status":"invalid"}
+        timestamp=float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):return {"ok":False,"status":"invalid"}
+        with self.engine.begin() as conn:
+            row=conn.execute(text("SELECT * FROM geolink_tool_approvals WHERE request_id=:id FOR UPDATE"),
+                             {"id":request_id}).mappings().first()
+            if row is None:return {"ok":False,"status":"not_found"}
+            if row["status"]!="pending":return {"ok":False,"status":row["status"]}
+            if row["expires_at"]<=timestamp:
+                conn.execute(text("""UPDATE geolink_tool_approvals SET status='expired'
+                    WHERE request_id=:id AND status='pending'"""),{"id":request_id})
+                return {"ok":False,"status":"expired"}
+            if row["requested_by"]==decided_by:return {"ok":False,"status":"self_approval_denied"}
+            status="approved" if decision=="approve" else "rejected"
+            updated=conn.execute(text("""UPDATE geolink_tool_approvals
+                SET status=:status,decided_by=:by,decided_role=:role,decided_at=:at,decision_reason=:reason
+                WHERE request_id=:id AND status='pending'"""),
+                {"status":status,"by":decided_by,"role":decided_role,"at":timestamp,"reason":reason,"id":request_id})
+            if updated.rowcount!=1:return {"ok":False,"status":"replayed"}
+        return {"ok":True,"status":status,"request_id":request_id}
+
+    def consume(self,request_id:str,*,tool_name:str,actor_role:str,actor_id:str,
+                arguments:Mapping[str,Any],definition:Mapping[str,Any],
+                now:float|None=None)->dict[str,Any]:
+        if not isinstance(request_id,str) or not _ID.fullmatch(request_id):return {"ok":False,"status":"invalid"}
+        if not isinstance(actor_id,str) or not _ID.fullmatch(actor_id):return {"ok":False,"status":"invalid"}
+        try:args_digest=_canonical_digest(dict(arguments));definition_digest=_canonical_digest(dict(definition))
+        except (TypeError,ValueError):return {"ok":False,"status":"invalid"}
+        timestamp=float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):return {"ok":False,"status":"invalid"}
+        with self.engine.begin() as conn:
+            row=conn.execute(text("SELECT * FROM geolink_tool_approvals WHERE request_id=:id FOR UPDATE"),
+                             {"id":request_id}).mappings().first()
+            if row is None:return {"ok":False,"status":"not_found"}
+            if row["status"] in {"pending","approved"} and row["expires_at"]<=timestamp:
+                conn.execute(text("""UPDATE geolink_tool_approvals SET status='expired'
+                    WHERE request_id=:id AND status IN ('pending','approved')"""),{"id":request_id})
+                return {"ok":False,"status":"expired"}
+            if row["status"]!="approved":return {"ok":False,"status":row["status"]}
+            if (row["tool_name"]!=tool_name or row["actor_role"]!=actor_role
+                or row["requested_by"]!=actor_id or row["arguments_digest"]!=args_digest
+                or row["definition_digest"]!=definition_digest):
+                return {"ok":False,"status":"binding_mismatch"}
+            updated=conn.execute(text("""UPDATE geolink_tool_approvals SET status='consumed',consumed_at=:at
+                WHERE request_id=:id AND status='approved' AND expires_at>:at"""),
+                {"at":timestamp,"id":request_id})
+            if updated.rowcount!=1:return {"ok":False,"status":"replayed"}
+        return {"ok":True,"status":"consumed","request_id":request_id}
+
+    def list_requests(self,*,status:str|None=None,limit:int=50)->list[dict[str,Any]]:
+        allowed={"pending","approved","rejected","expired","consumed"}
+        if status is not None and status not in allowed:raise ValueError("invalid approval status")
+        if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=500:
+            raise ValueError("limit must be between 1 and 500")
+        fields="request_id,tool_name,actor_role,requested_by,status,requested_at,expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at"
+        query=f"SELECT {fields} FROM geolink_tool_approvals"
+        params={"limit":limit}
+        if status is not None:query+=" WHERE status=:status";params["status"]=status
+        query+=" ORDER BY requested_at DESC,request_id DESC LIMIT :limit"
+        with self.engine.begin() as conn:rows=conn.execute(text(query),params).mappings().all()
+        return [dict(row) for row in rows]
+
+    def get_request(self,request_id:str)->dict[str,Any]|None:
+        fields="request_id,tool_name,actor_role,requested_by,status,requested_at,expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at"
+        with self.engine.begin() as conn:
+            row=conn.execute(text(f"SELECT {fields} FROM geolink_tool_approvals WHERE request_id=:id"),
+                             {"id":request_id}).mappings().first()
+        return dict(row) if row is not None else None

@@ -1,0 +1,61 @@
+import os
+import uuid
+import pytest
+from approval_store import ApprovalStore
+from approval_backend_factory import create_approval_store
+
+def test_approval_factory_selects_postgres_or_sqlite(tmp_path,monkeypatch):
+    import postgres_approval_store
+    class Fake:
+        def __init__(self,url):self.url=url
+    monkeypatch.setattr(postgres_approval_store,"PostgreSQLApprovalStore",Fake)
+    pg=create_approval_store({"GEOLINK_DATABASE_URL":"postgresql+psycopg://db/x"})
+    assert isinstance(pg,Fake)
+    local=create_approval_store({"GEOLINK_APPROVAL_DB_PATH":str(tmp_path/"approval.sqlite3")})
+    assert isinstance(local,ApprovalStore)
+
+def test_approval_factory_fails_closed_for_invalid_configuration():
+    with pytest.raises(RuntimeError,match="requires GEOLINK_DATABASE_URL"):
+        create_approval_store({"GEOLINK_APPROVAL_BACKEND":"postgresql"})
+    with pytest.raises(ValueError,match="durable file"):
+        create_approval_store({"GEOLINK_APPROVAL_DB_PATH":":memory:"})
+
+def test_postgres_approval_store_full_single_use_contract():
+    url=os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:pytest.skip("PostgreSQL integration URL is not configured")
+    from postgres_approval_store import PostgreSQLApprovalStore
+    store=PostgreSQLApprovalStore(url)
+    definition={"name":"safe_echo","permission":"execute_safe","requires_approval":True,
+                "idempotent":True,"input_schema":{"type":"object","properties":{"value":{"type":"string"}}}}
+    args={"value":"cloud-shared"}
+    requester="requester-"+uuid.uuid4().hex[:12]
+    request=store.create_request(tool_name="safe_echo",actor_role="general",requested_by=requester,
+        arguments=args,definition=definition,ttl_seconds=120)
+    assert request["status"]=="pending"
+    assert store.decide(request["request_id"],decision="approve",decided_by="admin-reviewer",
+        decided_role="admin")["ok"] is True
+    consumed=store.consume(request["request_id"],tool_name="safe_echo",actor_role="general",
+        actor_id=requester,arguments=args,definition=definition)
+    assert consumed["ok"] is True and consumed["status"]=="consumed"
+    replay=store.consume(request["request_id"],tool_name="safe_echo",actor_role="general",
+        actor_id=requester,arguments=args,definition=definition)
+    assert replay["ok"] is False
+    assert store.get_request(request["request_id"])["status"]=="consumed"
+
+def test_postgres_approval_store_rejects_self_approval_and_binding_changes():
+    url=os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:pytest.skip("PostgreSQL integration URL is not configured")
+    from postgres_approval_store import PostgreSQLApprovalStore
+    store=PostgreSQLApprovalStore(url)
+    definition={"name":"safe_echo","permission":"execute_safe","requires_approval":True,
+                "idempotent":True,"input_schema":{"type":"object","properties":{"value":{"type":"string"}}}}
+    args={"value":"original"};requester="requester-"+uuid.uuid4().hex[:12]
+    req=store.create_request(tool_name="safe_echo",actor_role="general",requested_by=requester,
+        arguments=args,definition=definition,ttl_seconds=120)
+    assert store.decide(req["request_id"],decision="approve",decided_by=requester,
+        decided_role="admin")["status"]=="self_approval_denied"
+    assert store.decide(req["request_id"],decision="approve",decided_by="admin-reviewer",
+        decided_role="admin")["ok"] is True
+    mismatch=store.consume(req["request_id"],tool_name="safe_echo",actor_role="general",
+        actor_id=requester,arguments={"value":"tampered"},definition=definition)
+    assert mismatch["status"]=="binding_mismatch"

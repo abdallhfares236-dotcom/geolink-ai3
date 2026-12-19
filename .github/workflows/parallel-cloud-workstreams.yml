@@ -1,0 +1,168 @@
+name: GeoLink Parallel Cloud Workstreams
+
+on:
+  push:
+    branches:
+      - feature/postgres-tool-approval-store-v1
+      - test/postgres-audit-real-integration-v1
+  pull_request:
+    branches:
+      - feature/postgres-tool-approval-store-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-parallel-workstreams-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  delegated-workstreams:
+    name: "${{ matrix.workstream }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - workstream: model-routing-and-inference
+            tests: >-
+              test_additional_model_providers.py test_agent_gateway_factory.py
+              test_agent_inference_budget_guard.py test_agent_model_protocol.py
+              test_agent_provider_gateway.py test_budgeted_model_task_adapter.py
+              test_conversation_model_router.py test_model_gateway_contract.py
+              test_model_gateway_routing.py test_model_gateway_usage.py
+              test_gateway_503.py test_model_task_adapter.py test_ollama_gateway.py
+              test_gemini_manual_tool_execution.py test_provider_registry.py test_provider_routing_consistency.py
+              test_verified_model_pricing.py tests/test_conversation_router.py
+          - workstream: governance-and-tool-security
+            tests: >-
+              test_agent_role_permission_enforcement.py test_agent_tool_catalog.py
+              test_agent_tool_registration_gate.py test_agent_tool_runtime_bridge.py
+              test_approval_service.py test_provider_approval.py test_unified_agent_provider_tool_e2e.py
+              test_governance_security.py
+              test_math_expression_safety.py test_postgres_approval_store.py
+              test_postgres_tool_audit_store.py test_safe_mutation_defaults.py
+              test_sandbox_runtime.py test_skill_registry_security.py
+              test_tool_audit_store.py test_tool_runtime.py
+              test_tools_rest_api_security.py test_upload_safety.py
+              test_workspace_file_read_boundary.py tests/test_evidence_verifier.py
+              tests/test_repo_sanity.py
+          - workstream: planning-and-worker-coordination
+            tests: >-
+              test_agent_team_manager.py test_ai_task_protocol.py
+              test_cloud_planner_service.py test_continuous_planning.py
+              test_continuous_planning_model_routing.py test_external_handoff_queue_bridge.py
+              test_external_handoff_store.py test_external_task_protocol.py
+              test_model_plan_builder.py test_orchestrator_tool_bridge.py
+              test_planning_service.py test_postgres_continuous_planning.py
+              test_postgres_planner_lease.py test_postgres_task_queue.py
+              tests/test_background_task_service.py tests/test_orchestrator_continuity.py
+              tests/test_phone_to_cloud_runtime.py tests/test_queue_reconciliation.py
+              test_queue_backend_factory.py test_task_queue.py
+              test_team_run_coordinator.py test_worker_runtime.py test_worker_service.py
+          - workstream: budgets-memory-and-cloud-runtime
+            tests: >-
+              test_budget_ledger.py test_budget_ledger_factory.py
+              test_cloud_evolution_runner.py test_economic_intelligence.py
+              test_evolver_branch_safety.py test_five_stages.py
+              test_local_runtime_manager.py test_memory_store_integrity.py
+              test_postgres_budget_ledger.py test_sqlite_memory_backend.py
+              test_usage_ledger.py test_api_integration_engine.py
+              tests/test_institutional_continuity.py
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: geolink
+          POSTGRES_PASSWORD: geolink
+          POSTGRES_DB: geolink_workstream
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geolink -d geolink_workstream"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_workstream
+    steps:
+      - name: Check out assigned workstream
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Execute assigned domain tests
+        env:
+          WORKSTREAM_TESTS: ${{ matrix.tests }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/geolink-workstream"
+          python -m pytest -q ${WORKSTREAM_TESTS} --junitxml="$RUNNER_TEMP/geolink-workstream/junit-${{ matrix.workstream }}.xml"
+      - name: Upload machine-readable workstream report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-workstream-${{ matrix.workstream }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/geolink-workstream/junit-${{ matrix.workstream }}.xml
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Publish workstream result
+        if: always()
+        run: |
+          {
+            echo "## Cloud workstream: ${{ matrix.workstream }}"
+            echo
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Tests: ${{ matrix.tests }}"
+            echo "- Model inference: disabled"
+            echo "- Database: isolated PostgreSQL service for this job"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  aggregate-workstream-results:
+    name: aggregate-cloud-workstream-results
+    needs: delegated-workstreams
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all workstream reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: geolink-workstream-*
+          path: workstream-reports
+          merge-multiple: true
+        continue-on-error: true
+      - name: Aggregate and enforce all four workstreams
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path("workstream-reports").rglob("junit-*.xml"))
+          if len(reports) != 4:
+              raise SystemExit(f"Expected four workstream reports; found {len(reports)}")
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          lines = ["## Parallel cloud workstream aggregate", ""]
+          for path in reports:
+              root = ET.parse(path).getroot()
+              counts = {key: int(root.attrib.get(key, "0")) for key in totals}
+              for key, value in counts.items():
+                  totals[key] += value
+              lines.append(
+                  f"- {path.stem.replace("junit-", "", 1)}: {counts['tests']} tests, "
+                  f"{counts['failures']} failures, {counts['errors']} errors, "
+                  f"{counts['skipped']} skipped"
+              )
+          lines.extend(["", f"**Total:** {totals['tests']} tests; "
+                        f"{totals['failures']} failures; {totals['errors']} errors; "
+                        f"{totals['skipped']} skipped."])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          if totals["failures"] or totals["errors"]:
+              raise SystemExit("At least one delegated workstream failed.")
+          PY
