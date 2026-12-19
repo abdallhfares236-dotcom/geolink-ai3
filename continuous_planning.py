@@ -487,8 +487,13 @@ class ContinuousPlanningEngine:
 
     def get_goal(self, goal_id: str) -> dict[str, Any]:
         goal_id = self._goal_id(goal_id)
-        _, plan, revision = self._active(goal_id)
-        return self._snapshot(goal_id, plan, revision)
+        goal, plan, revision = self._active(goal_id)
+        snapshot = self._snapshot(goal_id, plan, revision)
+        # Goal intake uses this exact-key read to recover after a crash between
+        # plan persistence and queue acknowledgement. Include the immutable objective
+        # so a replay cannot silently bind the same goal ID to different work.
+        snapshot["objective"] = goal["objective"]
+        return snapshot
 
     def list_goals(self, *, include_completed: bool = False, limit: int = 100) -> list[dict[str, Any]]:
         if not isinstance(include_completed, bool):
