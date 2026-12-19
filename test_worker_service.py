@@ -779,8 +779,9 @@ def test_mock_worker_requires_explicit_opt_in_for_postgres_even_when_flag_is_fal
         build_default_service()
 
 
+@pytest.mark.parametrize("opt_in", ["true", "TRUE", "1", "yes"])
 def test_mock_worker_can_be_explicitly_enabled_for_dedicated_postgres_test_queue(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, opt_in
 ):
     from task_queue import SQLiteTaskQueue
     import worker_service
@@ -791,7 +792,7 @@ def test_mock_worker_can_be_explicitly_enabled_for_dedicated_postgres_test_queue
     )
     monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
     monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
-    monkeypatch.setenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "true")
+    monkeypatch.setenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", opt_in)
     monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "mock-usage.sqlite3"))
 
     service = worker_service.build_default_service()
