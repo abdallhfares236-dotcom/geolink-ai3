@@ -121,6 +121,8 @@ def select_goal_plan(
             if content.lower().startswith("json"):
                 content = content[4:].strip()
         steps = _normalize_model_plan(json.loads(content))
+        # Validate the encoded payload size before accepting the remote plan.
+        encode_goal("planner-validation", objective, steps, planner_strategy="openrouter_free")
         return steps, "openrouter_free"
     except Exception:
         # No paid fallback: invalid/unavailable free planning falls back locally.
@@ -390,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         interval = float(os.getenv("GEOLINK_PLANNER_INTERVAL_SECONDS", "5"))
         service = PlanningService(
             engine, build_goal_steps, interval_seconds=interval,
-            before_cycle=lambda: process_goal_requests(queue, engine, builder=build_goal_steps),
+            before_cycle=lambda: process_goal_requests(queue, engine, builder=build_goal_steps, limit=1),
         )
         def stop_service(_signum: int, _frame: Any) -> None:
             service.request_stop()

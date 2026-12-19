@@ -273,3 +273,23 @@ def test_goal_dag_rejects_forward_or_unknown_dependencies():
             {"id":"first","objective":"First","depends_on":["second"]},
             {"id":"second","objective":"Second","depends_on":[]},
         ])
+
+
+def test_oversized_free_model_plan_falls_back_before_persistence():
+    import json
+    from types import SimpleNamespace
+    from cloud_planner_service import select_goal_plan
+    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    oversized = {"steps":[
+        {"id":f"step{i}","objective":"x"*900,"depends_on":[]} for i in range(1,6)
+    ]}
+    class FakeGateway:
+        def generate_agent_step(self,*args,**kwargs):
+            return SimpleNamespace(content=json.dumps(oversized),tool_calls=())
+    steps,strategy=select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":OPENROUTER_FREE_PREFIX+"vendor/model:free"},
+        gateway_factory=lambda *args,**kwargs:FakeGateway(),
+    )
+    assert strategy == "deterministic_fallback"
+    assert len(steps) == 3
