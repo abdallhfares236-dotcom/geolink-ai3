@@ -39,6 +39,25 @@ class DiscoveredOperation:
 class ApiIntegrationEngine:
     """Preview OpenAPI 3.x operations and register declarative, non-executable tools."""
 
+    @staticmethod
+    def _plain_schema(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {key: ApiIntegrationEngine._plain_schema(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [ApiIntegrationEngine._plain_schema(item) for item in value]
+        return value
+
+    @classmethod
+    def _same_definition(cls, left: ToolDefinition, right: ToolDefinition) -> bool:
+        return (
+            left.name == right.name
+            and left.description == right.description
+            and left.permission == right.permission
+            and left.requires_approval == right.requires_approval
+            and left.idempotent == right.idempotent
+            and cls._plain_schema(left.input_schema) == cls._plain_schema(right.input_schema)
+        )
+
     def __init__(self, registry: ToolRegistry | None = None) -> None:
         self.registry = registry if registry is not None else ToolRegistry()
         if not isinstance(self.registry, ToolRegistry):
@@ -278,7 +297,7 @@ class ApiIntegrationEngine:
         # Preflight every conflict before mutating the registry: discovery is atomic.
         for definition in definitions:
             existing = self.registry.get(definition.name)
-            if existing is not None and existing.definition != definition:
+            if existing is not None and not self._same_definition(existing.definition, definition):
                 raise OpenAPIDiscoveryError(f"tool name conflict: {definition.name}")
         registered: list[str] = []
         for definition in definitions:
