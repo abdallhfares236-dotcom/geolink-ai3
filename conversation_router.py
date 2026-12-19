@@ -51,7 +51,7 @@ def classify_request(message: str) -> RouteDecision:
     text = (message or "").casefold()
     action_markers = (
         "نفذ", "نفّذ", "شغل", "شغّل", "ابدأ", "اطلق", "أطلق",
-        "كلف", "كلّف", "قم بتشغيل", "أريد تنفيذ", "اريد تنفيذ",
+        "كلف", "كلّف", "قم بتشغيل", "تشغيل", "تابع", "واصل", "استمر", "أريد تنفيذ", "اريد تنفيذ",
         "execute", "run", "start", "launch",
     )
     has_action_intent = any(marker in text for marker in action_markers)
