@@ -49,6 +49,7 @@ on:
       - feature/agent-model-protocol-v1
       - feature/provider-neutral-agent-tool-adapters-v1
       - feature/agent-inference-budget-guard-v1
+      - feature/postgres-budget-ledger-factory-v1
       - feature/unified-chat-free-provider-routing-v1
       - feature/verified-model-pricing-quotes-v1
       - test/unified-agent-provider-tool-e2e-v1
