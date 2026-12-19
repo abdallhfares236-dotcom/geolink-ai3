@@ -252,7 +252,7 @@ class ToolExecutionEngine:
         if isinstance(value, dict):
             properties = rule.get("properties", {})
             required = rule.get("required", [])
-            if not isinstance(properties, Mapping) or not isinstance(required, list):
+            if not isinstance(properties, Mapping) or not isinstance(required, (list, tuple)):
                 return "object schema is invalid"
             if any(key not in value for key in required):
                 return "missing required argument"
