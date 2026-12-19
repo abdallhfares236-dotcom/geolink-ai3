@@ -118,6 +118,8 @@ class ModelGateway:
             "groq": ("GROQ_API_KEY",),
             "deepseek": ("DEEPSEEK_API_KEY",),
             "openrouter": ("OPENROUTER_API_KEY",),
+            "anthropic": ("ANTHROPIC_API_KEY",),
+            "huggingface": ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN"),
         }
         for env_name in env_names.get(provider, ()):
             value = os.getenv(env_name, "").strip()
