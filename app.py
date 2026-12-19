@@ -267,10 +267,16 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
     if command == "capabilities":
         providers = provider_registry.list_capabilities()
-        provider_lines = [
-            f"- {item.provider_id}: {'مهيأ' if provider_registry.is_configured(item.provider_id) else 'غير مهيأ'}"
-            for item in providers
-        ]
+        provider_lines = []
+        for item in providers:
+            configured = provider_registry.is_configured(item.provider_id)
+            if item.billing_mode == "paid":
+                state = "مقفل مالياً" if configured else "غير مهيأ ومقفل مالياً"
+            elif item.billing_mode == "free_only":
+                state = "يتطلب اختيار نموذج مجاني وموافقة" if configured else "غير مهيأ"
+            else:
+                state = "محلي/متاح" if configured else "غير متاح"
+            provider_lines.append(f"- {item.provider_id}: {state}")
         tool_names = [
             getattr(item, "__name__", type(item).__name__) for item in base_tools
         ]
@@ -361,7 +367,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         lines = ["حالة سجل مزودي النماذج (التوفر لا يعني اختبار الاتصال):"]
         for item in items:
             configured = provider_registry.is_configured(item.provider_id)
-            billing = {"none": "محلي/بلا فوترة", "paid": "مدفوع ويتطلب موافقة", "free_only": "مجاني فقط ويتطلب سماحاً"}[item.billing_mode]
+            billing = {"none": "محلي/بلا فوترة", "paid": "مدفوع ومقفل حتى وجود سقف إنفاق قابل للفرض", "free_only": "نموذج مجاني محدد ويتطلب موافقة صريحة"}[item.billing_mode]
             lines.append(f"- {item.provider_id}: {'مهيأ' if configured else 'غير مهيأ'} · {billing} · النقل: {item.transport}")
         return ("\n".join(lines), trace)
     if command == "status":
