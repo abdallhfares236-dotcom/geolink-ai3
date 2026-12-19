@@ -118,3 +118,25 @@ def test_successful_call_records_usage_without_prompt_payload():
 def test_capabilities_overview_is_a_chat_command():
     assert parse_chat_command("/capabilities") == ("capabilities", "")
     assert classify_request("/capabilities").lane == "command"
+
+
+@pytest.mark.parametrize(
+    ("provider", "environment"),
+    [
+        ("gemini", {"GEMINI_API_KEY": "test"}),
+        ("openai", {"OPENAI_API_KEY": "test"}),
+        ("groq", {"GROQ_API_KEY": "test"}),
+        ("deepseek", {"DEEPSEEK_API_KEY": "test"}),
+    ],
+)
+def test_all_paid_providers_fail_closed_before_network_call(provider, environment):
+    gateway = FakeGateway()
+    router = ConversationModelRouter(
+        gateway=gateway, registry=ProviderRegistry(environment)
+    )
+    result = router.generate_once(
+        provider=provider, prompt="do work", explicitly_approved=True
+    )
+    assert result["ok"] is False
+    assert "مقفل" in result["error"] or "سقف تكلفة" in result["error"]
+    assert gateway.calls == []
