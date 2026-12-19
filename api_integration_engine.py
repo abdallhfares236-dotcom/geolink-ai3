@@ -195,8 +195,13 @@ class ApiIntegrationEngine:
                 if name in names:
                     raise OpenAPIDiscoveryError("operation names must be unique")
                 names.add(name)
-                parameters = list(common_parameters) + list(operation.get("parameters", []))
+                operation_parameters = operation.get("parameters", [])
+                if not isinstance(operation_parameters, list):
+                    raise OpenAPIDiscoveryError("operation parameters must be an array")
+                parameters = list(common_parameters) + list(operation_parameters)
                 properties: dict[str, Any] = {}
+                parameter_keys: set[str] = set()
+                path_parameter_names: set[str] = set()
                 required: list[str] = []
                 for parameter in parameters:
                     if not isinstance(parameter, Mapping):
@@ -205,11 +210,19 @@ class ApiIntegrationEngine:
                     if not isinstance(pname, str) or location not in {"path", "query", "header"}:
                         raise OpenAPIDiscoveryError("only path, query, and header parameters are supported")
                     key = f"{location}_{pname}"
+                    if key in parameter_keys:
+                        raise OpenAPIDiscoveryError("duplicate parameter declarations are not supported")
+                    parameter_keys.add(key)
+                    if location == "path":
+                        path_parameter_names.add(pname)
                     properties[key] = self._safe_schema(parameter.get("schema", {}))
                     if location == "path" and parameter.get("required") is not True:
                         raise OpenAPIDiscoveryError("path parameters must be required")
                     if parameter.get("required") is True:
                         required.append(key)
+                placeholders = set(re.findall(r"{([^{}]+)}", path))
+                if placeholders != path_parameter_names:
+                    raise OpenAPIDiscoveryError("path template variables must match declared path parameters")
                 request_body = operation.get("requestBody")
                 if request_body is not None:
                     if not isinstance(request_body, Mapping):
