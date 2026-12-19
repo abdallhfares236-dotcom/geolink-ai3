@@ -98,3 +98,22 @@ def test_sensitive_tool_fails_closed_without_agent_actor_identity(tmp_path):
     assert result["status"] == "approval_identity_unavailable"
     assert store.list_requests(status="pending") == []
     assert calls == []
+
+
+def test_sqlite_approval_lookup_ignores_expired_or_differently_bound_requests(tmp_path):
+    engine, store, handler, calls = make_engine(tmp_path)
+    pending, _ = invoke(engine, handler, "original")
+    definition = store.definition_payload(engine.tool_execution_engine.router.resolve(
+        "demo.sensitive_write"
+    ).definition)
+    lookup = {
+        "tool_name": "demo.sensitive_write",
+        "actor_role": "coder",
+        "actor_id": engine.tool_actor_id,
+        "arguments": {"value": "original"},
+        "definition": definition,
+    }
+    assert store.find_pending_request(**lookup) == pending["approval_request_id"]
+    assert store.find_pending_request(**{**lookup, "arguments": {"value": "changed"}}) is None
+    assert store.find_approved_request(**lookup) is None
+    assert calls == []
