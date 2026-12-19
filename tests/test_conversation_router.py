@@ -43,3 +43,8 @@ def test_skill_workflow_commands_keep_payload():
         "propose-skill", "safe_ratio || check_ratio || ratio tool || def check_ratio(a, b): return a / b"
     )
     assert parse_chat_command("/promote-skill safe_ratio") == ("promote-skill", "safe_ratio")
+
+
+def test_provider_status_is_a_local_chat_command():
+    assert parse_chat_command('/providers') == ('providers', '')
+    assert classify_request('/providers').lane == 'command'
