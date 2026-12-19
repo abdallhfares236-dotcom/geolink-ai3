@@ -35,7 +35,7 @@ before persistence; the model cannot select workers, providers, secrets or side 
 ## Operational limits
 
 - This is periodic execution, not a continuously running daemon.
-- Each run performs one planner cycle and has a ten-minute hard timeout.
+- Each run performs one planner cycle and has a ten-minute hard timeout. The Actions run summary reports cycles, processed/completed/blocked goals and errors.
 - GitHub may delay scheduled runs during periods of platform load.
 - The planner persists state and leases in PostgreSQL, so a later runner can resume.
 - Worker execution is a separate service/workflow. A plan may wait in the shared queue
