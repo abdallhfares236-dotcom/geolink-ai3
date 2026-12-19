@@ -160,3 +160,127 @@ def test_postgres_continuous_plan_reaches_approved_free_model_worker() -> None:
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()
+
+
+def test_postgres_planner_replans_failed_step_with_new_idempotent_task() -> None:
+    parsed = make_url(DATABASE_URL)
+    if parsed.drivername in {"postgresql", "postgres"}:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    schema = "geolink_replan_" + uuid.uuid4().hex[:12]
+    admin = create_engine(parsed, future=True)
+    queue = engine = service = None
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        query = dict(parsed.query)
+        query["options"] = f"-csearch_path={schema}"
+        scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+
+        queue = PostgreSQLTaskQueue(scoped_url)
+        workers = WorkerRegistry()
+        calls = {"count": 0}
+
+        class PermanentTestFailure(RuntimeError):
+            retryable = False
+
+        def handler(payload, context):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise PermanentTestFailure("intentional first-attempt failure")
+            return {"status": "completed", "summary": "replanned task completed"}
+
+        definition = WorkerDefinition(
+            "recovery-specialist",
+            "Recovery specialist",
+            "researcher",
+            ("ai.task",),
+            ("durable-replanning",),
+            "mock",
+        )
+        workers.register(definition, handler)
+        manager = AgentTeamManager(workers, queue)
+        manager.register_team(
+            TeamDefinition(
+                "recovery-team",
+                "Recovery team",
+                ("recovery-specialist",),
+            )
+        )
+
+        goal_id = "goal-postgres-replan-" + uuid.uuid4().hex[:10]
+
+        def builder(objective, context):
+            revision = int(context.get("revision", 1))
+            task_id = f"{goal_id}-r{revision}-execute"
+            request = TaskRequest(
+                task_id=task_id,
+                task_type="ai.task",
+                objective=(
+                    f"Retry after a verified previous failure: {objective}"
+                    if revision > 1 else objective
+                ),
+                preferred_provider="mock",
+                idempotency_key=task_id,
+            )
+            return (
+                TeamPlanStep(
+                    "execute",
+                    "recovery-specialist",
+                    "ai.task",
+                    {"task_request": request.to_dict()},
+                ),
+            )
+
+        engine = ContinuousPlanningEngine(
+            manager,
+            database_url=scoped_url,
+            planner_owner_id="postgres-replan-test",
+            planner_lease_name="postgres-replan-test",
+        )
+        initial = engine.create_goal(
+            goal_id,
+            "Recover a failed step through a new durable plan revision",
+            "recovery-team",
+            builder,
+        )
+        assert initial["revision"] == 1
+        assert initial["status"] == "queued"
+
+        service = WorkerService(
+            WorkerDispatcher(queue, workers),
+            "postgres-replan-worker",
+            idle_poll_seconds=0.01,
+        )
+        first_run = service.run_forever(max_tasks=1)
+        assert first_run["jobs_failed"] == 1
+        failed_state = engine.get_goal(goal_id)
+        assert failed_state["status"] == "blocked"
+        assert failed_state["steps"][0]["status"] == "failed"
+
+        replanned = engine.advance(goal_id, builder)
+        assert replanned["revision"] == 2
+        assert replanned["status"] == "queued"
+        assert replanned["steps"][0]["status"] == "queued"
+
+        second_run = service.run_forever(max_tasks=1)
+        assert second_run["jobs_completed"] == 1
+        completed = engine.advance(goal_id, builder)
+        assert completed["revision"] == 2
+        assert completed["status"] == "completed"
+        assert completed["steps"][0]["status"] == "completed"
+        assert calls["count"] == 2
+
+        jobs = queue.list_jobs(limit=10)
+        assert len(jobs) == 2
+        assert sorted(job["status"] for job in jobs) == ["completed", "failed"]
+        assert len({job["idempotency_key"] for job in jobs}) == 2
+    finally:
+        if service is not None:
+            service.close()
+        if engine is not None:
+            engine.close()
+        if queue is not None:
+            queue.close()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
