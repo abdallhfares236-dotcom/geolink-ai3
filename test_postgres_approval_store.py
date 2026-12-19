@@ -41,6 +41,8 @@ def test_postgres_approval_store_rejects_binding_changes_and_expired_approval():
 def test_postgres_approval_store_lists_only_safe_metadata():
     engine,store,definition,payload,args,request=setup()
     assert store.list_requests(status="pending")[0]["request_id"]==request["request_id"]
+    assert store.find_pending_request(tool_name=definition.name,actor_role="admin",actor_id="requester-1",arguments=args,definition=payload,now=1001)==request["request_id"]
+    assert store.find_approved_request(tool_name=definition.name,actor_role="admin",actor_id="requester-1",arguments=args,definition=payload,now=1001) is None
     assert "arguments_digest" not in store.list_requests()[0]
     engine.dispose()
 
