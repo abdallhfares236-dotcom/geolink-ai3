@@ -813,3 +813,18 @@ def test_mock_postgres_guard_fails_before_opening_any_queue_connection(monkeypat
 
     with pytest.raises(ValueError, match="mock workers cannot claim a shared PostgreSQL queue"):
         worker_service.build_default_service()
+
+
+def test_postgres_provider_approval_backend_requires_openrouter_credential(monkeypatch):
+    import worker_service
+
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", "postgresql+psycopg://user:pass@localhost/geolink")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY is required"):
+        worker_service.build_default_service()
