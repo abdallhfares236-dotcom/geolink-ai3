@@ -23,6 +23,8 @@ and institutional continuity are reached through the conversation.
 | `/providers` | Show configured provider capabilities without exposing credentials |
 | `/tools` | List registered conversation tools and their descriptions |
 | `/usage` | Show model call counts and token usage; cost stays unknown without verified pricing |
+| `/openapi-preview || JSON` | Safely parse OpenAPI 3.x and register declarative operation contracts |
+| `/api-tools` | List discovered API contracts; they are not live connectors |
 | `/ask-once provider [model] || prompt` | Make exactly one explicit provider request from chat; credentialed calls are not retried |
 | `/jobs` | List recent background jobs |
 | `/skills` | List registered skills |
@@ -39,7 +41,7 @@ and institutional continuity are reached through the conversation.
 | `/run-job id` | Execute the next step of a saved long-running task |
 | `/resume-job id` | Resume a paused long-running task |
 
-## Safety boundaries
+## API discovery boundary\n\nOpenAPI import accepts JSON documents up to 512 KiB, resolves only local component references, and requires HTTPS servers (loopback HTTP is allowed for local development). It registers declarative tool contracts only. No network requests, remote reference fetches, credential storage, generated code, or live API execution occur in this stage. Mutating operations are marked as requiring approval.\n\n## Safety boundaries
 
 - The router selects a lane; it does not grant permissions.
 - Human approval is not inferred from chat text or UI actions.
