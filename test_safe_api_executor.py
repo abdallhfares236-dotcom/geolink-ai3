@@ -1,7 +1,7 @@
 import pytest
 
 from safe_api_executor import (
-    ApiExecutionDenied, ApprovedApiOperation, SafeApiExecutor,
+    ApiExecutionDenied, ApiExecutionError, ApprovedApiOperation, SafeApiExecutor,
 )
 
 
@@ -112,7 +112,7 @@ def test_executor_rejects_redirects_and_oversized_responses():
         executor.execute(operation(), {"path_item_id": "1"}, actor_role="researcher", actor_id="actor")
     executor, _ = make_executor(transport=lambda **kwargs: {"status": 200, "body": b"x" * 2048},
                                max_response_bytes=1024)
-    with pytest.raises(ApiExecutionDenied):
+    with pytest.raises(ApiExecutionError):
         executor.execute(operation(), {"path_item_id": "1"}, actor_role="researcher", actor_id="actor")
 
 
@@ -122,7 +122,7 @@ def test_executor_rejects_dot_segments_and_header_injection():
         executor.execute(operation(path_template="/items/../{item_id}"), {"path_item_id": "1"},
                          actor_role="researcher", actor_id="actor")
     with pytest.raises(ApiExecutionDenied, match="header value"):
-        executor.execute(operation(), {"path_item_id": "1", "header_if-match": "ok\\r\\nX-Evil: yes"},
+        executor.execute(operation(), {"path_item_id": "1", "header_if-match": "ok\r\nX-Evil: yes"},
                          actor_role="researcher", actor_id="actor")
     assert not captured
 

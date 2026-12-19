@@ -131,10 +131,11 @@ class SafeApiExecutor:
         allowlist = {self._normalize_host(x) for x in operation.allowed_hosts}
         if host not in allowlist:
             raise ApiExecutionDenied("API hostname is not in the reviewed allowlist")
+        if isinstance(operation.path_template, str) and "%" in operation.path_template:
+            raise ApiExecutionDenied("encoded characters are not allowed in API path templates")
         if (not isinstance(operation.path_template, str) or not operation.path_template.startswith("/")
                 or operation.path_template.startswith("//") or "?" in operation.path_template
-                or "#" in operation.path_template or "%" in operation.path_template
-                or "\\" in operation.path_template):
+                or "#" in operation.path_template or "\\" in operation.path_template):
             raise ApiExecutionDenied("API path template is invalid")
         if re.search(r"(^|/)\.\.?(/|$)", operation.path_template):
             raise ApiExecutionDenied("API path traversal is not permitted")
