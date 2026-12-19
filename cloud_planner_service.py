@@ -339,6 +339,15 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
     return {"claimed": claimed, "created": created, "failed": failed}
 
 
+def process_goal_intake_or_raise(queue: Any, engine: ContinuousPlanningEngine, *,
+                                builder=build_goal_steps, limit: int = 1) -> dict[str, int]:
+    """Surface failed intake leases to the planner health result and process exit code."""
+    result = process_goal_requests(queue, engine, builder=builder, limit=limit)
+    if result.get("failed", 0):
+        raise RuntimeError(f"{result['failed']} durable goal request(s) failed intake")
+    return result
+
+
 def build_runtime(database_url: str | None = None):
     url = (database_url or os.getenv("GEOLINK_DATABASE_URL", "")).strip()
     if not url:
@@ -400,17 +409,20 @@ def main(argv: list[str] | None = None) -> int:
         interval = float(os.getenv("GEOLINK_PLANNER_INTERVAL_SECONDS", "5"))
         service = PlanningService(
             engine, build_goal_steps, interval_seconds=interval,
-            before_cycle=lambda: process_goal_requests(queue, engine, builder=build_goal_steps, limit=1),
+            before_cycle=lambda: process_goal_intake_or_raise(
+                queue, engine, builder=build_goal_steps, limit=1,
+            ),
         )
         def stop_service(_signum: int, _frame: Any) -> None:
             service.request_stop()
         signal.signal(signal.SIGTERM, stop_service)
         signal.signal(signal.SIGINT, stop_service)
         try:
-            _print_json(service.run_forever(max_cycles=args.max_cycles))
+            outcome = service.run_forever(max_cycles=args.max_cycles)
+            _print_json(outcome)
         finally:
             service.close()
-        return 0
+        return 1 if int(outcome.get("errors", 0)) > 0 else 0
     finally:
         queue.close()
 
