@@ -57,13 +57,13 @@ def test_openrouter_requires_explicit_allowlisted_free_model():
         environ={"OPENROUTER_API_KEY":"test-key"})
     assert gateway.generate_agent_step([AgentMessage(role="user",content="hello")]).content=="free response"
 
-def test_budget_reservation_released_when_transport_fails():
+def test_budget_reservation_retained_when_transport_outcome_is_ambiguous():
     guard=Guard()
     def fail(**kw): raise AgentProviderError("transport blocked")
     gateway=ProviderNeutralAgentGateway("deepseek","deepseek-test",api_key="test-key",budget_guard=guard,
         transport=fail,environ={"DEEPSEEK_API_KEY":"test-key"})
     with pytest.raises(AgentProviderError): gateway.generate_agent_step([AgentMessage(role="user",content="hello")])
-    assert len(guard.reservations)==1 and guard.releases==[guard.reservations[0][0]] and not guard.settlements
+    assert len(guard.reservations)==1 and not guard.releases and not guard.settlements
 
 def test_tool_call_arguments_must_be_json_objects():
     gateway=ProviderNeutralAgentGateway("openai","gpt-test",api_key="test-key",budget_guard=Guard(),
