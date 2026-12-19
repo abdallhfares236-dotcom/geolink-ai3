@@ -93,6 +93,8 @@ class ModelGateway:
         "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
         "openrouter": ("explicit-model:free", "https://openrouter.ai/api"),
+        "anthropic": ("claude-3-5-haiku-latest", "https://api.anthropic.com"),
+        "huggingface": ("meta-llama/Llama-3.1-8B-Instruct", "https://router.huggingface.co"),
     }
 
     def __init__(self, default_timeout: float = 25.0, default_max_retries: int = 3,
