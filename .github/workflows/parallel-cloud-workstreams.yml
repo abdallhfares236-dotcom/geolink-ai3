@@ -96,7 +96,16 @@ jobs:
           WORKSTREAM_TESTS: ${{ matrix.tests }}
         run: |
           set -euo pipefail
-          python -m pytest -q ${WORKSTREAM_TESTS}
+          mkdir -p "$RUNNER_TEMP/geolink-workstream"
+          python -m pytest -q ${WORKSTREAM_TESTS} --junitxml="$RUNNER_TEMP/geolink-workstream/junit.xml"
+      - name: Upload machine-readable workstream report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-workstream-${{ matrix.workstream }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/geolink-workstream/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Publish workstream result
         if: always()
         run: |
@@ -108,3 +117,46 @@ jobs:
             echo "- Model inference: disabled"
             echo "- Database: isolated PostgreSQL service for this job"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  aggregate-workstream-results:
+    name: aggregate-cloud-workstream-results
+    needs: delegated-workstreams
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all workstream reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: geolink-workstream-*
+          path: workstream-reports
+          merge-multiple: true
+      - name: Aggregate and enforce all four workstreams
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path("workstream-reports").rglob("junit.xml"))
+          if len(reports) != 4:
+              raise SystemExit(f"Expected four workstream reports; found {len(reports)}")
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          lines = ["## Parallel cloud workstream aggregate", ""]
+          for path in reports:
+              root = ET.parse(path).getroot()
+              counts = {key: int(root.attrib.get(key, "0")) for key in totals}
+              for key, value in counts.items():
+                  totals[key] += value
+              lines.append(
+                  f"- {path.parent.name}: {counts['tests']} tests, "
+                  f"{counts['failures']} failures, {counts['errors']} errors, "
+                  f"{counts['skipped']} skipped"
+              )
+          lines.extend(["", f"**Total:** {totals['tests']} tests; "
+                        f"{totals['failures']} failures; {totals['errors']} errors; "
+                        f"{totals['skipped']} skipped."])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\\n".join(lines) + "\\n")
+          if totals["failures"] or totals["errors"]:
+              raise SystemExit("At least one delegated workstream failed.")
+          PY
