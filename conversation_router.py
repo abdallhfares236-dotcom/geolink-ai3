@@ -49,19 +49,27 @@ def classify_request(message: str) -> RouteDecision:
         return RouteDecision("command", command[0])
 
     text = (message or "").casefold()
+    action_markers = (
+        "نفذ", "نفّذ", "شغل", "شغّل", "ابدأ", "اطلق", "أطلق",
+        "كلف", "كلّف", "قم بتشغيل", "أريد تنفيذ", "اريد تنفيذ",
+        "execute", "run", "start", "launch",
+    )
+    has_action_intent = any(marker in text for marker in action_markers)
     background_markers = (
         "في الخلفية", "بعد إغلاق المحادثة", "بعد اغلاق المحادثة",
         "مهمة طويلة الأمد", "مهمة طويلة الامد", "تابع العمل بعد",
         "background task", "run in background", "long-running task",
     )
-    if any(marker in text for marker in background_markers):
+    if any(marker in text for marker in background_markers) and (
+        has_action_intent or "تابع العمل بعد" in text or "run in background" in text
+    ):
         return RouteDecision("background", "explicit background or durable-work request")
 
     team_markers = (
         "فريق الوكلاء", "شغّل الفريق", "شغل الفريق", "تعاون الوكلاء",
         "multi-agent team", "team workflow", "agent team",
     )
-    if any(marker in text for marker in team_markers):
-        return RouteDecision("team", "explicit multi-agent request")
+    if any(marker in text for marker in team_markers) and has_action_intent:
+        return RouteDecision("team", "explicit multi-agent execution request")
 
     return RouteDecision("agent", "default conversational agent route")
