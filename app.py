@@ -283,16 +283,16 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         }
         sections = [
             "منظومة GeoLink المتاحة من مربع المحادثة:",
-            "النماذج ومزودوها:\\n" + "\\n".join(provider_lines),
-            "الأدوات الأساسية:\\n" + (", ".join(tool_names) if tool_names else "لا توجد أدوات مسجلة"),
+            "النماذج ومزودوها:\n" + "\n".join(provider_lines),
+            "الأدوات الأساسية:\n" + (", ".join(tool_names) if tool_names else "لا توجد أدوات مسجلة"),
             f"عقود API المكتشفة: {len(api_items)} (توصيف فقط؛ لا تنفيذ حي حتى بناء موصل آمن)",
             f"مهارات المؤسسة: {len(skill_items)} · أدوار الوكلاء: {', '.join(AGENT_ROLES)}",
             f"الطابور: انتظار {job_counts['queued']} · تنفيذ {job_counts['running']} · مكتمل {job_counts['completed']} · فشل {job_counts['failed']}",
             "للتنفيذ: اكتب هدفك مباشرة؛ أو استخدم /team و/background و/ask-once حسب نوع المهمة والموافقة المطلوبة."
         ]
-        return ("\\n\\n".join(sections), trace)
+        return ("\n\n".join(sections), trace)
     if command == "help":
-        return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
+        return ("كل القدرات تُدار من مربع المحادثة. اكتب /capabilities لعرض حالة المنظومة. الأوامر:\n"
             "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/api-tools عمليات API المسجلة\n/openapi-preview || مواصفة OpenAPI JSON\n/jobs المهام الخلفية\n/skills المهارات\n"
             "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
