@@ -215,6 +215,22 @@ class GeoLinkAgentEngine:
             out = self.tool_execution_engine.execute(
                 tool_name, call_args, actor_role=active_role, actor_id=self.tool_actor_id,
             )
+            if isinstance(out, dict) and out.get("status") == "approval_required":
+                request = self.tool_execution_engine.request_approval(
+                    tool_name, call_args, actor_role=active_role,
+                    requested_by=self.tool_actor_id or "",
+                )
+                if request.get("ok"):
+                    out = {
+                        "ok": False, "status": "approval_pending",
+                        "approval_request_id": request.get("request_id"),
+                        "message": "تم إنشاء طلب موافقة بشرية؛ لم يُنفذ الإجراء.",
+                    }
+                else:
+                    out = {
+                        "ok": False, "status": request.get("status", "approval_unavailable"),
+                        "message": "تعذر إنشاء طلب الموافقة؛ لم يُنفذ الإجراء.",
+                    }
             if isinstance(out, dict):
                 return out, out.get("ok", True) is not False
             return {"ok": True, "result": out}, True

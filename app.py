@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import hmac
 from pathlib import Path
 import streamlit as st
 
@@ -21,6 +22,8 @@ from conversation_model_router import ConversationModelRouter
 from usage_ledger import UsageLedger
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
 from agent_tool_runtime_factory import build_agent_tool_runtime
+from approval_store import ApprovalStore
+from tool_audit_store import ToolAuditStore
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -78,6 +81,12 @@ registry = SkillRegistry(
 evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = create_queue_from_environment(database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
+tool_approval_store = ApprovalStore(os.getenv(
+    "GEOLINK_APPROVAL_DB_PATH", "workspace_data/tool_approvals.sqlite3"
+))
+tool_audit_store = ToolAuditStore(os.getenv(
+    "GEOLINK_TOOL_AUDIT_DB_PATH", "workspace_data/tool_audit.sqlite3"
+))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
@@ -110,12 +119,8 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         tool_runtime = build_agent_tool_runtime(
             tools=base_tools,
             skill_registry=registry,
-            audit_database_path=os.getenv(
-                "GEOLINK_TOOL_AUDIT_DB_PATH", "workspace_data/tool_audit.sqlite3"
-            ),
-            approval_database_path=os.getenv(
-                "GEOLINK_APPROVAL_DB_PATH", "workspace_data/tool_approvals.sqlite3"
-            ),
+            audit_store=tool_audit_store,
+            approval_store=tool_approval_store,
         )
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
@@ -270,6 +275,23 @@ with st.expander("إعدادات المحادثة", expanded=False):
         current_chat["role"] = selected_role
         store.save_chat(current_chat)
     show_trace = st.toggle("إظهار تفاصيل التنفيذ", value=False)
+    configured_admin_token = os.getenv("GEOLINK_ADMIN_TOKEN", "")
+    if configured_admin_token:
+        supplied_admin_token = st.text_input(
+            "رمز مسؤول الموافقات", type="password", key="geolink_admin_token_input"
+        )
+        st.session_state["geolink_admin_authenticated"] = bool(
+            supplied_admin_token
+            and hmac.compare_digest(supplied_admin_token.encode('utf-8'), configured_admin_token.encode('utf-8'))
+        )
+        st.caption(
+            "صلاحية الموافقة الإدارية مفعّلة لهذه الجلسة فقط."
+            if st.session_state["geolink_admin_authenticated"]
+            else "أدخل رمز المسؤول الصحيح لإدارة موافقات الأدوات."
+        )
+    else:
+        st.session_state["geolink_admin_authenticated"] = False
+        st.caption("إدارة موافقات الأدوات معطلة حتى ضبط GEOLINK_ADMIN_TOKEN في أسرار الخادم.")
 
 no_gemini_mode = model_name.startswith("بدون Gemini")
 if no_gemini_mode:
@@ -316,7 +338,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     if command == "help":
         return ("كل القدرات تُدار من مربع المحادثة. اكتب /capabilities لعرض حالة المنظومة. الأوامر:\n"
             "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/api-tools عمليات API المسجلة\n/openapi-preview || مواصفة OpenAPI JSON\n/jobs المهام الخلفية\n/skills المهارات\n"
-            "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
+            "/approvals الموافقات المعلقة\n/approve-tool ID اعتماد طلب أداة\n/reject-tool ID رفض طلب أداة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
             "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة\n/ask-once مزود [نموذج] || الطلب — طلب واحد بموافقة صريحة", trace)
@@ -409,12 +431,41 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             f"{'موثقة' if s.get('verified') else 'بحاجة للتحقق'} · "
             f"{', '.join(s.get('roles', []))}" for s in skills[:40]]), trace)
     if command == "approvals":
-        items = registry.list_skill_approval_requests(status="pending")
-        if not items:
-            return ("لا توجد طلبات موافقة معلقة.", trace)
-        return ("طلبات الموافقة المعلقة:\n" + "\n".join(
-            [f"- {i.get('request_id')} · {i.get('actor_role')}" for i in items[:20]]) +
-            "\nالعرض لا يعني الاعتماد؛ يلزم مزود هوية موثوق.", trace)
+        skill_items = registry.list_skill_approval_requests(status="pending")
+        tool_items = tool_approval_store.list_requests(status="pending", limit=20)
+        lines = [
+            f"- أداة: {i.get('tool_name')} · الدور: {i.get('actor_role')} · "
+            f"الطلب: {i.get('request_id')}"
+            for i in tool_items
+        ]
+        lines.extend(
+            f"- مهارة: {i.get('actor_role')} · الطلب: {i.get('request_id')}"
+            for i in skill_items[:20]
+        )
+        return (
+            "طلبات الموافقة المعلقة:\n" + ("\n".join(lines) if lines else "لا توجد طلبات معلقة.")
+            + "\nللموافقة أو الرفض: /approve-tool ID أو /reject-tool ID. "
+            "تتطلب هذه الأوامر جلسة مسؤول موثّقة.",
+            trace,
+        )
+    if command in {"approve-tool", "reject-tool"}:
+        if not st.session_state.get("geolink_admin_authenticated"):
+            return ("رُفض الأمر: يلزم إدخال رمز مسؤول صحيح في إعدادات المحادثة.", trace)
+        if not payload.strip():
+            return (f"الصيغة: /{command} معرّف_الطلب", trace)
+        decision = "approve" if command == "approve-tool" else "reject"
+        admin_id = os.getenv("GEOLINK_ADMIN_ID", "geolink-admin")
+        result = tool_approval_store.decide(
+            payload.strip(), decision=decision, decided_by=admin_id,
+            decided_role="admin", reason="Decision made by authenticated GeoLink admin",
+        )
+        if result.get("ok"):
+            return (
+                f"تم تسجيل قرار {decision} للطلب {payload.strip()}. "
+                "سيُستهلك الاعتماد مرة واحدة فقط عند إعادة إرسال الاستدعاء المطابق.",
+                trace,
+            )
+        return (f"لم يُقبل القرار: {result.get('status', 'unknown')}.", trace)
     if command == "audit":
         items = governance.list_audit_events(limit=20)
         return ("\n".join([f"- {e.get('status')} · {e.get('actor_role')} · "

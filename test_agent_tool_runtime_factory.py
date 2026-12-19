@@ -79,3 +79,12 @@ def test_new_unclassified_tool_is_not_permissive(tmp_path):
     )
 
     assert result["status"] == "approval_required"
+
+def test_paid_image_generation_remains_locked_even_with_approval_workflow(tmp_path):
+    from agent_tool_runtime_factory import _definition_for
+    from tools import generate_image_file
+
+    definition = _definition_for(generate_image_file)
+
+    assert definition.permission == "approve_sensitive"
+    assert definition.requires_approval is True

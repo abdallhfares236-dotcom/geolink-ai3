@@ -14,6 +14,8 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
+from approval_store import ApprovalStore
+
 
 _PERMISSION_BY_ROLE = {
     "general": {"read", "plan", "execute_safe", "propose_change"},
@@ -190,6 +192,11 @@ class ToolExecutionEngine:
             for method in ("create_request", "consume")
         ):
             raise TypeError("approval_store must expose create_request and consume methods")
+        if approval_store is not None and not all(
+            callable(getattr(approval_store, method, None))
+            for method in ("create_request", "consume", "find_approved_request", "find_pending_request")
+        ):
+            raise TypeError("approval_store must expose durable request lookup and consume methods")
         self.approval_store = approval_store
         self._idempotency: Dict[str, Dict[str, Any]] = {}
         self._audit: List[Dict[str, Any]] = []
@@ -306,10 +313,17 @@ class ToolExecutionEngine:
         if not self._has_permission(actor_role, definition.permission):
             return {"ok": False, "status": "denied"}
         from approval_store import ApprovalStore
+        definition_payload = ApprovalStore.definition_payload(definition)
+        existing = self.approval_store.find_pending_request(
+            tool_name=tool_name, actor_role=actor_role, actor_id=requested_by,
+            arguments=args, definition=definition_payload,
+        )
+        if existing:
+            return {"ok": True, "request_id": existing, "status": "pending", "reused": True}
         try:
             request = self.approval_store.create_request(
                 tool_name=tool_name, actor_role=actor_role, requested_by=requested_by,
-                arguments=args, definition=ApprovalStore.definition_payload(definition),
+                arguments=args, definition=definition_payload,
                 ttl_seconds=ttl_seconds,
             )
         except (TypeError, ValueError):
@@ -354,6 +368,12 @@ class ToolExecutionEngine:
             if self.approval_store is None:
                 return {"ok": False, "status": "approval_unavailable",
                         "error": "مخزن الموافقات غير مهيأ؛ رُفض التنفيذ."}
+            if not approval_request_id and actor_id:
+                approval_request_id = self.approval_store.find_approved_request(
+                    tool_name=tool_name, actor_role=actor_role, actor_id=actor_id,
+                    arguments=args,
+                    definition=ApprovalStore.definition_payload(definition),
+                )
             if not approval_request_id or not actor_id:
                 self._record(actor_role, tool_name, "approval_required", {"reason": "approval_record_missing"})
                 return {"ok": False, "status": "approval_required",
@@ -393,7 +413,6 @@ class ToolExecutionEngine:
                     "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
 
         if definition.requires_approval:
-            from approval_store import ApprovalStore
             decision = self.approval_store.consume(
                 approval_request_id, tool_name=tool_name, actor_role=actor_role,
                 actor_id=actor_id, arguments=args,
