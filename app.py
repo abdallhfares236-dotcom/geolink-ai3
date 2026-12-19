@@ -24,6 +24,7 @@ from conversation_model_router import ConversationModelRouter
 from usage_ledger import UsageLedger
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
 from api_runtime_factory import bind_reviewed_api_operations
+from safe_api_executor import ApiExecutionDenied
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
