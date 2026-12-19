@@ -48,8 +48,8 @@ workers, governance, and institutional continuity are reached through the same c
 - The router selects a lane; it does not grant permissions.
 - Human approval is not inferred from chat text or UI actions.
 - Model-backed work requires a configured provider key.
-- External one-shot chat calls use `/ask-once`; typing this command is explicit approval for one request only. Paid providers require configured credentials and are never silently selected.
-- Credentialed one-shot calls are limited to one HTTP attempt to avoid accidental duplicate billing after ambiguous timeouts. Token usage is recorded without storing prompts; estimated cost remains unknown until a verified pricing catalog is configured. This is not a monetary spending cap.
+- External one-shot chat calls use `/ask-once`; typing this command is explicit intent for one request. Paid inference remains hard-disabled even with that command until a verified pricing catalog and enforceable per-call spending cap exist. Free-tier providers still require explicit model selection and may have provider-side terms.
+- Any future credentialed one-shot call is limited to one HTTP attempt to avoid accidental duplicate billing after ambiguous timeouts. Token usage is recorded without storing prompts; estimated cost remains unknown until verified pricing is available.
 - OpenRouter requires an explicitly named model ending in `:free`; the model label alone is not a guarantee of provider-side zero cost, so review provider terms.
 - A background queue receipt is not evidence that a worker completed the task.
 - Local commands and status reads do not require model inference.
