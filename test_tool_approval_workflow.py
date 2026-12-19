@@ -73,10 +73,16 @@ def test_approval_is_bound_to_exact_arguments_and_cannot_be_replayed(tmp_path):
     first, _ = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
     request_id = first["approval_request_id"]
     approvals.decide(request_id, decision="approve", decided_by="owner-2", decided_role="admin")
+    first_execution, ok = engine._execute_tool_call(
+        "demo.write", {"value": "original"}, tool, "general",
+    )
+    assert ok is True
+    assert first_execution["status"] == "completed"
+    assert calls == ["original"]
+
     changed, ok = engine._execute_tool_call("demo.write", {"value": "changed"}, tool, "general")
     assert ok is False
     assert changed["status"] == "approval_pending"
-    assert calls == []
     replay, ok = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
     assert ok is False
     assert replay["status"] == "approval_pending"
