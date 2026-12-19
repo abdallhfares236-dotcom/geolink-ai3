@@ -195,10 +195,20 @@ class SafeApiExecutor:
         operation: ApprovedApiOperation,
         arguments: Mapping[str, Any],
         *,
-        actor_role: str,
-        actor_id: str,
+        actor_role: str | None = None,
+        actor_id: str | None = None,
         approval_id: str | None = None,
+        governed_context: Any | None = None,
     ) -> dict[str, Any]:
+        if governed_context is not None:
+            from tool_runtime import GovernedToolContext
+            if (not isinstance(governed_context, GovernedToolContext)
+                    or not governed_context.is_runtime_issued()
+                    or governed_context.tool_name != operation.operation_id):
+                raise ApiExecutionDenied("valid governed tool context is required")
+            actor_role = governed_context.actor_role
+            actor_id = governed_context.actor_id
+            approval_id = governed_context.approval_request_id
         parsed, host, port, base_path = self._validate_operation(operation)
         if not isinstance(arguments, Mapping):
             raise ApiExecutionDenied("API arguments must be an object")
@@ -213,10 +223,14 @@ class SafeApiExecutor:
         if self.authorization_check(operation, actor_role, actor_id) is not True:
             raise ApiExecutionDenied("API operation authorization was denied")
         if operation.requires_approval:
-            if not isinstance(approval_id, str) or not approval_id.strip():
-                raise ApiExecutionDenied("a durable approval is required")
-            if self.approval_verifier(operation.operation_id, arguments, approval_id, actor_id) is not True:
-                raise ApiExecutionDenied("durable approval verification failed")
+            if governed_context is not None:
+                if not governed_context.approval_consumed or not approval_id:
+                    raise ApiExecutionDenied("ToolExecutionEngine has not consumed a durable approval")
+            else:
+                if not isinstance(approval_id, str) or not approval_id.strip():
+                    raise ApiExecutionDenied("a durable approval is required")
+                if self.approval_verifier(operation.operation_id, arguments, approval_id, actor_id) is not True:
+                    raise ApiExecutionDenied("durable approval verification failed")
 
         allowed_keys = ({f"path_{x}" for x in operation.path_parameters}
                         | {f"query_{x}" for x in operation.query_parameters}
@@ -331,3 +345,30 @@ class SafeApiExecutor:
             return {"status": response.status, "body": raw}
         finally:
             connection.close()
+
+
+def attach_reviewed_api_handler(registry: Any, executor: SafeApiExecutor,
+                                operation: ApprovedApiOperation) -> None:
+    """Attach an API executor only to an existing declarative tool contract."""
+    from tool_runtime import ToolRegistry
+    if not isinstance(registry, ToolRegistry) or not isinstance(executor, SafeApiExecutor):
+        raise TypeError("reviewed ToolRegistry and SafeApiExecutor are required")
+    existing = registry.get(operation.operation_id)
+    if existing is None:
+        raise ApiExecutionDenied("discover and review the API contract before attaching an executor")
+    definition = existing.definition
+    expected_permission = "read" if operation.method.upper() == "GET" else "propose_change"
+    if (definition.permission != expected_permission
+            or definition.requires_approval != operation.requires_approval
+            or definition.idempotent != operation.idempotent):
+        raise ApiExecutionDenied("reviewed API executor does not match the registered tool governance contract")
+    if existing.handler is not None:
+        raise ApiExecutionDenied("API tool already has a live handler")
+
+    def handler(**arguments: Any) -> dict[str, Any]:
+        context = arguments.pop("_geolink_context", None)
+        return executor.execute(operation, arguments, governed_context=context)
+
+    handler.__name__ = operation.operation_id
+    handler.__geolink_context_aware__ = True
+    registry.attach_handler(operation.operation_id, handler)
