@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -16,6 +17,9 @@ from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
 from provider_registry import ProviderRegistry
+from conversation_model_router import ConversationModelRouter
+from usage_ledger import UsageLedger
+from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -26,7 +30,7 @@ ROLE_LABELS = {
 }
 
 TEAM_ROLES_DEFAULT = ["researcher", "coder", "ui_builder", "tester"]
-MODEL_OPTIONS = ["gemini-3.5-flash-lite", "بدون Gemini (وضع محلي)"]
+MODEL_OPTIONS = ["بدون Gemini (وضع محلي)"]
 
 st.set_page_config(
     page_title="GeoLink AI",
@@ -62,6 +66,9 @@ st.markdown(
 governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
+usage_ledger = UsageLedger(os.getenv("GEOLINK_USAGE_DB_PATH", "workspace_data/geolink_usage.sqlite3"))
+conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
+api_integration = ApiIntegrationEngine(registry_path="workspace_data/api_tool_contracts.json")
 registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
@@ -72,7 +79,7 @@ background_queue = create_queue_from_environment(database_path=os.getenv("GEOLIN
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
-api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
+api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
 
 if "active_chat_id" not in st.session_state:
     existing = store.list_chats()
@@ -231,6 +238,9 @@ with st.sidebar:
                 st.session_state.pop("agent", None)
             st.rerun()
 
+if st.session_state.get("conversation_model") not in MODEL_OPTIONS:
+    st.session_state["conversation_model"] = MODEL_OPTIONS[0]
+
 with st.expander("إعدادات المحادثة", expanded=False):
     model_name = st.selectbox("النموذج", options=MODEL_OPTIONS, index=0, key="conversation_model")
     modes = ["متكيف", "تحليل أعمق", "برمجة ومهام معقدة", "تخطيط ومهام طويلة"]
@@ -247,30 +257,119 @@ with st.expander("إعدادات المحادثة", expanded=False):
         store.save_chat(current_chat)
     show_trace = st.toggle("إظهار تفاصيل التنفيذ", value=False)
 
-api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
 no_gemini_mode = model_name.startswith("بدون Gemini")
 if no_gemini_mode:
     st.caption("الوضع المحلي نشط؛ لا يتم استدعاء نموذج خارجي.")
 elif api_key_ready:
     st.caption("بوابة Gemini متاحة.")
 else:
-    st.warning("لا يوجد GEMINI_API_KEY؛ يمكنك استخدام الوضع المحلي والأوامر المحلية.")
+    st.warning("الاستدلال الخارجي المدفوع مغلق افتراضياً لحماية الميزانية؛ الوضع المحلي والأوامر والأدوات غير المدفوعة متاحة.")
 
 def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
+    if command == "capabilities":
+        providers = provider_registry.list_capabilities()
+        provider_lines = []
+        for item in providers:
+            configured = provider_registry.is_configured(item.provider_id)
+            if item.billing_mode == "paid":
+                state = "مقفل مالياً" if configured else "غير مهيأ ومقفل مالياً"
+            elif item.billing_mode == "free_only":
+                state = "يتطلب اختيار نموذج مجاني وموافقة" if configured else "غير مهيأ"
+            else:
+                state = "محلي/متاح" if configured else "غير متاح"
+            provider_lines.append(f"- {item.provider_id}: {state}")
+        tool_names = [
+            getattr(item, "__name__", type(item).__name__) for item in base_tools
+        ]
+        api_items = api_integration.registry.list_tools()
+        skill_items = registry.list_skills()
+        jobs = background_queue.list_jobs(limit=100)
+        job_counts = {
+            state: sum(1 for job in jobs if job.get("status") == state)
+            for state in ("queued", "running", "completed", "failed")
+        }
+        sections = [
+            "منظومة GeoLink المتاحة من مربع المحادثة:",
+            "النماذج ومزودوها:\n" + "\n".join(provider_lines),
+            "الأدوات الأساسية:\n" + (", ".join(tool_names) if tool_names else "لا توجد أدوات مسجلة"),
+            f"عقود API المكتشفة: {len(api_items)} (توصيف فقط؛ لا تنفيذ حي حتى بناء موصل آمن)",
+            f"مهارات المؤسسة: {len(skill_items)} · أدوار الوكلاء: {', '.join(AGENT_ROLES)}",
+            f"الطابور: انتظار {job_counts['queued']} · تنفيذ {job_counts['running']} · مكتمل {job_counts['completed']} · فشل {job_counts['failed']}",
+            "للتنفيذ: اكتب هدفك مباشرة؛ أو استخدم /team و/background و/ask-once حسب نوع المهمة والموافقة المطلوبة."
+        ]
+        return ("\n\n".join(sections), trace)
     if command == "help":
-        return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
-            "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/jobs المهام الخلفية\n/skills المهارات\n"
+        return ("كل القدرات تُدار من مربع المحادثة. اكتب /capabilities لعرض حالة المنظومة. الأوامر:\n"
+            "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/api-tools عمليات API المسجلة\n/openapi-preview || مواصفة OpenAPI JSON\n/jobs المهام الخلفية\n/skills المهارات\n"
             "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
-            "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة", trace)
+            "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة\n/ask-once مزود [نموذج] || الطلب — طلب واحد بموافقة صريحة", trace)
+    if command == "ask-once":
+        if "||" not in payload:
+            return ("الصيغة: /ask-once gemini || اكتب طلبك\n"
+                "أو: /ask-once openrouter meta-llama/llama-3.3-70b-instruct:free || اكتب طلبك", trace)
+        target, prompt = [part.strip() for part in payload.split("||", 1)]
+        fields = target.split()
+        if not fields or not prompt:
+            return ("يجب تحديد المزود والطلب. الصيغة: /ask-once المزود [النموذج] || الطلب", trace)
+        provider = fields[0].lower()
+        model = " ".join(fields[1:]) or None
+        result = conversation_model_router.generate_once(
+            provider=provider,
+            model_name=model,
+            prompt=prompt,
+            explicitly_approved=True,
+        )
+        if not result.get("ok"):
+            return (f"لم يُرسل أي طلب غير مصرح به أو غير صالح إلى المزود: {result.get('error')}", trace)
+        details = f"المزود: {result.get('provider')} · النموذج: {result.get('model') or 'الافتراضي'}"
+        if result.get("is_mock"):
+            details += " · وضع محاكاة محلي؛ لم يحدث استدلال خارجي"
+        if result.get("notice"):
+            details += f"\n{result['notice']}"
+        return (f"{result['text']}\n\n— {details}", trace)
+    if command == "api-tools":
+        tools = api_integration.registry.list_tools()
+        if not tools:
+            return ("لا توجد عمليات OpenAPI مسجلة. استخدم /openapi-preview || ألصق مواصفة JSON.", trace)
+        return ("عقود API المسجلة (غير قابلة للتنفيذ حتى بناء موصل حي ومراجعته):\n" +
+            "\n".join([f"- {item.get('name')} · {item.get('permission')} · "
+            f"موافقة مطلوبة: {bool(item.get('requires_approval'))}"
+            for item in tools[:100]]), trace)
+    if command == "openapi-preview":
+        try:
+            document = json.loads(payload.split("||", 1)[-1].strip())
+            report = api_integration.preview_and_register(document)
+        except (json.JSONDecodeError, OpenAPIDiscoveryError, TypeError, ValueError) as exc:
+            return (f"رُفضت مواصفة OpenAPI: {type(exc).__name__}: {str(exc)[:240]}", trace)
+        return (f"اكتشاف OpenAPI ناجح: {report['operation_count']} عملية، "
+            f"الإصدار {report['openapi_version']}.\n"
+            f"الأدوات: {', '.join(report['registered_tools'])}\n"
+            f"{report['notice']}", trace)
+    if command == "usage":
+        summary = usage_ledger.summary()
+        return (f"سجل استخدام النماذج:\n- إجمالي الطلبات: {summary.get('calls', 0)}"
+            f"\n- الطلبات الخارجية: {summary.get('live_calls', 0)}"
+            f"\n- المحاكاة المحلية: {summary.get('mock_calls', 0)}"
+            f"\n- رموز الإدخال: {summary.get('input_tokens') if summary.get('input_tokens') is not None else 'غير متاح'}"
+            f"\n- رموز الإخراج: {summary.get('output_tokens') if summary.get('output_tokens') is not None else 'غير متاح'}"
+            f"\n- التكلفة: {summary.get('known_estimated_cost') if summary.get('known_estimated_cost') is not None else 'غير معروفة؛ لا توجد أسعار موثقة'}", trace)
+    if command == "tools":
+        entries = []
+        for tool in base_tools:
+            name = getattr(tool, "__name__", type(tool).__name__)
+            description = (getattr(tool, "__doc__", "") or "").strip().splitlines()
+            summary = description[0][:180] if description else "أداة مسجلة"
+            entries.append(f"- `{name}`: {summary}")
+        return ("الأدوات المتاحة داخل محادثة GeoLink:\n" + "\n".join(entries), trace)
     if command == "providers":
         items = provider_registry.list_capabilities()
         lines = ["حالة سجل مزودي النماذج (التوفر لا يعني اختبار الاتصال):"]
         for item in items:
             configured = provider_registry.is_configured(item.provider_id)
-            billing = {"none": "محلي/بلا فوترة", "paid": "مدفوع ويتطلب موافقة", "free_only": "مجاني فقط ويتطلب سماحاً"}[item.billing_mode]
+            billing = {"none": "محلي/بلا فوترة", "paid": "مدفوع ومقفل حتى وجود سقف إنفاق قابل للفرض", "free_only": "نموذج مجاني محدد ويتطلب موافقة صريحة"}[item.billing_mode]
             lines.append(f"- {item.provider_id}: {'مهيأ' if configured else 'غير مهيأ'} · {billing} · النقل: {item.transport}")
         return ("\n".join(lines), trace)
     if command == "status":
@@ -487,7 +586,7 @@ if user_prompt:
         elif no_gemini_mode:
             answer, trace, image_path = _run_no_gemini_mode(user_prompt, temp_file_path)
         elif not api_key_ready:
-            answer = "لا يوجد GEMINI_API_KEY؛ لم يتم استدعاء نموذج. اختر الوضع المحلي أو أضف المفتاح إلى أسرار التشغيل."
+            answer = "الاستدلال الخارجي المدفوع مقفل افتراضياً لحماية الميزانية؛ لم يتم استدعاء أي مزود. يمكنك استخدام الوضع المحلي والأوامر والأدوات غير المدفوعة."
         else:
             engine = _get_or_create_engine(model_name, current_chat["id"])
             with st.spinner("ينسّق GeoLink الطلب وينفّذ الأدوات المناسبة..."):

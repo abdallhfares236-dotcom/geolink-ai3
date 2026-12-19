@@ -16,8 +16,14 @@ class RouteDecision:
 
 _COMMANDS = {
     "/help": "help",
+    "/capabilities": "capabilities",
     "/status": "status",
     "/providers": "providers",
+    "/ask-once": "ask-once",
+    "/tools": "tools",
+    "/usage": "usage",
+    "/api-tools": "api-tools",
+    "/openapi-preview": "openapi-preview",
     "/jobs": "jobs",
     "/skills": "skills",
     "/approvals": "approvals",
