@@ -9,6 +9,7 @@ services:
       - "8501:8501"
     environment:
       GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
+      GEOLINK_USAGE_DB_PATH: /app/data/geolink_usage.sqlite3
       GEOLINK_MEMORY_DB: /app/data/platform_memory.sqlite3
     volumes:
       - geolink_workspace:/app/workspace_data
