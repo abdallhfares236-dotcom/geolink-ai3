@@ -12,9 +12,7 @@ The default executable is:
 python -m worker_service
 ```
 
-The default configuration uses the `mock` provider. It does not make paid API calls,
-install infrastructure, or start itself in the cloud. A real background worker exists
-only while this process is running on an available host.
+The default configuration uses the `mock` provider for local SQLite development and tests. A mock worker is refused on a shared PostgreSQL queue unless `GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true` is explicitly set for a dedicated mock/test database. Never enable this flag on a production queue: mock output must not mark real work complete. The worker does not make paid API calls, install infrastructure, or start itself in the cloud. A real background worker exists only while this process is running on an available host.
 
 ## Default task contract
 
@@ -51,6 +49,7 @@ The UI and worker must use the same backend. For multiple hosts, set `GEOLINK_QU
 | `GEOLINK_USAGE_DB_PATH` | `data/geolink_usage.sqlite3` | Usage ledger |
 | `GEOLINK_WORKER_ID` | `geolink-model-worker` | Stable runtime worker identity |
 | `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker |
+| `GEOLINK_ALLOW_MOCK_CLOUD_TASKS` | unset | Required `true` only for a dedicated PostgreSQL mock/test queue; prevents mock workers from claiming real shared cloud tasks |
 | `GEOLINK_ALLOW_PAID_CALLS` | unset | Must be explicitly set to `true`/ `1` to permit paid providers |
 
 Never put API keys in task payloads. Provider credentials belong in the host's secret
