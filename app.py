@@ -583,7 +583,7 @@ if user_prompt:
         elif no_gemini_mode:
             answer, trace, image_path = _run_no_gemini_mode(user_prompt, temp_file_path)
         elif not api_key_ready:
-            answer = "لا يوجد GEMINI_API_KEY؛ لم يتم استدعاء نموذج. اختر الوضع المحلي أو أضف المفتاح إلى أسرار التشغيل."
+            answer = "الاستدلال الخارجي المدفوع مقفل افتراضياً لحماية الميزانية؛ لم يتم استدعاء أي مزود. يمكنك استخدام الوضع المحلي والأوامر والأدوات غير المدفوعة."
         else:
             engine = _get_or_create_engine(model_name, current_chat["id"])
             with st.spinner("ينسّق GeoLink الطلب وينفّذ الأدوات المناسبة..."):
