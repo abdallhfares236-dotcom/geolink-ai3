@@ -69,7 +69,7 @@ def classify_request(message: str) -> RouteDecision:
         "مهمة طويلة الأمد", "مهمة طويلة الامد", "تابع العمل بعد",
         "background task", "run in background", "long-running task",
     )
-    if any(marker in text for marker in background_markers) and (
+    if not is_explanatory and any(marker in text for marker in background_markers) and (
         has_action_intent or "تابع العمل بعد" in text or "run in background" in text
     ):
         return RouteDecision("background", "explicit background or durable-work request")
