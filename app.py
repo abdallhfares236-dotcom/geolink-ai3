@@ -24,6 +24,8 @@ from usage_ledger_backend_factory import create_usage_ledger
 from conversation_model_router import ConversationModelRouter
 from usage_ledger import UsageLedger
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
+from api_runtime_factory import bind_reviewed_api_operations
+from safe_api_executor import ApiExecutionDenied
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -73,7 +75,6 @@ provider_registry = ProviderRegistry()
 MODEL_OPTIONS = available_agent_models(os.environ, provider_registry)
 usage_ledger = create_usage_ledger(os.environ)
 conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
-api_integration = ApiIntegrationEngine(registry_path="workspace_data/api_tool_contracts.json")
 registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
@@ -83,12 +84,17 @@ evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = create_queue_from_environment(database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
 continuity_store = create_institutional_continuity(os.environ)
 
-# Only reviewed, bounded, non-billing tools are exposed to agent turns.
-# Database, arbitrary REST, and image-generation connectors remain unavailable
-# until their secret, SSRF, approval, and budget adapters are reviewed.
+# Built-in tools and deployment-reviewed API connectors share one governed runtime.
 tool_registry, tool_execution_engine, base_tools = build_agent_tool_runtime(
     audit_store=create_tool_audit_store(os.environ),
     approval_store=create_approval_store(os.environ),
+)
+api_integration = ApiIntegrationEngine(
+    registry=tool_registry,
+    registry_path="workspace_data/api_tool_contracts.json",
+)
+reviewed_api_binding_status = bind_reviewed_api_operations(
+    tool_registry, base_tools, os.environ,
 )
 api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
 
@@ -132,6 +138,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
             skill_registry=registry,
             governance=governance,
             tool_execution_engine=tool_execution_engine,
+            tool_actor_id=chat_id,
             max_turns=8,
         )
         st.session_state.agent_chat_id = chat_id
@@ -356,7 +363,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             details += f"\n{result['notice']}"
         return (f"{result['text']}\n\n— {details}", trace)
     if command == "api-tools":
-        tools = api_integration.registry.list_tools()
+        tools = api_integration.list_tools()
         if not tools:
             return ("لا توجد عمليات OpenAPI مسجلة. استخدم /openapi-preview || ألصق مواصفة JSON.", trace)
         return ("عقود API المسجلة (غير قابلة للتنفيذ حتى بناء موصل حي ومراجعته):\n" +
@@ -367,7 +374,12 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         try:
             document = json.loads(payload.split("||", 1)[-1].strip())
             report = api_integration.preview_and_register(document)
-        except (json.JSONDecodeError, OpenAPIDiscoveryError, TypeError, ValueError) as exc:
+            reviewed_api_binding_status = bind_reviewed_api_operations(
+                tool_registry, base_tools, os.environ,
+            )
+            st.session_state.pop("agent", None)
+            st.session_state.pop("agent_chat_id", None)
+        except (json.JSONDecodeError, OpenAPIDiscoveryError, TypeError, ValueError, ApiExecutionDenied) as exc:
             return (f"رُفضت مواصفة OpenAPI: {type(exc).__name__}: {str(exc)[:240]}", trace)
         return (f"اكتشاف OpenAPI ناجح: {report['operation_count']} عملية، "
             f"الإصدار {report['openapi_version']}.\n"

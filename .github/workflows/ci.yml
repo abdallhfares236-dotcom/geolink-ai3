@@ -36,6 +36,7 @@ on:
       - feature/trusted-paid-agent-budget-routing-v1
       - feature/postgres-usage-ledger-v1
       - feature/postgres-institutional-continuity-v1
+      - integration/cloud-governed-api-agent-v1
   pull_request:
     branches:
       - main
@@ -63,6 +64,7 @@ on:
       - feature/trusted-paid-agent-budget-routing-v1
       - feature/postgres-usage-ledger-v1
       - feature/postgres-institutional-continuity-v1
+      - integration/cloud-governed-api-agent-v1
   workflow_dispatch:
 
 permissions:

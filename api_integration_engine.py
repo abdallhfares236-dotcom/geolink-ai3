@@ -67,6 +67,7 @@ class ApiIntegrationEngine:
         if not isinstance(self.registry, ToolRegistry):
             raise TypeError("registry must be a ToolRegistry")
         self.registry_path = Path(registry_path) if registry_path is not None else None
+        self._api_tool_names: set[str] = set()
         if self.registry_path is not None:
             self._load_registry()
 
@@ -99,11 +100,17 @@ class ApiIntegrationEngine:
         except (KeyError, TypeError, ValueError):
             raise OpenAPIDiscoveryError("persisted API registry contains an invalid tool contract") from None
         for item in staged.list_tools():
-            self.registry.register(ToolDefinition(
+            definition = ToolDefinition(
                 name=item["name"], description=item["description"],
                 input_schema=item["input_schema"], permission=item["permission"],
                 requires_approval=item["requires_approval"], idempotent=item["idempotent"],
-            ))
+            )
+            existing = self.registry.get(definition.name)
+            if existing is None:
+                self.registry.register(definition)
+            elif not self._same_definition(existing.definition, definition):
+                raise OpenAPIDiscoveryError("persisted API contract conflicts with an existing tool")
+            self._api_tool_names.add(definition.name)
 
     def _persist_registry(self) -> None:
         if self.registry_path is None:
@@ -115,6 +122,7 @@ class ApiIntegrationEngine:
                 "idempotent", "input_schema"
             )}
             for item in self.registry.list_tools()
+            if item["name"] in self._api_tool_names
         ]
         payload = json.dumps({"version": 1, "tools": tools}, ensure_ascii=False,
                              allow_nan=False, sort_keys=True)
@@ -133,6 +141,11 @@ class ApiIntegrationEngine:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
             raise OpenAPIDiscoveryError("could not persist API tool contracts") from None
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        """Return only OpenAPI-discovered contracts, not built-in runtime tools."""
+        return [item for item in self.registry.list_tools()
+                if item["name"] in self._api_tool_names]
 
     @staticmethod
     def _resolve_ref(document: Mapping[str, Any], ref: str) -> Any:
@@ -379,6 +392,7 @@ class ApiIntegrationEngine:
         for definition in definitions:
             if self.registry.get(definition.name) is None:
                 self.registry.register(definition)
+            self._api_tool_names.add(definition.name)
             registered.append(definition.name)
         self._persist_registry()
         return {
