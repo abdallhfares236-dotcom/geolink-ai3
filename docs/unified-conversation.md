@@ -20,6 +20,7 @@ and institutional continuity are reached through the conversation.
 | --- | --- |
 | `/help` | Show command help |
 | `/status` | Show queue and institutional status |
+| `/providers` | Show configured provider capabilities without exposing credentials |
 | `/jobs` | List recent background jobs |
 | `/skills` | List registered skills |
 | `/approvals` | List pending human approvals; does not approve them |
