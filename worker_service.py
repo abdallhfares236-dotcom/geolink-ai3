@@ -338,6 +338,15 @@ def build_default_service(
     if not worker_id or len(worker_id) > 120:
         raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
+    queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    allow_mock_cloud_tasks = os.getenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if queue_backend == "postgresql" and provider in {"mock", "local", "offline"} and not allow_mock_cloud_tasks:
+        raise ValueError(
+            "mock workers cannot claim a shared PostgreSQL queue unless "
+            "GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true is explicitly set for a dedicated mock/test queue"
+        )
     # Paid routing is authorized only by an explicit deployment-injected approval
     # record with a non-empty allowlist; a boolean environment flag is insufficient.
     allow_paid_requested = os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {
