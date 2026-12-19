@@ -111,3 +111,19 @@ def test_openapi_chat_commands_are_local_and_preserve_json():
     command = '/openapi-preview || {"openapi": "3.1.0"}'
     assert parse_chat_command(command) == ("openapi-preview", '{"openapi": "3.1.0"}')
     assert classify_request("/api-tools").lane == "command"
+
+
+def test_openapi_rejects_insecure_operation_level_server_override():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["get"]["servers"] = [
+        {"url": "http://api.example.com"}
+    ]
+    with pytest.raises(OpenAPIDiscoveryError):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_openapi_requires_path_parameters_to_be_required():
+    spec = valid_spec()
+    spec["paths"]["/items/{item_id}"]["parameters"][0]["required"] = False
+    with pytest.raises(OpenAPIDiscoveryError):
+        ApiIntegrationEngine().preview_and_register(spec)
