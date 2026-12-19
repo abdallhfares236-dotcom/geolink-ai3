@@ -131,7 +131,7 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
             task_id=task_id,
             task_type="ai.task",
             objective=objective,
-            preferred_provider="mock",
+            preferred_provider=None,
             idempotency_key=task_id,
             metadata={
                 "source": "cloud_continuous_planner",

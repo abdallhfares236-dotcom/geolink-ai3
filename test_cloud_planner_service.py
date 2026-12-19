@@ -20,7 +20,7 @@ def test_cloud_planner_builds_stable_sequential_task_dag():
     assert [step.depends_on for step in first] == [(), ("step_01",), ("step_02",)]
     assert first[0].payload == retry[0].payload
     assert first[1].payload == retry[1].payload
-    assert first[0].payload["task_request"]["preferred_provider"] == "mock"
+    assert first[0].payload["task_request"]["preferred_provider"] is None
     assert first[0].task_type == "ai.task"
 
 
