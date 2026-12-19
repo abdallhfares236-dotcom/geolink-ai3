@@ -20,6 +20,7 @@ on:
       - feature/provider-neutral-agent-runtime-v1
       - fix/agent-role-permission-enforcement-v1
       - fix/agent-tool-runtime-enforcement-v1
+      - fix/safe-math-expression-evaluator-v1
   pull_request:
     branches:
       - main
@@ -32,6 +33,7 @@ on:
       - feature/chat-model-router-approval-v1
       - feature/provider-neutral-agent-runtime-v1
       - fix/agent-role-permission-enforcement-v1
+      - fix/agent-tool-runtime-enforcement-v1
   workflow_dispatch:
 
 permissions:
