@@ -221,11 +221,16 @@ class ApiIntegrationEngine:
         if schema_type == "object":
             props = schema.get("properties", {})
             if isinstance(props, Mapping):
-                result["properties"] = {
-                    str(name)[:80]: ApiIntegrationEngine._safe_schema(item)
-                    for name, item in list(props.items())[:100]
-                    if isinstance(name, str)
-                }
+                safe_properties: dict[str, Any] = {}
+                for name, item in list(props.items())[:100]:
+                    if not isinstance(name, str):
+                        continue
+                    if re.search(r"(secret|token|password|api[_-]?key|authorization|cookie)", name, re.I):
+                        raise OpenAPIDiscoveryError(
+                            "credential-like schema fields must be bound through a reviewed secret store"
+                        )
+                    safe_properties[name[:80]] = ApiIntegrationEngine._safe_schema(item)
+                result["properties"] = safe_properties
             required = schema.get("required", [])
             if isinstance(required, list):
                 result["required"] = [x for x in required[:100] if isinstance(x, str)]
@@ -312,11 +317,11 @@ class ApiIntegrationEngine:
                     if key in parameter_keys:
                         raise OpenAPIDiscoveryError("duplicate parameter declarations are not supported")
                     parameter_keys.add(key)
-                    if location == "header" and re.search(
+                    if re.search(
                         r"(authorization|cookie|token|api[_-]?key|secret|password)", pname, re.I
                     ):
                         raise OpenAPIDiscoveryError(
-                            "credential headers must be bound through a reviewed secret store, not tool arguments"
+                            "credential-like parameters must be bound through a reviewed secret store, not tool arguments"
                         )
                     if location == "path":
                         path_parameter_names.add(pname)
