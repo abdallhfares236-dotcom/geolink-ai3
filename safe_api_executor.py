@@ -68,6 +68,7 @@ class SafeApiExecutor:
         transport: Callable[..., Mapping[str, Any]] | None = None,
         timeout: float = 15.0,
         max_response_bytes: int = 256 * 1024,
+        require_governed_context: bool = True,
     ) -> None:
         if not callable(authorization_check) or not callable(approval_verifier):
             raise TypeError("trusted authorization and approval verifiers are required")
@@ -82,6 +83,9 @@ class SafeApiExecutor:
             raise TypeError("DNS resolver and transport must be callable")
         self.timeout = max(2.0, min(float(timeout), 30.0))
         self.max_response_bytes = max(1024, min(int(max_response_bytes), 1024 * 1024))
+        if not isinstance(require_governed_context, bool):
+            raise TypeError("require_governed_context must be boolean")
+        self.require_governed_context = require_governed_context
 
     @staticmethod
     def _resolve_dns(host: str, port: int) -> tuple[str, ...]:
@@ -200,7 +204,16 @@ class SafeApiExecutor:
         approval_id: str | None = None,
         governed_context: Any | None = None,
     ) -> dict[str, Any]:
-        if governed_context is not None:
+        if self.require_governed_context:
+            from tool_runtime import GovernedToolContext
+            if (not isinstance(governed_context, GovernedToolContext)
+                    or not governed_context.is_runtime_issued()
+                    or governed_context.tool_name != operation.operation_id):
+                raise ApiExecutionDenied("valid governed tool context is required")
+            actor_role = governed_context.actor_role
+            actor_id = governed_context.actor_id
+            approval_id = governed_context.approval_request_id
+        elif governed_context is not None:
             from tool_runtime import GovernedToolContext
             if (not isinstance(governed_context, GovernedToolContext)
                     or not governed_context.is_runtime_issued()

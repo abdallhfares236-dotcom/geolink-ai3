@@ -33,6 +33,7 @@ def make_executor(**changes):
         "approval_verifier": lambda op_id, args, approval_id, actor: True,
         "dns_resolver": lambda host, port: ("93.184.216.34",),
         "transport": transport,
+        "require_governed_context": False,
     }
     options.update(changes)
     return SafeApiExecutor(**options), captured
@@ -100,6 +101,7 @@ def test_executor_resolves_secret_only_from_server_side_reference():
         approval_verifier=lambda *args: True,
         dns_resolver=lambda host, port: ("93.184.216.34",),
         transport=lambda **kwargs: (captured.update(kwargs) or {"status": 200, "body": b'{}'}),
+        require_governed_context=False,
     )
     op = operation(secret_ref="vault/team/api", credential_header="Authorization")
     executor.execute(op, {"path_item_id": "1"}, actor_role="researcher", actor_id="actor")
