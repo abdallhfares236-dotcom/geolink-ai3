@@ -156,3 +156,39 @@ def test_tool_execution_engine_consumes_postgres_approval_before_live_handler():
     assert replay["ok"] is False
     assert replay["status"] == "approval_consumed"
     assert calls == ["approved-on-postgres"]
+
+
+def test_postgres_approval_store_finds_only_exact_live_requests():
+    url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    from postgres_approval_store import PostgreSQLApprovalStore
+
+    store = PostgreSQLApprovalStore(url)
+    requester = "requester-" + uuid.uuid4().hex[:12]
+    definition = {
+        "name": "safe_echo",
+        "permission": "execute_safe",
+        "requires_approval": True,
+        "idempotent": True,
+        "input_schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+    }
+    arguments = {"value": "exact"}
+    request = store.create_request(
+        tool_name="safe_echo", actor_role="general", requested_by=requester,
+        arguments=arguments, definition=definition, ttl_seconds=120,
+    )
+    lookup = {
+        "tool_name": "safe_echo", "actor_role": "general", "actor_id": requester,
+        "arguments": arguments, "definition": definition,
+    }
+    assert store.find_pending_request(**lookup) == request["request_id"]
+    assert store.find_approved_request(**lookup) is None
+    assert store.find_pending_request(**{**lookup, "arguments": {"value": "changed"}}) is None
+
+    assert store.decide(
+        request["request_id"], decision="approve", decided_by="reviewer-" + uuid.uuid4().hex[:8],
+        decided_role="admin",
+    )["ok"] is True
+    assert store.find_pending_request(**lookup) is None
+    assert store.find_approved_request(**lookup) == request["request_id"]
