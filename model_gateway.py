@@ -1,7 +1,7 @@
 import json
 import os
 from uuid import uuid4
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 from google import genai
 from google.genai import types
 
@@ -517,3 +517,329 @@ class ModelGateway:
             "attempts": attempts_limit if last else 0,
             "status_code": last.get("status_code"), "retryable": bool(last.get("retryable")),
         }
+
+    @staticmethod
+    def _agent_openai_messages(messages: List[AgentMessage]) -> List[dict[str, Any]]:
+        normalized: List[dict[str, Any]] = []
+        for message in messages:
+            if message.role == "tool":
+                normalized.append({
+                    "role": "tool",
+                    "tool_call_id": message.tool_call_id or "",
+                    "name": message.name or "",
+                    "content": message.content,
+                })
+                continue
+            item: dict[str, Any] = {"role": message.role, "content": message.content or None}
+            if message.role == "assistant" and message.tool_calls:
+                item["tool_calls"] = [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {
+                            "name": call.name,
+                            "arguments": json.dumps(dict(call.arguments), ensure_ascii=False, allow_nan=False),
+                        },
+                    }
+                    for call in message.tool_calls
+                ]
+            normalized.append(item)
+        return normalized
+
+    @staticmethod
+    def _agent_anthropic_messages(
+        messages: List[AgentMessage],
+    ) -> tuple[List[dict[str, Any]], str]:
+        normalized: List[dict[str, Any]] = []
+        system_parts: List[str] = []
+        pending_results: List[AgentMessage] = []
+
+        def flush_results() -> None:
+            if not pending_results:
+                return
+            normalized.append({
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": message.tool_call_id or "",
+                        "content": message.content,
+                        "is_error": bool(message.is_error),
+                    }
+                    for message in pending_results
+                ],
+            })
+            pending_results.clear()
+
+        for message in messages:
+            if message.role == "system":
+                if message.content:
+                    system_parts.append(message.content)
+                continue
+            if message.role == "tool":
+                pending_results.append(message)
+                continue
+            flush_results()
+            if message.role == "assistant":
+                if isinstance(message.provider_payload, list):
+                    content: Any = message.provider_payload
+                else:
+                    blocks: List[dict[str, Any]] = []
+                    if message.content:
+                        blocks.append({"type": "text", "text": message.content})
+                    for call in message.tool_calls:
+                        blocks.append({
+                            "type": "tool_use",
+                            "id": call.id,
+                            "name": call.name,
+                            "input": dict(call.arguments),
+                        })
+                    content = blocks or message.content
+            else:
+                content = message.content
+            normalized.append({"role": message.role, "content": content})
+        flush_results()
+        return normalized, "\n".join(system_parts)
+
+    @staticmethod
+    def _parse_openai_agent_turn(payload: dict[str, Any]) -> AgentModelTurn:
+        choices = payload.get("choices") or []
+        if not choices:
+            raise RuntimeError("Provider returned no completion choices.")
+        choice = choices[0]
+        message = choice.get("message") or {}
+        content_value = message.get("content")
+        if isinstance(content_value, str):
+            content = content_value
+        elif isinstance(content_value, list):
+            content = "".join(
+                str(item.get("text") or "")
+                for item in content_value if isinstance(item, dict)
+            )
+        else:
+            content = ""
+        calls: List[AgentToolCall] = []
+        for raw in message.get("tool_calls") or []:
+            function = raw.get("function") or {}
+            arguments_value = function.get("arguments") or "{}"
+            arguments = json.loads(arguments_value) if isinstance(arguments_value, str) else arguments_value
+            if not isinstance(arguments, dict):
+                raise RuntimeError("Provider returned invalid tool arguments.")
+            name = function.get("name")
+            call_id = raw.get("id")
+            if not isinstance(name, str) or not name or not isinstance(call_id, str) or not call_id:
+                raise RuntimeError("Provider returned an invalid tool-call identity.")
+            calls.append(AgentToolCall(call_id, name, arguments))
+        return AgentModelTurn(
+            content=content.strip(),
+            tool_calls=tuple(calls),
+            finish_reason=str(choice.get("finish_reason") or "") or None,
+            usage=ModelGateway._extract_usage("openai-compatible", payload),
+            provider_payload=message,
+        )
+
+    @staticmethod
+    def _parse_anthropic_agent_turn(payload: dict[str, Any]) -> AgentModelTurn:
+        blocks = payload.get("content") or []
+        content_parts: List[str] = []
+        calls: List[AgentToolCall] = []
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text":
+                content_parts.append(str(block.get("text") or ""))
+            elif block.get("type") == "tool_use":
+                arguments = block.get("input") or {}
+                if not isinstance(arguments, dict):
+                    raise RuntimeError("Anthropic returned invalid tool arguments.")
+                call_id, name = block.get("id"), block.get("name")
+                if not isinstance(call_id, str) or not call_id or not isinstance(name, str) or not name:
+                    raise RuntimeError("Anthropic returned an invalid tool-call identity.")
+                calls.append(AgentToolCall(call_id, name, arguments))
+        return AgentModelTurn(
+            content="\n".join(content_parts).strip(),
+            tool_calls=tuple(calls),
+            finish_reason=str(payload.get("stop_reason") or "") or None,
+            usage=ModelGateway._extract_usage("anthropic", payload),
+            provider_payload=blocks,
+        )
+
+    def generate_agent_step(
+        self,
+        *,
+        provider: str,
+        messages: List[AgentMessage],
+        tools: Optional[List[AgentToolSpec]] = None,
+        model_name: str | None = None,
+        system_prompt: str = "",
+        temperature: float = 0.2,
+        timeout: float | None = None,
+        explicitly_approved: bool = False,
+    ) -> AgentModelTurn:
+        """One provider-specific agent step; no retries or silent provider fallback."""
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        if not isinstance(provider, str):
+            raise ValueError("Agent provider is not supported.")
+        if not isinstance(messages, list) or not messages or len(messages) > 64:
+            raise ValueError("Agent conversation history is invalid or too long.")
+        valid_roles = {"system", "user", "assistant", "tool"}
+        if any(
+            not isinstance(item, AgentMessage)
+            or item.role not in valid_roles
+            or not isinstance(item.content, str)
+            for item in messages
+        ):
+            raise ValueError("Agent conversation messages are invalid.")
+        for item in messages:
+            if item.role == "tool" and (not item.name or not item.tool_call_id):
+                raise ValueError("Tool results must include a trusted tool name and call id.")
+            if len(item.tool_calls) > 32:
+                raise ValueError("Agent turn contains too many tool calls.")
+            for call in item.tool_calls:
+                if (not isinstance(call, AgentToolCall) or not call.id or not call.name
+                        or not isinstance(call.arguments, Mapping)):
+                    raise ValueError("Agent tool-call data is invalid.")
+        total_chars = sum(len(item.content) for item in messages)
+        if total_chars > 64000:
+            raise ValueError("Agent conversation history exceeds the size limit.")
+        if not isinstance(system_prompt, str) or len(system_prompt) > 16000:
+            raise ValueError("Agent system prompt is invalid or too large.")
+        selected = provider.strip().lower()
+        if selected in {"mock", "local", "offline"}:
+            last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
+            return AgentModelTurn(content=f"[MOCK:{selected}] {last_user}".strip())
+        if selected not in self.PROVIDER_DEFAULTS:
+            raise ValueError("Agent provider is not supported.")
+        if selected == "gemini":
+            raise ValueError("Use GeminiGateway for Gemini agent conversations.")
+
+        default_model, base_url = self.PROVIDER_DEFAULTS[selected]
+        model = (model_name or default_model).strip()
+        if not model or len(model) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in model):
+            raise ValueError("Agent model identifier is invalid.")
+        if not isinstance(explicitly_approved, bool):
+            raise ValueError("Explicit approval must be boolean.")
+        paid_providers = {"openai", "groq", "deepseek", "anthropic", "huggingface"}
+        if selected in paid_providers:
+            raise PermissionError(
+                "Paid agent inference is disabled until a verified budget guard "
+                "and enforceable project/run limits are integrated."
+            )
+        elif selected == "openrouter":
+            if not explicitly_approved or not model.endswith(":free") or model == "explicit-model:free":
+                raise PermissionError("OpenRouter agent calls require explicit approval and a named :free model.")
+        else:
+            raise ValueError("Provider is not enabled for agent tool calling.")
+
+        tool_specs = list(tools or [])
+        if len(tool_specs) > 32 or any(not isinstance(item, AgentToolSpec) for item in tool_specs):
+            raise ValueError("Agent tool catalog is invalid or too large.")
+        tool_names = [item.name for item in tool_specs]
+        if len(set(tool_names)) != len(tool_names):
+            raise ValueError("Agent tool names must be unique.")
+        for item in tool_specs:
+            if (not isinstance(item.name, str) or not item.name or len(item.name) > 64
+                    or not item.name[0].isalpha()
+                    or any(not (ch.isalnum() or ch == "_") for ch in item.name)):
+                raise ValueError("Agent tool name is invalid.")
+            if not isinstance(item.description, str) or len(item.description) > 500:
+                raise ValueError("Agent tool description is invalid.")
+            if not isinstance(item.input_schema, Mapping):
+                raise ValueError("Agent tool schema must be an object.")
+        tool_payloads = [
+            {
+                "name": item.name,
+                "description": item.description,
+                "parameters": dict(item.input_schema),
+            }
+            for item in tool_specs
+        ]
+
+        key = self._provider_key(selected, None)
+        if not key:
+            raise PermissionError("Provider credentials are not configured.")
+        safe_timeout = max(3.0, min(float(timeout if timeout is not None else self.default_timeout), 60.0))
+        model_name_for_error = model
+        if selected == "anthropic":
+            provider_messages, system_from_history = self._agent_anthropic_messages(messages)
+            system = "\n".join(part for part in (system_prompt, system_from_history) if part)
+            body: dict[str, Any] = {
+                "model": model,
+                "max_tokens": 2048,
+                "messages": provider_messages,
+                "temperature": max(0.0, min(float(temperature), 1.0)),
+            }
+            if system:
+                body["system"] = system
+            if tool_payloads:
+                body["tools"] = [
+                    {"name": item["name"], "description": item["description"],
+                     "input_schema": item["parameters"]}
+                    for item in tool_payloads
+                ]
+                body["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+            url = f"{base_url}/v1/messages"
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": key,
+                "anthropic-version": "2023-06-01",
+            }
+        else:
+            provider_messages = self._agent_openai_messages(messages)
+            if system_prompt:
+                provider_messages.insert(0, {"role": "system", "content": system_prompt})
+            body = {
+                "model": model,
+                "messages": provider_messages,
+                "temperature": max(0.0, min(float(temperature), 2.0)),
+                "max_tokens": 2048,
+                "parallel_tool_calls": False,
+            }
+            if tool_payloads:
+                body["tools"] = [
+                    {"type": "function", "function": item}
+                    for item in tool_payloads
+                ]
+                body["tool_choice"] = "auto"
+            url = f"{base_url}/v1/chat/completions"
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+
+        parsed_url = urllib.parse.urlparse(url)
+        allowed_host = urllib.parse.urlparse(base_url).hostname
+        if parsed_url.scheme != "https" or parsed_url.hostname != allowed_host:
+            raise PermissionError("Refused untrusted provider URL.")
+
+        request_bytes = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(request_bytes) > 256 * 1024:
+            raise ValueError("Agent request exceeds the configured size limit.")
+        request = urllib.request.Request(
+            url=url,
+            data=request_bytes,
+            headers=headers,
+            method="POST",
+        )
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, response_headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(_NoRedirect)
+        try:
+            with opener.open(request, timeout=safe_timeout) as response:
+                raw = response.read(self.max_response_bytes + 1)
+            if len(raw) > self.max_response_bytes:
+                raise RuntimeError("Provider response exceeded the configured size limit.")
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Provider returned HTTP {exc.code}.") from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise RuntimeError("Provider connection failed.") from None
+        except (ValueError, TypeError):
+            raise RuntimeError("Provider response could not be parsed.") from None
+
+        if selected == "anthropic":
+            return self._parse_anthropic_agent_turn(payload)
+        return self._parse_openai_agent_turn(payload)

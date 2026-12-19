@@ -24,6 +24,7 @@ on:
       - fix/workspace-file-read-boundary-v1
       - feature/reviewed-agent-tool-catalog-v1
       - feature/agent-model-protocol-v1
+      - feature/free-provider-agent-adapters-v1
   pull_request:
     branches:
       - main
@@ -40,6 +41,7 @@ on:
       - fix/safe-math-expression-evaluator-v1
       - fix/workspace-file-read-boundary-v1
       - feature/reviewed-agent-tool-catalog-v1
+      - feature/agent-model-protocol-v1
   workflow_dispatch:
 
 permissions:
