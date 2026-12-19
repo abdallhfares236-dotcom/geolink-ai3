@@ -35,6 +35,7 @@ on:
       - fix/agent-role-permission-enforcement-v1
       - fix/agent-tool-runtime-enforcement-v1
       - feature/app-governed-tool-runtime-wiring-v1
+      - fix/workspace-file-read-boundary-v1
   workflow_dispatch:
 
 permissions:
