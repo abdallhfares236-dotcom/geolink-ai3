@@ -20,6 +20,7 @@ _COMMANDS = {
     "/providers": "providers",
     "/ask-once": "ask-once",
     "/tools": "tools",
+    "/usage": "usage",
     "/jobs": "jobs",
     "/skills": "skills",
     "/approvals": "approvals",
