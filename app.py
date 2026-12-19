@@ -10,6 +10,7 @@ from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from agent_tool_catalog import build_agent_tool_runtime
 from tool_audit_backend_factory import create_tool_audit_store
+from approval_backend_factory import create_approval_store
 from upload_safety import safe_upload_destination, validate_upload_size
 from agent_gateway_factory import available_agent_models, create_agent_gateway, LOCAL_MODEL_LABEL
 from skill_registry import AGENT_ROLES, SkillRegistry
@@ -86,6 +87,7 @@ continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "s
 # until their secret, SSRF, approval, and budget adapters are reviewed.
 tool_registry, tool_execution_engine, base_tools = build_agent_tool_runtime(
     audit_store=create_tool_audit_store(os.environ),
+    approval_store=create_approval_store(os.environ),
 )
 api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
 
