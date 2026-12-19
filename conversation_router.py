@@ -22,6 +22,8 @@ _COMMANDS = {
     "/approvals": "approvals",
     "/audit": "audit",
     "/strategy": "strategy",
+    "/sandbox": "sandbox",
+    "/handoff": "handoff",
 }
 
 
@@ -34,7 +36,7 @@ def parse_chat_command(message: str) -> tuple[str, str] | None:
     command = _COMMANDS.get(head.lower())
     if command:
         return command, tail.strip()
-    if head.lower() in {"/team", "/background", "/long", "/run-job", "/resume-job"}:
+    if head.lower() in {"/team", "/background", "/long", "/run-job", "/resume-job", "/propose-skill", "/promote-skill"}:
         return head.lower()[1:], tail.strip()
     return "unknown", text
 
