@@ -259,7 +259,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     if command == "help":
         return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
             "/status حالة المؤسسة والطابور\n/jobs المهام الخلفية\n/skills المهارات\n"
-            "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n"
+            "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
             "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة", trace)
@@ -297,6 +297,49 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         return ("\n".join([f"- {e.get('status')} · {e.get('actor_role')} · "
             f"{e.get('action')} · {e.get('target', '-')}" for e in items]) or
             "سجل التدقيق فارغ حالياً.", trace)
+    if command == "sandbox":
+        staged = registry.list_staged_skills()
+        if not staged:
+            return ("لا توجد مهارات في بيئة الاختبار المعزولة.", trace)
+        return ("مهارات Sandbox:\n" + "\n".join([
+            f"- {item.get('name')} · اجتازت الاختبار: {bool(item.get('sandbox_passed'))} · "
+            f"طلب الموافقة: {item.get('approval_request_id') or 'لا يوجد'}"
+            for item in staged[:30]
+        ]), trace)
+    if command == "handoff":
+        return (continuity_store.build_handoff(), trace)
+    if command == "propose-skill":
+        parts = payload.split("||", 3)
+        if len(parts) != 4 or not all(part.strip() for part in parts):
+            return ("الصيغة: /propose-skill الاسم || اسم_الدالة || وصف المهارة || كود Python", trace)
+        skill_name, func_name, description, python_code = [part.strip() for part in parts]
+        result = evolution.propose_and_sandbox_skill(
+            skill_name=skill_name,
+            func_name=func_name,
+            python_code=python_code,
+            roles=[current_chat.get("role", "coder"), "tester"],
+            description=description,
+            rationale=description,
+            actor_role=current_chat.get("role", "coder"),
+        )
+        proposal = result.get("proposal") or result.get("staged_skill") or {}
+        if result.get("ok") and proposal.get("sandbox_passed"):
+            return (f"اجتازت المهارة {skill_name} بيئة الاختبار. تم إنشاء طلب مراجعة بشرية؛ لم تُعتمد تلقائياً.", trace)
+        return (f"لم تجتز المهارة الاختبار أو لم تُسجّل: {result.get('error') or proposal.get('error') or 'راجع تفاصيل السجل عبر /sandbox' }", trace)
+    if command == "promote-skill":
+        if not payload.strip():
+            return ("أرسل اسم المهارة بعد /promote-skill.", trace)
+        result = registry.promote_staged_skill(
+            payload.strip(),
+            actor_role=current_chat.get("role", "coder"),
+            require_human_approval=True,
+        )
+        if result.get("ok"):
+            return (f"تمت ترقية المهارة {payload.strip()} بعد تحقق مسار الموافقة.", trace)
+        request_id = result.get("approval_request_id") or result.get("request_id")
+        if request_id:
+            return (f"المهارة اجتازت الاختبار، وأُنشئ طلب موافقة بشرية {request_id}. لم تُفعّل بعد.", trace)
+        return (result.get("error") or "تعذرت ترقية المهارة.", trace)
     if command == "strategy":
         items = continuity_store.list_strategy()
         return ("\n".join([f"- {i.get('title')} · {i.get('status')} · "
