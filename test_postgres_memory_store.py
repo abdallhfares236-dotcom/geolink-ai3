@@ -14,8 +14,8 @@ def test_postgres_memory_store_load_save_and_domain_methods():
     assert result["ok"] is True and state["_storage_version"]==1
     loaded=store.load()
     assert loaded["projects"][0]["project_id"]=="project-1"
-    store.upsert_project({"project_id":"project-2","name":"Another project"})
-    assert any(p.get("project_id")=="project-2" for p in store.load()["projects"])
+    store.upsert_project("Another project","A shared project goal")
+    assert any(p.get("title")=="Another project" for p in store.load()["projects"])
     engine.dispose()
 
 def test_postgres_memory_store_rejects_stale_concurrent_snapshot():
