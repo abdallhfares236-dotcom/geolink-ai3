@@ -27,7 +27,7 @@ def test_paid_provider_is_denied_without_explicit_one_shot_approval():
     assert gateway.calls == []
 
 
-def test_paid_provider_uses_exactly_one_attempt_after_explicit_approval():
+def test_paid_provider_remains_blocked_even_with_one_shot_approval_without_budget_guard():
     gateway = FakeGateway()
     router = ConversationModelRouter(
         gateway=gateway, registry=ProviderRegistry({"OPENAI_API_KEY": "test-secret"})
@@ -35,11 +35,9 @@ def test_paid_provider_uses_exactly_one_attempt_after_explicit_approval():
     result = router.generate_once(
         provider="openai", prompt="hello", explicitly_approved=True
     )
-    assert result["ok"] is True
-    assert result["text"] == "safe answer"
-    assert len(gateway.calls) == 1
-    assert gateway.calls[0]["max_retries"] == 1
-    assert gateway.calls[0]["provider"] == "openai"
+    assert result["ok"] is False
+    assert "سقف تكلفة" in result["error"]
+    assert gateway.calls == []
 
 
 def test_openrouter_requires_explicit_free_model_and_approval():
@@ -104,17 +102,17 @@ def test_successful_call_records_usage_without_prompt_payload():
     gateway = FakeGateway()
     router = ConversationModelRouter(
         gateway=gateway,
-        registry=ProviderRegistry({"OPENAI_API_KEY": "test-secret"}),
+        registry=ProviderRegistry({}),
         usage_ledger=ledger,
     )
     result = router.generate_once(
-        provider="openai", prompt="private prompt", explicitly_approved=True
+        provider="mock", prompt="private prompt", explicitly_approved=False
     )
     assert result["ok"] is True
     assert result["usage_recorded"] is True
     assert len(ledger.events) == 1
     assert "private prompt" not in str(ledger.events[0])
-    assert ledger.events[0]["provider"] == "openai"
+    assert ledger.events[0]["provider"] == "mock"
 
 
 def test_capabilities_overview_is_a_chat_command():
