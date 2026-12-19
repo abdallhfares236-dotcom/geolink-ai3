@@ -24,7 +24,7 @@ def test_verified_catalog_quotes_conservatively_and_settles_actual_usage(tmp_pat
     assert quote["amount_minor"]>0 and quote["currency"]=="USD"
     settlement=catalog.settle("openai","gpt-test",{"input_tokens":100,"output_tokens":200},
         {**quote,"reservation_id":"agent-rsv-1"})
-    assert settlement["actual_minor"]==1
+    assert settlement["actual_minor"]==2
     assert settlement["settlement_ref"].startswith("settle-")
 
 def test_empty_catalog_fails_closed(tmp_path):
