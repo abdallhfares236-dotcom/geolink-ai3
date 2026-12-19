@@ -24,7 +24,7 @@ The administrator opens **إعدادات المحادثة**, enters the token in
 - `/approve-tool <request-id>` — approve a pending tool request.
 - `/reject-tool <request-id>` — reject a pending tool request.
 
-The app compares the token using constant-time comparison, removes the submitted token from Streamlit session state, and resolves the principal server-side. The approval service still checks authenticated status, a non-empty administrator subject and the admin role. Missing configuration, failed authentication or a backend error fails closed. No token or administrator secret is generated, stored in this repository, or changed by this PR.
+The app compares the token using constant-time comparison, removes the submitted token from Streamlit session state, resolves the principal server-side, and expires the administrator session after 15 minutes. Logout clears the authenticated session immediately. The approval service still checks authenticated status, a non-empty administrator subject and the admin role. Missing configuration, failed authentication or a backend error fails closed. No token or administrator secret is generated, stored in this repository, or changed by this PR.
 
 ## Deployment precautions
 
