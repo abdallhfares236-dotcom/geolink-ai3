@@ -267,7 +267,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
     if command == "help":
         return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
-            "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/jobs المهام الخلفية\n/skills المهارات\n"
+            "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/api-tools عمليات API المسجلة\n/openapi-preview || مواصفة OpenAPI JSON\n/jobs المهام الخلفية\n/skills المهارات\n"
             "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
@@ -300,8 +300,8 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         tools = api_integration.registry.list_tools()
         if not tools:
             return ("لا توجد عمليات OpenAPI مسجلة. استخدم /openapi-preview || ألصق مواصفة JSON.", trace)
-        return ("عقود API المسجلة (غير قابلة للتنفيذ حتى بناء موصل حي ومراجعته):\\n" +
-            "\\n".join([f"- {item.get('name')} · {item.get('permission')} · "
+        return ("عقود API المسجلة (غير قابلة للتنفيذ حتى بناء موصل حي ومراجعته):\n" +
+            "\n".join([f"- {item.get('name')} · {item.get('permission')} · "
             f"موافقة مطلوبة: {bool(item.get('requires_approval'))}"
             for item in tools[:100]]), trace)
     if command == "openapi-preview":
@@ -311,17 +311,17 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         except (json.JSONDecodeError, OpenAPIDiscoveryError, TypeError, ValueError) as exc:
             return (f"رُفضت مواصفة OpenAPI: {type(exc).__name__}: {str(exc)[:240]}", trace)
         return (f"اكتشاف OpenAPI ناجح: {report['operation_count']} عملية، "
-            f"الإصدار {report['openapi_version']}.\\n"
-            f"الأدوات: {', '.join(report['registered_tools'])}\\n"
+            f"الإصدار {report['openapi_version']}.\n"
+            f"الأدوات: {', '.join(report['registered_tools'])}\n"
             f"{report['notice']}", trace)
     if command == "usage":
         summary = usage_ledger.summary()
-        return (f"سجل استخدام النماذج:\\n- إجمالي الطلبات: {summary.get('calls', 0)}"
-            f"\\n- الطلبات الخارجية: {summary.get('live_calls', 0)}"
-            f"\\n- المحاكاة المحلية: {summary.get('mock_calls', 0)}"
-            f"\\n- رموز الإدخال: {summary.get('input_tokens') if summary.get('input_tokens') is not None else 'غير متاح'}"
-            f"\\n- رموز الإخراج: {summary.get('output_tokens') if summary.get('output_tokens') is not None else 'غير متاح'}"
-            f"\\n- التكلفة: {summary.get('known_estimated_cost') if summary.get('known_estimated_cost') is not None else 'غير معروفة؛ لا توجد أسعار موثقة'}", trace)
+        return (f"سجل استخدام النماذج:\n- إجمالي الطلبات: {summary.get('calls', 0)}"
+            f"\n- الطلبات الخارجية: {summary.get('live_calls', 0)}"
+            f"\n- المحاكاة المحلية: {summary.get('mock_calls', 0)}"
+            f"\n- رموز الإدخال: {summary.get('input_tokens') if summary.get('input_tokens') is not None else 'غير متاح'}"
+            f"\n- رموز الإخراج: {summary.get('output_tokens') if summary.get('output_tokens') is not None else 'غير متاح'}"
+            f"\n- التكلفة: {summary.get('known_estimated_cost') if summary.get('known_estimated_cost') is not None else 'غير معروفة؛ لا توجد أسعار موثقة'}", trace)
     if command == "tools":
         entries = []
         for tool in base_tools:
