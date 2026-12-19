@@ -254,7 +254,6 @@ with st.expander("إعدادات المحادثة", expanded=False):
         store.save_chat(current_chat)
     show_trace = st.toggle("إظهار تفاصيل التنفيذ", value=False)
 
-api_key_ready = False  # Paid Gemini inference remains fail-closed until enforceable budgets exist.
 no_gemini_mode = model_name.startswith("بدون Gemini")
 if no_gemini_mode:
     st.caption("الوضع المحلي نشط؛ لا يتم استدعاء نموذج خارجي.")
