@@ -50,3 +50,7 @@ def test_safe_math_expression_rejects_invalid_variables_and_non_finite_values():
 def test_safe_math_expression_rejects_oversized_or_overly_complex_input():
     assert evaluate_linear_expression("1" * 1025)["ok"] is False
     assert evaluate_linear_expression("+".join(["1"] * 70))["ok"] is False
+
+def test_safe_math_expression_rejects_excessive_parser_nesting():
+    result = evaluate_linear_expression("(" * 200 + "1" + ")" * 200)
+    assert result["ok"] is False

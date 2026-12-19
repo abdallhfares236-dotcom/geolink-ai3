@@ -170,7 +170,7 @@ def evaluate_linear_expression(expression: str, variables: Dict[str, float] | No
 
         result = evaluate(parsed)
         return {"ok": True, "expression": expression, "result": result}
-    except (SyntaxError, ArithmeticError, TypeError, ValueError, OverflowError):
+    except (SyntaxError, ArithmeticError, TypeError, ValueError, OverflowError, RecursionError):
         return {"ok": False, "error": "تعذر تقييم التعبير: صياغة أو عملية رقمية غير مسموحة."}
 
 
