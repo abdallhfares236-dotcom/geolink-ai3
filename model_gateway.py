@@ -64,7 +64,13 @@ class GeminiGateway:
             "thinking_config": types.ThinkingConfig(thinking_budget=thinking_budget),
         }
         if tools:
+            # The Google GenAI Python SDK automatically executes Python callables
+            # by default. Disable that behavior so every tool call returns to the
+            # agent loop and passes through ToolExecutionEngine authorization.
             config_kwargs["tools"] = tools
+            config_kwargs["automatic_function_calling"] = (
+                types.AutomaticFunctionCallingConfig(disable=True)
+            )
 
         return types.GenerateContentConfig(**config_kwargs)
 
