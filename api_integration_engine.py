@@ -7,6 +7,9 @@ handlers, store credentials, follow remote references, or invoke API endpoints.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
+from pathlib import Path
+import tempfile
 import json
 import re
 from typing import Any, Mapping
@@ -58,10 +61,78 @@ class ApiIntegrationEngine:
             and cls._plain_schema(left.input_schema) == cls._plain_schema(right.input_schema)
         )
 
-    def __init__(self, registry: ToolRegistry | None = None) -> None:
+    def __init__(self, registry: ToolRegistry | None = None,
+                 registry_path: str | Path | None = None) -> None:
         self.registry = registry if registry is not None else ToolRegistry()
         if not isinstance(self.registry, ToolRegistry):
             raise TypeError("registry must be a ToolRegistry")
+        self.registry_path = Path(registry_path) if registry_path is not None else None
+        if self.registry_path is not None:
+            self._load_registry()
+
+    def _load_registry(self) -> None:
+        assert self.registry_path is not None
+        if not self.registry_path.exists():
+            return
+        try:
+            raw = self.registry_path.read_bytes()
+            if len(raw) > 1024 * 1024:
+                raise OpenAPIDiscoveryError("persisted API registry exceeds 1 MiB")
+            payload = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            raise OpenAPIDiscoveryError("persisted API registry is unreadable or invalid") from None
+        if not isinstance(payload, Mapping) or payload.get("version") != 1:
+            raise OpenAPIDiscoveryError("persisted API registry version is unsupported")
+        items = payload.get("tools")
+        if not isinstance(items, list) or len(items) > 200:
+            raise OpenAPIDiscoveryError("persisted API registry tool list is invalid")
+        staged = ToolRegistry()
+        try:
+            for item in items:
+                if not isinstance(item, Mapping):
+                    raise ValueError("tool entry must be an object")
+                staged.register(ToolDefinition(
+                    name=item["name"], description=item["description"],
+                    input_schema=item["input_schema"], permission=item["permission"],
+                    requires_approval=item["requires_approval"], idempotent=item["idempotent"],
+                ))
+        except (KeyError, TypeError, ValueError):
+            raise OpenAPIDiscoveryError("persisted API registry contains an invalid tool contract") from None
+        for item in staged.list_tools():
+            self.registry.register(ToolDefinition(
+                name=item["name"], description=item["description"],
+                input_schema=item["input_schema"], permission=item["permission"],
+                requires_approval=item["requires_approval"], idempotent=item["idempotent"],
+            ))
+
+    def _persist_registry(self) -> None:
+        if self.registry_path is None:
+            return
+        self.registry_path.parent.mkdir(parents=True, exist_ok=True)
+        tools = [
+            {key: item[key] for key in (
+                "name", "description", "permission", "requires_approval",
+                "idempotent", "input_schema"
+            )}
+            for item in self.registry.list_tools()
+        ]
+        payload = json.dumps({"version": 1, "tools": tools}, ensure_ascii=False,
+                             allow_nan=False, sort_keys=True)
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self.registry_path.parent,
+                prefix=f".{self.registry_path.name}.", suffix=".tmp", delete=False
+            ) as handle:
+                temp_path = Path(handle.name)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, self.registry_path)
+        except OSError:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+            raise OpenAPIDiscoveryError("could not persist API tool contracts") from None
 
     @staticmethod
     def _resolve_ref(document: Mapping[str, Any], ref: str) -> Any:
@@ -304,9 +375,10 @@ class ApiIntegrationEngine:
             if self.registry.get(definition.name) is None:
                 self.registry.register(definition)
             registered.append(definition.name)
+        self._persist_registry()
         return {
             "ok": True, "openapi_version": version, "servers": list(servers),
             "operation_count": len(discovered), "registered_tools": registered,
             "executable": False,
-            "notice": "تم تسجيل عقود الأدوات فقط؛ لا توجد موصلات HTTP حية أو أسرار محفوظة.",
+            "notice": "تم حفظ عقود الأدوات محلياً؛ لا توجد موصلات HTTP حية أو أسرار محفوظة.",
         }
