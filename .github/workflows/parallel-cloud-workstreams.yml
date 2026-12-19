@@ -5,6 +5,7 @@ on:
     branches:
       - feature/postgres-tool-approval-store-v1
       - test/postgres-audit-real-integration-v1
+      - feature/postgres-usage-ledger-v2
   pull_request:
     branches:
       - feature/postgres-tool-approval-store-v1
@@ -68,7 +69,7 @@ jobs:
               test_evolver_branch_safety.py test_five_stages.py
               test_local_runtime_manager.py test_memory_store_integrity.py
               test_postgres_budget_ledger.py test_sqlite_memory_backend.py
-              test_usage_ledger.py test_api_integration_engine.py
+              test_usage_ledger.py test_postgres_usage_ledger.py test_api_integration_engine.py
               tests/test_institutional_continuity.py
     services:
       postgres:

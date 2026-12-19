@@ -21,7 +21,7 @@ from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
 from provider_registry import ProviderRegistry
 from conversation_model_router import ConversationModelRouter
-from usage_ledger import UsageLedger
+from usage_ledger_backend_factory import create_usage_ledger
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
 
 ROLE_LABELS = {
@@ -70,7 +70,7 @@ governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
 MODEL_OPTIONS = available_agent_models(os.environ, provider_registry)
-usage_ledger = UsageLedger(os.getenv("GEOLINK_USAGE_DB_PATH", "workspace_data/geolink_usage.sqlite3"))
+usage_ledger = create_usage_ledger(os.environ)
 conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
 api_integration = ApiIntegrationEngine(registry_path="workspace_data/api_tool_contracts.json")
 registry = SkillRegistry(
