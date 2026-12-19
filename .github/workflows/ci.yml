@@ -18,6 +18,7 @@ on:
       - feature/unified-chat-control-plane-v1
       - feature/chat-model-router-approval-v1
       - feature/provider-neutral-agent-runtime-v1
+      - fix/agent-role-permission-enforcement-v1
   pull_request:
     branches:
       - main
@@ -29,6 +30,7 @@ on:
       - test/cloud-multiprocess-planner-recovery-v1
       - feature/chat-model-router-approval-v1
       - feature/provider-neutral-agent-runtime-v1
+      - fix/agent-role-permission-enforcement-v1
   workflow_dispatch:
 
 permissions:
