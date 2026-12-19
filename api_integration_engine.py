@@ -236,6 +236,9 @@ class ApiIntegrationEngine:
                     if parameter.get("required") is True:
                         required.append(key)
                 placeholders = set(re.findall(r"{([^{}]+)}", path))
+                remainder = re.sub(r"{[^{}]+}", "", path)
+                if "{" in remainder or "}" in remainder:
+                    raise OpenAPIDiscoveryError("path template contains malformed braces")
                 if placeholders != path_parameter_names:
                     raise OpenAPIDiscoveryError("path template variables must match declared path parameters")
                 request_body = operation.get("requestBody")
