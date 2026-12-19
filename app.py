@@ -8,11 +8,11 @@ from agent_engine import GeoLinkAgentEngine
 from background_task_service import recent_background_jobs, submit_background_task
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
-from math_engine import MATH_TOOLS
+from agent_tool_catalog import build_agent_tool_runtime
 from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
-from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
+from tools import read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
@@ -78,7 +78,12 @@ evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = create_queue_from_environment(database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 
-base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
+# Only reviewed, bounded, non-billing tools are exposed to agent turns.
+# Database, arbitrary REST, and image-generation connectors remain unavailable
+# until their secret, SSRF, approval, and budget adapters are reviewed.
+tool_registry, tool_execution_engine, base_tools = build_agent_tool_runtime(
+    audit_db_path="workspace_data/geolink_tool_audit.sqlite3",
+)
 api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
 
 if "active_chat_id" not in st.session_state:
@@ -111,6 +116,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
             tools=base_tools,
             skill_registry=registry,
             governance=governance,
+            tool_execution_engine=tool_execution_engine,
             max_turns=8,
         )
         st.session_state.agent_chat_id = chat_id
