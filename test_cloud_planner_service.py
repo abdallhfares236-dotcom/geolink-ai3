@@ -448,5 +448,4 @@ def test_goal_intake_recovers_existing_sqlite_goal_after_queue_ack_crash(tmp_pat
     assert engine.get_goal(goal_id)["objective"] == encoded
     assert queue.get(request["id"])["status"] == "completed"
     assert len([job for job in queue.list_jobs() if job["task_type"] == "ai.task"]) == 1
-    queue.close()
     engine.close()
