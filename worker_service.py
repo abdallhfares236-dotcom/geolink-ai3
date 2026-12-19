@@ -359,6 +359,13 @@ def build_default_service(
                 "PostgreSQL provider approvals currently require a PostgreSQL queue and "
                 "the free-only OpenRouter worker; paid providers require the budgeted worker integration"
             )
+        if (
+            os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {"1", "true", "yes"}
+            or os.getenv("GEOLINK_ALLOW_FREE_CALLS", "").strip().lower() in {"1", "true", "yes"}
+        ):
+            raise ValueError(
+                "database-backed provider approvals are task-scoped; leave environment approval flags false"
+            )
         database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
         if not database_url:
             raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL provider approvals")
