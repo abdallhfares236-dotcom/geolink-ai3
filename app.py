@@ -30,7 +30,7 @@ ROLE_LABELS = {
 }
 
 TEAM_ROLES_DEFAULT = ["researcher", "coder", "ui_builder", "tester"]
-MODEL_OPTIONS = ["بدون Gemini (وضع محلي)", "gemini-3.5-flash-lite"]
+MODEL_OPTIONS = ["بدون Gemini (وضع محلي)"]
 
 st.set_page_config(
     page_title="GeoLink AI",
@@ -79,7 +79,7 @@ background_queue = create_queue_from_environment(database_path=os.getenv("GEOLIN
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
-api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
+api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
 
 if "active_chat_id" not in st.session_state:
     existing = store.list_chats()
@@ -261,7 +261,7 @@ if no_gemini_mode:
 elif api_key_ready:
     st.caption("بوابة Gemini متاحة.")
 else:
-    st.warning("لا يوجد GEMINI_API_KEY؛ يمكنك استخدام الوضع المحلي والأوامر المحلية.")
+    st.warning("الاستدلال الخارجي المدفوع مغلق افتراضياً لحماية الميزانية؛ الوضع المحلي والأوامر والأدوات غير المدفوعة متاحة.")
 
 def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
