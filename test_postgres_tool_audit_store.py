@@ -38,3 +38,34 @@ def test_audit_factory_selects_postgres_or_sqlite(tmp_path,monkeypatch):
 def test_audit_factory_fails_closed_for_explicit_postgres_without_url():
     with pytest.raises(RuntimeError,match="requires GEOLINK_DATABASE_URL"):
         create_tool_audit_store({"GEOLINK_AUDIT_BACKEND":"postgresql"})
+
+
+def test_postgres_audit_store_persists_concurrent_events_and_redacts_secrets():
+    import os, time, uuid
+    from concurrent.futures import ThreadPoolExecutor
+    url=os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    store=PostgreSQLToolAuditStore(url)
+    marker="audit-"+uuid.uuid4().hex
+    def write(index):
+        return store.record({"timestamp":time.time()+index/1000,
+            "actor_role":"general","tool":"safe_echo","status":"completed",
+            "details":{"run_marker":marker,"index":index,"api_token":"must-not-persist"}})
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        event_ids=list(pool.map(write,range(12)))
+    assert len(set(event_ids))==12
+    events=store.list_events(limit=500)
+    matching=[event for event in events if event["details"].get("run_marker")==marker]
+    assert len(matching)==12
+    assert {event["details"]["index"] for event in matching}==set(range(12))
+    assert all(event["tool"]=="safe_echo" and event["actor_role"]=="general" and event["status"]=="completed" for event in matching)
+    assert all(event["details"]["api_token"]=="[REDACTED]" for event in matching)
+    from sqlalchemy import text
+    with store.engine.begin() as connection:
+        event_id=connection.execute(text("""SELECT event_id FROM geolink_tool_audit_events
+            WHERE details_json::jsonb ->> 'run_marker'=:marker LIMIT 1"""),{"marker":marker}).scalar_one()
+    with pytest.raises(Exception,match="append-only"):
+        with store.engine.begin() as connection:
+            connection.execute(text("UPDATE geolink_tool_audit_events SET status='tampered' WHERE event_id=:id"),
+                               {"id":event_id})
