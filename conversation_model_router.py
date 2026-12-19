@@ -53,6 +53,16 @@ class ConversationModelRouter:
         selected = (provider or "").strip().lower() if isinstance(provider, str) else ""
         if selected not in self.supported_providers():
             return {"ok": False, "error": "مزود غير مدعوم في مسار المحادثة."}
+        capability = self.registry.get(selected)
+        if capability is not None and capability.billing_mode == "paid":
+            return {
+                "ok": False,
+                "error": (
+                    "الاستدلال المدفوع مغلق افتراضياً. لا يوجد حالياً كتالوج أسعار موثّق "
+                    "وسقف تكلفة قابل للفرض قبل الإرسال؛ لذلك لا تكفي موافقة الأمر وحدها."
+                ),
+                "provider": selected,
+            }
         try:
             capability = self.registry.select(
                 selected,
