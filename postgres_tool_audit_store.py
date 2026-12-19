@@ -41,6 +41,16 @@ class PostgreSQLToolAuditStore:
                 details_json TEXT NOT NULL)"""))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tool_audit_timestamp ON geolink_tool_audit_events(timestamp)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_tool_audit_tool ON geolink_tool_audit_events(tool,timestamp)"))
+            conn.execute(text("""CREATE OR REPLACE FUNCTION geolink_reject_tool_audit_mutation()
+                RETURNS trigger LANGUAGE plpgsql AS $
+                BEGIN
+                    RAISE EXCEPTION 'tool audit events are append-only';
+                END;
+                $"""))
+            conn.execute(text("DROP TRIGGER IF EXISTS trg_geolink_tool_audit_immutable ON geolink_tool_audit_events"))
+            conn.execute(text("""CREATE TRIGGER trg_geolink_tool_audit_immutable
+                BEFORE UPDATE OR DELETE ON geolink_tool_audit_events
+                FOR EACH ROW EXECUTE FUNCTION geolink_reject_tool_audit_mutation()"""))
 
     def record(self,event:Mapping[str,Any])->str:
         if not isinstance(event,Mapping):raise TypeError("event must be a mapping")
