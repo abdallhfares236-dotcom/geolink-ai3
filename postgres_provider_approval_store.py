@@ -53,8 +53,13 @@ class PostgreSQLProviderApprovalStore:
                     reason VARCHAR(500) NOT NULL DEFAULT '',
                     created_at DOUBLE PRECISION NOT NULL,
                     expires_at DOUBLE PRECISION NOT NULL,
-                    revoked_at DOUBLE PRECISION
+                    revoked_at DOUBLE PRECISION,
+                    revoked_by VARCHAR(120)
                 )
+            """))
+            connection.execute(text("""
+                ALTER TABLE geolink_provider_approvals
+                ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
             """))
             connection.execute(text("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
@@ -186,9 +191,9 @@ class PostgreSQLProviderApprovalStore:
             ).scalar_one())
             result = connection.execute(text("""
                 UPDATE geolink_provider_approvals
-                SET status='revoked', revoked_at=:now, reason=:reason
+                SET status='revoked', revoked_at=:now, revoked_by=:by, reason=:reason
                 WHERE approval_id=:approval AND status='approved'
-            """), {"now": now, "reason": f"revoked_by={revoked_by}; {reason}"[:500],
+            """), {"now": now, "by": revoked_by, "reason": reason,
                    "approval": approval_id})
             return result.rowcount == 1
 
