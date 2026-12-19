@@ -1,0 +1,23 @@
+from pathlib import Path
+
+
+def test_scheduled_free_model_worker_is_explicitly_opt_in_and_fail_closed():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert 'cron: "*/15 * * * *"' in workflow
+    assert 'vars.GEOLINK_ENABLE_FREE_MODEL_WORKER' in workflow
+    assert 'secrets.GEOLINK_DATABASE_URL' in workflow
+    assert 'secrets.OPENROUTER_API_KEY' in workflow
+    assert 'GEOLINK_WORKER_PROVIDER: openrouter' in workflow
+    assert 'GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql' in workflow
+    assert 'GEOLINK_ALLOW_FREE_CALLS: "false"' in workflow
+    assert 'GEOLINK_ALLOW_PAID_CALLS: "false"' in workflow
+    assert 'GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "false"' in workflow
+    assert "steps.config.outputs.configured == 'true'" in workflow
+
+
+def test_scheduled_free_model_worker_uses_bounded_sessions():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert '--max-tasks "$MAX_TASKS"' in workflow
+    assert '--max-runtime-seconds "$MAX_RUNTIME_SECONDS"' in workflow
+    assert 'default: "5"' in workflow
+    assert 'default: "300"' in workflow
