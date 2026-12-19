@@ -9,7 +9,7 @@ from background_task_service import recent_background_jobs, submit_background_ta
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from agent_tool_catalog import build_agent_tool_runtime
-from upload_safety import safe_upload_destination
+from upload_safety import safe_upload_destination, validate_upload_size
 from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
@@ -517,9 +517,10 @@ if uploaded_file is not None:
     tmp_dir = Path(tempfile.gettempdir()) / "geolink_uploads"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     try:
+        validate_upload_size(uploaded_file.size)
         saved_tmp = safe_upload_destination(uploaded_file.name, tmp_dir)
-    except ValueError:
-        st.error("اسم الملف أو امتداده غير صالح؛ لم يتم حفظ المرفق.")
+    except ValueError as exc:
+        st.error(f"لم يتم حفظ المرفق: {str(exc)}")
     else:
         saved_tmp.write_bytes(uploaded_file.getvalue())
         temp_file_path = str(saved_tmp)

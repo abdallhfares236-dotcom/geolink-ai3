@@ -28,3 +28,15 @@ def test_upload_destination_rejects_unsupported_or_missing_extension(tmp_path):
             pass
         else:
             raise AssertionError(f"invalid upload name accepted: {name!r}")
+
+def test_upload_size_is_bounded_before_file_write():
+    from upload_safety import validate_upload_size
+
+    validate_upload_size(5 * 1024 * 1024)
+    for size in (-1, 5 * 1024 * 1024 + 1, True, "100"):
+        try:
+            validate_upload_size(size)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid upload size accepted: {size!r}")

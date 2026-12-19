@@ -20,3 +20,9 @@ def safe_upload_destination(filename: str, upload_dir: str | Path) -> Path:
     if target.parent != root:
         raise ValueError("upload destination escaped the upload root")
     return target
+
+def validate_upload_size(size_bytes: int, max_bytes: int = 5 * 1024 * 1024) -> None:
+    """Reject invalid or oversized uploads before reading their full content."""
+    if (isinstance(size_bytes, bool) or not isinstance(size_bytes, int)
+            or size_bytes < 0 or size_bytes > max_bytes):
+        raise ValueError("حجم المرفق غير صالح أو يتجاوز الحد المسموح (5 MiB)")
