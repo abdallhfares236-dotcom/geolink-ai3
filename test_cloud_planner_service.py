@@ -185,7 +185,7 @@ def test_goal_request_processor_recovers_existing_goal_without_recent_list_scan(
 
     existing = {
         "goal_id": "goal-already-persisted",
-        "objective": "Create a durable service",
+        "objective": encode_goal("goal-already-persisted", "Create a durable service", ["Prepare", "Verify"]),
         "status": "queued",
         "revision": 1,
         "steps": [{"step_id": "step_01"}, {"step_id": "step_02"}],
