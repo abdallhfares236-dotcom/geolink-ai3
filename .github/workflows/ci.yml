@@ -30,6 +30,7 @@ on:
       - feature/verified-model-pricing-quotes-v1
       - test/unified-agent-provider-tool-e2e-v1
       - feature/postgres-budget-ledger-factory-v1
+      - feature/postgres-tool-audit-store-v1
   pull_request:
     branches:
       - main
@@ -52,6 +53,7 @@ on:
       - feature/unified-chat-free-provider-routing-v1
       - feature/verified-model-pricing-quotes-v1
       - test/unified-agent-provider-tool-e2e-v1
+      - feature/postgres-tool-audit-store-v1
   workflow_dispatch:
 
 permissions:

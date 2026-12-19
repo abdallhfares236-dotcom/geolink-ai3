@@ -15,6 +15,7 @@ from tools import read_tabular_or_json_file
 
 def build_agent_tool_runtime(
     audit_db_path: str = "workspace_data/geolink_tool_audit.sqlite3",
+    *, audit_store: Any | None = None,
 ) -> tuple[ToolRegistry, ToolExecutionEngine, list[Any]]:
     """Build the allowlisted live runtime; unsafe connectors are intentionally omitted."""
     registry = ToolRegistry()
@@ -103,7 +104,7 @@ def build_agent_tool_runtime(
     for definition in definitions:
         registry.register(definition, handler=handlers[definition.name])
 
-    audit_store = ToolAuditStore(audit_db_path)
+    audit_store = audit_store if audit_store is not None else ToolAuditStore(audit_db_path)
     executor = ToolExecutionEngine(
         registry,
         mode="live",
