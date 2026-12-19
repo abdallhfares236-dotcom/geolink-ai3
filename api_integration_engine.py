@@ -142,6 +142,11 @@ class ApiIntegrationEngine:
                 temp_path.unlink(missing_ok=True)
             raise OpenAPIDiscoveryError("could not persist API tool contracts") from None
 
+    def list_tools(self) -> list[dict[str, Any]]:
+        """Return only OpenAPI-discovered contracts, not built-in runtime tools."""
+        return [item for item in self.registry.list_tools()
+                if item["name"] in self._api_tool_names]
+
     @staticmethod
     def _resolve_ref(document: Mapping[str, Any], ref: str) -> Any:
         if not isinstance(ref, str) or not ref.startswith("#/"):

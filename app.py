@@ -362,7 +362,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             details += f"\n{result['notice']}"
         return (f"{result['text']}\n\n— {details}", trace)
     if command == "api-tools":
-        tools = api_integration.registry.list_tools()
+        tools = api_integration.list_tools()
         if not tools:
             return ("لا توجد عمليات OpenAPI مسجلة. استخدم /openapi-preview || ألصق مواصفة JSON.", trace)
         return ("عقود API المسجلة (غير قابلة للتنفيذ حتى بناء موصل حي ومراجعته):\n" +

@@ -288,3 +288,23 @@ def test_shared_registry_persists_only_discovered_api_contracts(tmp_path):
     restored = ApiIntegrationEngine(registry=restarted, registry_path=path)
     assert restarted.get("builtin.safe") is not None
     assert restarted.get("inventory_lookup") is not None
+
+
+def test_shared_registry_list_tools_excludes_builtin_tools(tmp_path):
+    from api_integration_engine import ApiIntegrationEngine
+    from tool_runtime import ToolDefinition, ToolRegistry
+    registry = ToolRegistry()
+    registry.register(ToolDefinition(
+        name="builtin.safe", description="Built in",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        permission="execute_safe", requires_approval=False, idempotent=True,
+    ))
+    engine = ApiIntegrationEngine(registry=registry, registry_path=tmp_path / "api.json")
+    engine.preview_and_register({
+        "openapi": "3.0.3",
+        "paths": {"/items": {"get": {
+            "operationId": "inventory_list",
+            "responses": {"200": {"description": "ok"}},
+        }}},
+    })
+    assert [item["name"] for item in engine.list_tools()] == ["inventory_list"]
