@@ -291,5 +291,4 @@ def test_get_goal_includes_persisted_objective_for_replay_validation(tmp_path):
 
     assert state["goal_id"] == "goal_replay_objective"
     assert state["objective"] == objective
-    queue.close()
     engine.close()
