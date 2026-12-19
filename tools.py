@@ -101,16 +101,31 @@ def query_sql_database(db_url: str, sql_query: str, max_rows: int = 100) -> Dict
 
 
 def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, Any]:
-    """يقرأ ملف CSV أو JSON أو TXT أو صورة ويعيد ملخصاً أو مسار الصورة."""
+    """Read a bounded CSV/JSON/TXT/image file from an explicitly allowed workspace root."""
     if not file_path or not isinstance(file_path, str):
         return {"ok": False, "error": "مسار الملف file_path مطلوب."}
 
-    path = Path(file_path.strip())
-    if not path.exists() or not path.is_file():
-        return {"ok": False, "error": f"الملف غير موجود: {file_path}"}
+    # Resolve the final target before checking containment so symlinks cannot
+    # escape an approved workspace directory.
+    raw_roots = os.getenv("GEOLINK_ALLOWED_FILE_ROOTS", "").strip()
+    if raw_roots:
+        configured_roots = [item.strip() for item in raw_roots.split(os.pathsep) if item.strip()]
+    else:
+        configured_roots = ["workspace_data", str(Path(os.getenv("TMPDIR", "/tmp")) / "geolink_uploads")]
+    try:
+        allowed_roots = [Path(item).expanduser().resolve() for item in configured_roots]
+        path = Path(file_path.strip()).expanduser().resolve(strict=True)
+        if not path.is_file() or not any(path == root or root in path.parents for root in allowed_roots):
+            return {"ok": False, "error": "مسار الملف خارج مجلدات العمل المصرح بها."}
+        if path.stat().st_size > 5 * 1024 * 1024:
+            return {"ok": False, "error": "حجم الملف يتجاوز الحد المسموح (5 MiB)."}
+    except (OSError, RuntimeError, ValueError):
+        return {"ok": False, "error": "تعذر الوصول إلى الملف ضمن حدود مساحة العمل."}
 
     safe_limit = max(1, min(int(max_rows or 100), 500))
     suffix = path.suffix.lower()
+    if suffix not in {".csv", ".json", ".txt", ".png", ".jpg", ".jpeg", ".webp"}:
+        return {"ok": False, "error": "نوع الملف غير مدعوم."}
 
     if suffix in (".png", ".jpg", ".jpeg", ".webp"):
         return {
@@ -122,14 +137,14 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
 
     try:
         if suffix == ".csv":
-            df = pd.read_csv(path)
-            records = df.head(safe_limit).to_dict(orient="records")
+            df = pd.read_csv(path, nrows=safe_limit)
             return {
                 "ok": True,
                 "format": "csv",
-                "total_rows": int(len(df)),
+                "total_rows": None,
                 "columns": [str(c) for c in df.columns],
-                "sample_rows": records,
+                "sample_rows": df.to_dict(orient="records"),
+                "truncated": True,
             }
         if suffix == ".json":
             raw_text = path.read_text(encoding="utf-8")
@@ -160,7 +175,7 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
             "preview": content[:4000],
         }
     except Exception as exc:
-        return {"ok": False, "error": f"تعذر قراءة الملف: {exc}"}
+        return {"ok": False, "error": f"تعذر قراءة الملف ({type(exc).__name__})."}
 
 
 def call_rest_api(
