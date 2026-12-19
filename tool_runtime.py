@@ -6,7 +6,7 @@ live handlers must be trusted, reviewed functions with their own resource limits
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 import hashlib
 import json
@@ -44,6 +44,29 @@ def _thaw_schema(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_thaw_schema(item) for item in value]
     return value
+
+
+_GOVERNED_CONTEXT_TOKEN = object()
+
+
+@dataclass(frozen=True)
+class GovernedToolContext:
+    """Unforgeable-in-normal-app-flow proof that ToolExecutionEngine authorized a handler call."""
+    tool_name: str
+    actor_role: str
+    actor_id: str | None
+    approval_request_id: str | None
+    approval_consumed: bool
+    _issuer: Any = field(repr=False, compare=False)
+
+    @classmethod
+    def _issue(cls, *, tool_name: str, actor_role: str, actor_id: str | None,
+               approval_request_id: str | None, approval_consumed: bool) -> "GovernedToolContext":
+        return cls(tool_name, actor_role, actor_id, approval_request_id,
+                   approval_consumed, _GOVERNED_CONTEXT_TOKEN)
+
+    def is_runtime_issued(self) -> bool:
+        return self._issuer is _GOVERNED_CONTEXT_TOKEN
 
 
 @dataclass(frozen=True)
@@ -132,6 +155,17 @@ class ToolRegistry:
             idempotent=definition.idempotent,
         )
         self._tools[definition.name] = RegisteredTool(frozen_definition, handler)
+
+    def attach_handler(self, name: str, handler: Callable[..., Any]) -> None:
+        """Attach a reviewed handler to an existing declarative contract exactly once."""
+        if not isinstance(name, str) or not callable(handler):
+            raise TypeError("tool name and callable handler are required")
+        existing = self._tools.get(name)
+        if existing is None:
+            raise KeyError("tool contract is not registered")
+        if existing.handler is not None:
+            raise ValueError("tool already has a handler")
+        self._tools[name] = RegisteredTool(existing.definition, handler)
 
     def get(self, name: str) -> Optional[RegisteredTool]:
         return self._tools.get(name)
@@ -366,6 +400,9 @@ class ToolExecutionEngine:
         if not isinstance(approved, bool):
             return {"ok": False, "status": "invalid", "error": "قيمة الموافقة يجب أن تكون منطقية صريحة."}
         args = arguments if arguments is not None else {}
+        if not isinstance(args, dict) or "_geolink_context" in args:
+            return {"ok": False, "status": "invalid",
+                    "error": "reserved execution context cannot be supplied as tool arguments."}
         try:
             registered = self.router.resolve(tool_name)
         except KeyError:
@@ -427,6 +464,7 @@ class ToolExecutionEngine:
             return {"ok": False, "status": "audit_unavailable",
                     "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
 
+        approval_consumed = False
         if definition.requires_approval:
             from approval_store import ApprovalStore
             decision = self.approval_store.consume(
@@ -440,10 +478,19 @@ class ToolExecutionEngine:
                 self._record(actor_role, tool_name, "approval_denied", {"reason": decision.get("status", "denied")})
                 return {"ok": False, "status": "approval_" + str(decision.get("status", "denied")),
                         "error": "الموافقة غير صالحة لهذه العملية أو سبق استخدامها."}
+            approval_consumed = True
 
         started = time.monotonic()
         try:
-            result_value = registered.handler(**args)
+            if getattr(registered.handler, "__geolink_context_aware__", False):
+                context = GovernedToolContext._issue(
+                    tool_name=tool_name, actor_role=actor_role, actor_id=actor_id,
+                    approval_request_id=approval_request_id,
+                    approval_consumed=approval_consumed,
+                )
+                result_value = registered.handler(**args, _geolink_context=context)
+            else:
+                result_value = registered.handler(**args)
         except Exception as exc:
             self._record(actor_role, tool_name, "failed", {"exception_type": type(exc).__name__})
             return {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة."}

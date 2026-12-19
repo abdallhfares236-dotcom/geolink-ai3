@@ -28,6 +28,7 @@ on:
       - feature/agent-inference-budget-guard-v1
       - feature/unified-chat-free-provider-routing-v1
       - feature/safe-api-execution-transport-v1
+      - feature/governed-api-tool-handler-bridge-v1
   pull_request:
     branches:
       - main
