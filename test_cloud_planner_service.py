@@ -195,3 +195,81 @@ def test_goal_request_processor_fails_invalid_payload_without_retry():
     result=process_goal_requests(queue,Engine(),worker_id="planner-test")
     assert result == {"claimed":1,"created":0,"failed":1}
     assert queue.failed[0][1]["retryable"] is False
+
+
+def test_free_model_planner_builds_valid_dependency_dag_without_tools():
+    import json
+    from types import SimpleNamespace
+    from cloud_planner_service import select_goal_plan, encode_goal, build_goal_steps
+    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+
+    model_plan = {"steps":[
+        {"id":"research","objective":"Research requirements","depends_on":[]},
+        {"id":"implement","objective":"Implement the agreed design","depends_on":["research"]},
+        {"id":"verify","objective":"Verify the implementation","depends_on":["implement"]},
+    ]}
+    class FakeGateway:
+        def generate_agent_step(self, messages, tools, mode):
+            assert [message.role for message in messages] == ["system", "user"]
+            assert tools == ()
+            assert mode == "تخطيط ومهام طويلة"
+            return SimpleNamespace(content=json.dumps(model_plan), tool_calls=())
+    def factory(selection, *, environ):
+        assert selection == OPENROUTER_FREE_PREFIX + "vendor/model:free"
+        return FakeGateway()
+
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":OPENROUTER_FREE_PREFIX+"vendor/model:free"},
+        gateway_factory=factory,
+    )
+    assert strategy == "openrouter_free"
+    encoded = encode_goal("goal_model_01", "Build a verified service", steps, planner_strategy=strategy)
+    plan = build_goal_steps(encoded, {"revision":1})
+    assert [step.step_id for step in plan] == ["research","implement","verify"]
+    assert [step.depends_on for step in plan] == [(),("research",),("implement",)]
+    assert all(step.payload["task_request"]["metadata"]["planner_strategy"] == "openrouter_free" for step in plan)
+
+
+def test_planner_rejects_paid_model_selection_and_falls_back_without_calling_factory():
+    from cloud_planner_service import select_goal_plan
+    called = []
+    def forbidden_factory(*args, **kwargs):
+        called.append(True)
+        raise AssertionError("paid planner provider must never be invoked")
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":"مدفوع بموافقة وميزانية — openai:gpt-test"},
+        gateway_factory=forbidden_factory,
+    )
+    assert strategy == "deterministic"
+    assert len(steps) == 3
+    assert called == []
+
+
+def test_invalid_free_model_plan_falls_back_to_deterministic_plan():
+    from types import SimpleNamespace
+    from cloud_planner_service import select_goal_plan
+    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    class FakeGateway:
+        def generate_agent_step(self, *args, **kwargs):
+            return SimpleNamespace(
+                content='{"steps":[{"id":"later","objective":"Bad dependency","depends_on":["missing"]}]}',
+                tool_calls=(),
+            )
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":OPENROUTER_FREE_PREFIX+"vendor/model:free"},
+        gateway_factory=lambda *args, **kwargs: FakeGateway(),
+    )
+    assert strategy == "deterministic_fallback"
+    assert len(steps) == 3
+
+
+def test_goal_dag_rejects_forward_or_unknown_dependencies():
+    from cloud_planner_service import encode_goal
+    with pytest.raises(ValueError, match="earlier steps"):
+        encode_goal("goal_dag_bad", "Bad DAG", [
+            {"id":"first","objective":"First","depends_on":["second"]},
+            {"id":"second","objective":"Second","depends_on":[]},
+        ])
