@@ -265,6 +265,32 @@ else:
 
 def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
+    if command == "capabilities":
+        providers = provider_registry.list_capabilities()
+        provider_lines = [
+            f"- {item.provider_id}: {'مهيأ' if provider_registry.is_configured(item.provider_id) else 'غير مهيأ'}"
+            for item in providers
+        ]
+        tool_names = [
+            getattr(item, "__name__", type(item).__name__) for item in base_tools
+        ]
+        api_items = api_integration.registry.list_tools()
+        skill_items = registry.list_skills()
+        jobs = background_queue.list_jobs(limit=100)
+        job_counts = {
+            state: sum(1 for job in jobs if job.get("status") == state)
+            for state in ("queued", "running", "completed", "failed")
+        }
+        sections = [
+            "منظومة GeoLink المتاحة من مربع المحادثة:",
+            "النماذج ومزودوها:\\n" + "\\n".join(provider_lines),
+            "الأدوات الأساسية:\\n" + (", ".join(tool_names) if tool_names else "لا توجد أدوات مسجلة"),
+            f"عقود API المكتشفة: {len(api_items)} (توصيف فقط؛ لا تنفيذ حي حتى بناء موصل آمن)",
+            f"مهارات المؤسسة: {len(skill_items)} · أدوار الوكلاء: {', '.join(AGENT_ROLES)}",
+            f"الطابور: انتظار {job_counts['queued']} · تنفيذ {job_counts['running']} · مكتمل {job_counts['completed']} · فشل {job_counts['failed']}",
+            "للتنفيذ: اكتب هدفك مباشرة؛ أو استخدم /team و/background و/ask-once حسب نوع المهمة والموافقة المطلوبة."
+        ]
+        return ("\\n\\n".join(sections), trace)
     if command == "help":
         return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
             "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/api-tools عمليات API المسجلة\n/openapi-preview || مواصفة OpenAPI JSON\n/jobs المهام الخلفية\n/skills المهارات\n"
