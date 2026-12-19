@@ -124,7 +124,7 @@ class SafeApiExecutor:
                 or operation.path_template.startswith("//") or "?" in operation.path_template
                 or "#" in operation.path_template or "\\\\" in operation.path_template):
             raise ApiExecutionDenied("API path template is invalid")
-        if re.search(r"(^|/)\\.\\.?(/|$)", operation.path_template):
+        if re.search(r"(^|/)\.\.?(/|$)", operation.path_template):
             raise ApiExecutionDenied("API path traversal is not permitted")
         for group in (operation.path_parameters, operation.query_parameters, operation.header_parameters):
             if len(set(group)) != len(group) or any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", x) for x in group):
@@ -205,6 +205,9 @@ class SafeApiExecutor:
             if f"path_{name}" not in arguments:
                 raise ApiExecutionDenied("required API path parameter is missing")
         path = operation.path_template
+        placeholders = set(re.findall(r"{([^{}]+)}", path))
+        if placeholders != set(operation.path_parameters):
+            raise ApiExecutionDenied("path placeholders must match reviewed path parameters")
         for name in operation.path_parameters:
             value = self._encode_scalar(arguments[f"path_{name}"])
             path = path.replace("{" + name + "}", quote(value, safe=""))
@@ -225,14 +228,14 @@ class SafeApiExecutor:
             key = f"header_{name}"
             if key in arguments:
                 value = arguments[key]
-                if not isinstance(value, str) or "\\r" in value or "\\n" in value or len(value) > 1024:
+                if not isinstance(value, str) or "\r" in value or "\n" in value or len(value) > 1024:
                     raise ApiExecutionDenied("API header value is invalid")
-                headers[name] = value
+                headers["-".join(part.capitalize() for part in name.split("-"))] = value
         if operation.secret_ref:
             if self.credential_resolver is None:
                 raise ApiExecutionDenied("secret store is unavailable")
             secret = self.credential_resolver(operation.secret_ref)
-            if not isinstance(secret, str) or not secret or len(secret) > 8192 or "\\r" in secret or "\\n" in secret:
+            if not isinstance(secret, str) or not secret or len(secret) > 8192 or "\r" in secret or "\n" in secret:
                 raise ApiExecutionDenied("secret store returned an invalid credential")
             headers[operation.credential_header] = secret
         body = None
