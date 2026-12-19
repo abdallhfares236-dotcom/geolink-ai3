@@ -103,3 +103,33 @@ def test_agent_trace_redacts_secret_fields_recursively():
         "api_key": "[REDACTED]",
         "nested": {"access_token": "[REDACTED]", "label": "visible"},
     }
+
+def test_ui_builder_role_has_explicit_change_permission():
+    tool, calls = callable_tool_calls()
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="demo.safe",
+            description="UI change tool",
+            input_schema={
+                "type": "object",
+                "properties": {"message": {"type": "string", "maxLength": 40}},
+                "required": ["message"],
+                "additionalProperties": False,
+            },
+            permission="propose_change",
+        ),
+        handler=tool,
+    )
+    runtime = ToolExecutionEngine(registry, mode="live")
+    engine = GeoLinkAgentEngine(
+        gateway=NeverGateway(), tools=[tool], tool_execution_engine=runtime,
+    )
+
+    result, ok = engine._execute_tool_call(
+        "demo.safe", {"message": "update layout"}, tool, "ui_builder",
+    )
+
+    assert ok is True
+    assert result["status"] == "completed"
+    assert calls == ["update layout"]
