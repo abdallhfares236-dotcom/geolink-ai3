@@ -8,9 +8,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Callable
 
-from approval_store import ApprovalStore
-
-
 _STORE_METHODS = (
     "create_request",
     "decide",
