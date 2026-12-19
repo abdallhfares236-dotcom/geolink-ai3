@@ -31,7 +31,7 @@ class PostgreSQLGeoLinkMemoryStore(GeoLinkMemoryStore):
             initial=self._default_state()
             conn.execute(text("""INSERT INTO geolink_memory_state(state_id,version,payload_json,updated_at)
                 VALUES(1,0,:payload,:updated) ON CONFLICT(state_id) DO NOTHING"""),
-                {"payload":json.dumps(initial,ensure_ascii=False,indent=2,allow_nan=False)+"\\n",
+                {"payload":json.dumps(initial,ensure_ascii=False,indent=2,allow_nan=False)+"\n",
                  "updated":initial.get("updated_at",_utc_now_iso())})
 
     def _write_snapshot(self,state:dict[str,Any],*,force:bool=False)->int:
