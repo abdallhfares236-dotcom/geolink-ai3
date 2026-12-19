@@ -1,9 +1,6 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
-  push:
-    branches:
-      - feature/phone-to-cloud-runtime-v1
   workflow_dispatch:
     inputs:
       goal_id:
