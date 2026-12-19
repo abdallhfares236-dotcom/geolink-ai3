@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hmac
 import re
+import time
 from collections.abc import Mapping
 
 _ADMIN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$")
@@ -18,11 +19,21 @@ def verify_admin_token(candidate: object, configured_token: object) -> bool:
     return hmac.compare_digest(candidate.encode("utf-8"), configured_token.encode("utf-8"))
 
 
-def approval_principal_from_session(session: Mapping[str, object], admin_id: object) -> dict[str, object]:
-    """Return an admin principal only after the server-side token callback authenticated it."""
+def approval_principal_from_session(
+    session: Mapping[str, object], admin_id: object, *,
+    now: float | None = None, max_age_seconds: int = 900,
+) -> dict[str, object]:
+    """Return a short-lived admin principal only after server-side token authentication."""
     if session.get("geolink_admin_authenticated") is not True:
         return {"authenticated": False}
     if not isinstance(admin_id, str) or not _ADMIN_ID.fullmatch(admin_id):
+        return {"authenticated": False}
+    authenticated_at = session.get("geolink_admin_authenticated_at")
+    if isinstance(authenticated_at, bool) or not isinstance(authenticated_at, (int, float)):
+        return {"authenticated": False}
+    current = float(now if now is not None else time.time())
+    if (not 1 <= max_age_seconds <= 3600 or authenticated_at > current
+            or current - authenticated_at > max_age_seconds):
         return {"authenticated": False}
     return {"authenticated": True, "subject": admin_id, "role": "admin"}
 
