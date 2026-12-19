@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   bounded-queue-worker:
+    name: Explicitly enabled mock-only queue worker
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -41,10 +42,14 @@ jobs:
         id: config
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_ALLOW_MOCK_CLOUD_TASKS: ${{ vars.GEOLINK_ALLOW_MOCK_CLOUD_TASKS }}
         run: |
           if [[ -z "${GEOLINK_DATABASE_URL}" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::GEOLINK_DATABASE_URL is not configured; this scheduled worker safely skipped."
+          elif [[ "${GEOLINK_ALLOW_MOCK_CLOUD_TASKS,,}" != "true" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Mock execution is disabled. Set repository variable GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true only for a dedicated mock/test queue; real production tasks must use a governed model worker."
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
@@ -72,6 +77,7 @@ jobs:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           GEOLINK_WORKER_ID: github-actions-worker
           GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
+          # This workflow is mock-only; it must never be treated as a production model worker.
           GEOLINK_WORKER_PROVIDER: mock
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_FREE_CALLS: "false"
