@@ -28,6 +28,11 @@ class PostgreSQLGeoLinkMemoryStore(GeoLinkMemoryStore):
             conn.execute(text("""CREATE TABLE IF NOT EXISTS geolink_memory_state(
                 state_id SMALLINT PRIMARY KEY CHECK(state_id=1),
                 version BIGINT NOT NULL,payload_json TEXT NOT NULL,updated_at VARCHAR(64) NOT NULL)"""))
+            initial=self._default_state()
+            conn.execute(text("""INSERT INTO geolink_memory_state(state_id,version,payload_json,updated_at)
+                VALUES(1,0,:payload,:updated) ON CONFLICT(state_id) DO NOTHING"""),
+                {"payload":json.dumps(initial,ensure_ascii=False,indent=2,allow_nan=False)+"\\n",
+                 "updated":initial.get("updated_at",_utc_now_iso())})
 
     def _write_snapshot(self,state:dict[str,Any],*,force:bool=False)->int:
         normalized=self._normalize_state(state)
