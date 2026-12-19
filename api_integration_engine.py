@@ -100,7 +100,11 @@ class ApiIntegrationEngine:
                 raise OpenAPIDiscoveryError("server URL must not contain credentials, query, or fragment")
             if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
                 raise OpenAPIDiscoveryError("API servers must use HTTPS; HTTP is allowed only for loopback")
-            if not host or parsed.port is not None and not 1 <= parsed.port <= 65535:
+            try:
+                port = parsed.port
+            except ValueError:
+                raise OpenAPIDiscoveryError("server URL port is invalid") from None
+            if not host or port is not None and not 1 <= port <= 65535:
                 raise OpenAPIDiscoveryError("server URL is invalid")
             normalized.append(raw.rstrip("/"))
         return tuple(normalized)
@@ -172,6 +176,7 @@ class ApiIntegrationEngine:
             path_item = self._resolve_local_refs(raw_path_item, document)
             if not isinstance(path_item, Mapping):
                 raise OpenAPIDiscoveryError("path item must be an object")
+            self._validate_servers(path_item.get("servers"))
             common_parameters = path_item.get("parameters", [])
             if not isinstance(common_parameters, list):
                 raise OpenAPIDiscoveryError("path parameters must be an array")
@@ -182,6 +187,7 @@ class ApiIntegrationEngine:
                 operation = self._resolve_local_refs(raw_operation, document)
                 if not isinstance(operation, Mapping):
                     raise OpenAPIDiscoveryError("operation must be an object")
+                self._validate_servers(operation.get("servers"))
                 operation_id = operation.get("operationId", "")
                 if operation_id and (not isinstance(operation_id, str) or len(operation_id) > 120):
                     raise OpenAPIDiscoveryError("operationId is invalid")
@@ -200,6 +206,8 @@ class ApiIntegrationEngine:
                         raise OpenAPIDiscoveryError("only path, query, and header parameters are supported")
                     key = f"{location}_{pname}"
                     properties[key] = self._safe_schema(parameter.get("schema", {}))
+                    if location == "path" and parameter.get("required") is not True:
+                        raise OpenAPIDiscoveryError("path parameters must be required")
                     if parameter.get("required") is True:
                         required.append(key)
                 request_body = operation.get("requestBody")
