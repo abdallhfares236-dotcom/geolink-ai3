@@ -144,6 +144,7 @@ def test_replan_reissues_only_failed_and_blocked_tasks_and_preserves_completed_p
 
 def test_goal_request_processor_creates_goal_and_completes_queue_lease():
     from cloud_planner_service import process_goal_requests
+    from continuous_planning import PlanningError
 
     class Queue:
         def __init__(self):
@@ -164,7 +165,7 @@ def test_goal_request_processor_creates_goal_and_completes_queue_lease():
 
     class Engine:
         def __init__(self): self.created=[]
-        def list_goals(self, *, include_completed, limit): return []
+        def get_goal(self, goal_id): raise PlanningError("goal was not found")
         def create_goal(self, goal_id, encoded, team_id, builder):
             self.created.append((goal_id, encoded, team_id, builder))
             return {"goal_id":goal_id,"status":"queued","revision":1,"steps":[1,2,3]}
@@ -177,6 +178,72 @@ def test_goal_request_processor_creates_goal_and_completes_queue_lease():
     assert queue.completed[0][3] == "lease-1"
     assert queue.completed[0][2]["step_count"] == 3
     assert queue.failed == []
+
+
+def test_goal_request_processor_recovers_existing_goal_without_recent_list_scan():
+    from cloud_planner_service import process_goal_requests
+
+    existing = {
+        "goal_id": "goal-already-persisted",
+        "objective": "Create a durable service",
+        "status": "queued",
+        "revision": 1,
+        "steps": [{"step_id": "step_01"}, {"step_id": "step_02"}],
+    }
+
+    class Queue:
+        def __init__(self): self.claimed = False; self.completed = []; self.failed = []
+        def claim_next(self, worker_id, *, lease_seconds, task_types):
+            if self.claimed: return None
+            self.claimed = True
+            return {"id": "request-replayed", "lease_token": "lease-replayed",
+                    "payload": {"goal_id": existing["goal_id"], "objective": existing["objective"]}}
+        def complete(self, job_id, worker_id, result, *, lease_token):
+            self.completed.append((job_id, result, lease_token))
+        def fail(self, *args, **kwargs): self.failed.append((args, kwargs))
+
+    class Engine:
+        def __init__(self): self.created = []
+        def get_goal(self, goal_id):
+            assert goal_id == existing["goal_id"]
+            return dict(existing)
+        def list_goals(self, **kwargs):
+            raise AssertionError("recovery must not depend on the bounded recent-goals page")
+        def create_goal(self, *args, **kwargs):
+            self.created.append((args, kwargs))
+            raise AssertionError("an already-persisted goal must not be recreated")
+
+    queue, engine = Queue(), Engine()
+    result = process_goal_requests(queue, engine, worker_id="planner-recovery-test")
+    assert result == {"claimed": 1, "created": 1, "failed": 0}
+    assert engine.created == []
+    assert queue.completed[0][0] == "request-replayed"
+    assert queue.completed[0][1]["goal_id"] == existing["goal_id"]
+    assert queue.completed[0][1]["step_count"] == 2
+    assert queue.failed == []
+
+
+def test_goal_request_processor_does_not_treat_planning_store_errors_as_missing_goal():
+    from cloud_planner_service import process_goal_requests
+    from continuous_planning import PlanningError
+
+    class Queue:
+        def __init__(self): self.claimed = False; self.failed = []
+        def claim_next(self, *args, **kwargs):
+            if self.claimed: return None
+            self.claimed = True
+            return {"id": "request-store-error", "lease_token": "lease-store-error",
+                    "payload": {"goal_id": "goal-store-error", "objective": "Create a durable service"}}
+        def complete(self, *args, **kwargs): raise AssertionError("store errors must not complete")
+        def fail(self, *args, **kwargs): self.failed.append((args, kwargs))
+
+    class Engine:
+        def get_goal(self, goal_id): raise PlanningError("active plan revision is missing")
+
+    queue = Queue()
+    result = process_goal_requests(queue, Engine(), worker_id="planner-recovery-test")
+    assert result == {"claimed": 1, "created": 0, "failed": 1}
+    assert queue.failed[0][1]["retryable"] is True
 
 
 def test_goal_request_processor_fails_invalid_payload_without_retry():
@@ -195,3 +262,101 @@ def test_goal_request_processor_fails_invalid_payload_without_retry():
     result=process_goal_requests(queue,Engine(),worker_id="planner-test")
     assert result == {"claimed":1,"created":0,"failed":1}
     assert queue.failed[0][1]["retryable"] is False
+
+
+def test_free_model_planner_builds_valid_dependency_dag_without_tools():
+    import json
+    from types import SimpleNamespace
+    from cloud_planner_service import select_goal_plan, encode_goal, build_goal_steps
+    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+
+    model_plan = {"steps":[
+        {"id":"research","objective":"Research requirements","depends_on":[]},
+        {"id":"implement","objective":"Implement the agreed design","depends_on":["research"]},
+        {"id":"verify","objective":"Verify the implementation","depends_on":["implement"]},
+    ]}
+    class FakeGateway:
+        def generate_agent_step(self, messages, tools, mode):
+            assert [message.role for message in messages] == ["system", "user"]
+            assert tools == ()
+            assert mode == "تخطيط ومهام طويلة"
+            return SimpleNamespace(content=json.dumps(model_plan), tool_calls=())
+    def factory(selection, *, environ):
+        assert selection == OPENROUTER_FREE_PREFIX + "vendor/model:free"
+        return FakeGateway()
+
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":OPENROUTER_FREE_PREFIX+"vendor/model:free"},
+        gateway_factory=factory,
+    )
+    assert strategy == "openrouter_free"
+    encoded = encode_goal("goal_model_01", "Build a verified service", steps, planner_strategy=strategy)
+    plan = build_goal_steps(encoded, {"revision":1})
+    assert [step.step_id for step in plan] == ["research","implement","verify"]
+    assert [step.depends_on for step in plan] == [(),("research",),("implement",)]
+    assert all(step.payload["task_request"]["metadata"]["planner_strategy"] == "openrouter_free" for step in plan)
+
+
+def test_planner_rejects_paid_model_selection_and_falls_back_without_calling_factory():
+    from cloud_planner_service import select_goal_plan
+    called = []
+    def forbidden_factory(*args, **kwargs):
+        called.append(True)
+        raise AssertionError("paid planner provider must never be invoked")
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":"مدفوع بموافقة وميزانية — openai:gpt-test"},
+        gateway_factory=forbidden_factory,
+    )
+    assert strategy == "deterministic"
+    assert len(steps) == 3
+    assert called == []
+
+
+def test_invalid_free_model_plan_falls_back_to_deterministic_plan():
+    from types import SimpleNamespace
+    from cloud_planner_service import select_goal_plan
+    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    class FakeGateway:
+        def generate_agent_step(self, *args, **kwargs):
+            return SimpleNamespace(
+                content='{"steps":[{"id":"later","objective":"Bad dependency","depends_on":["missing"]}]}',
+                tool_calls=(),
+            )
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":OPENROUTER_FREE_PREFIX+"vendor/model:free"},
+        gateway_factory=lambda *args, **kwargs: FakeGateway(),
+    )
+    assert strategy == "deterministic_fallback"
+    assert len(steps) == 3
+
+
+def test_goal_dag_rejects_forward_or_unknown_dependencies():
+    from cloud_planner_service import encode_goal
+    with pytest.raises(ValueError, match="earlier steps"):
+        encode_goal("goal_dag_bad", "Bad DAG", [
+            {"id":"first","objective":"First","depends_on":["second"]},
+            {"id":"second","objective":"Second","depends_on":[]},
+        ])
+
+
+def test_oversized_free_model_plan_falls_back_before_persistence():
+    import json
+    from types import SimpleNamespace
+    from cloud_planner_service import select_goal_plan
+    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    oversized = {"steps":[
+        {"id":f"step{i}","objective":"x"*900,"depends_on":[]} for i in range(1,6)
+    ]}
+    class FakeGateway:
+        def generate_agent_step(self,*args,**kwargs):
+            return SimpleNamespace(content=json.dumps(oversized),tool_calls=())
+    steps,strategy=select_goal_plan(
+        "Build a verified service",
+        environ={"GEOLINK_PLANNER_MODEL":OPENROUTER_FREE_PREFIX+"vendor/model:free"},
+        gateway_factory=lambda *args,**kwargs:FakeGateway(),
+    )
+    assert strategy == "deterministic_fallback"
+    assert len(steps) == 3

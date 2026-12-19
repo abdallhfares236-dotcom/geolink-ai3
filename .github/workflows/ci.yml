@@ -38,6 +38,7 @@ on:
       - feature/postgres-institutional-continuity-v1
       - integration/cloud-governed-api-agent-v1
       - feature/chat-goal-planner-intake-v1
+      - feature/free-model-goal-planner-v1
   pull_request:
     branches:
       - main
@@ -67,6 +68,7 @@ on:
       - feature/postgres-institutional-continuity-v1
       - integration/cloud-governed-api-agent-v1
       - feature/chat-goal-planner-intake-v1
+      - feature/free-model-goal-planner-v1
   workflow_dispatch:
 
 permissions:
