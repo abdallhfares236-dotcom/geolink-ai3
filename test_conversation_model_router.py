@@ -86,3 +86,8 @@ def test_one_shot_chat_command_preserves_provider_model_and_prompt():
         "ask-once", "openrouter meta-llama/model:free || حلل هذا الهدف"
     )
     assert classify_request(message).lane == "command"
+
+
+def test_tools_catalog_is_a_local_chat_command():
+    assert parse_chat_command('/tools') == ('tools', '')
+    assert classify_request('/tools').lane == 'command'
