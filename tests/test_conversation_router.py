@@ -48,3 +48,11 @@ def test_skill_workflow_commands_keep_payload():
 def test_provider_status_is_a_local_chat_command():
     assert parse_chat_command('/providers') == ('providers', '')
     assert classify_request('/providers').lane == 'command'
+
+
+def test_explanatory_team_question_stays_in_conversation_lane():
+    assert classify_request("ما هو فريق الوكلاء وكيف يعمل؟").lane == "agent"
+
+
+def test_background_phrase_without_execution_intent_stays_in_conversation_lane():
+    assert classify_request("اشرح لي معنى المهام التي تعمل في الخلفية").lane == "agent"
