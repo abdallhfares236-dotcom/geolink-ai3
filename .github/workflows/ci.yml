@@ -33,6 +33,7 @@ on:
       - feature/postgres-tool-audit-store-v1
       - feature/postgres-tool-approval-store-v1
       - fix/postgres-approval-service-contract-v1
+      - feat/unified-chat-human-tool-approval-v1
       - test/postgres-audit-real-integration-v1
   pull_request:
     branches:
@@ -60,6 +61,7 @@ on:
       - feature/postgres-tool-audit-store-v1
       - feature/postgres-tool-approval-store-v1
       - fix/postgres-approval-service-contract-v1
+      - feat/unified-chat-human-tool-approval-v1
   workflow_dispatch:
 
 permissions:
