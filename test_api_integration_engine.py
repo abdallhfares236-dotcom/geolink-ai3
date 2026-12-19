@@ -145,10 +145,10 @@ def test_openapi_rejects_operation_level_authentication_requirements():
 
 def test_openapi_rejects_credentials_as_plain_header_arguments():
     spec = valid_spec()
-    spec["paths"]["/items/{item_id}"]["get"].setdefault("parameters", []).append({
+    spec["paths"]["/items/{item_id}"]["get"]["parameters"] = [{
         "name": "Authorization", "in": "header", "required": True,
         "schema": {"type": "string"}
-    })
+    }]
     with pytest.raises(OpenAPIDiscoveryError, match="secret store"):
         ApiIntegrationEngine().preview_and_register(spec)
 
