@@ -19,6 +19,7 @@ class PlanningService:
         *,
         interval_seconds: float = 10.0,
         max_goals_per_cycle: int = 20,
+        before_cycle: Callable[[], Any] | None = None,
     ) -> None:
         if not callable(getattr(engine, "advance_all", None)):
             raise TypeError("engine must expose advance_all")
@@ -36,6 +37,9 @@ class PlanningService:
         self.builder = builder
         self.interval_seconds = float(interval_seconds)
         self.max_goals_per_cycle = max_goals_per_cycle
+        if before_cycle is not None and not callable(before_cycle):
+            raise TypeError("before_cycle must be callable or None")
+        self.before_cycle = before_cycle
         self._stop_event = threading.Event()
 
     def request_stop(self) -> None:
@@ -56,6 +60,11 @@ class PlanningService:
         cycles = processed = completed = blocked = errors = 0
         self._stop_event.clear()
         while not self._stop_event.is_set():
+            if self.before_cycle is not None:
+                try:
+                    self.before_cycle()
+                except Exception:
+                    errors += 1
             try:
                 outcome = self.engine.advance_all(
                     self.builder, max_goals=self.max_goals_per_cycle

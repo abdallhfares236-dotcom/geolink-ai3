@@ -112,3 +112,86 @@ def test_postgres_cloud_planner_dispatches_and_advances_a_multistep_goal(monkeyp
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin.dispose()
+
+
+def test_goal_decomposer_builds_three_bounded_steps_when_no_explicit_steps():
+    from cloud_planner_service import decompose_goal
+    steps = decompose_goal("Build a reliable cloud runtime")
+    assert len(steps) == 3
+    assert all(1 <= len(item) <= 1000 for item in steps)
+    assert "Build a reliable cloud runtime" in steps[0]
+    encoded = encode_goal("goal_auto_01", "Build a reliable cloud runtime", None)
+    assert len(build_goal_steps(encoded, {"revision": 1})) == 3
+
+
+def test_replan_reissues_only_failed_and_blocked_tasks_and_preserves_completed_payload():
+    encoded = encode_goal("goal_replan_01", "Build a verified service", ["Analyze", "Implement", "Verify"])
+    original = build_goal_steps(encoded, {"revision": 1})
+    previous = [
+        {"step_id": step.step_id, "worker_id": step.worker_id, "task_type": step.task_type,
+         "payload": step.payload, "depends_on": list(step.depends_on),
+         "status": ["completed", "failed", "blocked"][i]}
+        for i, step in enumerate(original)
+    ]
+    revised = build_goal_steps(encoded, {
+        "revision": 2, "replan_reason": "worker timeout", "previous_steps": previous,
+    })
+    assert revised[0].payload == original[0].payload
+    assert revised[1].payload["task_request"]["task_id"] != original[1].payload["task_request"]["task_id"]
+    assert "worker timeout" in revised[1].payload["task_request"]["objective"]
+    assert revised[2].payload["task_request"]["task_id"] != original[2].payload["task_request"]["task_id"]
+
+
+def test_goal_request_processor_creates_goal_and_completes_queue_lease():
+    from cloud_planner_service import process_goal_requests
+
+    class Queue:
+        def __init__(self):
+            self.claimed = False
+            self.completed = []
+            self.failed = []
+        def claim_next(self, worker_id, *, lease_seconds, task_types):
+            assert task_types == ("planner.goal.request",)
+            if self.claimed:
+                return None
+            self.claimed = True
+            return {"id":"request-1","lease_token":"lease-1",
+                    "payload":{"goal_id":"goal-request-1","objective":"Create a durable service"}}
+        def complete(self, job_id, worker_id, result, *, lease_token):
+            self.completed.append((job_id,worker_id,result,lease_token))
+        def fail(self, *args, **kwargs):
+            self.failed.append((args,kwargs))
+
+    class Engine:
+        def __init__(self): self.created=[]
+        def list_goals(self, *, include_completed, limit): return []
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            self.created.append((goal_id, encoded, team_id, builder))
+            return {"goal_id":goal_id,"status":"queued","revision":1,"steps":[1,2,3]}
+
+    queue, engine = Queue(), Engine()
+    result = process_goal_requests(queue, engine, worker_id="planner-test")
+    assert result == {"claimed":1,"created":1,"failed":0}
+    assert len(engine.created) == 1
+    assert queue.completed[0][0] == "request-1"
+    assert queue.completed[0][3] == "lease-1"
+    assert queue.completed[0][2]["step_count"] == 3
+    assert queue.failed == []
+
+
+def test_goal_request_processor_fails_invalid_payload_without_retry():
+    from cloud_planner_service import process_goal_requests
+    class Queue:
+        def __init__(self): self.failed=[]
+        def claim_next(self,*args,**kwargs):
+            if hasattr(self,"done"): return None
+            self.done=True
+            return {"id":"request-2","lease_token":"lease-2","payload":{"goal_id":"","objective":"bad"}}
+        def complete(self,*args,**kwargs): raise AssertionError("invalid request must not complete")
+        def fail(self,*args,**kwargs): self.failed.append((args,kwargs))
+    class Engine:
+        def list_goals(self,**kwargs): return []
+    queue=Queue()
+    result=process_goal_requests(queue,Engine(),worker_id="planner-test")
+    assert result == {"claimed":1,"created":0,"failed":1}
+    assert queue.failed[0][1]["retryable"] is False

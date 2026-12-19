@@ -265,3 +265,17 @@ def test_concurrent_dispatch_calls_are_serialized_per_engine_instance(tmp_path):
 
     assert max_active == 1
     assert all(result["goal_id"] == "goal_threaded" for result in results)
+
+
+def test_replan_builder_receives_full_previous_step_payloads(tmp_path):
+    queue, engine = _engine(tmp_path)
+    engine.create_goal("goal_context", "Build a durable service", "core_team", _builder)
+    captured = {}
+    def builder(objective, context):
+        captured.update(context)
+        return _builder(objective, context)
+    engine.replan("goal_context", builder, reason="recover after a blocked worker")
+    assert len(captured["previous_steps"]) == 2
+    assert captured["previous_steps"][0]["step_id"] == "step_a"
+    assert captured["previous_steps"][0]["payload"]["objective"] == "Build a durable service"
+    assert captured["replan_reason"] == "recover after a blocked worker"

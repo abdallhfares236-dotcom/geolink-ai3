@@ -25,6 +25,7 @@ _COMMANDS = {
     "/api-tools": "api-tools",
     "/openapi-preview": "openapi-preview",
     "/jobs": "jobs",
+    "/goal": "goal",
     "/skills": "skills",
     "/approvals": "approvals",
     "/audit": "audit",

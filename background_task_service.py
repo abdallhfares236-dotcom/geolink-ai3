@@ -53,6 +53,40 @@ def submit_background_task(
     )
 
 
+def submit_background_goal(
+    queue: QueueBackend,
+    objective: str,
+    *,
+    chat_id: str,
+    mode: str = "متكيف",
+    role: str = "general",
+) -> dict[str, Any]:
+    """Submit a durable multi-step goal for the PostgreSQL cloud planner."""
+    dialect = getattr(getattr(getattr(queue, "engine", None), "dialect", None), "name", None)
+    if dialect != "postgresql":
+        raise ValueError("التخطيط المستمر يتطلب طابور PostgreSQL مشتركاً مع خدمة المخطط السحابية.")
+    if not isinstance(objective, str) or not objective.strip() or len(objective.strip()) > 2000:
+        raise ValueError("اكتب هدفاً غير فارغ لا يتجاوز 2000 حرف.")
+    objective = objective.strip()
+    if _SECRET_ASSIGNMENT.search(objective):
+        raise ValueError("يبدو أن النص يحتوي على بيانات اعتماد؛ احذفها قبل إرسال الهدف.")
+    if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 120:
+        raise ValueError("chat_id must be a trusted server-generated identifier")
+    if not isinstance(mode, str) or not mode.strip() or len(mode) > 80:
+        raise ValueError("mode must be a non-empty string of at most 80 characters")
+    if not isinstance(role, str) or not role.strip() or len(role) > 40:
+        raise ValueError("role must be a non-empty string of at most 40 characters")
+    goal_id = uuid4().hex
+    payload = {
+        "goal_id": goal_id, "objective": objective, "chat_id": chat_id,
+        "mode": mode, "role": role, "source": "unified_chat",
+    }
+    return queue.enqueue(
+        "planner.goal.request", payload,
+        idempotency_key=f"chat-goal:{goal_id}", max_attempts=3,
+    )
+
+
 def recent_background_jobs(queue: QueueBackend, limit: int = 10) -> list[dict[str, Any]]:
     """Return a compact, display-safe view of recent model jobs."""
     if not callable(getattr(queue, "list_jobs", None)):
@@ -60,14 +94,19 @@ def recent_background_jobs(queue: QueueBackend, limit: int = 10) -> list[dict[st
     safe_limit = max(1, min(int(limit), 50))
     selected = []
     for job in queue.list_jobs(limit=500):
-        if job.get("task_type") != "ai.task":
+        task_type = job.get("task_type")
+        if task_type not in {"ai.task", "planner.goal.request"}:
             continue
         payload = job.get("payload") or {}
-        request = payload.get("task_request") if isinstance(payload, dict) else {}
-        request = request if isinstance(request, dict) else {}
+        if task_type == "planner.goal.request":
+            request = payload if isinstance(payload, dict) else {}
+        else:
+            request = payload.get("task_request") if isinstance(payload, dict) else {}
+            request = request if isinstance(request, dict) else {}
         result = job.get("result") if isinstance(job.get("result"), dict) else {}
         selected.append({
             "id": job.get("id"),
+            "kind": "goal" if task_type == "planner.goal.request" else "task",
             "status": job.get("status"),
             "created_at": job.get("created_at"),
             "updated_at": job.get("updated_at"),

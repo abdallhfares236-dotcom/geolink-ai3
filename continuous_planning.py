@@ -413,9 +413,17 @@ class ContinuousPlanningEngine:
         completed = {x["step_id"] for x in old_state["steps"] if x["status"] == "completed"}
         new_revision = old_revision + 1
         run_id = f"{goal_id}-r{new_revision}"
+        state_by_id = {x["step_id"]: x for x in old_state["steps"]}
         context = {"revision": new_revision, "previous_revision": old_revision,
                    "previous_status": {x["step_id"]: x["status"] for x in old_state["steps"]},
-                   "verified_completed_step_ids": sorted(completed), "replan_reason": reason.strip()}
+                   "verified_completed_step_ids": sorted(completed), "replan_reason": reason.strip(),
+                   "previous_steps": [
+                       {"step_id": step.step_id, "worker_id": step.worker_id,
+                        "task_type": step.task_type, "payload": step.payload,
+                        "depends_on": list(step.depends_on),
+                        "status": state_by_id.get(step.step_id, {}).get("status", "pending")}
+                       for step in old_plan.steps
+                   ]}
         try:
             proposed = tuple(builder(goal["objective"], context))
             plan = self.manager.create_plan(goal["team_id"], run_id, proposed)
