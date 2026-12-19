@@ -406,3 +406,47 @@ def test_planner_cli_returns_nonzero_when_a_cycle_reports_errors(monkeypatch):
     monkeypatch.setattr(planner, "PlanningService", Service)
     monkeypatch.setattr(planner.signal, "signal", lambda *args: None)
     assert planner.main(["run", "--max-cycles", "1"]) == 1
+
+
+
+def test_goal_intake_recovers_existing_sqlite_goal_after_queue_ack_crash(tmp_path):
+    from agent_team_manager import AgentTeamManager, TeamDefinition
+    from continuous_planning import ContinuousPlanningEngine
+    from cloud_planner_service import process_goal_requests
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerRegistry
+
+    queue = SQLiteTaskQueue(str(tmp_path / "replay-queue.sqlite3"))
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition(
+            "cloud_model_worker", "Cloud model worker", "general",
+            ("ai.task",), capabilities=("durable-background-task",),
+            model_provider="mock",
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    manager = AgentTeamManager(workers, queue)
+    manager.register_team(TeamDefinition("cloud_team", "Cloud team", ("cloud_model_worker",)))
+    engine = ContinuousPlanningEngine(manager, str(tmp_path / "replay-plans.sqlite3"))
+
+    goal_id = "goal_replay_existing"
+    objective = "Build a durable service and verify it"
+    encoded = encode_goal(goal_id, objective, ["Build the service", "Verify the service"])
+    original = engine.create_goal(goal_id, encoded, "cloud_team", build_goal_steps)
+    assert original["status"] == "queued"
+
+    request = queue.enqueue(
+        "planner.goal.request",
+        {"goal_id": goal_id, "objective": objective},
+        idempotency_key="chat-goal-replay-existing",
+        max_attempts=3,
+    )["job"]
+    result = process_goal_requests(queue, engine, worker_id="planner-replay-test")
+
+    assert result == {"claimed": 1, "created": 1, "failed": 0}
+    assert engine.get_goal(goal_id)["objective"] == encoded
+    assert queue.get(request["id"])["status"] == "completed"
+    assert len([job for job in queue.list_jobs() if job["task_type"] == "ai.task"]) == 1
+    queue.close()
+    engine.close()
