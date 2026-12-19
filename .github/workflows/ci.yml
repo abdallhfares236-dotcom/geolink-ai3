@@ -32,6 +32,7 @@ on:
       - test/unified-agent-provider-tool-e2e-v1
       - feature/postgres-tool-audit-store-v1
       - feature/postgres-tool-approval-store-v1
+      - fix/postgres-approval-service-contract-v1
       - test/postgres-audit-real-integration-v1
   pull_request:
     branches:
@@ -58,6 +59,7 @@ on:
       - test/unified-agent-provider-tool-e2e-v1
       - feature/postgres-tool-audit-store-v1
       - feature/postgres-tool-approval-store-v1
+      - fix/postgres-approval-service-contract-v1
   workflow_dispatch:
 
 permissions:
