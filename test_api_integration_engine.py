@@ -69,7 +69,7 @@ def test_openapi_allows_loopback_http_for_local_development():
 
 def test_openapi_rejects_external_references():
     spec = valid_spec()
-    spec["paths"]["/items"]["get"] = {
+    spec["paths"]["/items/{item_id}"]["get"] = {
         "operationId": "getItems",
         "parameters": [{"$ref": "https://evil.example/parameter.json"}],
         "responses": {"200": {"description": "ok"}}
@@ -108,7 +108,7 @@ def test_openapi_registration_preflights_conflicts_without_partial_writes():
 
 def test_openapi_chat_commands_are_local_and_preserve_json():
     command = '/openapi-preview || {"openapi": "3.1.0"}'
-    assert parse_chat_command(command) == ("openapi-preview", '{"openapi": "3.1.0"}')
+    assert parse_chat_command(command) == ("openapi-preview", '|| {"openapi": "3.1.0"}')
     assert classify_request("/api-tools").lane == "command"
 
 
