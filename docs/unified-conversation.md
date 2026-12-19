@@ -21,6 +21,7 @@ and institutional continuity are reached through the conversation.
 | `/help` | Show command help |
 | `/status` | Show queue and institutional status |
 | `/providers` | Show configured provider capabilities without exposing credentials |
+| `/ask-once provider [model] || prompt` | Make exactly one explicit provider request from chat; credentialed calls are not retried |
 | `/jobs` | List recent background jobs |
 | `/skills` | List registered skills |
 | `/approvals` | List pending human approvals; does not approve them |
@@ -41,5 +42,8 @@ and institutional continuity are reached through the conversation.
 - The router selects a lane; it does not grant permissions.
 - Human approval is not inferred from chat text or UI actions.
 - Model-backed work requires a configured provider key.
+- External one-shot chat calls use `/ask-once`; typing this command is explicit approval for one request only. Paid providers require configured credentials and are never silently selected.
+- Credentialed one-shot calls are limited to one HTTP attempt to avoid accidental duplicate billing after ambiguous timeouts. This is not a monetary spending cap.
+- OpenRouter requires an explicitly named model ending in `:free`; the model label alone is not a guarantee of provider-side zero cost, so review provider terms.
 - A background queue receipt is not evidence that a worker completed the task.
 - Local commands and status reads do not require model inference.
