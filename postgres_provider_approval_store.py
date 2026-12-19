@@ -7,11 +7,10 @@ supply only the task identifier used to look up an independently stored approval
 from __future__ import annotations
 
 import json
-import math
 import re
-import time
 from typing import Any, Iterable
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import Engine
 
 from provider_approval import TrustedProviderApproval
@@ -132,11 +131,9 @@ class PostgreSQLProviderApprovalStore:
                     "now": now,
                     "expires": now + ttl_seconds,
                 }).mappings().one()
-            except Exception as exc:
+            except IntegrityError:
                 # Do not leak SQL details or distinguish task/approval ID collisions.
-                if "IntegrityError" in type(exc).__name__ or "UniqueViolation" in str(type(exc)):
-                    raise ProviderApprovalConflict("task or approval already has a provider approval") from None
-                raise
+                raise ProviderApprovalConflict("task or approval already has a provider approval") from None
         return self._public_record(row)
 
     @staticmethod
