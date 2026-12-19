@@ -167,8 +167,14 @@ class ProviderNeutralAgentGateway:
                                                        messages=messages,max_output_tokens=self.MAX_OUTPUT_TOKENS)
             except Exception: raise AgentProviderError("budget reservation failed; inference blocked") from None
             if reservation is None or reservation is False: raise AgentProviderError("project budget insufficient")
+        dispatch_started = False
         response_received = False
         try:
+            # Once the transport is invoked, a timeout or socket error cannot prove
+            # that the provider did not receive and bill the request. Keep the
+            # reservation for reconciliation unless a transport can explicitly
+            # prove that dispatch never began.
+            dispatch_started = True
             payload=self.transport(url=self.endpoint,headers=headers,body=body,timeout=self.timeout,max_bytes=self.MAX_RESPONSE_BYTES)
             response_received = True
             if not isinstance(payload,Mapping): raise AgentProviderError("provider response must be an object")
@@ -220,9 +226,10 @@ class ProviderNeutralAgentGateway:
                     raise AgentProviderError("usage settlement failed; budget reservation retained for reconciliation") from None
             return turn
         except Exception:
-            # Release only when the transport did not return a response. Once a
-            # response exists, its billability is uncertain and must be reconciled.
-            if self.billing_mode=="paid" and reservation is not None and not response_received:
+            # A missing response is not proof of a non-billable request: the
+            # provider may have processed it before the connection failed.
+            # Preserve every reservation after dispatch for reconciliation.
+            if self.billing_mode=="paid" and reservation is not None and not dispatch_started:
                 try: self.budget_guard.release(reservation)
                 except Exception: pass
             raise

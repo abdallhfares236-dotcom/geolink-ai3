@@ -108,6 +108,12 @@ if "role" not in current_chat or current_chat["role"] not in AGENT_ROLES:
     current_chat["role"] = "general"
     store.save_chat(current_chat)
 
+MODEL_OPTIONS = available_agent_models(
+    os.environ, provider_registry,
+    project_id=os.getenv("GEOLINK_PROJECT_ID"),
+    run_id=current_chat["id"],
+)
+
 
 def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
     if (
@@ -115,7 +121,10 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         or st.session_state.get("agent_chat_id") != chat_id
         or st.session_state.get("agent_model") != model
     ):
-        gateway = create_agent_gateway(model, environ=os.environ, registry=provider_registry)
+        gateway = create_agent_gateway(
+            model, environ=os.environ, registry=provider_registry,
+            project_id=os.getenv("GEOLINK_PROJECT_ID"), run_id=chat_id,
+        )
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
             tools=base_tools,
@@ -273,6 +282,8 @@ if no_gemini_mode:
     st.caption("الوضع المحلي نشط؛ لا يتم استدعاء نموذج خارجي.")
 elif model_name.startswith("OpenRouter مجاني — "):
     st.caption("تم اختيار مسار OpenRouter المجاني المصرح به؛ لا يُسمح بالتحويل التلقائي إلى مزود مدفوع.")
+elif model_name.startswith("مدفوع بموافقة وميزانية — "):
+    st.caption("المزود المدفوع مربوط بموافقة المهمة وميزانيتي المشروع والتشغيل؛ تُحجز التكلفة قبل كل طلب.")
 elif api_key_ready:
     st.caption("بوابة النموذج متاحة.")
 else:
