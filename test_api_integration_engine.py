@@ -187,3 +187,37 @@ def test_openapi_rejects_oversized_document_before_registration():
     with pytest.raises(OpenAPIDiscoveryError, match="512 KiB"):
         engine.preview_and_register(spec)
     assert engine.registry.list_tools() == []
+
+
+def test_api_contracts_survive_engine_restart(tmp_path):
+    registry_path = tmp_path / "state" / "api_tools.json"
+    first = ApiIntegrationEngine(registry_path=registry_path)
+    first.preview_and_register(valid_spec())
+    assert registry_path.exists()
+
+    second = ApiIntegrationEngine(registry_path=registry_path)
+    restored = second.registry.list_tools()
+    assert {item["name"] for item in restored} == {"getitem", "deleteitem"}
+    delete_tool = second.registry.get("deleteitem")
+    assert delete_tool is not None
+    assert delete_tool.handler is None
+    assert delete_tool.definition.requires_approval is True
+
+
+def test_api_contract_registry_rejects_corrupt_persisted_state(tmp_path):
+    registry_path = tmp_path / "api_tools.json"
+    registry_path.write_text('{"version": 99, "tools": []}', encoding="utf-8")
+    with pytest.raises(OpenAPIDiscoveryError, match="version is unsupported"):
+        ApiIntegrationEngine(registry_path=registry_path)
+
+
+def test_api_contract_registry_load_rejects_invalid_tool_contract(tmp_path):
+    registry_path = tmp_path / "api_tools.json"
+    registry_path.write_text(
+        '{"version": 1, "tools": [{"name": "bad name", "description": "x", '
+        '"permission": "read", "requires_approval": false, "idempotent": true, '
+        '"input_schema": {"type": "object", "properties": {}}}]}',
+        encoding="utf-8",
+    )
+    with pytest.raises(OpenAPIDiscoveryError, match="invalid tool contract"):
+        ApiIntegrationEngine(registry_path=registry_path)
