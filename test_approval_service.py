@@ -67,3 +67,23 @@ def test_list_requests_is_bounded_and_does_not_expose_digests(tmp_path):
     assert "arguments_digest" not in rows[0]
     with pytest.raises(ValueError):
         service.list_requests(status="unknown")
+
+
+
+def test_service_accepts_postgres_approval_backend_contract_without_sqlite_inheritance():
+    from postgres_approval_store import PostgreSQLApprovalStore
+
+    # The PostgreSQL implementation intentionally uses the same backend contract,
+    # not SQLite inheritance. Bypass __init__ to avoid opening a database here.
+    store = object.__new__(PostgreSQLApprovalStore)
+    service = AuthenticatedApprovalService(store)
+    assert service.store is store
+
+
+def test_service_rejects_incomplete_approval_backend_contract():
+    class IncompleteStore:
+        def create_request(self, **kwargs):
+            return {}
+
+    with pytest.raises(TypeError, match="missing: decide, consume, list_requests"):
+        AuthenticatedApprovalService(IncompleteStore())
