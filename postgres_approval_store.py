@@ -83,7 +83,8 @@ class PostgreSQLApprovalStore:
         ts=float(now if now is not None else time.time())
         if not math.isfinite(ts):return {"ok":False,"status":"invalid"}
         with self.engine.begin() as conn:
-            row=conn.execute(text("SELECT * FROM geolink_tool_approvals WHERE request_id=:id FOR UPDATE"),{"id":request_id}).mappings().first()
+            lock_clause = "" if self.engine.dialect.name == "sqlite" else " FOR UPDATE"
+            row=conn.execute(text("SELECT * FROM geolink_tool_approvals WHERE request_id=:id" + lock_clause),{"id":request_id}).mappings().first()
             if row is None:return {"ok":False,"status":"not_found"}
             if row["status"]!="pending":return {"ok":False,"status":row["status"]}
             if row["expires_at"]<=ts:
