@@ -27,6 +27,8 @@ _COMMANDS = {
     "/jobs": "jobs",
     "/skills": "skills",
     "/approvals": "approvals",
+    "/approve-tool": "approve-tool",
+    "/reject-tool": "reject-tool",
     "/audit": "audit",
     "/strategy": "strategy",
     "/sandbox": "sandbox",
