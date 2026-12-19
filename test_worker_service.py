@@ -797,3 +797,18 @@ def test_mock_worker_can_be_explicitly_enabled_for_dedicated_postgres_test_queue
     service = worker_service.build_default_service()
     assert service.dispatcher.queue is queue
     service.close()
+
+
+def test_mock_postgres_guard_fails_before_opening_any_queue_connection(monkeypatch):
+    import worker_service
+
+    def unexpected_queue_creation(**kwargs):
+        pytest.fail("queue connection must not be opened for a denied mock PostgreSQL worker")
+
+    monkeypatch.setattr(worker_service, "create_queue_from_environment", unexpected_queue_creation)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", raising=False)
+
+    with pytest.raises(ValueError, match="mock workers cannot claim a shared PostgreSQL queue"):
+        worker_service.build_default_service()
