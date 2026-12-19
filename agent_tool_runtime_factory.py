@@ -73,10 +73,15 @@ def _definition_for(fn: Callable[..., Any], *, skill: bool = False) -> ToolDefin
         permission, requires_approval = "execute_safe", False
         description = (inspect.getdoc(fn) or fn.__name__)[:500]
     elif fn.__name__ in _SENSITIVE_TOOL_NAMES:
-        permission, requires_approval = (
-            ("propose_change", True) if fn.__name__ in {"call_rest_api", "generate_image_file"}
-            else ("read", True)
-        )
+        if fn.__name__ == "generate_image_file":
+            # Billing remains locked even after human approval until a verified
+            # price quote and enforceable project budget are connected.
+            permission, requires_approval = "approve_sensitive", True
+        else:
+            permission, requires_approval = (
+                ("propose_change", True) if fn.__name__ == "call_rest_api"
+                else ("read", True)
+            )
         description = (inspect.getdoc(fn) or fn.__name__)[:500]
     else:
         # Unknown or newly-added callables never inherit a permissive policy.

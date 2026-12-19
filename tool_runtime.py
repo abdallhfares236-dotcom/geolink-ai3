@@ -311,10 +311,17 @@ class ToolExecutionEngine:
         if not self._has_permission(actor_role, definition.permission):
             return {"ok": False, "status": "denied"}
         from approval_store import ApprovalStore
+        definition_payload = ApprovalStore.definition_payload(definition)
+        existing = self.approval_store.find_pending_request(
+            tool_name=tool_name, actor_role=actor_role, actor_id=requested_by,
+            arguments=args, definition=definition_payload,
+        )
+        if existing:
+            return {"ok": True, "request_id": existing, "status": "pending", "reused": True}
         try:
             request = self.approval_store.create_request(
                 tool_name=tool_name, actor_role=actor_role, requested_by=requested_by,
-                arguments=args, definition=ApprovalStore.definition_payload(definition),
+                arguments=args, definition=definition_payload,
                 ttl_seconds=ttl_seconds,
             )
         except (TypeError, ValueError):
