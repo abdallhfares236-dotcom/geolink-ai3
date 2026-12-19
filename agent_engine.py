@@ -53,6 +53,8 @@ class GeoLinkAgentEngine:
         tools: Optional[List[Callable[..., Any]]] = None,
         skill_registry: Optional[SkillRegistry] = None,
         governance: Optional[GovernanceManager] = None,
+        tool_execution_engine: Optional[Any] = None,
+        tool_actor_id: Optional[str] = None,
         max_turns: int = 8,
         min_quality_score: float = 65.0,
         max_self_corrections: int = 1,
@@ -61,6 +63,10 @@ class GeoLinkAgentEngine:
         self.base_tools: List[Callable[..., Any]] = list(tools or [])
         self.skill_registry = skill_registry
         self.governance = governance
+        # Model-proposed calls must cross the governed tool runtime. Raw Python
+        # callables are schemas for the model, never an execution authorization.
+        self.tool_execution_engine = tool_execution_engine
+        self.tool_actor_id = tool_actor_id
         self.max_turns = max(1, int(max_turns or 8))
         self.min_quality_score = float(min_quality_score)
         self.max_self_corrections = max(0, int(max_self_corrections))
@@ -165,6 +171,59 @@ class GeoLinkAgentEngine:
                     except ValueError:
                         pass
         return coerced
+
+    @staticmethod
+    def _safe_trace_value(value: Any, depth: int = 0) -> Any:
+        """Redact credential-like fields before arguments/results enter the UI trace."""
+        if depth > 5:
+            return "[depth-limited]"
+        if isinstance(value, dict):
+            safe = {}
+            for key, item in list(value.items())[:50]:
+                if re.search(r"(secret|token|password|api[_-]?key|authorization|cookie)", str(key), re.I):
+                    safe[str(key)] = "[REDACTED]"
+                else:
+                    safe[str(key)] = GeoLinkAgentEngine._safe_trace_value(item, depth + 1)
+            return safe
+        if isinstance(value, (list, tuple)):
+            return [GeoLinkAgentEngine._safe_trace_value(item, depth + 1) for item in value[:50]]
+        if isinstance(value, str):
+            return value[:500]
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        return "[unsupported]"
+
+    def _execute_tool_call(
+        self, tool_name: str, raw_args: Dict[str, Any],
+        target_fn: Optional[Callable[..., Any]], active_role: str,
+    ) -> Tuple[Dict[str, Any], bool]:
+        """Execute only through ToolExecutionEngine; never invoke a model-visible callable directly."""
+        if target_fn is None:
+            return {
+                "ok": False,
+                "status": "denied",
+                "error": f"الأداة '{tool_name}' غير متاحة للدور '{active_role}'.",
+            }, False
+        if self.tool_execution_engine is None:
+            return {
+                "ok": False,
+                "status": "tool_runtime_unavailable",
+                "error": "رُفض استدعاء الأداة: محرك الصلاحيات والموافقات غير موصول.",
+            }, False
+        call_args = self._coerce_arg_types(target_fn, raw_args)
+        try:
+            out = self.tool_execution_engine.execute(
+                tool_name, call_args, actor_role=active_role, actor_id=self.tool_actor_id,
+            )
+            if isinstance(out, dict):
+                return out, out.get("ok", True) is not False
+            return {"ok": True, "result": out}, True
+        except Exception as exc:
+            return {
+                "ok": False,
+                "status": "tool_runtime_error",
+                "error": f"تعذر إكمال التحقق والتنفيذ ({type(exc).__name__}).",
+            }, False
 
     @staticmethod
     def _symbolic_verify(
@@ -378,25 +437,9 @@ class GeoLinkAgentEngine:
                     raw_args = dict(getattr(fc, "args", None) or {})
                     target_fn = tool_map.get(tool_name)
 
-                    if target_fn is None:
-                        exec_result: Dict[str, Any] = {
-                            "ok": False,
-                            "error": f"الأداة '{tool_name}' غير متاحة للدور '{active_role}'.",
-                        }
-                        ok_flag = False
-                    else:
-                        call_args = self._coerce_arg_types(target_fn, raw_args)
-                        try:
-                            out = target_fn(**call_args)
-                            if isinstance(out, dict):
-                                exec_result = out
-                                ok_flag = out.get("ok", True) is not False
-                            else:
-                                exec_result = {"ok": True, "result": out}
-                                ok_flag = True
-                        except Exception as exc:
-                            exec_result = {"ok": False, "error": f"خطأ أثناء تنفيذ '{tool_name}': {exc}"}
-                            ok_flag = False
+                    exec_result, ok_flag = self._execute_tool_call(
+                        tool_name, raw_args, target_fn, active_role,
+                    )
 
                     trace.append(
                         {
@@ -404,8 +447,8 @@ class GeoLinkAgentEngine:
                             "attempt": attempt + 1,
                             "role": active_role,
                             "tool": tool_name,
-                            "args": raw_args,
-                            "result": exec_result,
+                            "args": self._safe_trace_value(raw_args),
+                            "result": self._safe_trace_value(exec_result),
                             "ok": ok_flag,
                         }
                     )

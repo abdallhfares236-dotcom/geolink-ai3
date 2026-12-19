@@ -19,6 +19,7 @@ _PERMISSION_BY_ROLE = {
     "general": {"read", "plan", "execute_safe", "propose_change"},
     "researcher": {"read", "plan", "execute_safe"},
     "coder": {"read", "plan", "execute_safe", "propose_change", "run_sandbox"},
+    "ui_builder": {"read", "plan", "execute_safe", "propose_change", "run_sandbox"},
     "tester": {"read", "plan", "execute_safe", "verify", "run_sandbox"},
     "admin": {"read", "plan", "execute_safe", "verify", "run_sandbox",
               "propose_change", "approve_sensitive"},
