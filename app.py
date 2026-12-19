@@ -291,6 +291,14 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         if result.get("notice"):
             details += f"\n{result['notice']}"
         return (f"{result['text']}\n\n— {details}", trace)
+    if command == "tools":
+        entries = []
+        for tool in base_tools:
+            name = getattr(tool, "__name__", type(tool).__name__)
+            description = (getattr(tool, "__doc__", "") or "").strip().splitlines()
+            summary = description[0][:180] if description else "أداة مسجلة"
+            entries.append(f"- `{name}`: {summary}")
+        return ("الأدوات المتاحة داخل محادثة GeoLink:\n" + "\n".join(entries), trace)
     if command == "providers":
         items = provider_registry.list_capabilities()
         lines = ["حالة سجل مزودي النماذج (التوفر لا يعني اختبار الاتصال):"]
