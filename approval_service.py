@@ -8,7 +8,22 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Callable
 
-from approval_store import ApprovalStore
+_STORE_METHODS = (
+    "create_request",
+    "decide",
+    "consume",
+    "list_requests",
+)
+
+
+def _validate_store_backend(store: Any) -> None:
+    """Accept the shared SQLite/PostgreSQL persistence contract, not one concrete class."""
+    missing = [name for name in _STORE_METHODS if not callable(getattr(store, name, None))]
+    if missing:
+        raise TypeError(
+            "store must implement the approval backend contract; missing: "
+            + ", ".join(missing)
+        )
 
 
 class AuthenticatedApprovalService:
@@ -16,11 +31,10 @@ class AuthenticatedApprovalService:
 
     def __init__(
         self,
-        store: ApprovalStore,
+        store: Any,
         principal_provider: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
-        if not isinstance(store, ApprovalStore):
-            raise TypeError("store must be an ApprovalStore")
+        _validate_store_backend(store)
         if principal_provider is not None and not callable(principal_provider):
             raise TypeError("principal_provider must be callable")
         self.store = store

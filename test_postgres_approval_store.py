@@ -59,3 +59,100 @@ def test_postgres_approval_store_rejects_self_approval_and_binding_changes():
     mismatch=store.consume(req["request_id"],tool_name="safe_echo",actor_role="general",
         actor_id=requester,arguments={"value":"tampered"},definition=definition)
     assert mismatch["status"]=="binding_mismatch"
+
+
+
+def test_authenticated_approval_service_uses_shared_postgres_backend():
+    url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    from postgres_approval_store import PostgreSQLApprovalStore
+    from approval_service import AuthenticatedApprovalService
+
+    store = PostgreSQLApprovalStore(url)
+    requester = "requester-" + uuid.uuid4().hex[:12]
+    definition = {
+        "name": "safe_echo",
+        "permission": "execute_safe",
+        "requires_approval": True,
+        "idempotent": True,
+        "input_schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+    }
+    arguments = {"value": "authenticated-postgres"}
+    service = AuthenticatedApprovalService(
+        store,
+        principal_provider=lambda: {
+            "authenticated": True, "subject": "admin-" + uuid.uuid4().hex[:8], "role": "admin",
+        },
+    )
+    request = service.request(
+        tool_name="safe_echo", actor_role="general", requested_by=requester,
+        arguments=arguments, definition=definition, ttl_seconds=120,
+    )
+    decision = service.decide(request["request_id"], decision="approve", reason="integration test")
+    assert decision["ok"] is True and decision["status"] == "approved"
+    consumed = service.consume(
+        request["request_id"], tool_name="safe_echo", actor_role="general",
+        actor_id=requester, arguments=arguments, definition=definition,
+    )
+    assert consumed["ok"] is True and consumed["status"] == "consumed"
+
+
+
+def test_tool_execution_engine_consumes_postgres_approval_before_live_handler():
+    url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    from postgres_approval_store import PostgreSQLApprovalStore
+    from approval_service import AuthenticatedApprovalService
+    from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+
+    store = PostgreSQLApprovalStore(url)
+    requester = "requester-" + uuid.uuid4().hex[:12]
+    registry = ToolRegistry()
+    definition = ToolDefinition(
+        name="test.sensitive",
+        description="Integration-only approved operation.",
+        input_schema={
+            "type": "object",
+            "properties": {"value": {"type": "string", "maxLength": 80}},
+            "required": ["value"],
+            "additionalProperties": False,
+        },
+        permission="execute_safe",
+        requires_approval=True,
+        idempotent=True,
+    )
+    calls = []
+    registry.register(definition, handler=lambda value: calls.append(value) or {"echo": value})
+    engine = ToolExecutionEngine(
+        registry, mode="live", approval_store=store, max_runtime_sec=2,
+    )
+    approval = engine.request_approval(
+        "test.sensitive", {"value": "approved-on-postgres"},
+        actor_role="general", requested_by=requester,
+    )
+    assert approval["ok"] is True
+    service = AuthenticatedApprovalService(
+        store,
+        principal_provider=lambda: {
+            "authenticated": True, "subject": "admin-" + uuid.uuid4().hex[:8], "role": "admin",
+        },
+    )
+    decision = service.decide(approval["request_id"], decision="approve")
+    assert decision["ok"] is True
+    result = engine.execute(
+        "test.sensitive", {"value": "approved-on-postgres"},
+        actor_role="general", approval_request_id=approval["request_id"],
+        actor_id=requester,
+    )
+    assert result["ok"] is True and result["status"] == "completed"
+    assert calls == ["approved-on-postgres"]
+    replay = engine.execute(
+        "test.sensitive", {"value": "approved-on-postgres"},
+        actor_role="general", approval_request_id=approval["request_id"],
+        actor_id=requester,
+    )
+    assert replay["ok"] is False
+    assert replay["status"] == "approval_consumed"
+    assert calls == ["approved-on-postgres"]
