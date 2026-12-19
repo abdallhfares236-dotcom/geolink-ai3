@@ -9,6 +9,7 @@ from background_task_service import recent_background_jobs, submit_background_ta
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from agent_tool_catalog import build_agent_tool_runtime
+from upload_safety import safe_upload_destination
 from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
@@ -515,10 +516,14 @@ uploaded_is_image = False
 if uploaded_file is not None:
     tmp_dir = Path(tempfile.gettempdir()) / "geolink_uploads"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    saved_tmp = tmp_dir / uploaded_file.name
-    saved_tmp.write_bytes(uploaded_file.getvalue())
-    temp_file_path = str(saved_tmp)
-    uploaded_is_image = saved_tmp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+    try:
+        saved_tmp = safe_upload_destination(uploaded_file.name, tmp_dir)
+    except ValueError:
+        st.error("اسم الملف أو امتداده غير صالح؛ لم يتم حفظ المرفق.")
+    else:
+        saved_tmp.write_bytes(uploaded_file.getvalue())
+        temp_file_path = str(saved_tmp)
+        uploaded_is_image = saved_tmp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
     if uploaded_is_image:
         st.image(temp_file_path, caption=f"معاينة: {uploaded_file.name}")
     else:
