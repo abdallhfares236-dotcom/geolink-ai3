@@ -41,13 +41,13 @@ def make_executor(**changes):
 def test_safe_api_executor_builds_allowlisted_request_and_pins_public_dns():
     executor, captured = make_executor()
     result = executor.execute(operation(), {
-        "path_item_id": "a/b ?",
+        "path_item_id": "a b?",
         "query_limit": 10,
         "header_if-match": '"v1"',
     }, actor_role="researcher", actor_id="trusted-actor")
     assert result == {"ok": True, "status": "completed", "http_status": 200,
                       "result": {"items": [1, 2]}}
-    assert captured["url"] == "https://api.example.com/v1/items/a%2Fb%20%3F?limit=10"
+    assert captured["url"] == "https://api.example.com/v1/items/a%20b%3F?limit=10"
     assert captured["addresses"] == ("93.184.216.34",)
     assert captured["headers"]["If-Match"] == '"v1"'
 
@@ -137,3 +137,25 @@ def test_executor_requires_approval_for_every_mutating_method_and_rejects_ip_hos
         executor.execute(operation(base_url="https://93.184.216.34/v1",
             allowed_hosts=("93.184.216.34",)), {"path_item_id": "1"},
             actor_role="researcher", actor_id="actor")
+
+
+def test_executor_rejects_encoded_path_traversal_and_separator_injection():
+    executor, captured = make_executor()
+    with pytest.raises(ApiExecutionDenied, match="encoded"):
+        executor.execute(operation(path_template="/items/%2e%2e/{item_id}"),
+                         {"path_item_id": "x"}, actor_role="researcher", actor_id="actor")
+    with pytest.raises(ApiExecutionDenied, match="path parameter"):
+        executor.execute(operation(), {"path_item_id": "../admin"},
+                         actor_role="researcher", actor_id="actor")
+    with pytest.raises(ApiExecutionDenied, match="path parameter"):
+        executor.execute(operation(), {"path_item_id": "%2e%2e%2fadmin"},
+                         actor_role="researcher", actor_id="actor")
+    assert not captured
+
+
+def test_executor_rejects_non_boolean_body_policy():
+    executor, captured = make_executor()
+    with pytest.raises(ApiExecutionDenied, match="body policy"):
+        executor.execute(operation(body_allowed="yes"), {"path_item_id": "x"},
+                         actor_role="researcher", actor_id="actor")
+    assert not captured

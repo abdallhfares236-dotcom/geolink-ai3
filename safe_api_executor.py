@@ -103,6 +103,8 @@ class SafeApiExecutor:
     def _validate_operation(self, operation: ApprovedApiOperation) -> tuple[Any, str, int, str]:
         if not isinstance(operation, ApprovedApiOperation):
             raise TypeError("operation must be deployment-reviewed ApprovedApiOperation")
+        if not isinstance(operation.body_allowed, bool):
+            raise ApiExecutionDenied("API body policy is invalid")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}", operation.operation_id):
             raise ApiExecutionDenied("operation identity is invalid")
         method = operation.method.upper() if isinstance(operation.method, str) else ""
@@ -122,6 +124,8 @@ class SafeApiExecutor:
         if (parsed.scheme != "https" or parsed.username or parsed.password
                 or parsed.query or parsed.fragment or port != 443):
             raise ApiExecutionDenied("API base URL must be HTTPS on port 443 without credentials or query")
+        if "%" in parsed.path or re.search(r"(^|/)\\.\\.?(/|$)", parsed.path):
+            raise ApiExecutionDenied("API base URL path contains encoded or dot segments")
         if not isinstance(operation.allowed_hosts, (tuple, list)) or not operation.allowed_hosts:
             raise ApiExecutionDenied("API hostname allowlist is empty or invalid")
         allowlist = {self._normalize_host(x) for x in operation.allowed_hosts}
@@ -129,7 +133,8 @@ class SafeApiExecutor:
             raise ApiExecutionDenied("API hostname is not in the reviewed allowlist")
         if (not isinstance(operation.path_template, str) or not operation.path_template.startswith("/")
                 or operation.path_template.startswith("//") or "?" in operation.path_template
-                or "#" in operation.path_template or "\\\\" in operation.path_template):
+                or "#" in operation.path_template or "%" in operation.path_template
+                or "\\" in operation.path_template):
             raise ApiExecutionDenied("API path template is invalid")
         if re.search(r"(^|/)\.\.?(/|$)", operation.path_template):
             raise ApiExecutionDenied("API path traversal is not permitted")
@@ -227,6 +232,8 @@ class SafeApiExecutor:
             raise ApiExecutionDenied("path placeholders must match reviewed path parameters")
         for name in operation.path_parameters:
             value = self._encode_scalar(arguments[f"path_{name}"])
+            if any(ch in value for ch in ("/", "\\", "%")) or value in {".", ".."}:
+                raise ApiExecutionDenied("API path parameter contains a traversal or encoded-separator value")
             path = path.replace("{" + name + "}", quote(value, safe=""))
         if "{" in path or "}" in path:
             raise ApiExecutionDenied("API path contains an unresolved parameter")
