@@ -14,6 +14,7 @@ from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
+from conversation_router import classify_request, parse_chat_command
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -197,440 +198,156 @@ def _run_no_gemini_mode(prompt_text: str, attached_path: str | None) -> tuple[st
 
     return (
         "الوضع الحالي هو **بدون Gemini (وضع محلي)**. يمكنك إرفاق ملف (`CSV` / `JSON` / `TXT` / صورة) "
-        "أو طلب توليد صورة، أو التبديل إلى نموذج Gemini من الشريط الجانبي للتفكير والحوار الكامل.",
+        "أو طلب توليد صورة، أو اختيار نموذج Gemini من إعدادات المحادثة للتفكير والحوار الكامل.",
         trace,
         None,
     )
 
 
-# --- الشريط الجانبي ---
+# --- الشريط الجانبي: محادثات فقط ---
 with st.sidebar:
     st.markdown("### ✦ GeoLink AI")
-
     if st.button("✎ محادثة جديدة", use_container_width=True):
-        fresh = store.create_chat(
-            title="محادثة جديدة",
-            mode=current_chat.get("mode", "متكيف"),
-        )
+        fresh = store.create_chat(title="محادثة جديدة", mode=current_chat.get("mode", "متكيف"))
         fresh["role"] = current_chat.get("role", "general")
         store.save_chat(fresh)
         st.session_state.active_chat_id = fresh["id"]
         st.session_state.pop("agent", None)
         st.rerun()
-
-    model_name = st.selectbox(
-        "النموذج",
-        options=MODEL_OPTIONS,
-        index=0,
-    )
-    no_gemini_mode = model_name.startswith("بدون Gemini")
-
-    modes = ["متكيف", "تحليل أعمق", "برمجة ومهام معقدة", "تخطيط ومهام طويلة"]
-    selected_mode = st.selectbox(
-        "وضع العمل",
-        options=modes,
-        index=modes.index(current_chat["mode"]) if current_chat.get("mode") in modes else 0,
-    )
-    if selected_mode != current_chat.get("mode"):
-        current_chat["mode"] = selected_mode
-        store.save_chat(current_chat)
-
-    selected_role = st.selectbox(
-        "دور الوكيل",
-        options=list(AGENT_ROLES),
-        format_func=lambda r: ROLE_LABELS.get(r, r),
-        index=list(AGENT_ROLES).index(current_chat.get("role", "general")),
-    )
-    if selected_role != current_chat.get("role"):
-        current_chat["role"] = selected_role
-        store.save_chat(current_chat)
-
-    show_trace = st.toggle("إظهار خطوات الأدوات", value=True)
-
-    if no_gemini_mode:
-        st.caption("● وضع بدون Gemini (محلي / أدوات مباشرة)")
-    elif api_key_ready:
-        st.caption("● متصل بـ Gemini API")
-    else:
-        st.warning("اضبط GEMINI_API_KEY أو اختر وضع بدون Gemini.")
-
-    # --- تشغيل سير عمل الفريق المتعدد الوكلاء ---
     st.markdown("---")
-    st.markdown("#### فريق الوكلاء (run_team_workflow)")
-    with st.expander("تشغيل هدف عبر فريق الوكلاء", expanded=False):
-        team_goal = st.text_area(
-            "الهدف المطلوب تنفيذه من الفريق",
-            placeholder="مثال: تحليل بيانات أو تصميم نظام وإعداد خطة تنفيذ واختبار...",
-            height=90,
-        )
-        team_roles = st.multiselect(
-            "أدوار الفريق (بالترتيب)",
-            options=TEAM_ROLES_DEFAULT,
-            default=TEAM_ROLES_DEFAULT,
-        )
-        run_team_btn = st.button(
-            "🚀 تشغيل سير عمل الفريق",
-            use_container_width=True,
-            disabled=(not api_key_ready and not no_gemini_mode),
-        )
-        if run_team_btn:
-            if not team_goal.strip():
-                st.warning("اكتب هدفاً واضحاً أولاً.")
-            elif no_gemini_mode:
-                st.info("تشغيل فريق الوكلاء يتطلب اختيار نموذج Gemini نشط.")
-            else:
-                chosen_roles = team_roles or TEAM_ROLES_DEFAULT
-                eng = _get_or_create_engine(model_name, current_chat["id"])
-                current_chat["messages"].append(
-                    {
-                        "role": "user",
-                        "content": f"[سير عمل الفريق — الأدوار: {', '.join(chosen_roles)}]\n{team_goal.strip()}",
-                    }
-                )
-                if current_chat.get("title") == "محادثة جديدة":
-                    current_chat["title"] = team_goal.strip()[:36]
-                store.save_chat(current_chat)
-
-                with st.spinner("ينفّذ فريق الوكلاء المراحل بالتسلسل..."):
-                    wf_out = eng.run_team_workflow(
-                        goal=team_goal.strip(),
-                        roles_order=chosen_roles,
-                        mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
-                    )
-
-                current_chat["messages"].append(
-                    {
-                        "role": "assistant",
-                        "content": wf_out.get("answer", "تم تنفيذ سير عمل الفريق."),
-                        "trace": wf_out.get("trace", []),
-                    }
-                )
-                store.save_chat(current_chat)
-                st.rerun()
-
-    # --- عرض المهارات المسجلة في السجل المركزي ---
-    st.markdown("---")
-    st.markdown("#### سجل المهارات المسجلة")
-    filter_by_role = st.checkbox("إظهار مهارات الدور النشط فقط", value=True)
-    registered_skills = registry.list_skills(role=selected_role if filter_by_role else None)
-
-    if not registered_skills:
-        st.caption("لا توجد مهارات مسجلة حالياً لهذا الاختيار.")
-    else:
-        for sk in registered_skills:
-            verified_badge = "✅" if sk.get("verified") else "⚠️"
-            roles_str = ", ".join(sk.get("roles", []))
-            with st.expander(f"{verified_badge} {sk.get('name')} ({sk.get('func_name')})"):
-                st.caption(f"الأدوار: `{roles_str}`")
-                if sk.get("description"):
-                    st.write(sk["description"])
-                src_eval = sk.get("source_evaluation", {})
-                if src_eval:
-                    st.caption(
-                        f"المصدر: {src_eval.get('source', '-')} | "
-                        f"الرخصة: {src_eval.get('license', '-')} | "
-                        f"الثقة: {src_eval.get('trust_score', '-')}/100"
-                    )
-
-    # --- الحوكمة والموافقات البشرية وسجل التدقيق ---
-    st.markdown("---")
-    st.markdown("#### الحوكمة والموافقات البشرية")
-    pending_approvals = registry.list_skill_approval_requests(status="pending")
-    with st.expander(f"طلبات الموافقة المعلقة ({len(pending_approvals)})", expanded=bool(pending_approvals)):
-        if not pending_approvals:
-            st.caption("لا توجد طلبات موافقة معلقة حالياً.")
-        else:
-            st.info(
-                "عرض الطلبات متاح، لكن اعتمادها أو رفضها معطّل حتى ربط "
-                "مزود هوية ومصادقة إدارية موثوق. لا تُعامل تسمية الدور أو "
-                "النقر على الواجهة كإثبات هوية بشرية."
-            )
-        for req in pending_approvals[:10]:
-            st.markdown(f"**ترقية مهارة → `{req.get('request_id')}`**")
-            st.caption(
-                f"المهارة مقدمة من الدور `{req.get('actor_role')}` | "
-                f"تنتهي: `{req.get('expires_at')}`"
-            )
-        if pending_approvals and not registry.approval_service.is_configured:
-            st.warning(
-                "طلبات الاعتماد محفوظة في SQLite، لكن قرارات الاعتماد متوقفة "
-                "حتى ربط مزود هوية موثوق. لا توجد أزرار اعتماد وهمية."
-            )
-
-    with st.expander("سجل التدقيق (Audit Log)", expanded=False):
-        for ev in governance.list_audit_events(limit=12):
-            st.caption(
-                f"[{ev.get('status')}] {ev.get('actor_role')} → `{ev.get('action')}` ({ev.get('target', '-')})"
-            )
-
-    # --- العزل والتطوير الذاتي المنضبط ---
-    st.markdown("---")
-    st.markdown("#### العزل والتطوير المنضبط (Sandbox)")
-    staged_list = registry.list_staged_skills()
-    if staged_list:
-        with st.expander(f"مهارات في بيئة العزل ({len(staged_list)})", expanded=False):
-            for stg in staged_list:
-                st.write(f"`{stg.get('name')}` — ناجحة: `{stg.get('sandbox_passed')}`")
-                if stg.get("approval_request_id"):
-                    st.caption(f"طلب الاعتماد الدائم: `{stg.get('approval_request_id')}`")
-                if stg.get("sandbox_passed"):
-                    if st.button(f"طلب ترقية {stg['name']}", key=f"prom_{stg['name']}", use_container_width=True):
-                        registry.promote_staged_skill(
-                            stg["name"],
-                            actor_role=current_chat.get("role", "coder"),
-                            require_human_approval=True,
-                        )
-                        st.rerun()
-
-    with st.expander("اقتراح مهارة واختبارها في Sandbox", expanded=False):
-        prop_skill = st.text_input("اسم المهارة (إنجليزي/أرقام)", placeholder="risk_ratio_check")
-        prop_func = st.text_input("اسم الدالة داخل الكود", placeholder="check_risk_ratio")
-        prop_rationale = st.text_input("سبب التطوير / الفائدة", placeholder="حساب نسبة المخاطر بأمان")
-        prop_code = st.text_area(
-            "كود Python للدالة (دون مكتبات محظورة)",
-            height=110,
-            value="def check_risk_ratio(numerator: float, denominator: float) -> dict:\n    if denominator == 0:\n        return {'ok': False, 'error': 'المقام يساوي صفراً'}\n    return {'ok': True, 'ratio': round(numerator / denominator, 4)}\n",
-        )
-        if st.button("اختبار في العزل وطلب اعتماد", use_container_width=True):
-            res = evolution.propose_and_sandbox_skill(
-                skill_name=prop_skill,
-                func_name=prop_func,
-                python_code=prop_code,
-                roles=[current_chat.get("role", "coder"), "tester"],
-                description=prop_rationale or "مهارة مقترحة عبر التطوير الذاتي المنضبط",
-                rationale=prop_rationale,
-                actor_role=current_chat.get("role", "coder"),
-            )
-            p_info = res.get("proposal") or {}
-            if p_info.get("sandbox_passed"):
-                st.success(f"اجتازت العزل (التقييم: {p_info.get('evaluation_score')}/100) وأُرسلت للموافقة البشرية.")
-            else:
-                st.error(f"لم تجتز العزل: {p_info.get('error')}")
-            st.rerun()
-
-    # --- سجل المحادثات ---
-    st.markdown("---")
-    st.markdown("#### سجل المحادثات")
-    for ch in store.list_chats():
-        col1, col2 = st.columns([5, 1])
-        if col1.button(ch["title"], key=f"open_{ch['id']}", use_container_width=True):
-            st.session_state.active_chat_id = ch["id"]
+    st.markdown("#### المحادثات")
+    for chat in store.list_chats():
+        left, right = st.columns([5, 1])
+        if left.button(chat["title"], key=f"open_{chat['id']}", use_container_width=True):
+            st.session_state.active_chat_id = chat["id"]
             st.session_state.pop("agent", None)
             st.rerun()
-        if col2.button("×", key=f"del_{ch['id']}"):
-            store.delete_chat(ch["id"], actor_role=current_chat.get("role", "general"))
-            if st.session_state.active_chat_id == ch["id"]:
+        if right.button("×", key=f"delete_{chat['id']}"):
+            store.delete_chat(chat["id"], actor_role=current_chat.get("role", "general"))
+            if st.session_state.active_chat_id == chat["id"]:
                 st.session_state.pop("active_chat_id", None)
                 st.session_state.pop("agent", None)
             st.rerun()
 
-    # --- طابور التنفيذ الخلفي المرتبط بالعامل المستقل ---
-    st.markdown("---")
-    st.markdown("#### طابور التنفيذ الخلفي")
-    if st.button("↻ تحديث حالة المهام الخلفية", key="refresh_background_jobs", use_container_width=True):
-        st.rerun()
-    background_jobs = recent_background_jobs(background_queue, limit=8)
-    if not background_jobs:
-        st.caption("لا توجد مهام خلفية مسجلة بعد.")
-    else:
-        for bg_job in background_jobs:
-            status_labels = {
-                "queued": "في قائمة الانتظار",
-                "running": "قيد التنفيذ",
-                "completed": "مكتملة",
-                "failed": "فشلت",
-            }
-            status_label = status_labels.get(bg_job.get("status"), bg_job.get("status"))
-            with st.expander(f"{status_label} · {bg_job.get('objective') or bg_job.get('id')}"):
-                st.caption(f"معرّف المهمة: `{bg_job.get('id')}` | المحاولات: `{bg_job.get('attempts')}`")
-                if bg_job.get("summary"):
-                    if bg_job.get("is_mock") is True:
-                        st.info("هذه نتيجة محاكاة وليست استدلالاً من نموذج ذكاء اصطناعي.")
-                    st.write(bg_job["summary"])
-                if bg_job.get("last_error"):
-                    st.warning(bg_job["last_error"])
+with st.expander("إعدادات المحادثة", expanded=False):
+    model_name = st.selectbox("النموذج", options=MODEL_OPTIONS, index=0, key="conversation_model")
+    modes = ["متكيف", "تحليل أعمق", "برمجة ومهام معقدة", "تخطيط ومهام طويلة"]
+    selected_mode = st.selectbox("أسلوب العمل", options=modes,
+        index=modes.index(current_chat["mode"]) if current_chat.get("mode") in modes else 0)
+    if selected_mode != current_chat.get("mode"):
+        current_chat["mode"] = selected_mode
+        store.save_chat(current_chat)
+    selected_role = st.selectbox("تخصص الوكيل الافتراضي", options=list(AGENT_ROLES),
+        format_func=lambda role: ROLE_LABELS.get(role, role),
+        index=list(AGENT_ROLES).index(current_chat.get("role", "general")))
+    if selected_role != current_chat.get("role"):
+        current_chat["role"] = selected_role
+        store.save_chat(current_chat)
+    show_trace = st.toggle("إظهار تفاصيل التنفيذ", value=False)
 
-    # --- مهام طويلة الأمد (Durable Execution) ---
-    st.markdown("---")
-    st.markdown("#### مهام طويلة الأمد")
-    with st.expander("إنشاء مهمة طويلة جديدة"):
-        goal_txt = st.text_input("الهدف العام للمهمة")
-        steps_txt = st.text_area(
-            "الخطوات (كل سطر خطوة)",
-            placeholder="1. فحص المصادر والبيانات\n2. تنفيذ الحسابات والتحليل\n3. صياغة التقرير النهائي",
-        )
-        if st.button("بدء المهمة", use_container_width=True):
-            steps_list = [s.strip() for s in steps_txt.splitlines() if s.strip()]
-            if goal_txt.strip() and steps_list:
-                store.create_long_job(
-                    goal_txt.strip(),
-                    steps_list,
-                    actor_role=current_chat.get("role", "general"),
-                )
-                st.rerun()
+api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
+no_gemini_mode = model_name.startswith("بدون Gemini")
+if no_gemini_mode:
+    st.caption("الوضع المحلي نشط؛ لا يتم استدعاء نموذج خارجي.")
+elif api_key_ready:
+    st.caption("بوابة Gemini متاحة.")
+else:
+    st.warning("لا يوجد GEMINI_API_KEY؛ يمكنك استخدام الوضع المحلي والأوامر المحلية.")
 
-    for job in store.list_jobs()[:5]:
-        done_cnt = sum(1 for s in job["steps"] if s["done"])
-        tot_cnt = len(job["steps"])
-        with st.expander(f"{job['goal']} ({done_cnt}/{tot_cnt} — {job['status']})"):
-            for s in job["steps"]:
-                icon = "✅" if s["done"] else "⏳"
-                st.write(f"{icon} {s['index'] + 1}. {s['title']}")
-                if s.get("output"):
-                    st.caption(f"النتيجة: {str(s['output'])[:180]}")
+def _command_reply(command: str, payload: str) -> tuple[str, list]:
+    trace: list = []
+    if command == "help":
+        return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
+            "/status حالة المؤسسة والطابور\n/jobs المهام الخلفية\n/skills المهارات\n"
+            "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n"
+            "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
+            "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
+            "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة", trace)
+    if command == "status":
+        health = continuity_store.audit_strategy_health(stale_after_days=90)
+        jobs = background_queue.list_jobs(limit=100)
+        counts = {s: sum(1 for j in jobs if j.get("status") == s)
+                  for s in ("queued", "running", "completed", "failed")}
+        return (f"حالة GeoLink\n- انتظار: {counts['queued']}\n- تنفيذ: {counts['running']}\n"
+            f"- مكتملة: {counts['completed']}\n- فاشلة: {counts['failed']}\n"
+            f"- عناصر استراتيجية: {health['strategy_item_count']}\n"
+            f"- عناصر قديمة للمراجعة: {health['stale_count']}", trace)
+    if command == "jobs":
+        jobs = recent_background_jobs(background_queue, limit=12)
+        if not jobs:
+            return ("لا توجد مهام خلفية مسجلة.", trace)
+        return ("\n".join([f"- {j.get('id')} · {j.get('status')} · "
+            f"{j.get('objective') or 'بدون وصف'}" for j in jobs]), trace)
+    if command == "skills":
+        skills = registry.list_skills()
+        if not skills:
+            return ("لا توجد مهارات مسجلة حالياً.", trace)
+        return ("\n".join([f"- {s.get('name')} · "
+            f"{'موثقة' if s.get('verified') else 'بحاجة للتحقق'} · "
+            f"{', '.join(s.get('roles', []))}" for s in skills[:40]]), trace)
+    if command == "approvals":
+        items = registry.list_skill_approval_requests(status="pending")
+        if not items:
+            return ("لا توجد طلبات موافقة معلقة.", trace)
+        return ("طلبات الموافقة المعلقة:\n" + "\n".join(
+            [f"- {i.get('request_id')} · {i.get('actor_role')}" for i in items[:20]]) +
+            "\nالعرض لا يعني الاعتماد؛ يلزم مزود هوية موثوق.", trace)
+    if command == "audit":
+        items = governance.list_audit_events(limit=20)
+        return ("\n".join([f"- {e.get('status')} · {e.get('actor_role')} · "
+            f"{e.get('action')} · {e.get('target', '-')}" for e in items]) or
+            "سجل التدقيق فارغ حالياً.", trace)
+    if command == "strategy":
+        items = continuity_store.list_strategy()
+        return ("\n".join([f"- {i.get('title')} · {i.get('status')} · "
+            f"أولوية {i.get('priority')}" for i in items[:20]]) or
+            "لا توجد عناصر استراتيجية محفوظة.", trace)
+    if command == "long":
+        parts = [p.strip() for p in payload.split("||") if p.strip()]
+        if len(parts) < 3:
+            return ("الصيغة: /long الهدف العام || الخطوة الأولى || الخطوة الثانية", trace)
+        job = store.create_long_job(parts[0], parts[1:],
+            actor_role=current_chat.get("role", "general"))
+        return (f"تم حفظ المهمة متعددة الخطوات. المعرّف: {job.get('id', 'تم الحفظ')}. "
+            "استخدم /run-job متبوعاً بالمعرّف لتنفيذ الخطوة التالية.", trace)
+    if command == "resume-job":
+        if not payload.strip():
+            return ("أرسل معرّف المهمة بعد /resume-job.", trace)
+        store.resume_job(payload.strip(), actor_role=current_chat.get("role", "general"))
+        return (f"تم طلب استئناف المهمة {payload.strip()}.", trace)
+    if command == "run-job":
+        job = next((j for j in store.list_jobs() if j.get("id") == payload.strip()), None)
+        if not job:
+            return ("لم أعثر على المهمة بهذا المعرّف.", trace)
+        index = int(job.get("current_step_index", 0))
+        steps = job.get("steps") or []
+        if job.get("status") == "completed" or index >= len(steps):
+            return ("المهمة مكتملة أو لا توجد خطوة تالية.", trace)
+        if no_gemini_mode or not api_key_ready:
+            return ("تنفيذ الخطوة يحتاج نموذجاً متصلاً؛ لم يتم استدعاء أي مزود.", trace)
+        engine = _get_or_create_engine(model_name, current_chat["id"])
+        prompt = (f"الهدف العام: {job['goal']}\nالخطوة الحالية: {steps[index]['title']}\n"
+            "نفّذ هذه الخطوة فقط، وميّز النتائج المتحققة عن غير المتحققة.")
+        result = engine.ask_with_trace(prompt, mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
+            role=current_chat.get("role", "general"),
+            context_note=continuity_store.build_agent_context())
+        store.mark_step_result(job["id"], index, output=result["answer"],
+            actor_role=current_chat.get("role", "general"))
+        continuity_store.record_event("progress", "Long-running task step executed in conversation",
+            "Step output persisted; this is progress, not independent verification.", status="planned")
+        return (result["answer"], result.get("trace") or [])
+    return ("الأمر غير معروف. اكتب /help لعرض الأوامر.", trace)
 
-            if job.get("status") != "completed":
-                if st.button(
-                    "استئناف المهمة بأمان",
-                    key=f"resume_job_{job['id']}",
-                    use_container_width=True,
-                ):
-                    store.resume_job(job["id"], actor_role=current_chat.get("role", "general"))
-                    st.rerun()
-
-            idx = job.get("current_step_index", 0)
-            if job["status"] in ("running", "paused") and idx < tot_cnt and api_key_ready and not no_gemini_mode:
-                if st.button(
-                    f"تنفيذ الخطوة {idx + 1}",
-                    key=f"run_step_{job['id']}_{idx}",
-                    use_container_width=True,
-                ):
-                    eng = _get_or_create_engine(model_name, current_chat["id"])
-                    step_prompt = (
-                        f"الهدف العام للمهمة طويلة الأمد: {job['goal']}\n"
-                        f"الخطوة الحالية المطلوب تنفيذها: {job['steps'][idx]['title']}\n"
-                        f"قدّم نتيجة واضحة ومباشرة لهذه الخطوة."
-                    )
-                    res = eng.ask_with_trace(
-                        step_prompt,
-                        mode=current_chat.get("mode", "تخطيط ومهام طويلة"),
-                        role=current_chat.get("role", "general"),
-                        context_note=continuity_store.build_agent_context(),
-                    )
-                    store.mark_step_result(
-                        job["id"],
-                        idx,
-                        output=res["answer"],
-                        actor_role=current_chat.get("role", "general"),
-                    )
-                    continuity_store.record_event(
-                        "progress",
-                        "Long-running task step produced an agent response",
-                        "A step result was persisted. This is recorded as progress, not independent verification.",
-                        status="planned",
-                    )
-                    st.rerun()
-
-
-    st.markdown("#### ذاكرة المؤسسة والاستمرارية")
-    with st.expander("لوحة الاستمرارية المؤسسية", expanded=False):
-        strategy_items = continuity_store.list_strategy()
-        continuity_events = continuity_store.list_events(limit=8)
-        strategy_health = continuity_store.audit_strategy_health(stale_after_days=90)
-        queue_jobs = background_queue.list_jobs(limit=20)
-        queue_counts = {
-            status: sum(1 for job in queue_jobs if job.get("status") == status)
-            for status in ("queued", "running", "completed", "failed")
-        }
-        st.caption("حالة طابور التنفيذ الدائم — بيانات وصفية فقط")
-        queue_cols = st.columns(4)
-        for column, status, label in zip(
-            queue_cols,
-            ("queued", "running", "completed", "failed"),
-            ("في الانتظار", "قيد التنفيذ", "مكتملة", "فاشلة"),
-        ):
-            column.metric(label, queue_counts[status])
-        if queue_jobs:
-            safe_queue_rows = [
-                {
-                    "المعرّف": job.get("id"),
-                    "النوع": job.get("task_type"),
-                    "الحالة": job.get("status"),
-                    "المحاولات": f"{job.get('attempts', 0)}/{job.get('max_attempts', 0)}",
-                    "آخر تحديث": job.get("updated_at"),
-                }
-                for job in queue_jobs
-            ]
-            st.dataframe(safe_queue_rows, use_container_width=True, hide_index=True)
-        else:
-            st.info("لا توجد مهام محفوظة في طابور التنفيذ بعد.")
-        verified_count = sum(1 for item in continuity_events if item["status"] == "verified")
-        planned_count = sum(1 for item in continuity_events if item["status"] == "planned")
-        blocked_count = sum(1 for item in continuity_events if item["status"] == "blocked")
-        metric_cols = st.columns(3)
-        metric_cols[0].metric("موثق", verified_count)
-        metric_cols[1].metric("مخطط", planned_count)
-        metric_cols[2].metric("متعثر", blocked_count)
-
-        health_cols = st.columns(3)
-        health_cols[0].metric("عناصر الاستراتيجية", strategy_health["strategy_item_count"])
-        health_cols[1].metric("تحتاج مراجعة حداثة", strategy_health["stale_count"])
-        health_cols[2].metric("إشارات تعارض محتملة", strategy_health["potential_conflict_count"])
-        if strategy_health["stale_items"]:
-            with st.expander("عناصر قديمة تحتاج مراجعة"):
-                for item in strategy_health["stale_items"][:10]:
-                    st.caption(f"{item['title']} · آخر تحديث: {item['updated_at']}")
-        if strategy_health["potential_conflicts"]:
-            with st.expander("عناوين متكررة بمحتوى مختلف — إشارات وليست تعارضات مؤكدة"):
-                for item in strategy_health["potential_conflicts"][:10]:
-                    st.caption(f"{item['normalized_title']} · العناصر: {', '.join(item['item_ids'])}")
-        if strategy_health["invalid_timestamp_count"]:
-            st.warning(f"توجد {strategy_health['invalid_timestamp_count']} طوابع زمنية غير صالحة؛ يلزم فحصها.")
-
-        st.caption("الأهداف والاستراتيجية النشطة")
-        for item in strategy_items[:8]:
-            status_label = {"active": "نشط", "planned": "مرشح / مخطط", "paused": "متوقف", "retired": "متقاعد"}.get(item["status"], item["status"])
-            st.markdown(f"**{item['title']}**")
-            st.caption(f"{status_label} · أولوية {item['priority']} · {item['content'][:220]}")
-
-        st.divider()
-        st.caption("آخر أحداث المؤسسة")
-        if not continuity_events:
-            st.info("لم تُسجل أحداث عمل بعد. الخطط الاستراتيجية لا تُحسب إنجازات.")
-        for event in continuity_events:
-            status_label = {"verified": "متحقق بالدليل", "planned": "مخطط", "blocked": "متعثر", "rejected": "مرفوض", "superseded": "مستبدل"}.get(event["status"], event["status"])
-            st.markdown(f"**{event['title']}** · {status_label}")
-            st.caption(f"{event['category']} · {event['created_at']} · {event['detail'][:220]}")
-            if event.get("evidence"):
-                st.caption(f"الدليل: {event['evidence']}")
-            if event.get("evidence_type") or event.get("source_ref"):
-                st.caption(
-                    f"نوع الدليل: {event.get('evidence_type') or 'غير محدد'} · "
-                    f"المصدر: {event.get('source_ref') or 'غير محدد'} · "
-                    f"وقت التحقق: {event.get('verified_at') or 'غير موثق'}"
-                )
-
-        st.download_button(
-            "تصدير ملخص تسليم المؤسسة",
-            data=continuity_store.build_handoff(),
-            file_name="geolink-institutional-handoff.md",
-            mime="text/markdown",
-            use_container_width=True,
-        )
-
-# --- منطقة المحادثة الرئيسية ---
 st.header(current_chat.get("title", "محادثة جديدة"))
-st.caption(
-    f"الوكيل النشط: `{current_chat.get('role', 'general')}` | "
-    f"الوضع: `{current_chat.get('mode', 'متكيف')}` | "
-    f"النموذج: `{model_name}`"
-)
+st.caption("محادثة موحدة · يوجّه GeoLink الطلب داخلياً إلى الوكيل أو الفريق أو التنفيذ الخلفي")
+for message in current_chat.get("messages", []):
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+        _render_images_from_message(message)
+        _render_trace(message.get("trace") or [], message.get("evaluation"))
 
-if api_key_ready and not no_gemini_mode:
-    _get_or_create_engine(model_name, current_chat["id"])
-
-for m in current_chat.get("messages", []):
-    with st.chat_message(m["role"]):
-        st.markdown(m["content"])
-        _render_images_from_message(m)
-        _render_trace(m.get("trace") or [], m.get("evaluation"))
-
-uploaded_file = st.file_uploader(
-    "إرفاق ملف أو صورة للتحليل أو العرض الفوري",
-    type=["csv", "json", "txt", "png", "jpg", "jpeg", "webp"],
-    label_visibility="collapsed",
-)
-
+uploaded_file = st.file_uploader("إرفاق ملف أو صورة", type=["csv", "json", "txt", "png", "jpg", "jpeg", "webp"],
+    label_visibility="collapsed")
 temp_file_path: str | None = None
 uploaded_is_image = False
 if uploaded_file is not None:
@@ -640,100 +357,109 @@ if uploaded_file is not None:
     saved_tmp.write_bytes(uploaded_file.getvalue())
     temp_file_path = str(saved_tmp)
     uploaded_is_image = saved_tmp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
-    st.caption(f"الملف المرفق جاهز: `{temp_file_path}`")
     if uploaded_is_image:
-        st.image(temp_file_path, caption=f"معاينة الصورة المرفقة: {uploaded_file.name}")
+        st.image(temp_file_path, caption=f"معاينة: {uploaded_file.name}")
+    else:
+        st.caption(f"المرفق جاهز: {uploaded_file.name}")
 
-background_mode = st.checkbox("إرسال الرسالة إلى العامل الخلفي لتنفيذها لاحقاً", value=False)
-user_prompt = st.chat_input("اسأل GeoLink AI أو اطلب صورة أو أرفق ملفاً...")
-
+user_prompt = st.chat_input("اكتب هدفك أو سؤالك؛ GeoLink يختار القدرات المناسبة تلقائياً...")
 if user_prompt:
     effective_prompt = user_prompt
     if temp_file_path:
-        effective_prompt = f"{user_prompt}\n\n[ملف مرفق متاح للقراءة عبر الأدوات: {temp_file_path}]"
-
-    user_msg = {"role": "user", "content": user_prompt}
+        effective_prompt += f"\n\n[ملف مرفق متاح للقراءة عبر الأدوات: {temp_file_path}]"
+    user_message = {"role": "user", "content": user_prompt}
     if temp_file_path and uploaded_is_image:
-        user_msg["image_path"] = temp_file_path
-        user_msg["image_caption"] = uploaded_file.name if uploaded_file else "صورة مرفقة"
-
-    current_chat["messages"].append(user_msg)
+        user_message["image_path"] = temp_file_path
+        user_message["image_caption"] = uploaded_file.name
+    current_chat["messages"].append(user_message)
     if current_chat.get("title") == "محادثة جديدة":
         current_chat["title"] = user_prompt[:36].strip() or "محادثة جديدة"
     store.save_chat(current_chat)
-
     with st.chat_message("user"):
         st.markdown(user_prompt)
-        _render_images_from_message(user_msg)
+        _render_images_from_message(user_message)
 
-    if background_mode:
-        if temp_file_path:
-            answer = "لم تُرسل المهمة: المرفقات المحلية غير متاحة للعامل الخلفي بعد. أزل المرفق أو استخدم المعالجة الفورية."
-            assistant_msg = {"role": "assistant", "content": answer}
+    decision = classify_request(user_prompt)
+    command_data = parse_chat_command(user_prompt)
+    answer, trace, evaluation, image_path = "", [], None, None
+    with st.chat_message("assistant"):
+        if decision.lane == "command" and command_data:
+            command, payload = command_data
+            if command in {"team", "background"}:
+                if not payload:
+                    answer = f"أرسل الهدف بعد /{command}."
+                elif command == "team":
+                    if no_gemini_mode or not api_key_ready:
+                        answer = "تشغيل فريق الوكلاء يحتاج نموذجاً متصلاً؛ لم يتم استدعاء أي مزود."
+                    else:
+                        engine = _get_or_create_engine(model_name, current_chat["id"])
+                        result = engine.run_team_workflow(goal=payload, roles_order=TEAM_ROLES_DEFAULT,
+                            mode=current_chat.get("mode", "تخطيط ومهام طويلة"))
+                        answer, trace = result.get("answer", "انتهى تشغيل الفريق."), result.get("trace") or []
+                else:
+                    try:
+                        queued = submit_background_task(background_queue, payload,
+                            mode=current_chat.get("mode", "متكيف"),
+                            role=current_chat.get("role", "general"))
+                        job = queued["job"]
+                        answer = f"سُجلت المهمة في الطابور. المعرّف: {job['id']}. هذا تأكيد تسجيل فقط."
+                    except Exception as exc:
+                        answer = f"تعذر تسجيل المهمة الخلفية ({type(exc).__name__})."
+            else:
+                answer, trace = _command_reply(command, payload)
+        elif decision.lane == "team":
+            if no_gemini_mode or not api_key_ready:
+                answer = "طلبت فريق الوكلاء، لكن لا يوجد نموذج متصل. لم يتم استدعاء أي مزود."
+            else:
+                engine = _get_or_create_engine(model_name, current_chat["id"])
+                result = engine.run_team_workflow(goal=effective_prompt, roles_order=TEAM_ROLES_DEFAULT,
+                    mode=current_chat.get("mode", "تخطيط ومهام طويلة"))
+                answer, trace = result.get("answer", "انتهى تشغيل الفريق."), result.get("trace") or []
+        elif decision.lane == "background":
+            if temp_file_path:
+                answer = "لم أرسل المهمة للخلفية لأن المرفق المحلي غير متاح للعامل الخلفي بأمان."
+            else:
+                try:
+                    queued = submit_background_task(background_queue, user_prompt,
+                        mode=current_chat.get("mode", "متكيف"),
+                        role=current_chat.get("role", "general"))
+                    job = queued["job"]
+                    answer = f"سُجلت المهمة في الطابور. المعرّف: {job['id']}. هذا تأكيد تسجيل لا اكتمال."
+                except Exception as exc:
+                    answer = f"تعذر تسجيل المهمة الخلفية ({type(exc).__name__})."
+        elif no_gemini_mode:
+            answer, trace, image_path = _run_no_gemini_mode(user_prompt, temp_file_path)
+        elif not api_key_ready:
+            answer = "لا يوجد GEMINI_API_KEY؛ لم يتم استدعاء نموذج. اختر الوضع المحلي أو أضف المفتاح إلى أسرار التشغيل."
         else:
-            try:
-                queued = submit_background_task(
-                    background_queue,
-                    user_prompt,
+            engine = _get_or_create_engine(model_name, current_chat["id"])
+            with st.spinner("ينسّق GeoLink الطلب وينفّذ الأدوات المناسبة..."):
+                result = engine.ask_with_trace(effective_prompt,
                     mode=current_chat.get("mode", "متكيف"),
                     role=current_chat.get("role", "general"),
-                )
-                job = queued["job"]
-                answer = "تم تسجيل طلبك في طابور التنفيذ الخلفي. معرّف المهمة: `" + job["id"] + "`. هذه رسالة تأكيد تسجيل فقط؛ ستظهر النتيجة عند تحديث حالة المهام بعد أن يعالجها العامل."
-                assistant_msg = {"role": "assistant", "content": answer}
-            except Exception as exc:
-                answer = f"تعذر تسجيل المهمة الخلفية ({type(exc).__name__})."
-                assistant_msg = {"role": "assistant", "content": answer}
-        with st.chat_message("assistant"):
-            st.markdown(answer)
-        current_chat["messages"].append(assistant_msg)
-        store.save_chat(current_chat)
-    elif no_gemini_mode:
-        with st.chat_message("assistant"):
-            answer, trace, gen_img = _run_no_gemini_mode(user_prompt, temp_file_path)
-            assistant_msg = {"role": "assistant", "content": answer, "trace": trace}
-            if gen_img:
-                assistant_msg["image_path"] = gen_img
-                assistant_msg["image_caption"] = "الصورة المولّدة"
-            st.markdown(answer)
-            _render_images_from_message(assistant_msg)
-            _render_trace(trace)
-        current_chat["messages"].append(assistant_msg)
-        store.save_chat(current_chat)
-    elif not api_key_ready:
-        err = "يرجى ضبط متغير البيئة `GEMINI_API_KEY` أو اختيار **بدون Gemini (وضع محلي)**."
-        with st.chat_message("assistant"):
-            st.error(err)
-        current_chat["messages"].append({"role": "assistant", "content": err})
-        store.save_chat(current_chat)
-    else:
-        with st.chat_message("assistant"):
-            with st.spinner("يفكّر الوكيل وينفّذ الأدوات..."):
-                out = st.session_state.agent.ask_with_trace(
-                    effective_prompt,
-                    mode=current_chat.get("mode", "متكيف"),
-                    role=current_chat.get("role", "general"),
-                    context_note=continuity_store.build_agent_context(),
-                )
+                    context_note=continuity_store.build_agent_context())
+            answer, trace, evaluation = result["answer"], result.get("trace") or [], result.get("evaluation")
+        st.markdown(answer)
+        assistant_message = {"role": "assistant", "content": answer, "trace": trace, "evaluation": evaluation}
+        if image_path:
+            assistant_message["image_path"] = image_path
+            assistant_message["image_caption"] = "صورة"
+        _render_images_from_message(assistant_message)
+        _render_trace(trace, evaluation)
+    current_chat["messages"].append(assistant_message)
+    store.save_chat(current_chat)
+    continuity_store.record_event("conversation", "Request routed through unified conversation interface",
+        f"Selected lane: {decision.lane}; reason: {decision.reason}.", status="planned")
 
-            answer = out["answer"]
-            trace = out["trace"]
-            evaluation = out.get("evaluation")
-            assistant_msg = {
-                "role": "assistant",
-                "content": answer,
-                "trace": trace,
-                "evaluation": evaluation,
-            }
-            st.markdown(answer)
-            _render_images_from_message(assistant_msg)
-            _render_trace(trace, evaluation)
-
-        current_chat["messages"].append(assistant_msg)
-        store.save_chat(current_chat)
-        continuity_store.record_event(
-            "progress",
-            "Interactive agent response persisted",
-            "The assistant response and trace were saved to chat history. This is progress, not independent verification.",
-            status="planned",
-        )
+with st.expander("ملخص العمل الحالي", expanded=False):
+    try:
+        jobs = recent_background_jobs(background_queue, limit=5)
+        if not jobs:
+            st.caption("لا توجد مهام خلفية حديثة.")
+        for job in jobs:
+            st.write(f"{job.get('status')} · {job.get('objective') or job.get('id')} · {job.get('id')}")
+        pending = registry.list_skill_approval_requests(status="pending")
+        st.caption(f"طلبات الموافقة المعلقة: {len(pending)}")
+        st.caption(f"المهام متعددة الخطوات المحفوظة: {len(store.list_jobs()[:5])}")
+    except Exception as exc:
+        st.caption(f"تعذر تحميل ملخص الحالة ({type(exc).__name__}).")
