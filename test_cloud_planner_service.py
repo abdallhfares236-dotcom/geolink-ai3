@@ -183,9 +183,10 @@ def test_goal_request_processor_creates_goal_and_completes_queue_lease():
 def test_goal_request_processor_recovers_existing_goal_without_recent_list_scan():
     from cloud_planner_service import process_goal_requests
 
+    original_objective = "Create a durable service"
     existing = {
         "goal_id": "goal-already-persisted",
-        "objective": encode_goal("goal-already-persisted", "Create a durable service", ["Prepare", "Verify"]),
+        "objective": encode_goal("goal-already-persisted", original_objective, ["Prepare", "Verify"]),
         "status": "queued",
         "revision": 1,
         "steps": [{"step_id": "step_01"}, {"step_id": "step_02"}],
@@ -197,7 +198,7 @@ def test_goal_request_processor_recovers_existing_goal_without_recent_list_scan(
             if self.claimed: return None
             self.claimed = True
             return {"id": "request-replayed", "lease_token": "lease-replayed",
-                    "payload": {"goal_id": existing["goal_id"], "objective": existing["objective"]}}
+                    "payload": {"goal_id": existing["goal_id"], "objective": original_objective}}
         def complete(self, job_id, worker_id, result, *, lease_token):
             self.completed.append((job_id, result, lease_token))
         def fail(self, *args, **kwargs): self.failed.append((args, kwargs))
