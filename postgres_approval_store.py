@@ -72,7 +72,7 @@ class PostgreSQLApprovalStore:
     def decide(self,request_id:str,*,decision:str,decided_by:str,decided_role:str,
                reason:str="",now:float|None=None)->dict[str,Any]:
         if not isinstance(request_id,str) or not _ID.fullmatch(request_id):return {"ok":False,"status":"invalid"}
-        if decision not in {"approve","reject"}:return {"ok":False,"status":"invalid"}
+        if not isinstance(decision,str) or decision not in {"approve","reject"}:return {"ok":False,"status":"invalid"}
         if not isinstance(decided_by,str) or not _ID.fullmatch(decided_by):return {"ok":False,"status":"invalid"}
         if decided_role!="admin":return {"ok":False,"status":"denied"}
         if not isinstance(reason,str) or len(reason)>500:return {"ok":False,"status":"invalid"}
