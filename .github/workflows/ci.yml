@@ -19,6 +19,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/unified-chat-control-plane-v1
       - feature/continuous-planning-postgres-model-teams
       - feature/postgres-planner-lease-fencing-v1
       - feature/postgres-planning-store-transactional-v1
