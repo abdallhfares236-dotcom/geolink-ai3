@@ -296,7 +296,27 @@ class GeoLinkAgentEngine:
     ) -> Dict[str, Any]:
         """يشغّل حلقة استدعاء الأدوات لوكيل بدور محدد مع تحقق ذاتي وتصحيح تلقائي محدود."""
         active_role = self._normalize_role(role)
-        self._check_role_permission(active_role)
+        if not self._check_role_permission(active_role):
+            effective_mode = mode if mode in getattr(self.gateway, "MODE_PROFILES", {}) else "متكيف"
+            return {
+                "answer": "رُفض تنفيذ المهمة: الدور الحالي لا يملك الصلاحية المطلوبة.",
+                "trace": [],
+                "role": active_role,
+                "mode": effective_mode,
+                "evaluation": {
+                    "passed": False,
+                    "score": 0.0,
+                    "threshold": self.min_quality_score,
+                    "symbolic": {
+                        "passed": False,
+                        "violations": ["role_permission_denied"],
+                        "checks": [{"rule": "role_permission", "passed": False}],
+                    },
+                    "notes": ["لم يتم استدعاء النموذج أو تنفيذ أي أداة."],
+                },
+                "corrections_used": 0,
+                "denied": True,
+            }
 
         role_tools, tool_map = self._tools_for_role(active_role)
         role_prefix = self.ROLE_INSTRUCTIONS.get(active_role, self.ROLE_INSTRUCTIONS["general"])
