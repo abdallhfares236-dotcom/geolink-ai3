@@ -21,6 +21,7 @@ on:
       - fix/agent-role-permission-enforcement-v1
       - fix/agent-tool-runtime-enforcement-v1
       - feature/app-governed-tool-runtime-wiring-v1
+      - fix/block-unbudgeted-local-image-generation-v1
   pull_request:
     branches:
       - main
