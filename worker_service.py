@@ -369,6 +369,8 @@ def build_default_service(
         database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
         if not database_url:
             raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL provider approvals")
+        if not os.getenv("OPENROUTER_API_KEY", "").strip():
+            raise ValueError("OPENROUTER_API_KEY is required for the free-only OpenRouter worker")
         from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
         approval_store = PostgreSQLProviderApprovalStore(database_url)
         trusted_approval_resolver = approval_store.resolve_for_task
