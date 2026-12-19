@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 import streamlit as st
 
@@ -142,13 +143,19 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
     return st.session_state.agent
 
 
+def _admin_session_active() -> bool:
+    return approval_principal_from_session(
+        st.session_state, os.getenv("GEOLINK_ADMIN_ID", "")
+    ).get("authenticated") is True
+
+
 def _authenticate_admin_token() -> None:
     supplied = st.session_state.get("geolink_admin_token_input", "")
     expected = os.getenv("GEOLINK_ADMIN_TOKEN", "")
     authenticated = verify_admin_token(supplied, expected)
     st.session_state["geolink_admin_authenticated"] = authenticated
     if authenticated:
-        st.session_state["geolink_admin_authenticated_at"] = __import__("time").time()
+        st.session_state["geolink_admin_authenticated_at"] = time.time()
     else:
         st.session_state.pop("geolink_admin_authenticated_at", None)
     # Do not retain the bearer secret in Streamlit session state after comparison.
@@ -299,7 +306,7 @@ with st.expander("إعدادات المحادثة", expanded=False):
             on_change=_authenticate_admin_token,
             help="يُتحقق من الرمز على الخادم ولا يُحفظ بعد المقارنة.",
         )
-        if st.session_state.get("geolink_admin_authenticated") is True:
+        if _admin_session_active():
             st.caption("جلسة مسؤول موثّقة؛ يمكنك مراجعة الموافقات واتخاذ القرار.")
             if st.button("إنهاء جلسة المسؤول", key="geolink_admin_logout"):
                 st.session_state["geolink_admin_authenticated"] = False
@@ -450,7 +457,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             f"{'موثقة' if s.get('verified') else 'بحاجة للتحقق'} · "
             f"{', '.join(s.get('roles', []))}" for s in skills[:40]]), trace)
     if command == "approvals":
-        if st.session_state.get("geolink_admin_authenticated") is not True:
+        if not _admin_session_active():
             return ("عرض طلبات الموافقة يتطلب جلسة مسؤول موثّقة من إعدادات المحادثة.", trace)
         tool_items = approval_service.list_requests(status="pending", limit=30)
         skill_items = registry.list_skill_approval_requests(status="pending")
