@@ -252,3 +252,38 @@ def test_openapi_rejects_credential_like_nested_request_body_properties():
     }
     with pytest.raises(OpenAPIDiscoveryError, match="credential-like schema fields"):
         ApiIntegrationEngine().preview_and_register(spec)
+
+
+def test_shared_registry_persists_only_discovered_api_contracts(tmp_path):
+    from tool_runtime import ToolDefinition, ToolRegistry
+    from api_integration_engine import ApiIntegrationEngine
+
+    path = tmp_path / "api_contracts.json"
+    shared = ToolRegistry()
+    shared.register(ToolDefinition(
+        name="builtin.safe", description="Built in",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        permission="execute_safe", requires_approval=False, idempotent=True,
+    ))
+    engine = ApiIntegrationEngine(registry=shared, registry_path=path)
+    engine.preview_and_register({
+        "openapi": "3.0.3",
+        "paths": {"/items/{item_id}": {"get": {
+            "operationId": "inventory_lookup",
+            "parameters": [{"name": "item_id", "in": "path", "required": True,
+                            "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}},
+        }}},
+    })
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert [item["name"] for item in payload["tools"]] == ["inventory_lookup"]
+
+    restarted = ToolRegistry()
+    restarted.register(ToolDefinition(
+        name="builtin.safe", description="Built in",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        permission="execute_safe", requires_approval=False, idempotent=True,
+    ))
+    restored = ApiIntegrationEngine(registry=restarted, registry_path=path)
+    assert restarted.get("builtin.safe") is not None
+    assert restarted.get("inventory_lookup") is not None
