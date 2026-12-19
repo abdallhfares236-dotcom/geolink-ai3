@@ -61,7 +61,8 @@ st.markdown(
 
 governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
-provider_registry = ProviderRegistry()\nregistry = SkillRegistry(
+provider_registry = ProviderRegistry()
+registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
     governance=governance,
