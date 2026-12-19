@@ -15,6 +15,7 @@ from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_fil
 from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
+from provider_registry import ProviderRegistry
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -60,7 +61,7 @@ st.markdown(
 
 governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
-registry = SkillRegistry(
+provider_registry = ProviderRegistry()\nregistry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
     governance=governance,
@@ -258,11 +259,19 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
     if command == "help":
         return ("كل القدرات تُدار من مربع المحادثة. الأوامر:\n"
-            "/status حالة المؤسسة والطابور\n/jobs المهام الخلفية\n/skills المهارات\n"
+            "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/jobs المهام الخلفية\n/skills المهارات\n"
             "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
             "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة", trace)
+    if command == "providers":
+        items = provider_registry.list_capabilities()
+        lines = ["حالة سجل مزودي النماذج (التوفر لا يعني اختبار الاتصال):"]
+        for item in items:
+            configured = provider_registry.is_configured(item.provider_id)
+            billing = {"none": "محلي/بلا فوترة", "paid": "مدفوع ويتطلب موافقة", "free_only": "مجاني فقط ويتطلب سماحاً"}[item.billing_mode]
+            lines.append(f"- {item.provider_id}: {'مهيأ' if configured else 'غير مهيأ'} · {billing} · النقل: {item.transport}")
+        return ("\n".join(lines), trace)
     if command == "status":
         health = continuity_store.audit_strategy_health(stale_after_days=90)
         jobs = background_queue.list_jobs(limit=100)
