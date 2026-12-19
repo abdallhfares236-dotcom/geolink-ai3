@@ -315,7 +315,18 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                 result = None
 
             if result is not None:
-                if result.get("objective") != objective.strip():
+                # The planning engine persists the encoded planner envelope as its
+                # objective field. Compare the original user objective and goal ID
+                # inside that envelope; comparing the raw field to the chat text
+                # incorrectly rejects every replay after a crash before queue ack.
+                persisted = result.get("objective")
+                try:
+                    persisted_data = json.loads(persisted)
+                except (TypeError, json.JSONDecodeError):
+                    raise ValueError("persisted goal cannot be validated for replay") from None
+                if (not isinstance(persisted_data, dict)
+                        or persisted_data.get("goal_id") != goal_id
+                        or persisted_data.get("objective") != objective.strip()):
                     raise ValueError("goal ID already belongs to a different objective")
             else:
                 steps, strategy = select_goal_plan(objective, environ=environ, gateway_factory=gateway_factory)
