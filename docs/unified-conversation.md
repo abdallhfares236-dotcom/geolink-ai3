@@ -1,0 +1,45 @@
+# GeoLink unified conversation interface
+
+GeoLink's chat input is the single front door for user work. The sidebar is reserved
+for creating and switching conversations; model and work preferences live in a
+collapsed conversation-settings panel. Tools, agents, background workers, governance,
+and institutional continuity are reached through the conversation.
+
+## Routing behavior
+
+- Ordinary messages go to the conversational agent.
+- Explicit requests for the agent team (for example, "فريق الوكلاء") go to the
+  existing multi-agent workflow.
+- Explicit background requests (for example, "في الخلفية" or "بعد إغلاق المحادثة")
+  are registered with the background queue. Registration is not completion.
+- Explicit slash commands are handled locally where possible and do not call a model.
+
+## Chat commands
+
+| Command | Purpose |
+| --- | --- |
+| `/help` | Show command help |
+| `/status` | Show queue and institutional status |
+| `/providers` | Show configured provider capabilities without exposing credentials |
+| `/jobs` | List recent background jobs |
+| `/skills` | List registered skills |
+| `/approvals` | List pending human approvals; does not approve them |
+| `/audit` | Show recent audit events |
+| `/strategy` | Show strategy items |
+| `/sandbox` | List staged skills and test status |
+| `/propose-skill name || function || description || python code` | Stage and test a proposed skill |
+| `/promote-skill name` | Request guarded promotion; human approval remains required |
+| `/handoff` | Export the institutional handoff text into the conversation |
+| `/team goal` | Run the existing agent team workflow |
+| `/background goal` | Register a background task |
+| `/long goal || step 1 || step 2` | Persist a multi-step task |
+| `/run-job id` | Execute the next step of a saved long-running task |
+| `/resume-job id` | Resume a paused long-running task |
+
+## Safety boundaries
+
+- The router selects a lane; it does not grant permissions.
+- Human approval is not inferred from chat text or UI actions.
+- Model-backed work requires a configured provider key.
+- A background queue receipt is not evidence that a worker completed the task.
+- Local commands and status reads do not require model inference.
