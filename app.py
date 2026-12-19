@@ -266,7 +266,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
-            "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة\\n/ask-once مزود [نموذج] || الطلب — طلب واحد بموافقة صريحة", trace)
+            "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة\n/ask-once مزود [نموذج] || الطلب — طلب واحد بموافقة صريحة", trace)
     if command == "ask-once":
         if "||" not in payload:
             return ("الصيغة: /ask-once gemini || اكتب طلبك\n"
