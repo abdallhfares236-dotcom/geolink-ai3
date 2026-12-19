@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -18,6 +19,7 @@ from conversation_router import classify_request, parse_chat_command
 from provider_registry import ProviderRegistry
 from conversation_model_router import ConversationModelRouter
 from usage_ledger import UsageLedger
+from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -66,6 +68,7 @@ store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
 usage_ledger = UsageLedger("workspace_data/geolink_usage.sqlite3")
 conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
+api_integration = ApiIntegrationEngine()
 registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
@@ -293,6 +296,24 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         if result.get("notice"):
             details += f"\n{result['notice']}"
         return (f"{result['text']}\n\n— {details}", trace)
+    if command == "api-tools":
+        tools = api_integration.registry.list_tools()
+        if not tools:
+            return ("لا توجد عمليات OpenAPI مسجلة. استخدم /openapi-preview || ألصق مواصفة JSON.", trace)
+        return ("عقود API المسجلة (غير قابلة للتنفيذ حتى بناء موصل حي ومراجعته):\\n" +
+            "\\n".join([f"- {item.get('name')} · {item.get('permission')} · "
+            f"موافقة مطلوبة: {bool(item.get('requires_approval'))}"
+            for item in tools[:100]]), trace)
+    if command == "openapi-preview":
+        try:
+            document = json.loads(payload.split("||", 1)[-1].strip())
+            report = api_integration.preview_and_register(document)
+        except (json.JSONDecodeError, OpenAPIDiscoveryError, TypeError, ValueError) as exc:
+            return (f"رُفضت مواصفة OpenAPI: {type(exc).__name__}: {str(exc)[:240]}", trace)
+        return (f"اكتشاف OpenAPI ناجح: {report['operation_count']} عملية، "
+            f"الإصدار {report['openapi_version']}.\\n"
+            f"الأدوات: {', '.join(report['registered_tools'])}\\n"
+            f"{report['notice']}", trace)
     if command == "usage":
         summary = usage_ledger.summary()
         return (f"سجل استخدام النماذج:\\n- إجمالي الطلبات: {summary.get('calls', 0)}"
