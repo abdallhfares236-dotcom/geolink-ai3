@@ -27,15 +27,15 @@ def make_executor(**changes):
     def transport(**kwargs):
         captured.update(kwargs)
         return {"status": 200, "body": b'{"items":[1,2]}'}
-    executor = SafeApiExecutor(
-        credential_resolver=lambda ref: "Bearer test-secret",
-        authorization_check=lambda op, role, actor: True,
-        approval_verifier=lambda op_id, args, approval_id, actor: True,
-        dns_resolver=lambda host, port: ("93.184.216.34",),
-        transport=transport,
-        **changes,
-    )
-    return executor, captured
+    options = {
+        "credential_resolver": lambda ref: "Bearer test-secret",
+        "authorization_check": lambda op, role, actor: True,
+        "approval_verifier": lambda op_id, args, approval_id, actor: True,
+        "dns_resolver": lambda host, port: ("93.184.216.34",),
+        "transport": transport,
+    }
+    options.update(changes)
+    return SafeApiExecutor(**options), captured
 
 
 def test_safe_api_executor_builds_allowlisted_request_and_pins_public_dns():
