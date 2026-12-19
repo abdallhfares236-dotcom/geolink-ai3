@@ -239,3 +239,25 @@ def test_conversation_agent_gateway_satisfies_neutral_protocol(monkeypatch):
     turn = adapter.generate_agent_step([AgentMessage(role="user", content="hello")])
 
     assert turn.content == "approved free turn"
+
+def test_agent_gateway_rejects_invalid_roles_tool_results_and_duplicate_tool_names():
+    gateway = ModelGateway()
+    with pytest.raises(ValueError):
+        gateway.generate_agent_step(
+            provider="openrouter", model_name="mistralai/example:free",
+            messages=[AgentMessage(role="developer", content="bad")],
+            explicitly_approved=True,
+        )
+    with pytest.raises(ValueError):
+        gateway.generate_agent_step(
+            provider="openrouter", model_name="mistralai/example:free",
+            messages=[AgentMessage(role="tool", content="{}", name="calculator")],
+            explicitly_approved=True,
+        )
+    spec = AgentToolSpec("calculator", "safe", {"type": "object"})
+    with pytest.raises(ValueError):
+        gateway.generate_agent_step(
+            provider="openrouter", model_name="mistralai/example:free",
+            messages=[AgentMessage(role="user", content="hello")],
+            tools=[spec, spec], explicitly_approved=True,
+        )

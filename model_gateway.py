@@ -1,7 +1,7 @@
 import json
 import os
 from uuid import uuid4
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 from google import genai
 from google.genai import types
 
@@ -685,11 +685,28 @@ class ModelGateway:
             raise ValueError("Agent provider is not supported.")
         if not isinstance(messages, list) or not messages or len(messages) > 64:
             raise ValueError("Agent conversation history is invalid or too long.")
-        if any(not isinstance(item, AgentMessage) or not isinstance(item.content, str) for item in messages):
+        valid_roles = {"system", "user", "assistant", "tool"}
+        if any(
+            not isinstance(item, AgentMessage)
+            or item.role not in valid_roles
+            or not isinstance(item.content, str)
+            for item in messages
+        ):
             raise ValueError("Agent conversation messages are invalid.")
+        for item in messages:
+            if item.role == "tool" and (not item.name or not item.tool_call_id):
+                raise ValueError("Tool results must include a trusted tool name and call id.")
+            if len(item.tool_calls) > 32:
+                raise ValueError("Agent turn contains too many tool calls.")
+            for call in item.tool_calls:
+                if (not isinstance(call, AgentToolCall) or not call.id or not call.name
+                        or not isinstance(call.arguments, Mapping)):
+                    raise ValueError("Agent tool-call data is invalid.")
         total_chars = sum(len(item.content) for item in messages)
         if total_chars > 64000:
             raise ValueError("Agent conversation history exceeds the size limit.")
+        if not isinstance(system_prompt, str) or len(system_prompt) > 16000:
+            raise ValueError("Agent system prompt is invalid or too large.")
         selected = provider.strip().lower()
         if selected in {"mock", "local", "offline"}:
             last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
@@ -718,8 +735,20 @@ class ModelGateway:
             raise ValueError("Provider is not enabled for agent tool calling.")
 
         tool_specs = list(tools or [])
-        if len(tool_specs) > 32 or len({item.name for item in tool_specs}) != len(tool_specs):
+        if len(tool_specs) > 32 or any(not isinstance(item, AgentToolSpec) for item in tool_specs):
             raise ValueError("Agent tool catalog is invalid or too large.")
+        tool_names = [item.name for item in tool_specs]
+        if len(set(tool_names)) != len(tool_names):
+            raise ValueError("Agent tool names must be unique.")
+        for item in tool_specs:
+            if (not isinstance(item.name, str) or not item.name or len(item.name) > 64
+                    or not item.name[0].isalpha()
+                    or any(not (ch.isalnum() or ch == "_") for ch in item.name)):
+                raise ValueError("Agent tool name is invalid.")
+            if not isinstance(item.description, str) or len(item.description) > 500:
+                raise ValueError("Agent tool description is invalid.")
+            if not isinstance(item.input_schema, Mapping):
+                raise ValueError("Agent tool schema must be an object.")
         tool_payloads = [
             {
                 "name": item.name,
