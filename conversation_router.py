@@ -51,10 +51,19 @@ def classify_request(message: str) -> RouteDecision:
     text = (message or "").casefold()
     action_markers = (
         "نفذ", "نفّذ", "شغل", "شغّل", "ابدأ", "اطلق", "أطلق",
-        "كلف", "كلّف", "قم بتشغيل", "تشغيل", "تابع", "واصل", "استمر", "أريد تنفيذ", "اريد تنفيذ",
-        "execute", "run", "start", "launch",
+        "كلف", "كلّف", "قم بتشغيل", "تشغيل", "تابع", "واصل", "استمر",
+        "أريد تنفيذ", "اريد تنفيذ", "execute", "start", "launch",
     )
-    has_action_intent = any(marker in text for marker in action_markers)
+    explanatory_markers = (
+        "اشرح", "ما هو", "ما هي", "ما معنى", "كيف يعمل", "كيف تعمل",
+        "what is", "how does", "explain",
+    )
+    english_action_tokens = {"run", "execute", "start", "launch"}
+    has_action_intent = (
+        any(marker in text for marker in action_markers)
+        or any(token.strip(".,!?؛؟:") in english_action_tokens for token in text.split())
+    )
+    is_explanatory = any(marker in text for marker in explanatory_markers)
     background_markers = (
         "في الخلفية", "بعد إغلاق المحادثة", "بعد اغلاق المحادثة",
         "مهمة طويلة الأمد", "مهمة طويلة الامد", "تابع العمل بعد",
@@ -69,7 +78,7 @@ def classify_request(message: str) -> RouteDecision:
         "فريق الوكلاء", "شغّل الفريق", "شغل الفريق", "تعاون الوكلاء",
         "multi-agent team", "team workflow", "agent team",
     )
-    if any(marker in text for marker in team_markers) and has_action_intent:
+    if not is_explanatory and any(marker in text for marker in team_markers) and has_action_intent:
         return RouteDecision("team", "explicit multi-agent execution request")
 
     return RouteDecision("agent", "default conversational agent route")
