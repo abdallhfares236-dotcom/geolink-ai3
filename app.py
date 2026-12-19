@@ -12,7 +12,7 @@ from math_engine import MATH_TOOLS
 from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
-from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
+from tools import CONNECTOR_TOOLS, read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
@@ -203,20 +203,21 @@ def _run_no_gemini_mode(prompt_text: str, attached_path: str | None) -> tuple[st
             )
 
     if any(k in prompt_text for k in ("صورة", "ارسم", "ولّد صورة", "image", "draw")):
-        gen_res = generate_image_file(prompt=prompt_text)
+        # Image generation calls a billable external provider. Local mode must
+        # never bypass the approval and enforceable-budget path.
+        from local_mode_policy import blocked_paid_image_operation
+        gen_res = blocked_paid_image_operation()
         trace.append(
             {
                 "turn": 1,
                 "role": current_chat.get("role", "general"),
                 "tool": "generate_image_file",
-                "ok": bool(gen_res.get("ok")),
-                "args": {"prompt": prompt_text},
+                "ok": False,
+                "args": {"prompt": "[REDACTED]"},
                 "result": gen_res,
             }
         )
-        if gen_res.get("ok") and gen_res.get("image_path"):
-            return "تم توليد الصورة وحفظها وعرضها أدناه:", trace, gen_res["image_path"]
-        return f"تعذر توليد الصورة في الوضع المحلي: {gen_res.get('error')}", trace, None
+        return gen_res["message"], trace, None
 
     return (
         "الوضع الحالي هو **بدون Gemini (وضع محلي)**. يمكنك إرفاق ملف (`CSV` / `JSON` / `TXT` / صورة) "
