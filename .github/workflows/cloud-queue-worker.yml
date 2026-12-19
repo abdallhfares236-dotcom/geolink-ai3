@@ -79,6 +79,7 @@ jobs:
           GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
           # This workflow is mock-only; it must never be treated as a production model worker.
           GEOLINK_WORKER_PROVIDER: mock
+          GEOLINK_ALLOW_MOCK_CLOUD_TASKS: ${{ vars.GEOLINK_ALLOW_MOCK_CLOUD_TASKS }}
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_FREE_CALLS: "false"
           GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3

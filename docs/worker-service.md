@@ -12,9 +12,7 @@ The default executable is:
 python -m worker_service
 ```
 
-The default configuration uses the `mock` provider. It does not make paid API calls,
-install infrastructure, or start itself in the cloud. A real background worker exists
-only while this process is running on an available host.
+The default configuration uses the `mock` provider for local SQLite development and tests. A mock worker is refused on a shared PostgreSQL queue unless `GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true` is explicitly set for a dedicated mock/test database. Never enable this flag on a production queue: mock output must not mark real work complete. The worker does not make paid API calls, install infrastructure, or start itself in the cloud. A real background worker exists only while this process is running on an available host.
 
 ## Default task contract
 
@@ -50,11 +48,19 @@ The UI and worker must use the same backend. For multiple hosts, set `GEOLINK_QU
 | `GEOLINK_DB_PATH` | `data/geolink_jobs.sqlite3` | Persistent local SQLite queue path |
 | `GEOLINK_USAGE_DB_PATH` | `data/geolink_usage.sqlite3` | Usage ledger |
 | `GEOLINK_WORKER_ID` | `geolink-model-worker` | Stable runtime worker identity |
-| `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker |
+| `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker; Compose templates allow an explicit override |
+| `GEOLINK_ALLOW_FREE_CALLS` | unset | Used only with static environment approval; keep false when using the PostgreSQL approval backend |
+| `GEOLINK_PROVIDER_APPROVAL_BACKEND` | `none` | Set to `postgresql` to resolve task-scoped approvals from the shared PostgreSQL store (currently free-only OpenRouter) |
+| `GEOLINK_PROVIDER_APPROVAL_ID` / `GEOLINK_PROVIDER_APPROVED_BY` / `GEOLINK_PROVIDER_APPROVAL_TASK_ID` | unset | Deployment-injected task-scoped approval metadata; never read from task payloads |
+| `GEOLINK_APPROVED_PROVIDERS` / `GEOLINK_APPROVED_MODELS` | unset | Exact allowlists bound to the configured approval |
+| `GEOLINK_ALLOW_MOCK_CLOUD_TASKS` | unset | Required `true` only for a dedicated PostgreSQL mock/test queue; prevents mock workers from claiming real shared cloud tasks |
 | `GEOLINK_ALLOW_PAID_CALLS` | unset | Must be explicitly set to `true`/ `1` to permit paid providers |
 
 Never put API keys in task payloads. Provider credentials belong in the host's secret
-manager/environment. Paid and free-only model calls remain denied by default. Paid workers require task-scoped trusted approvals, exact model allowlists, and the shared budget/quote/settlement dependencies. Do not enable provider execution until those controls are injected and reviewed.
+manager/environment (for Compose, pass them through environment variables or an untracked
+`.env` file). The Compose worker templates default to `mock` but allow an explicit
+provider override; all free/paid permissions remain disabled unless configured. The
+static environment approval binds one exact task ID, not an open-ended worker fleet. Paid and free-only model calls remain denied by default. Paid workers require task-scoped trusted approvals, exact model allowlists, and the shared budget/quote/settlement dependencies. Do not enable provider execution until those controls are injected and reviewed.
 
 ## Operational limits
 

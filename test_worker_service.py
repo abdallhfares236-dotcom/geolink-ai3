@@ -754,3 +754,77 @@ def test_service_rejects_invalid_runtime_limit(tmp_path):
     queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
     with pytest.raises(ValueError, match="between 1 and 21600"):
         service.run_forever(max_runtime_seconds=0.5)
+
+
+
+def test_mock_worker_refuses_shared_postgres_queue_without_explicit_test_opt_in(monkeypatch):
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", raising=False)
+
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="mock workers cannot claim a shared PostgreSQL queue"):
+        build_default_service()
+
+
+def test_mock_worker_requires_explicit_opt_in_for_postgres_even_when_flag_is_false(monkeypatch):
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "false")
+
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true"):
+        build_default_service()
+
+
+@pytest.mark.parametrize("opt_in", ["true", "TRUE", "1", "yes"])
+def test_mock_worker_can_be_explicitly_enabled_for_dedicated_postgres_test_queue(
+    tmp_path, monkeypatch, opt_in
+):
+    from task_queue import SQLiteTaskQueue
+    import worker_service
+
+    queue = SQLiteTaskQueue(str(tmp_path / "dedicated-mock-test-queue.sqlite3"))
+    monkeypatch.setattr(
+        worker_service, "create_queue_from_environment", lambda **kwargs: queue
+    )
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", opt_in)
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "mock-usage.sqlite3"))
+
+    service = worker_service.build_default_service()
+    assert service.dispatcher.queue is queue
+    service.close()
+
+
+def test_mock_postgres_guard_fails_before_opening_any_queue_connection(monkeypatch):
+    import worker_service
+
+    def unexpected_queue_creation(**kwargs):
+        pytest.fail("queue connection must not be opened for a denied mock PostgreSQL worker")
+
+    monkeypatch.setattr(worker_service, "create_queue_from_environment", unexpected_queue_creation)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", raising=False)
+
+    with pytest.raises(ValueError, match="mock workers cannot claim a shared PostgreSQL queue"):
+        worker_service.build_default_service()
+
+
+def test_postgres_provider_approval_backend_requires_openrouter_credential(monkeypatch):
+    import worker_service
+
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", "postgresql+psycopg://user:pass@localhost/geolink")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY is required"):
+        worker_service.build_default_service()
