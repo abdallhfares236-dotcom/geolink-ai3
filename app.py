@@ -410,9 +410,23 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             "\nالعرض لا يعني الاعتماد؛ يلزم مزود هوية موثوق.", trace)
     if command == "audit":
         items = governance.list_audit_events(limit=20)
-        return ("\n".join([f"- {e.get('status')} · {e.get('actor_role')} · "
-            f"{e.get('action')} · {e.get('target', '-')}" for e in items]) or
-            "سجل التدقيق فارغ حالياً.", trace)
+        tool_items = tool_execution_engine.list_audit_events(limit=20)
+        governance_lines = [
+            f"- {e.get('status')} · {e.get('actor_role')} · "
+            f"{e.get('action')} · {e.get('target', '-')}"
+            for e in items
+        ]
+        tool_lines = [
+            f"- {e.get('status')} · {e.get('actor_role')} · {e.get('tool')}"
+            for e in tool_items
+        ]
+        if not governance_lines and not tool_lines:
+            return ("سجل التدقيق فارغ حالياً.", trace)
+        return (
+            "سجل الحوكمة:\n" + ("\n".join(governance_lines) or "لا توجد أحداث.") +
+            "\n\nسجل تنفيذ الأدوات:\n" + ("\n".join(tool_lines) or "لا توجد أحداث."),
+            trace,
+        )
     if command == "sandbox":
         staged = registry.list_staged_skills()
         if not staged:
