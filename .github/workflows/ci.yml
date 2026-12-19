@@ -15,7 +15,6 @@ on:
       - feature/postgres-planning-store-transactional-v1
       - test/cloud-multiprocess-planner-recovery-v1
       - feature/cloud-persistent-runtime-and-backups-v1
-      - feature/unified-chat-control-plane-v1
   pull_request:
     branches:
       - main
