@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: geolink-baseline-\${{ github.ref }}
+  group: geolink-baseline-\${{ github.event_name }}-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
