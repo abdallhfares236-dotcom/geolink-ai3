@@ -134,6 +134,9 @@ class ModelGateway:
             content = candidates[0].get("content") or {}
             parts = content.get("parts") or []
             return "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+        if provider == "anthropic":
+            blocks = payload.get("content") or []
+            return "".join(str(block.get("text") or "") for block in blocks if isinstance(block, dict) and block.get("type") == "text")
         choices = payload.get("choices") or []
         if not choices:
             return ""
@@ -151,7 +154,9 @@ class ModelGateway:
         usage = payload.get("usageMetadata") if provider == "gemini" else payload.get("usage")
         if not isinstance(usage, dict):
             return {}
-        if provider == "gemini":
+        if provider == "anthropic":
+            names = {"input_tokens": "input_tokens", "output_tokens": "output_tokens"}
+        elif provider == "gemini":
             names = {
                 "input_tokens": "promptTokenCount",
                 "output_tokens": "candidatesTokenCount",
@@ -183,7 +188,22 @@ class ModelGateway:
 
         default_model, base_url = self.PROVIDER_DEFAULTS[provider]
         model = (model_name or default_model).strip()
-        if provider == "gemini":
+        if provider == "anthropic":
+            url = f"{base_url}/v1/messages"
+            body: dict[str, Any] = {
+                "model": model,
+                "max_tokens": 2048,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": max(0.0, min(float(temperature), 1.0)),
+            }
+            if system_prompt:
+                body["system"] = system_prompt
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+            }
+        elif provider == "gemini":
             query = urllib.parse.urlencode({"key": api_key})
             url = f"{base_url}/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent?{query}"
             body: dict[str, Any] = {
