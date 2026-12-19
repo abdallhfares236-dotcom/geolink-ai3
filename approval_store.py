@@ -236,6 +236,56 @@ class ApprovalStore:
                 return {"ok": False, "status": "replayed"}
         return {"ok": True, "status": "consumed", "request_id": request_id}
 
+    def _find_matching_request(
+        self, *, tool_name: str, actor_role: str, actor_id: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+        status: str, now: float | None = None,
+    ) -> str | None:
+        if status not in {"pending", "approved"}:
+            return None
+        if (not isinstance(tool_name, str) or not _TOOL.fullmatch(tool_name)
+                or not isinstance(actor_role, str) or not actor_role
+                or not isinstance(actor_id, str) or not _ID.fullmatch(actor_id)
+                or not isinstance(arguments, Mapping) or not isinstance(definition, Mapping)):
+            return None
+        try:
+            args_digest = _canonical_digest(dict(arguments))
+            definition_digest = _canonical_digest(dict(definition))
+        except (TypeError, ValueError):
+            return None
+        timestamp = float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):
+            return None
+        with self._connection() as conn:
+            row = conn.execute(
+                """SELECT request_id FROM geolink_tool_approvals
+                   WHERE tool_name=? AND actor_role=? AND requested_by=?
+                     AND arguments_digest=? AND definition_digest=?
+                     AND status=? AND expires_at>?
+                   ORDER BY requested_at ASC LIMIT 1""",
+                (tool_name, actor_role, actor_id, args_digest,
+                 definition_digest, status, timestamp),
+            ).fetchone()
+        return str(row["request_id"]) if row else None
+
+    def find_pending_request(
+        self, *, tool_name: str, actor_role: str, actor_id: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+    ) -> str | None:
+        return self._find_matching_request(
+            tool_name=tool_name, actor_role=actor_role, actor_id=actor_id,
+            arguments=arguments, definition=definition, status="pending",
+        )
+
+    def find_approved_request(
+        self, *, tool_name: str, actor_role: str, actor_id: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+    ) -> str | None:
+        return self._find_matching_request(
+            tool_name=tool_name, actor_role=actor_role, actor_id=actor_id,
+            arguments=arguments, definition=definition, status="approved",
+        )
+
     def list_requests(
         self, *, status: str | None = None, limit: int = 50,
     ) -> list[dict[str, Any]]:

@@ -1,0 +1,97 @@
+from approval_store import ApprovalStore
+from agent_engine import GeoLinkAgentEngine
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+
+
+class NeverGateway:
+    MODE_PROFILES = {"متكيف": {}}
+
+
+def make_runtime(tmp_path):
+    calls = []
+    def dangerous_write(value: str):
+        calls.append(value)
+        return {"written": value}
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="demo.write", description="Sensitive test write",
+            input_schema={
+                "type": "object",
+                "properties": {"value": {"type": "string", "maxLength": 30}},
+                "required": ["value"], "additionalProperties": False,
+            },
+            permission="propose_change", requires_approval=True,
+        ), handler=dangerous_write,
+    )
+    approvals = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    runtime = ToolExecutionEngine(registry, mode="live", approval_store=approvals)
+    return runtime, approvals, dangerous_write, calls
+
+
+def test_agent_creates_pending_request_and_does_not_execute_sensitive_tool(tmp_path):
+    runtime, approvals, tool, calls = make_runtime(tmp_path)
+    engine = GeoLinkAgentEngine(
+        gateway=NeverGateway(), tools=[tool], tool_execution_engine=runtime,
+        tool_actor_id="chat-session-1",
+    )
+    result, ok = engine._execute_tool_call("demo.write", {"value": "hello"}, tool, "general")
+    assert ok is False
+    assert result["status"] == "approval_pending"
+    assert result["approval_request_id"]
+    assert calls == []
+    pending = approvals.list_requests(status="pending")
+    assert len(pending) == 1
+    assert pending[0]["requested_by"] == "chat-session-1"
+
+
+def test_approved_exact_call_is_consumed_once_on_retry(tmp_path):
+    runtime, approvals, tool, calls = make_runtime(tmp_path)
+    engine = GeoLinkAgentEngine(
+        gateway=NeverGateway(), tools=[tool], tool_execution_engine=runtime,
+        tool_actor_id="chat-session-2",
+    )
+    first, ok = engine._execute_tool_call("demo.write", {"value": "hello"}, tool, "general")
+    assert ok is False
+    request_id = first["approval_request_id"]
+    assert approvals.decide(
+        request_id, decision="approve", decided_by="owner-1", decided_role="admin",
+    )["ok"] is True
+    second, ok = engine._execute_tool_call("demo.write", {"value": "hello"}, tool, "general")
+    assert ok is True
+    assert second["status"] == "completed"
+    assert calls == ["hello"]
+    assert approvals.get_request(request_id)["status"] == "consumed"
+
+
+def test_approval_is_bound_to_exact_arguments_and_cannot_be_replayed(tmp_path):
+    runtime, approvals, tool, calls = make_runtime(tmp_path)
+    engine = GeoLinkAgentEngine(
+        gateway=NeverGateway(), tools=[tool], tool_execution_engine=runtime,
+        tool_actor_id="chat-session-3",
+    )
+    first, _ = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
+    request_id = first["approval_request_id"]
+    approvals.decide(request_id, decision="approve", decided_by="owner-2", decided_role="admin")
+    changed, ok = engine._execute_tool_call("demo.write", {"value": "changed"}, tool, "general")
+    assert ok is False
+    assert changed["status"] == "approval_pending"
+    assert calls == []
+    replay, ok = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
+    assert ok is False
+    assert replay["status"] == "approval_pending"
+    assert calls == ["original"]
+
+
+def test_self_approval_remains_denied(tmp_path):
+    approvals = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    request = approvals.create_request(
+        tool_name="demo.write", actor_role="general", requested_by="same-actor",
+        arguments={"value": "hello"},
+        definition={"name": "demo.write", "permission": "propose_change"},
+    )
+    result = approvals.decide(
+        request["request_id"], decision="approve", decided_by="same-actor",
+        decided_role="admin",
+    )
+    assert result["status"] == "self_approval_denied"

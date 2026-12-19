@@ -103,6 +103,8 @@ def build_agent_tool_runtime(
     skill_registry: Any | None = None,
     audit_database_path: str = "workspace_data/tool_audit.sqlite3",
     approval_database_path: str = "workspace_data/tool_approvals.sqlite3",
+    audit_store: Any | None = None,
+    approval_store: Any | None = None,
 ) -> ToolExecutionEngine:
     """Register all exposed callables; unknown/sensitive tools require durable approval."""
     registry = ToolRegistry()
@@ -124,6 +126,6 @@ def build_agent_tool_runtime(
     return ToolExecutionEngine(
         registry,
         mode="live",
-        audit_store=ToolAuditStore(audit_database_path),
-        approval_store=ApprovalStore(approval_database_path),
+        audit_store=audit_store if audit_store is not None else ToolAuditStore(audit_database_path),
+        approval_store=approval_store if approval_store is not None else ApprovalStore(approval_database_path),
     )

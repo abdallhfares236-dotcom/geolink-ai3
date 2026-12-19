@@ -190,6 +190,11 @@ class ToolExecutionEngine:
             for method in ("create_request", "consume")
         ):
             raise TypeError("approval_store must expose create_request and consume methods")
+        if approval_store is not None and not all(
+            callable(getattr(approval_store, method, None))
+            for method in ("create_request", "consume", "find_approved_request", "find_pending_request")
+        ):
+            raise TypeError("approval_store must expose durable request lookup and consume methods")
         self.approval_store = approval_store
         self._idempotency: Dict[str, Dict[str, Any]] = {}
         self._audit: List[Dict[str, Any]] = []
@@ -354,6 +359,12 @@ class ToolExecutionEngine:
             if self.approval_store is None:
                 return {"ok": False, "status": "approval_unavailable",
                         "error": "مخزن الموافقات غير مهيأ؛ رُفض التنفيذ."}
+            if not approval_request_id and actor_id:
+                approval_request_id = self.approval_store.find_approved_request(
+                    tool_name=tool_name, actor_role=actor_role, actor_id=actor_id,
+                    arguments=args,
+                    definition=ApprovalStore.definition_payload(definition),
+                )
             if not approval_request_id or not actor_id:
                 self._record(actor_role, tool_name, "approval_required", {"reason": "approval_record_missing"})
                 return {"ok": False, "status": "approval_required",
