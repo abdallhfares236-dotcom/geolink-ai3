@@ -14,6 +14,8 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
+from approval_store import ApprovalStore
+
 
 _PERMISSION_BY_ROLE = {
     "general": {"read", "plan", "execute_safe", "propose_change"},
@@ -411,7 +413,6 @@ class ToolExecutionEngine:
                     "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
 
         if definition.requires_approval:
-            from approval_store import ApprovalStore
             decision = self.approval_store.consume(
                 approval_request_id, tool_name=tool_name, actor_role=actor_role,
                 actor_id=actor_id, arguments=args,
