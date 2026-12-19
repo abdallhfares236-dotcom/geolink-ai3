@@ -23,6 +23,36 @@ _MAX_CANONICAL_BYTES = 128 * 1024
 _MAX_TTL_SECONDS = 7 * 24 * 60 * 60
 
 
+_PREVIEW_SAFE_TEXT_KEYS = {"method", "format", "mode", "operation", "status", "provider", "model"}
+_PREVIEW_SAFE_NUMBER_KEYS = {"count", "limit", "offset", "max_rows", "max_tokens", "timeout_seconds", "temperature"}
+_PREVIEW_SAFE_BOOL_KEYS = {"enabled", "dry_run", "recursive"}
+
+
+def _safe_arguments_preview(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Use a strict allowlist: unknown free-form values are never exposed."""
+    preview: dict[str, Any] = {}
+    for key, value in list(arguments.items())[:30]:
+        name = str(key)[:80]
+        normalized = name.lower()
+        if normalized in _PREVIEW_SAFE_TEXT_KEYS and isinstance(value, str):
+            # Only short enum-like labels; URLs, paths and free-form text are hidden.
+            if len(value) <= 40 and re.fullmatch(r"[A-Za-z0-9_.+-]+", value):
+                preview[name] = value
+            else:
+                preview[name] = "[HIDDEN]"
+        elif normalized in _PREVIEW_SAFE_NUMBER_KEYS and isinstance(value, (int, float)) and not isinstance(value, bool):
+            preview[name] = value if math.isfinite(float(value)) else "[HIDDEN]"
+        elif normalized in _PREVIEW_SAFE_BOOL_KEYS and isinstance(value, bool):
+            preview[name] = value
+        elif isinstance(value, Mapping):
+            preview[name] = {"type": "object", "field_count": min(len(value), 100)}
+        elif isinstance(value, (list, tuple)):
+            preview[name] = {"type": "array", "item_count": min(len(value), 100)}
+        else:
+            preview[name] = "[HIDDEN]"
+    return preview
+
+
 def _canonical_digest(value: Any) -> str:
     try:
         encoded = json.dumps(
@@ -64,9 +94,13 @@ class ApprovalStore:
                     decided_role TEXT,
                     decided_at REAL,
                     decision_reason TEXT,
-                    consumed_at REAL
+                    consumed_at REAL,
+                    arguments_preview_json TEXT NOT NULL DEFAULT '{}'
                 )
             """)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(geolink_tool_approvals)").fetchall()}
+            if "arguments_preview_json" not in columns:
+                conn.execute("ALTER TABLE geolink_tool_approvals ADD COLUMN arguments_preview_json TEXT NOT NULL DEFAULT '{}'")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_approvals_status_expiry
                 ON geolink_tool_approvals(status, expires_at)
@@ -131,10 +165,11 @@ class ApprovalStore:
             conn.execute("""
                 INSERT INTO geolink_tool_approvals
                 (request_id,tool_name,actor_role,requested_by,arguments_digest,
-                 definition_digest,status,requested_at,expires_at)
-                VALUES (?,?,?,?,?,?,'pending',?,?)
+                 definition_digest,status,requested_at,expires_at,arguments_preview_json)
+                VALUES (?,?,?,?,?,?,'pending',?,?,?)
             """, (request_id, tool_name, actor_role, requested_by,
-                  args_digest, definition_digest, timestamp, expires_at))
+                  args_digest, definition_digest, timestamp, expires_at,
+                  json.dumps(_safe_arguments_preview(arguments), ensure_ascii=False)))
         return {
             "request_id": request_id, "tool_name": tool_name, "actor_role": actor_role,
             "requested_by": requested_by, "status": "pending",
@@ -297,7 +332,8 @@ class ApprovalStore:
             raise ValueError("limit must be between 1 and 500")
         fields = (
             "request_id,tool_name,actor_role,requested_by,status,requested_at,"
-            "expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at"
+            "expires_at,decided_by,decided_role,decided_at,decision_reason,consumed_at,"
+            "arguments_preview_json"
         )
         query = f"SELECT {fields} FROM geolink_tool_approvals"
         params: tuple[Any, ...] = ()
@@ -308,15 +344,24 @@ class ApprovalStore:
         params += (limit,)
         with self._connection() as conn:
             rows = conn.execute(query, params).fetchall()
-        return [dict(row) for row in rows]
+        results = []
+        for row in rows:
+            item = dict(row)
+            item["arguments_preview"] = json.loads(item.pop("arguments_preview_json", "{}") or "{}")
+            results.append(item)
+        return results
 
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         with self._connection() as conn:
             row = conn.execute(
                 """SELECT request_id,tool_name,actor_role,requested_by,status,
                           requested_at,expires_at,decided_by,decided_role,decided_at,
-                          decision_reason,consumed_at
+                          decision_reason,consumed_at,arguments_preview_json
                    FROM geolink_tool_approvals WHERE request_id=?""",
                 (request_id,),
             ).fetchone()
-        return dict(row) if row is not None else None
+        if row is None:
+            return None
+        item = dict(row)
+        item["arguments_preview"] = json.loads(item.pop("arguments_preview_json", "{}") or "{}")
+        return item

@@ -34,3 +34,14 @@ def test_postgres_tool_audit_store_redacts_secrets():
     assert event["details"]["api_key"]=="[REDACTED]"
     assert event["details"]["safe"]=="visible"
     assert "never-store-this" not in str(event)
+
+@pytest.mark.skipif(not os.getenv("GEOLINK_TEST_POSTGRES_URL"),reason="PostgreSQL integration URL is not configured")
+def test_postgres_approval_preview_hides_sensitive_arguments():
+    store=PostgresApprovalStore(os.environ["GEOLINK_TEST_POSTGRES_URL"])
+    actor="preview-"+uuid.uuid4().hex
+    request=store.create_request(tool_name="demo.write",actor_role="general",requested_by=actor,
+        arguments={"method":"POST","url":"https://private.example","api_key":"hidden","count":2},
+        definition={"name":"demo.write"})
+    preview=store.get_request(request["request_id"])["arguments_preview"]
+    assert preview["method"]=="POST" and preview["count"]==2
+    assert preview["url"]=="[HIDDEN]" and preview["api_key"]=="[HIDDEN]"
