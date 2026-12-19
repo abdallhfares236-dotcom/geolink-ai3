@@ -97,13 +97,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/geolink-workstream"
-          python -m pytest -q ${WORKSTREAM_TESTS} --junitxml="$RUNNER_TEMP/geolink-workstream/junit.xml"
+          python -m pytest -q ${WORKSTREAM_TESTS} --junitxml="$RUNNER_TEMP/geolink-workstream/junit-${{ matrix.workstream }}.xml"
       - name: Upload machine-readable workstream report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: geolink-workstream-${{ matrix.workstream }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/geolink-workstream/junit.xml
+          path: ${{ runner.temp }}/geolink-workstream/junit-${{ matrix.workstream }}.xml
           if-no-files-found: ignore
           retention-days: 7
       - name: Publish workstream result
@@ -130,6 +130,7 @@ jobs:
           pattern: geolink-workstream-*
           path: workstream-reports
           merge-multiple: true
+        continue-on-error: true
       - name: Aggregate and enforce all four workstreams
         run: |
           python - <<'PY'
@@ -137,7 +138,7 @@ jobs:
           import os
           import xml.etree.ElementTree as ET
 
-          reports = sorted(Path("workstream-reports").rglob("junit.xml"))
+          reports = sorted(Path("workstream-reports").rglob("junit-*.xml"))
           if len(reports) != 4:
               raise SystemExit(f"Expected four workstream reports; found {len(reports)}")
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
@@ -148,7 +149,7 @@ jobs:
               for key, value in counts.items():
                   totals[key] += value
               lines.append(
-                  f"- {path.parent.name}: {counts['tests']} tests, "
+                  f"- {path.stem.replace("junit-", "", 1)}: {counts['tests']} tests, "
                   f"{counts['failures']} failures, {counts['errors']} errors, "
                   f"{counts['skipped']} skipped"
               )
@@ -156,7 +157,7 @@ jobs:
                         f"{totals['failures']} failures; {totals['errors']} errors; "
                         f"{totals['skipped']} skipped."])
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
-              handle.write("\\n".join(lines) + "\\n")
+              handle.write("\n".join(lines) + "\n")
           if totals["failures"] or totals["errors"]:
               raise SystemExit("At least one delegated workstream failed.")
           PY
