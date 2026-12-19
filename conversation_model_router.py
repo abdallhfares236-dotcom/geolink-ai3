@@ -10,7 +10,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from model_gateway import ModelGateway
+from model_gateway import GeminiGateway, ModelGateway
+from agent_protocol import AgentMessage, AgentModelTurn, AgentToolSpec
 from provider_registry import ProviderPolicyError, ProviderRegistry
 
 
@@ -28,6 +29,125 @@ class ConversationModelRouter:
             raise TypeError("registry must be a ProviderRegistry")
         if usage_ledger is not None and not callable(getattr(usage_ledger, "record", None)):
             raise TypeError("usage_ledger must expose record")
+
+    def generate_agent_step(
+        self,
+        *,
+        provider: str,
+        messages: list[AgentMessage],
+        tools: list[AgentToolSpec] | None = None,
+        model_name: str | None = None,
+        mode: str = "متكيف",
+        explicitly_approved: bool = False,
+    ) -> dict[str, Any]:
+        """Authorize one provider-specific agent turn before any network access."""
+        selected = provider.strip().lower() if isinstance(provider, str) else ""
+        if selected not in self.supported_providers():
+            return {"ok": False, "error": "مزود غير مدعوم لمسار الوكلاء."}
+        capability = self.registry.get(selected)
+        if capability is not None and capability.billing_mode == "paid":
+            return {
+                "ok": False,
+                "error": (
+                    "استدلال الوكلاء المدفوع مغلق حتى يتوفر حارس ميزانية موثوق "
+                    "وأسعار قابلة للتحقق وحد إنفاق قابل للفرض."
+                ),
+                "provider": selected,
+            }
+        try:
+            capability = self.registry.select(
+                selected,
+                allowed_providers=(selected,),
+                allow_paid_calls=False,
+                allow_free_calls=explicitly_approved,
+                model_name=model_name,
+            )
+        except ProviderPolicyError as exc:
+            return {"ok": False, "error": str(exc), "provider": selected}
+
+        generate = getattr(self.gateway, "generate_agent_step", None)
+        if not callable(generate):
+            return {"ok": False, "error": "بوابة النموذج لا تدعم بروتوكول الوكلاء."}
+        profile = GeminiGateway.MODE_PROFILES.get(mode, GeminiGateway.MODE_PROFILES["متكيف"])
+        system_prompt = str(profile.get("instruction") or "")
+        try:
+            turn = generate(
+                provider=selected,
+                messages=messages,
+                tools=tools,
+                model_name=model_name,
+                system_prompt=system_prompt,
+                explicitly_approved=explicitly_approved,
+            )
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"فشل استدعاء الوكيل عبر المزود ({type(exc).__name__}).",
+                "provider": selected,
+                "attempts": 1,
+            }
+        if not isinstance(turn, AgentModelTurn):
+            return {"ok": False, "error": "أعاد المزود استجابة لا تطابق بروتوكول الوكلاء."}
+
+        usage_recorded = None
+        if self.usage_ledger is not None:
+            try:
+                usage_recorded = self.usage_ledger.record(
+                    event_id=f"agent-{uuid4().hex}",
+                    provider=selected,
+                    model=model_name or capability.default_model,
+                    input_tokens=turn.usage.get("input_tokens"),
+                    output_tokens=turn.usage.get("output_tokens"),
+                    total_tokens=turn.usage.get("total_tokens"),
+                    latency_ms=None,
+                    is_mock=selected in {"mock", "local", "offline"},
+                )
+            except Exception:
+                usage_recorded = False
+        return {
+            "ok": True,
+            "turn": turn,
+            "provider": selected,
+            "model": model_name or capability.default_model,
+            "usage_recorded": usage_recorded is not False,
+        }
+
+
+class ConversationAgentGateway:
+    """AgentModelGateway adapter bound to one explicitly selected provider/model."""
+
+    MODE_PROFILES = GeminiGateway.MODE_PROFILES
+
+    def __init__(
+        self,
+        router: ConversationModelRouter,
+        provider: str,
+        model_name: str | None = None,
+        explicitly_approved: bool = False,
+    ) -> None:
+        self.router = router
+        self.provider = provider
+        self.model_name = model_name
+        self.explicitly_approved = explicitly_approved
+
+    def generate_agent_step(
+        self,
+        messages: list[AgentMessage],
+        tools: list[AgentToolSpec] | None = None,
+        mode: str = "متكيف",
+    ) -> AgentModelTurn:
+        result = self.router.generate_agent_step(
+            provider=self.provider,
+            model_name=self.model_name,
+            messages=messages,
+            tools=tools,
+            mode=mode,
+            explicitly_approved=self.explicitly_approved,
+        )
+        if result.get("ok") is not True:
+            raise RuntimeError(result.get("error") or "Agent provider request was denied.")
+        return result["turn"]
+
 
     def supported_providers(self) -> tuple[str, ...]:
         supported = set(getattr(self.gateway, "PROVIDER_DEFAULTS", {}).keys())
