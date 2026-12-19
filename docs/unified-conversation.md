@@ -43,7 +43,7 @@ workers, governance, and institutional continuity are reached through the same c
 | `/run-job id` | Execute the next step of a saved long-running task |
 | `/resume-job id` | Resume a paused long-running task |
 
-## API discovery boundary\n\nOpenAPI import accepts JSON documents up to 512 KiB, resolves only local component references, and requires HTTPS servers (loopback HTTP is allowed for local development). It registers declarative tool contracts only. No network requests, remote reference fetches, credential storage, generated code, or live API execution occur in this stage. Specs that declare authentication are rejected until a reviewed secret-store adapter exists; credential-like headers cannot be supplied as ordinary tool arguments. Mutating operations are marked as requiring approval.\n\n## Safety boundaries
+## API discovery boundary\n\nOpenAPI import accepts JSON documents up to 512 KiB, resolves only local component references, and requires HTTPS servers (loopback HTTP is allowed for local development). It registers declarative tool contracts only. No network requests, remote reference fetches, credential storage, generated code, or live API execution occur in this stage. Specs that declare authentication are rejected until a reviewed secret-store adapter exists; credential-like path/query/header parameters and nested body fields cannot be supplied as ordinary tool arguments. Mutating operations are marked as requiring approval.\n\n## Safety boundaries
 
 - The router selects a lane; it does not grant permissions.
 - Human approval is not inferred from chat text or UI actions.
