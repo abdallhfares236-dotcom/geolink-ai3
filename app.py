@@ -282,7 +282,7 @@ with st.expander("إعدادات المحادثة", expanded=False):
         )
         st.session_state["geolink_admin_authenticated"] = bool(
             supplied_admin_token
-            and hmac.compare_digest(supplied_admin_token, configured_admin_token)
+            and hmac.compare_digest(supplied_admin_token.encode('utf-8'), configured_admin_token.encode('utf-8'))
         )
         st.caption(
             "صلاحية الموافقة الإدارية مفعّلة لهذه الجلسة فقط."

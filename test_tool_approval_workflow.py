@@ -95,3 +95,22 @@ def test_self_approval_remains_denied(tmp_path):
         decided_role="admin",
     )
     assert result["status"] == "self_approval_denied"
+
+def test_repeated_blocked_call_reuses_same_pending_approval(tmp_path):
+    runtime, approvals, tool, calls = make_runtime(tmp_path)
+    engine = GeoLinkAgentEngine(
+        gateway=NeverGateway(), tools=[tool], tool_execution_engine=runtime,
+        tool_actor_id="chat-session-dedupe",
+    )
+    first, first_ok = engine._execute_tool_call(
+        "demo.write", {"value": "same"}, tool, "general",
+    )
+    second, second_ok = engine._execute_tool_call(
+        "demo.write", {"value": "same"}, tool, "general",
+    )
+
+    assert first_ok is False and second_ok is False
+    assert first["status"] == second["status"] == "approval_pending"
+    assert first["approval_request_id"] == second["approval_request_id"]
+    assert len(approvals.list_requests(status="pending")) == 1
+    assert calls == []
