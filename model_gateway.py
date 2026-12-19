@@ -1,7 +1,11 @@
+import json
 import os
+from uuid import uuid4
 from typing import Any, Callable, Dict, List, Optional
 from google import genai
 from google.genai import types
+
+from agent_protocol import AgentMessage, AgentModelTurn, AgentToolCall, AgentToolSpec
 
 
 class GeminiGateway:
@@ -49,9 +53,22 @@ class GeminiGateway:
         resolved_key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
         self.client = genai.Client(api_key=resolved_key) if resolved_key else genai.Client()
 
+    @staticmethod
+    def _gemini_compatible_schema(value: Any) -> Any:
+        """Remove JSON Schema keywords not supported by Gemini's OpenAPI subset."""
+        if isinstance(value, dict):
+            return {
+                key: GeminiGateway._gemini_compatible_schema(item)
+                for key, item in value.items()
+                if key != "additionalProperties"
+            }
+        if isinstance(value, (list, tuple)):
+            return [GeminiGateway._gemini_compatible_schema(item) for item in value]
+        return value
+
     def build_config(
         self,
-        tools: Optional[List[Callable[..., Any]]] = None,
+        tools: Optional[List[Callable[..., Any] | AgentToolSpec]] = None,
         mode: str = "متكيف",
     ) -> types.GenerateContentConfig:
         """يبني إعدادات التوليد والأدوات للوضع المحدد."""
@@ -64,15 +81,131 @@ class GeminiGateway:
             "thinking_config": types.ThinkingConfig(thinking_budget=thinking_budget),
         }
         if tools:
-            # The Google GenAI Python SDK automatically executes Python callables
-            # by default. Disable that behavior so every tool call returns to the
-            # agent loop and passes through ToolExecutionEngine authorization.
-            config_kwargs["tools"] = tools
+            if tools and isinstance(tools[0], AgentToolSpec):
+                declarations = [
+                    types.FunctionDeclaration(
+                        name=tool.name,
+                        description=tool.description,
+                        parameters_json_schema=self._gemini_compatible_schema(dict(tool.input_schema)),
+                    )
+                    for tool in tools
+                ]
+                config_kwargs["tools"] = [types.Tool(function_declarations=declarations)]
+            else:
+                # Legacy callable support remains manual-only.
+                config_kwargs["tools"] = tools
             config_kwargs["automatic_function_calling"] = (
                 types.AutomaticFunctionCallingConfig(disable=True)
             )
 
         return types.GenerateContentConfig(**config_kwargs)
+
+    @staticmethod
+    def _agent_messages_to_contents(messages: List[AgentMessage]) -> List[types.Content]:
+        contents: List[types.Content] = []
+        pending_tool_results: List[AgentMessage] = []
+
+        def flush_tool_results() -> None:
+            if not pending_tool_results:
+                return
+            parts: List[types.Part] = []
+            for message in pending_tool_results:
+                try:
+                    output = json.loads(message.content) if message.content else {}
+                except (TypeError, ValueError):
+                    output = {"text": str(message.content)}
+                parts.append(types.Part.from_function_response(
+                    name=message.name or "unknown_tool",
+                    response={"output": output},
+                ))
+            contents.append(types.Content(role="user", parts=parts))
+            pending_tool_results.clear()
+
+        for message in messages:
+            if message.role == "tool":
+                pending_tool_results.append(message)
+                continue
+            flush_tool_results()
+            if message.role not in {"user", "assistant"}:
+                continue
+            parts: List[types.Part] = []
+            if message.content:
+                parts.append(types.Part.from_text(text=message.content))
+            if message.role == "assistant":
+                for call in message.tool_calls:
+                    parts.append(types.Part.from_function_call(
+                        name=call.name, args=dict(call.arguments),
+                    ))
+                role = "model"
+            else:
+                role = "user"
+            if parts:
+                contents.append(types.Content(role=role, parts=parts))
+        flush_tool_results()
+        return contents
+
+    def generate_agent_step(
+        self,
+        messages: List[AgentMessage],
+        tools: Optional[List[AgentToolSpec]] = None,
+        mode: str = "متكيف",
+    ) -> AgentModelTurn:
+        """Implement the provider-neutral contract; tool proposals return to GeoLink for authorization."""
+        contents = self._agent_messages_to_contents(messages)
+        cfg = self.build_config(tools=tools, mode=mode)
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=contents,
+            config=cfg,
+        )
+
+        raw_calls = []
+        try:
+            raw_calls = list(getattr(response, "function_calls", None) or [])
+        except Exception:
+            raw_calls = []
+        if not raw_calls:
+            for candidate in getattr(response, "candidates", None) or []:
+                content = getattr(candidate, "content", None)
+                for part in getattr(content, "parts", None) or []:
+                    call = getattr(part, "function_call", None)
+                    if call is not None:
+                        raw_calls.append(call)
+
+        calls = tuple(
+            AgentToolCall(
+                id=str(getattr(call, "id", None) or uuid4()),
+                name=str(getattr(call, "name", "") or ""),
+                arguments=dict(getattr(call, "args", None) or {}),
+            )
+            for call in raw_calls
+        )
+        try:
+            content_text = str(getattr(response, "text", None) or "").strip()
+        except Exception:
+            content_text = ""
+        finish_reason = None
+        candidates = getattr(response, "candidates", None) or []
+        if candidates:
+            finish_reason = str(getattr(candidates[0], "finish_reason", "") or "") or None
+        usage = {}
+        metadata = getattr(response, "usage_metadata", None)
+        if metadata is not None:
+            for target, source in (
+                ("input_tokens", "prompt_token_count"),
+                ("output_tokens", "candidates_token_count"),
+                ("total_tokens", "total_token_count"),
+            ):
+                value = getattr(metadata, source, None)
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    usage[target] = value
+        return AgentModelTurn(
+            content=content_text,
+            tool_calls=calls,
+            finish_reason=finish_reason,
+            usage=usage,
+            provider_payload=None,
+        )
 
     def generate_step(
         self,
