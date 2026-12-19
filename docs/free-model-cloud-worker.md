@@ -15,7 +15,10 @@ The workflow safely skips unless all three are configured:
 - Repository secret `OPENROUTER_API_KEY`.
 
 No secret is created or changed by this workflow. Configure them in GitHub repository
-Settings only when ready to enable this worker.
+Settings only when ready to enable this worker. GitHub activates scheduled workflows only
+from the repository's default branch, so the 15-minute schedule becomes active only after
+this change is reviewed and merged there. A workflow-dispatch run can be used for a
+manual check when the workflow is available on the selected branch.
 
 ## Execution policy
 
