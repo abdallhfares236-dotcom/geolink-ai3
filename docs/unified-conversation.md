@@ -21,6 +21,7 @@ and institutional continuity are reached through the conversation.
 | `/help` | Show command help |
 | `/status` | Show queue and institutional status |
 | `/providers` | Show configured provider capabilities without exposing credentials |
+| `/tools` | List registered conversation tools and their descriptions |
 | `/ask-once provider [model] || prompt` | Make exactly one explicit provider request from chat; credentialed calls are not retried |
 | `/jobs` | List recent background jobs |
 | `/skills` | List registered skills |
