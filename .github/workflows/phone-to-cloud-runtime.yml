@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       goal_id:
-        description: "Short unique ID (letters, numbers, underscore, hyphen)"
+        description: "Lowercase ID starting with a letter (2-64 chars)"
         required: true
         type: string
       objective:
@@ -81,8 +81,8 @@ jobs:
       - name: Validate request and initialize PostgreSQL
         run: |
           set -euo pipefail
-          [[ "$GOAL_ID" =~ ^[A-Za-z0-9_-]{3,64}$ ]] || {
-            echo "goal_id must be 3-64 letters, numbers, underscores or hyphens" >&2
+          [[ "$GOAL_ID" =~ ^[a-z][a-z0-9_-]{1,63}$ ]] || {
+            echo "goal_id must be 2-64 lowercase letters, numbers, underscores or hyphens and start with a letter" >&2
             exit 2
           }
           python - <<'PY'
@@ -130,7 +130,7 @@ jobs:
           python -m cloud_planner_service status --include-completed \
             | tee "$RUNNER_TEMP/geolink-result/goal-status.json"
           python - <<'PY'
-          import json, os, sys
+          import json, os
           path = os.path.join(os.environ["RUNNER_TEMP"], "geolink-result", "goal-status.json")
           with open(path, encoding="utf-8") as handle:
               payload = json.load(handle)
