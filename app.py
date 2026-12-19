@@ -20,6 +20,7 @@ from provider_registry import ProviderRegistry
 from conversation_model_router import ConversationModelRouter
 from usage_ledger import UsageLedger
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
+from agent_tool_runtime_factory import build_agent_tool_runtime
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -106,11 +107,23 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         or st.session_state.get("agent_model") != model
     ):
         gateway = GeminiGateway(model_name=model)
+        tool_runtime = build_agent_tool_runtime(
+            tools=base_tools,
+            skill_registry=registry,
+            audit_database_path=os.getenv(
+                "GEOLINK_TOOL_AUDIT_DB_PATH", "workspace_data/tool_audit.sqlite3"
+            ),
+            approval_database_path=os.getenv(
+                "GEOLINK_APPROVAL_DB_PATH", "workspace_data/tool_approvals.sqlite3"
+            ),
+        )
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
             tools=base_tools,
             skill_registry=registry,
             governance=governance,
+            tool_execution_engine=tool_runtime,
+            tool_actor_id=chat_id,
             max_turns=8,
         )
         st.session_state.agent_chat_id = chat_id
