@@ -155,6 +155,7 @@ def test_openrouter_free_agent_request_is_single_attempt_and_normalized(monkeypa
     assert captured["headers"]["Authorization"] == "Bearer test-only-key"
     assert captured["body"]["model"] == "mistralai/example:free"
     assert captured["body"]["parallel_tool_calls"] is False
+    assert captured["body"]["max_tokens"] == 2048
     assert turn.tool_calls[0].arguments == {"expression": "2+2"}
     assert turn.usage["total_tokens"] == 12
 

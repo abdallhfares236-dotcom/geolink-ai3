@@ -772,6 +772,7 @@ class ModelGateway:
                 "model": model,
                 "messages": provider_messages,
                 "temperature": max(0.0, min(float(temperature), 2.0)),
+                "max_tokens": 2048,
                 "parallel_tool_calls": False,
             }
             if tool_payloads:
