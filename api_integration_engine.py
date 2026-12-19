@@ -109,6 +109,9 @@ class ApiIntegrationEngine:
     def _safe_schema(schema: Any) -> dict[str, Any]:
         if not isinstance(schema, Mapping):
             return {"type": "string"}
+        unsupported = {"oneOf", "anyOf", "allOf", "not", "discriminator", "additionalProperties"}
+        if unsupported.intersection(schema):
+            raise OpenAPIDiscoveryError("composed schemas and additionalProperties require a reviewed adapter")
         schema_type = schema.get("type", "object")
         if schema_type not in _PARAMETER_TYPES:
             raise OpenAPIDiscoveryError("unsupported OpenAPI parameter schema type")
@@ -225,21 +228,24 @@ class ApiIntegrationEngine:
                     raise OpenAPIDiscoveryError("a document may expose at most 200 operations")
         if not discovered:
             raise OpenAPIDiscoveryError("no supported HTTP operations were found")
-        registered: list[str] = []
-        for item in discovered:
-            definition = ToolDefinition(
+        definitions = [
+            ToolDefinition(
                 name=item.name, description=item.description, input_schema=item.input_schema,
                 permission=item.permission, requires_approval=item.requires_approval,
                 idempotent=item.idempotent,
             )
-            existing = self.registry.get(item.name)
-            if existing is not None:
-                if existing.definition != definition:
-                    raise OpenAPIDiscoveryError(f"tool name conflict: {item.name}")
-                registered.append(item.name)
-                continue
-            self.registry.register(definition)
-            registered.append(item.name)
+            for item in discovered
+        ]
+        # Preflight every conflict before mutating the registry: discovery is atomic.
+        for definition in definitions:
+            existing = self.registry.get(definition.name)
+            if existing is not None and existing.definition != definition:
+                raise OpenAPIDiscoveryError(f"tool name conflict: {definition.name}")
+        registered: list[str] = []
+        for definition in definitions:
+            if self.registry.get(definition.name) is None:
+                self.registry.register(definition)
+            registered.append(definition.name)
         return {
             "ok": True, "openapi_version": version, "servers": list(servers),
             "operation_count": len(discovered), "registered_tools": registered,
