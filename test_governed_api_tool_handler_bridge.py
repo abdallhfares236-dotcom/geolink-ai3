@@ -74,7 +74,17 @@ def test_api_executor_rejects_direct_handler_invocation_without_runtime_context(
     )
     with pytest.raises(ApiExecutionDenied, match="governed tool context"):
         executor.execute(operation, {"path_id": "1"}, actor_role="researcher",
-                         actor_id="actor", governed_context=object())
+                         actor_id="actor")
+    registry = ToolRegistry()
+    registry.register(ToolDefinition(
+        name="inventory.lookup", description="Read inventory item",
+        input_schema={"type": "object", "properties": {"path_id": {"type": "string"}},
+                      "required": ["path_id"], "additionalProperties": False},
+        permission="read", requires_approval=False, idempotent=True,
+    ))
+    attach_reviewed_api_handler(registry, executor, operation)
+    with pytest.raises(ApiExecutionDenied, match="governed tool context"):
+        registry.get("inventory.lookup").handler(path_id="1")
 
 
 def test_api_tool_handler_must_match_registered_governance_contract():
