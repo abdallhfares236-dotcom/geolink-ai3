@@ -115,3 +115,8 @@ def test_successful_call_records_usage_without_prompt_payload():
     assert len(ledger.events) == 1
     assert "private prompt" not in str(ledger.events[0])
     assert ledger.events[0]["provider"] == "openai"
+
+
+def test_capabilities_overview_is_a_chat_command():
+    assert parse_chat_command("/capabilities") == ("capabilities", "")
+    assert classify_request("/capabilities").lane == "command"
