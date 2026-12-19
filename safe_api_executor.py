@@ -124,7 +124,7 @@ class SafeApiExecutor:
         if (parsed.scheme != "https" or parsed.username or parsed.password
                 or parsed.query or parsed.fragment or port != 443):
             raise ApiExecutionDenied("API base URL must be HTTPS on port 443 without credentials or query")
-        if "%" in parsed.path or re.search(r"(^|/)\\.\\.?(/|$)", parsed.path):
+        if "%" in parsed.path or re.search(r"(^|/)\.\.?(/|$)", parsed.path):
             raise ApiExecutionDenied("API base URL path contains encoded or dot segments")
         if not isinstance(operation.allowed_hosts, (tuple, list)) or not operation.allowed_hosts:
             raise ApiExecutionDenied("API hostname allowlist is empty or invalid")

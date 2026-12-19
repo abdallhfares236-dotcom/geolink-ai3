@@ -159,3 +159,11 @@ def test_executor_rejects_non_boolean_body_policy():
         executor.execute(operation(body_allowed="yes"), {"path_item_id": "x"},
                          actor_role="researcher", actor_id="actor")
     assert not captured
+
+
+def test_executor_rejects_dot_segments_in_base_url_path():
+    executor, captured = make_executor()
+    with pytest.raises(ApiExecutionDenied, match="dot segments"):
+        executor.execute(operation(base_url="https://api.example.com/v1/../private"),
+                         {"path_item_id": "x"}, actor_role="researcher", actor_id="actor")
+    assert not captured
