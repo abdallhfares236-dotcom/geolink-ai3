@@ -100,3 +100,25 @@ def test_agent_engine_uses_normalized_turns_and_keeps_tool_results_in_protocol()
     assert second_history[-2].role == "assistant"
     assert second_history[-1].role == "tool"
     assert second_history[-1].tool_call_id == "call-1"
+
+def test_gemini_agent_messages_preserve_assistant_calls_and_tool_results():
+    messages = [
+        AgentMessage(role="user", content="calculate"),
+        AgentMessage(
+            role="assistant",
+            content="",
+            tool_calls=(AgentToolCall("call-1", "safe_tool", {"value": 3}),),
+        ),
+        AgentMessage(
+            role="tool",
+            content='{"ok": true, "result": 3}',
+            tool_call_id="call-1",
+            name="safe_tool",
+        ),
+    ]
+
+    contents = GeminiGateway._agent_messages_to_contents(messages)
+
+    assert [item.role for item in contents] == ["user", "model", "user"]
+    assert contents[1].parts[0].function_call.name == "safe_tool"
+    assert contents[2].parts[0].function_response.name == "safe_tool"

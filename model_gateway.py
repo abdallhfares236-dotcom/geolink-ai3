@@ -53,9 +53,22 @@ class GeminiGateway:
         resolved_key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
         self.client = genai.Client(api_key=resolved_key) if resolved_key else genai.Client()
 
+    @staticmethod
+    def _gemini_compatible_schema(value: Any) -> Any:
+        """Remove JSON Schema keywords not supported by Gemini's OpenAPI subset."""
+        if isinstance(value, dict):
+            return {
+                key: GeminiGateway._gemini_compatible_schema(item)
+                for key, item in value.items()
+                if key != "additionalProperties"
+            }
+        if isinstance(value, (list, tuple)):
+            return [GeminiGateway._gemini_compatible_schema(item) for item in value]
+        return value
+
     def build_config(
         self,
-        tools: Optional[List[Callable[..., Any]]] = None,
+        tools: Optional[List[Callable[..., Any] | AgentToolSpec]] = None,
         mode: str = "متكيف",
     ) -> types.GenerateContentConfig:
         """يبني إعدادات التوليد والأدوات للوضع المحدد."""
@@ -73,7 +86,7 @@ class GeminiGateway:
                     types.FunctionDeclaration(
                         name=tool.name,
                         description=tool.description,
-                        parameters_json_schema=dict(tool.input_schema),
+                        parameters_json_schema=self._gemini_compatible_schema(dict(tool.input_schema)),
                     )
                     for tool in tools
                 ]
