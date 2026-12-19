@@ -131,6 +131,33 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
             ttl_seconds=600,
             reason="integration test",
         )
+        revoked_task_id = "worker-revoked-" + uuid.uuid4().hex[:10]
+        revoked_approval = store.grant(
+            approval_id="approval-" + uuid.uuid4().hex[:12],
+            task_id=revoked_task_id,
+            approved_by="trusted-admin",
+            allowed_providers={"openrouter"},
+            allowed_models={"openai/gpt-oss-20b:free"},
+            allow_free_calls=True,
+            ttl_seconds=600,
+            reason="revocation integration test",
+        )
+        assert store.revoke(
+            revoked_approval["approval_id"],
+            revoked_by="trusted-admin",
+            reason="must not execute after revocation",
+        )
+        wrong_model_task_id = "worker-model-denied-" + uuid.uuid4().hex[:10]
+        store.grant(
+            approval_id="approval-" + uuid.uuid4().hex[:12],
+            task_id=wrong_model_task_id,
+            approved_by="trusted-admin",
+            allowed_providers={"openrouter"},
+            allowed_models={"openai/gpt-oss-20b:free"},
+            allow_free_calls=True,
+            ttl_seconds=600,
+            reason="exact model allowlist integration test",
+        )
         import worker_service
 
         monkeypatch.setattr(worker_service, "ModelGateway", lambda: gateway)
@@ -157,9 +184,31 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
             {"task_request": request.to_dict()},
             idempotency_key=request.idempotency_key,
         )
-        stats = service.run_forever(max_tasks=1)
+        revoked_request = TaskRequest(
+            task_id=revoked_task_id,
+            task_type="ai.task",
+            objective="This task was revoked and must not reach the model gateway",
+            preferred_provider="openrouter",
+            model_name="openai/gpt-oss-20b:free",
+            idempotency_key="idempotency-" + revoked_task_id,
+        )
+        wrong_model_request = TaskRequest(
+            task_id=wrong_model_task_id,
+            task_type="ai.task",
+            objective="This task requests a model outside its approved allowlist",
+            preferred_provider="openrouter",
+            model_name="meta-llama/llama-3.3-70b-instruct:free",
+            idempotency_key="idempotency-" + wrong_model_task_id,
+        )
+        for candidate in (revoked_request, wrong_model_request):
+            service.dispatcher.queue.enqueue(
+                "ai.task",
+                {"task_request": candidate.to_dict()},
+                idempotency_key=candidate.idempotency_key,
+            )
+        stats = service.run_forever(max_tasks=3)
         assert stats["jobs_completed"] == 1
-        assert stats["jobs_failed"] == 0
+        assert stats["jobs_failed"] == 2
         assert len(gateway.calls) == 1
         assert gateway.calls[0]["provider"] == "openrouter"
         assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
