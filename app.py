@@ -17,6 +17,7 @@ from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
 from provider_registry import ProviderRegistry
 from conversation_model_router import ConversationModelRouter
+from usage_ledger import UsageLedger
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -63,7 +64,8 @@ st.markdown(
 governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
-conversation_model_router = ConversationModelRouter(registry=provider_registry)
+usage_ledger = UsageLedger("workspace_data/geolink_usage.sqlite3")
+conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
 registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
@@ -291,6 +293,14 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         if result.get("notice"):
             details += f"\n{result['notice']}"
         return (f"{result['text']}\n\n— {details}", trace)
+    if command == "usage":
+        summary = usage_ledger.summary()
+        return (f"سجل استخدام النماذج:\\n- إجمالي الطلبات: {summary.get('calls', 0)}"
+            f"\\n- الطلبات الخارجية: {summary.get('live_calls', 0)}"
+            f"\\n- المحاكاة المحلية: {summary.get('mock_calls', 0)}"
+            f"\\n- رموز الإدخال: {summary.get('input_tokens') if summary.get('input_tokens') is not None else 'غير متاح'}"
+            f"\\n- رموز الإخراج: {summary.get('output_tokens') if summary.get('output_tokens') is not None else 'غير متاح'}"
+            f"\\n- التكلفة: {summary.get('known_estimated_cost') if summary.get('known_estimated_cost') is not None else 'غير معروفة؛ لا توجد أسعار موثقة'}", trace)
     if command == "tools":
         entries = []
         for tool in base_tools:
