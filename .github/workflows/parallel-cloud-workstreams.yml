@@ -31,14 +31,15 @@ jobs:
               test_agent_provider_gateway.py test_budgeted_model_task_adapter.py
               test_conversation_model_router.py test_model_gateway_contract.py
               test_model_gateway_routing.py test_model_gateway_usage.py
-              test_model_task_adapter.py test_ollama_gateway.py
-              test_provider_registry.py test_provider_routing_consistency.py
+              test_gateway_503.py test_model_task_adapter.py test_ollama_gateway.py
+              test_gemini_manual_tool_execution.py test_provider_registry.py test_provider_routing_consistency.py
               test_verified_model_pricing.py
           - workstream: governance-and-tool-security
             tests: >-
               test_agent_role_permission_enforcement.py test_agent_tool_catalog.py
               test_agent_tool_registration_gate.py test_agent_tool_runtime_bridge.py
-              test_approval_service.py test_governance_security.py
+              test_approval_service.py test_provider_approval.py test_unified_agent_provider_tool_e2e.py
+              test_governance_security.py
               test_math_expression_safety.py test_postgres_approval_store.py
               test_postgres_tool_audit_store.py test_safe_mutation_defaults.py
               test_sandbox_runtime.py test_skill_registry_security.py
