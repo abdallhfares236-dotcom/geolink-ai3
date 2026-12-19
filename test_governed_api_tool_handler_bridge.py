@@ -53,7 +53,7 @@ def test_api_executor_runs_only_after_tool_runtime_consumes_durable_approval():
         approval_request_id="approval-123",
     )
 
-    assert result["ok"] is True
+    assert result["ok"] is True, result
     assert result["status"] == "completed"
     assert result["result"]["http_status"] == 201
     assert approvals.consumed
