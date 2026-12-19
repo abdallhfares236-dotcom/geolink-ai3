@@ -88,4 +88,36 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           set -euo pipefail
-          python -m cloud_planner_service run --max-cycles 1
+          python -m cloud_planner_service run --max-cycles 1 \
+            | tee "$RUNNER_TEMP/geolink-planner-cycle.json"
+
+      - name: Publish planner cycle summary
+        if: always() && steps.config.outputs.configured == 'true'
+        env:
+          RESULT_FILE: ${{ runner.temp }}/geolink-planner-cycle.json
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          result_path = Path(os.environ["RESULT_FILE"])
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          if not result_path.exists():
+              details = "Planner did not produce a cycle result; inspect the failed step logs."
+          else:
+              try:
+                  result = json.loads(result_path.read_text(encoding="utf-8"))
+                  details = "\\n".join([
+                      f"- Cycles: {result.get('cycles', 0)}",
+                      f"- Goals processed: {result.get('processed_goals', 0)}",
+                      f"- Goals completed: {result.get('completed_goals', 0)}",
+                      f"- Goals blocked: {result.get('blocked_goals', 0)}",
+                      f"- Errors: {result.get('errors', 0)}",
+                  ])
+              except (OSError, ValueError, TypeError):
+                  details = "Planner result was not valid JSON; inspect the failed step logs."
+          with summary_path.open("a", encoding="utf-8") as handle:
+              handle.write("## GeoLink planner cycle\\n\\n")
+              handle.write(details + "\\n")
+          PY
