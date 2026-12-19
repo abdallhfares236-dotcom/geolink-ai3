@@ -17,6 +17,7 @@ class RouteDecision:
 _COMMANDS = {
     "/help": "help",
     "/status": "status",
+    "/providers": "providers",
     "/jobs": "jobs",
     "/skills": "skills",
     "/approvals": "approvals",
