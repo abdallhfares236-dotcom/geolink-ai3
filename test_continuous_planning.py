@@ -279,3 +279,17 @@ def test_replan_builder_receives_full_previous_step_payloads(tmp_path):
     assert captured["previous_steps"][0]["step_id"] == "step_a"
     assert captured["previous_steps"][0]["payload"]["objective"] == "Build a durable service"
     assert captured["replan_reason"] == "recover after a blocked worker"
+
+
+
+def test_get_goal_includes_persisted_objective_for_replay_validation(tmp_path):
+    queue, engine = _engine(tmp_path)
+    objective = "Build a replay-safe durable service"
+    engine.create_goal("goal_replay_objective", objective, "core_team", _builder)
+
+    state = engine.get_goal("goal_replay_objective")
+
+    assert state["goal_id"] == "goal_replay_objective"
+    assert state["objective"] == objective
+    queue.close()
+    engine.close()
