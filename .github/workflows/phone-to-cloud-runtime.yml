@@ -1,6 +1,9 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
+  push:
+    branches:
+      - feature/phone-to-cloud-runtime-v1
   workflow_dispatch:
     inputs:
       goal_id:
@@ -57,11 +60,11 @@ jobs:
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: phone-cloud-worker
       GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
-      GOAL_ID: ${{ inputs.goal_id }}
-      GOAL_OBJECTIVE: ${{ inputs.objective }}
-      GOAL_STEP_1: ${{ inputs.step_1 }}
-      GOAL_STEP_2: ${{ inputs.step_2 }}
-      GOAL_STEP_3: ${{ inputs.step_3 }}
+      GOAL_ID: ${{ inputs.goal_id || 'geolink-ci-phone-cloud' }}
+      GOAL_OBJECTIVE: ${{ inputs.objective || 'Validate bounded phone-to-cloud execution on the feature branch' }}
+      GOAL_STEP_1: ${{ inputs.step_1 || 'Create a durable three-step goal in the ephemeral PostgreSQL queue' }}
+      GOAL_STEP_2: ${{ inputs.step_2 || 'Execute the goal with the mock worker and advance the planner' }}
+      GOAL_STEP_3: ${{ inputs.step_3 || 'Verify the goal reaches completed state and publish evidence' }}
     steps:
       - name: Check out the selected branch
         uses: actions/checkout@v7
@@ -163,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: geolink-goal-${{ inputs.goal_id }}
+          name: geolink-goal-${{ env.GOAL_ID }}
           path: ${{ runner.temp }}/geolink-result/
           if-no-files-found: ignore
           retention-days: 7
