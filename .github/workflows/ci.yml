@@ -17,6 +17,7 @@ on:
       - feature/cloud-persistent-runtime-and-backups-v1
       - feature/unified-chat-control-plane-v1
       - feature/chat-model-router-approval-v1
+      - feature/provider-neutral-agent-runtime-v1
   pull_request:
     branches:
       - main
@@ -26,6 +27,8 @@ on:
       - feature/postgres-planning-store-transactional-v1
       - feature/cloud-persistent-runtime-and-backups-v1
       - test/cloud-multiprocess-planner-recovery-v1
+      - feature/chat-model-router-approval-v1
+      - feature/provider-neutral-agent-runtime-v1
   workflow_dispatch:
 
 permissions:
