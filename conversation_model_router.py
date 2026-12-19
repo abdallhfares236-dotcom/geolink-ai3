@@ -8,6 +8,7 @@ after an ambiguous timeout.
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from model_gateway import ModelGateway
 from provider_registry import ProviderPolicyError, ProviderRegistry
@@ -16,13 +17,17 @@ from provider_registry import ProviderPolicyError, ProviderRegistry
 class ConversationModelRouter:
     """Policy-checked, provider-neutral text generation for chat commands."""
 
-    def __init__(self, gateway: Any | None = None, registry: ProviderRegistry | None = None):
+    def __init__(self, gateway: Any | None = None, registry: ProviderRegistry | None = None,
+                 usage_ledger: Any | None = None):
         self.gateway = gateway if gateway is not None else ModelGateway()
         self.registry = registry if registry is not None else ProviderRegistry()
+        self.usage_ledger = usage_ledger
         if not callable(getattr(self.gateway, "generate", None)):
             raise TypeError("gateway must expose generate")
         if not isinstance(self.registry, ProviderRegistry):
             raise TypeError("registry must be a ProviderRegistry")
+        if usage_ledger is not None and not callable(getattr(usage_ledger, "record", None)):
+            raise TypeError("usage_ledger must expose record")
 
     def supported_providers(self) -> tuple[str, ...]:
         supported = set(getattr(self.gateway, "PROVIDER_DEFAULTS", {}).keys())
@@ -86,6 +91,21 @@ class ConversationModelRouter:
         if not isinstance(text, str) or not text.strip():
             return {"ok": False, "error": "أعاد المزود استجابة فارغة.", "provider": selected,
                     "attempts": 1}
+        usage_recorded = None
+        if self.usage_ledger is not None:
+            try:
+                usage_recorded = self.usage_ledger.record(
+                    event_id=f"chat-{uuid4().hex}",
+                    provider=selected,
+                    model=result.get("model") or model_name,
+                    input_tokens=result.get("input_tokens"),
+                    output_tokens=result.get("output_tokens"),
+                    total_tokens=result.get("total_tokens"),
+                    latency_ms=result.get("total_latency_ms", result.get("latency_ms")),
+                    is_mock=result.get("is_mock") is True,
+                )
+            except Exception:
+                usage_recorded = False
         return {
             "ok": True,
             "text": text.strip(),
@@ -98,4 +118,5 @@ class ConversationModelRouter:
             "total_tokens": result.get("total_tokens"),
             "latency_ms": result.get("total_latency_ms", result.get("latency_ms")),
             "notice": result.get("notice"),
+            "usage_recorded": usage_recorded is not None and usage_recorded is not False,
         }
