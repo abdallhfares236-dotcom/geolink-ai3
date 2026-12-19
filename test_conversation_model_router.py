@@ -91,3 +91,27 @@ def test_one_shot_chat_command_preserves_provider_model_and_prompt():
 def test_tools_catalog_is_a_local_chat_command():
     assert parse_chat_command('/tools') == ('tools', '')
     assert classify_request('/tools').lane == 'command'
+
+
+def test_successful_call_records_usage_without_prompt_payload():
+    class Ledger:
+        def __init__(self):
+            self.events = []
+        def record(self, **event):
+            self.events.append(event)
+            return event
+    ledger = Ledger()
+    gateway = FakeGateway()
+    router = ConversationModelRouter(
+        gateway=gateway,
+        registry=ProviderRegistry({"OPENAI_API_KEY": "test-secret"}),
+        usage_ledger=ledger,
+    )
+    result = router.generate_once(
+        provider="openai", prompt="private prompt", explicitly_approved=True
+    )
+    assert result["ok"] is True
+    assert result["usage_recorded"] is True
+    assert len(ledger.events) == 1
+    assert "private prompt" not in str(ledger.events[0])
+    assert ledger.events[0]["provider"] == "openai"
