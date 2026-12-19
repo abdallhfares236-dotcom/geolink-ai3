@@ -25,6 +25,7 @@ on:
       - feature/reviewed-agent-tool-catalog-v1
       - feature/agent-model-protocol-v1
       - feature/provider-neutral-agent-tool-adapters-v1
+      - feature/agent-inference-budget-guard-v1
   pull_request:
     branches:
       - main
@@ -42,6 +43,7 @@ on:
       - fix/workspace-file-read-boundary-v1
       - feature/reviewed-agent-tool-catalog-v1
       - feature/agent-model-protocol-v1
+      - feature/provider-neutral-agent-tool-adapters-v1
   workflow_dispatch:
 
 permissions:
