@@ -4,7 +4,7 @@ import math
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-from agent_protocol import AgentMessage, AgentToolSpec
+from agent_protocol import AgentMessage, AgentModelGateway, AgentToolSpec
 from governance import GovernanceManager
 from skill_registry import AGENT_ROLES, SkillRegistry
 
@@ -49,7 +49,7 @@ class GeoLinkAgentEngine:
 
     def __init__(
         self,
-        gateway: GeminiGateway,
+        gateway: AgentModelGateway,
         tools: Optional[List[Callable[..., Any]]] = None,
         skill_registry: Optional[SkillRegistry] = None,
         governance: Optional[GovernanceManager] = None,
