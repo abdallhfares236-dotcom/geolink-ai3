@@ -147,6 +147,8 @@ class ProviderNeutralAgentGateway:
                             mode:str="متكيف")->AgentModelTurn:
         if not messages or any(not isinstance(x,AgentMessage) for x in messages):
             raise AgentProviderError("messages must contain AgentMessage entries")
+        if any(x.role not in {"user", "assistant", "tool"} for x in messages):
+            raise AgentProviderError("message role is invalid")
         specs=self._specs(tools)
         system=str(self.MODE_PROFILES.get(mode,self.MODE_PROFILES["متكيف"]).get("instruction",""))
         if self.provider=="anthropic":
@@ -165,8 +167,10 @@ class ProviderNeutralAgentGateway:
                                                        messages=messages,max_output_tokens=self.MAX_OUTPUT_TOKENS)
             except Exception: raise AgentProviderError("budget reservation failed; inference blocked") from None
             if reservation is None or reservation is False: raise AgentProviderError("project budget insufficient")
+        response_received = False
         try:
             payload=self.transport(url=self.endpoint,headers=headers,body=body,timeout=self.timeout,max_bytes=self.MAX_RESPONSE_BYTES)
+            response_received = True
             if not isinstance(payload,Mapping): raise AgentProviderError("provider response must be an object")
             if self.provider=="anthropic":
                 blocks=payload.get("content") or []
@@ -192,6 +196,9 @@ class ProviderNeutralAgentGateway:
                     calls.append(AgentToolCall(str(c.get("id") or ""),str(fn.get("name") or ""),self._json_object(args)))
                 usage_raw,finish=payload.get("usage") or {},choices[0].get("finish_reason")
             if any(not c.id or not c.name for c in calls): raise AgentProviderError("tool call missing id or name")
+            declared = {item.name for item in specs}
+            if any(call.name not in declared for call in calls):
+                raise AgentProviderError("provider proposed a tool that was not declared")
             usage={}
             if isinstance(usage_raw,Mapping):
                 names=(("input_tokens","input_tokens" if self.provider=="anthropic" else "prompt_tokens"),
@@ -204,10 +211,18 @@ class ProviderNeutralAgentGateway:
                     usage["total_tokens"]=usage["input_tokens"]+usage["output_tokens"]
             turn=AgentModelTurn(content="".join(texts).strip(),tool_calls=tuple(calls),
                                 finish_reason=str(finish) if finish is not None else None,usage=usage)
-            if self.billing_mode=="paid": self.budget_guard.settle(reservation,usage=usage,provider=self.provider,model=self.model_name)
+            if self.billing_mode=="paid":
+                try:
+                    self.budget_guard.settle(reservation,usage=usage,provider=self.provider,model=self.model_name)
+                except Exception:
+                    # A provider response may already be billable. Keep the reservation
+                    # open for reconciliation; never release it after dispatch.
+                    raise AgentProviderError("usage settlement failed; budget reservation retained for reconciliation") from None
             return turn
         except Exception:
-            if self.billing_mode=="paid" and reservation is not None:
+            # Release only when the transport did not return a response. Once a
+            # response exists, its billability is uncertain and must be reconciled.
+            if self.billing_mode=="paid" and reservation is not None and not response_received:
                 try: self.budget_guard.release(reservation)
                 except Exception: pass
             raise

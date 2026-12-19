@@ -72,3 +72,32 @@ def test_tool_call_arguments_must_be_json_objects():
         environ={"OPENAI_API_KEY":"test-key"})
     with pytest.raises(AgentProviderError,match="JSON object"):
         gateway.generate_agent_step([AgentMessage(role="user",content="read")],tools=[spec()])
+
+
+def test_settlement_failure_keeps_reservation_for_reconciliation():
+    class BrokenSettlement(Guard):
+        def settle(self, reservation, **kwargs):
+            raise RuntimeError("ledger unavailable")
+
+    guard = BrokenSettlement()
+    gateway = ProviderNeutralAgentGateway(
+        "openai", "gpt-test", api_key="test-key", budget_guard=guard,
+        transport=lambda **kw: {"choices":[{"message":{"content":"billable result"}}]},
+        environ={"OPENAI_API_KEY":"test-key"},
+    )
+    with pytest.raises(AgentProviderError, match="retained for reconciliation"):
+        gateway.generate_agent_step([AgentMessage(role="user",content="hello")])
+    assert len(guard.reservations) == 1
+    assert not guard.releases
+
+
+def test_undeclared_tool_proposals_are_rejected():
+    gateway = ProviderNeutralAgentGateway(
+        "openai", "gpt-test", api_key="test-key", budget_guard=Guard(),
+        transport=lambda **kw: {"choices":[{"message":{"tool_calls":[{
+            "id":"call_unknown","function":{"name":"admin.delete","arguments":"{}"}
+        }]}}]},
+        environ={"OPENAI_API_KEY":"test-key"},
+    )
+    with pytest.raises(AgentProviderError, match="not declared"):
+        gateway.generate_agent_step([AgentMessage(role="user",content="hello")],tools=[spec()])
