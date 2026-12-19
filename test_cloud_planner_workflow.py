@@ -1,0 +1,23 @@
+from pathlib import Path
+
+
+def test_scheduled_cloud_planner_is_opt_in_and_main_only():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert 'cron: "*/5 * * * *"' in workflow
+    assert "vars.GEOLINK_ENABLE_CLOUD_PLANNER" in workflow
+    assert "secrets.GEOLINK_DATABASE_URL" in workflow
+    assert "if: github.ref == 'refs/heads/main'" in workflow
+    assert "GEOLINK_ALLOW_PAID_CALLS: \"false\"" in workflow
+    assert "python -m cloud_planner_service run --max-cycles 1" in workflow
+    assert "concurrency:" in workflow
+    assert "cancel-in-progress: false" in workflow
+
+
+def test_scheduled_cloud_planner_allows_only_explicit_free_model_selection():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert "vars.GEOLINK_PLANNER_MODEL" in workflow
+    assert "secrets.OPENROUTER_API_KEY" in workflow
+    assert '[[ "$model" != *:free ]]' in workflow
+    assert 'echo "allowed_providers=openrouter"' in workflow
+    assert 'echo "free_enabled=false"' in workflow
+    assert "GEOLINK_ALLOWED_PROVIDERS" in workflow
