@@ -40,6 +40,7 @@ on:
       - feature/chat-goal-planner-intake-v1
       - feature/free-model-goal-planner-v1
       - test/postgres-continuous-model-routing-e2e-v1
+      - feat/scheduled-postgres-planner-session-v1
   pull_request:
     branches:
       - main
@@ -71,6 +72,7 @@ on:
       - feature/chat-goal-planner-intake-v1
       - feature/free-model-goal-planner-v1
       - test/postgres-continuous-model-routing-e2e-v1
+      - feat/scheduled-postgres-planner-session-v1
   workflow_dispatch:
 
 permissions:
