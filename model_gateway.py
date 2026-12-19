@@ -682,14 +682,16 @@ class ModelGateway:
         import urllib.parse
         import urllib.request
 
-        if not isinstance(provider, str) or provider.strip().lower() not in self.PROVIDER_DEFAULTS:
+        if not isinstance(provider, str):
             raise ValueError("Agent provider is not supported.")
         selected = provider.strip().lower()
-        if selected == "gemini":
-            raise ValueError("Use GeminiGateway for Gemini agent conversations.")
         if selected in {"mock", "local", "offline"}:
             last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
             return AgentModelTurn(content=f"[MOCK:{selected}] {last_user}".strip())
+        if selected not in self.PROVIDER_DEFAULTS:
+            raise ValueError("Agent provider is not supported.")
+        if selected == "gemini":
+            raise ValueError("Use GeminiGateway for Gemini agent conversations.")
 
         default_model, base_url = self.PROVIDER_DEFAULTS[selected]
         model = (model_name or default_model).strip()

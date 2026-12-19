@@ -44,6 +44,24 @@ class ConversationModelRouter:
         selected = provider.strip().lower() if isinstance(provider, str) else ""
         if selected not in self.supported_providers():
             return {"ok": False, "error": "مزود غير مدعوم لمسار الوكلاء."}
+        if selected in {"mock", "local", "offline"}:
+            generate = getattr(self.gateway, "generate_agent_step", None)
+            if not callable(generate):
+                return {"ok": False, "error": "بوابة النموذج لا تدعم بروتوكول الوكلاء."}
+            try:
+                turn = generate(
+                    provider=selected, messages=messages, tools=None,
+                    model_name=model_name, system_prompt="", explicitly_approved=False,
+                )
+            except Exception as exc:
+                return {"ok": False, "error": f"فشل المحاكي المحلي ({type(exc).__name__})."}
+            if not isinstance(turn, AgentModelTurn):
+                return {"ok": False, "error": "استجابة المحاكي لا تطابق بروتوكول الوكلاء."}
+            return {
+                "ok": True, "turn": turn, "provider": selected,
+                "model": model_name or selected, "usage_recorded": False,
+            }
+
         capability = self.registry.get(selected)
         if capability is not None and capability.billing_mode == "paid":
             return {
@@ -75,7 +93,7 @@ class ConversationModelRouter:
                 provider=selected,
                 messages=messages,
                 tools=tools,
-                model_name=model_name,
+                model_name=model_name or capability.default_model,
                 system_prompt=system_prompt,
                 explicitly_approved=explicitly_approved,
             )
@@ -109,44 +127,8 @@ class ConversationModelRouter:
             "turn": turn,
             "provider": selected,
             "model": model_name or capability.default_model,
-            "usage_recorded": usage_recorded is not False,
+            "usage_recorded": usage_recorded is not None and usage_recorded is not False,
         }
-
-
-class ConversationAgentGateway:
-    """AgentModelGateway adapter bound to one explicitly selected provider/model."""
-
-    MODE_PROFILES = GeminiGateway.MODE_PROFILES
-
-    def __init__(
-        self,
-        router: ConversationModelRouter,
-        provider: str,
-        model_name: str | None = None,
-        explicitly_approved: bool = False,
-    ) -> None:
-        self.router = router
-        self.provider = provider
-        self.model_name = model_name
-        self.explicitly_approved = explicitly_approved
-
-    def generate_agent_step(
-        self,
-        messages: list[AgentMessage],
-        tools: list[AgentToolSpec] | None = None,
-        mode: str = "متكيف",
-    ) -> AgentModelTurn:
-        result = self.router.generate_agent_step(
-            provider=self.provider,
-            model_name=self.model_name,
-            messages=messages,
-            tools=tools,
-            mode=mode,
-            explicitly_approved=self.explicitly_approved,
-        )
-        if result.get("ok") is not True:
-            raise RuntimeError(result.get("error") or "Agent provider request was denied.")
-        return result["turn"]
 
 
     def supported_providers(self) -> tuple[str, ...]:
@@ -250,3 +232,39 @@ class ConversationAgentGateway:
             "notice": result.get("notice"),
             "usage_recorded": usage_recorded is not None and usage_recorded is not False,
         }
+
+
+class ConversationAgentGateway:
+    """AgentModelGateway adapter bound to one explicitly selected provider/model."""
+
+    MODE_PROFILES = GeminiGateway.MODE_PROFILES
+
+    def __init__(
+        self,
+        router: ConversationModelRouter,
+        provider: str,
+        model_name: str | None = None,
+        explicitly_approved: bool = False,
+    ) -> None:
+        self.router = router
+        self.provider = provider
+        self.model_name = model_name
+        self.explicitly_approved = explicitly_approved
+
+    def generate_agent_step(
+        self,
+        messages: list[AgentMessage],
+        tools: list[AgentToolSpec] | None = None,
+        mode: str = "متكيف",
+    ) -> AgentModelTurn:
+        result = self.router.generate_agent_step(
+            provider=self.provider,
+            model_name=self.model_name,
+            messages=messages,
+            tools=tools,
+            mode=mode,
+            explicitly_approved=self.explicitly_approved,
+        )
+        if result.get("ok") is not True:
+            raise RuntimeError(result.get("error") or "Agent provider request was denied.")
+        return result["turn"]
