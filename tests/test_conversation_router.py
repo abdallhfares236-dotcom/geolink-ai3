@@ -31,3 +31,15 @@ def test_unknown_slash_command_is_not_silently_treated_as_agent_prompt():
     assert classify_request("/delete-all") == type(classify_request("/status"))(
         "command", "unknown"
     )
+
+
+def test_sandbox_and_handoff_are_chat_commands():
+    assert parse_chat_command("/sandbox") == ("sandbox", "")
+    assert parse_chat_command("/handoff") == ("handoff", "")
+
+
+def test_skill_workflow_commands_keep_payload():
+    assert parse_chat_command("/propose-skill safe_ratio || check_ratio || ratio tool || def check_ratio(a, b): return a / b") == (
+        "propose-skill", "safe_ratio || check_ratio || ratio tool || def check_ratio(a, b): return a / b"
+    )
+    assert parse_chat_command("/promote-skill safe_ratio") == ("promote-skill", "safe_ratio")
