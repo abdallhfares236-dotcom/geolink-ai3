@@ -10,7 +10,7 @@ from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from agent_tool_catalog import build_agent_tool_runtime
 from upload_safety import safe_upload_destination, validate_upload_size
-from model_gateway import GeminiGateway
+from agent_gateway_factory import available_agent_models, create_agent_gateway, LOCAL_MODEL_LABEL
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import read_tabular_or_json_file
@@ -31,7 +31,7 @@ ROLE_LABELS = {
 }
 
 TEAM_ROLES_DEFAULT = ["researcher", "coder", "ui_builder", "tester"]
-MODEL_OPTIONS = ["بدون Gemini (وضع محلي)"]
+MODEL_OPTIONS = [LOCAL_MODEL_LABEL]
 
 st.set_page_config(
     page_title="GeoLink AI",
@@ -67,6 +67,7 @@ st.markdown(
 governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
+MODEL_OPTIONS = available_agent_models(os.environ, provider_registry)
 usage_ledger = UsageLedger(os.getenv("GEOLINK_USAGE_DB_PATH", "workspace_data/geolink_usage.sqlite3"))
 conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
 api_integration = ApiIntegrationEngine(registry_path="workspace_data/api_tool_contracts.json")
@@ -111,7 +112,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         or st.session_state.get("agent_chat_id") != chat_id
         or st.session_state.get("agent_model") != model
     ):
-        gateway = GeminiGateway(model_name=model)
+        gateway = create_agent_gateway(model, environ=os.environ, registry=provider_registry)
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
             tools=base_tools,
@@ -267,10 +268,12 @@ with st.expander("إعدادات المحادثة", expanded=False):
 no_gemini_mode = model_name.startswith("بدون Gemini")
 if no_gemini_mode:
     st.caption("الوضع المحلي نشط؛ لا يتم استدعاء نموذج خارجي.")
+elif model_name.startswith("OpenRouter مجاني — "):
+    st.caption("تم اختيار مسار OpenRouter المجاني المصرح به؛ لا يُسمح بالتحويل التلقائي إلى مزود مدفوع.")
 elif api_key_ready:
-    st.caption("بوابة Gemini متاحة.")
+    st.caption("بوابة النموذج متاحة.")
 else:
-    st.warning("الاستدلال الخارجي المدفوع مغلق افتراضياً لحماية الميزانية؛ الوضع المحلي والأوامر والأدوات غير المدفوعة متاحة.")
+    st.warning("الاستدلال المدفوع مغلق افتراضياً؛ لا تظهر إلا المسارات المجانية المصرح بها من إعدادات الخادم.")
 
 def _command_reply(command: str, payload: str) -> tuple[str, list]:
     trace: list = []
