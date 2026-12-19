@@ -684,6 +684,13 @@ class ModelGateway:
 
         if not isinstance(provider, str):
             raise ValueError("Agent provider is not supported.")
+        if not isinstance(messages, list) or not messages or len(messages) > 64:
+            raise ValueError("Agent conversation history is invalid or too long.")
+        if any(not isinstance(item, AgentMessage) or not isinstance(item.content, str) for item in messages):
+            raise ValueError("Agent conversation messages are invalid.")
+        total_chars = sum(len(item.content) for item in messages)
+        if total_chars > 64000:
+            raise ValueError("Agent conversation history exceeds the size limit.")
         selected = provider.strip().lower()
         if selected in {"mock", "local", "offline"}:
             last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
@@ -716,11 +723,6 @@ class ModelGateway:
         else:
             raise ValueError("Provider is not enabled for agent tool calling.")
 
-        if not isinstance(messages, list) or not messages or len(messages) > 64:
-            raise ValueError("Agent conversation history is invalid or too long.")
-        total_chars = sum(len((item.content or "")) for item in messages)
-        if total_chars > 64000:
-            raise ValueError("Agent conversation history exceeds the size limit.")
         tool_specs = list(tools or [])
         if len(tool_specs) > 32 or len({item.name for item in tool_specs}) != len(tool_specs):
             raise ValueError("Agent tool catalog is invalid or too large.")
@@ -786,14 +788,23 @@ class ModelGateway:
         if parsed_url.scheme != "https" or parsed_url.hostname != allowed_host:
             raise PermissionError("Refused untrusted provider URL.")
 
+        request_bytes = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(request_bytes) > 256 * 1024:
+            raise ValueError("Agent request exceeds the configured size limit.")
         request = urllib.request.Request(
             url=url,
-            data=json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8"),
+            data=request_bytes,
             headers=headers,
             method="POST",
         )
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, response_headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(_NoRedirect)
         try:
-            with urllib.request.urlopen(request, timeout=safe_timeout) as response:
+            with opener.open(request, timeout=safe_timeout) as response:
                 raw = response.read(self.max_response_bytes + 1)
             if len(raw) > self.max_response_bytes:
                 raise RuntimeError("Provider response exceeded the configured size limit.")

@@ -41,6 +41,8 @@ class ConversationModelRouter:
         explicitly_approved: bool = False,
     ) -> dict[str, Any]:
         """Authorize one provider-specific agent turn before any network access."""
+        if not isinstance(explicitly_approved, bool):
+            return {"ok": False, "error": "حالة الموافقة غير صالحة."}
         selected = provider.strip().lower() if isinstance(provider, str) else ""
         if selected not in self.supported_providers():
             return {"ok": False, "error": "مزود غير مدعوم لمسار الوكلاء."}
