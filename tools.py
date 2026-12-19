@@ -111,7 +111,7 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
     if raw_roots:
         configured_roots = [item.strip() for item in raw_roots.split(os.pathsep) if item.strip()]
     else:
-        configured_roots = ["workspace_data", str(Path(os.getenv("TMPDIR", "/tmp")) / "geolink_uploads")]
+        configured_roots = ["workspace_data/uploads", str(Path(os.getenv("TMPDIR", "/tmp")) / "geolink_uploads")]
     try:
         allowed_roots = [Path(item).expanduser().resolve() for item in configured_roots]
         path = Path(file_path.strip()).expanduser().resolve(strict=True)

@@ -212,6 +212,67 @@ class ToolExecutionEngine:
         }
         return checks.get(expected, lambda _v: False)(value)
 
+    def _validate_schema_value(
+        self, value: Any, rule: Mapping[str, Any], depth: int = 0,
+    ) -> Optional[str]:
+        if depth > 8:
+            return "schema nesting exceeds the safety limit"
+        expected = rule.get("type")
+        if expected and not self._matches_type(value, expected):
+            return "argument type mismatch"
+
+        if isinstance(value, str):
+            if len(value) < int(rule.get("minLength", 0)):
+                return "string argument is too short"
+            if len(value) > int(rule.get("maxLength", self.max_input_bytes)):
+                return "string argument exceeds length limit"
+            if "enum" in rule and value not in rule["enum"]:
+                return "argument value is not allowed"
+
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if "minimum" in rule and value < rule["minimum"]:
+                return "argument is below minimum"
+            if "maximum" in rule and value > rule["maximum"]:
+                return "argument exceeds maximum"
+
+        if isinstance(value, list):
+            if len(value) < int(rule.get("minItems", 0)):
+                return "array argument has too few items"
+            if len(value) > int(rule.get("maxItems", self.max_input_bytes)):
+                return "array argument has too many items"
+            item_rule = rule.get("items")
+            if item_rule is not None:
+                if not isinstance(item_rule, Mapping):
+                    return "array item schema is invalid"
+                for item in value:
+                    error = self._validate_schema_value(item, item_rule, depth + 1)
+                    if error:
+                        return error
+
+        if isinstance(value, dict):
+            properties = rule.get("properties", {})
+            required = rule.get("required", [])
+            if not isinstance(properties, Mapping) or not isinstance(required, (list, tuple)):
+                return "object schema is invalid"
+            if any(key not in value for key in required):
+                return "missing required argument"
+            additional = rule.get("additionalProperties", False)
+            for key, item in value.items():
+                child_rule = properties.get(key)
+                if child_rule is None:
+                    if additional is False:
+                        return "unknown argument"
+                    if isinstance(additional, Mapping):
+                        child_rule = additional
+                    else:
+                        continue
+                if not isinstance(child_rule, Mapping):
+                    return "object property schema is invalid"
+                error = self._validate_schema_value(item, child_rule, depth + 1)
+                if error:
+                    return error
+        return None
+
     def _validate_args(self, schema: Mapping[str, Any], args: Any) -> Optional[str]:
         if not isinstance(args, dict):
             return "arguments must be an object"
@@ -221,33 +282,7 @@ class ToolExecutionEngine:
             return "arguments must be JSON-compatible"
         if len(encoded) > self.max_input_bytes:
             return "input exceeds configured size limit"
-
-        properties = schema.get("properties", {})
-        required = schema.get("required", [])
-        for key in required:
-            if key not in args:
-                return "missing required argument"
-        if schema.get("additionalProperties", False) is False:
-            if any(key not in properties for key in args):
-                return "unknown argument"
-        for key, value in args.items():
-            rule = properties.get(key)
-            if rule is None:
-                continue
-            expected = rule.get("type") if isinstance(rule, Mapping) else None
-            if expected and not self._matches_type(value, expected):
-                return "argument type mismatch"
-            if isinstance(value, str):
-                if len(value) > int(rule.get("maxLength", self.max_input_bytes)):
-                    return "string argument exceeds length limit"
-                if "enum" in rule and value not in rule["enum"]:
-                    return "argument value is not allowed"
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                if "minimum" in rule and value < rule["minimum"]:
-                    return "argument is below minimum"
-                if "maximum" in rule and value > rule["maximum"]:
-                    return "argument exceeds maximum"
-        return None
+        return self._validate_schema_value(args, schema)
 
     @staticmethod
     def _redact(value: Any, depth: int = 0) -> Any:

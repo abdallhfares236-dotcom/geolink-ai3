@@ -96,15 +96,29 @@ class GeoLinkAgentEngine:
         tool_map: Dict[str, Callable[..., Any]] = {}
         ordered_tools: List[Callable[..., Any]] = []
 
+        def is_registered(name: str) -> bool:
+            if self.tool_execution_engine is None:
+                return False
+            router = getattr(self.tool_execution_engine, "router", None)
+            resolve = getattr(router, "resolve", None)
+            if not callable(resolve):
+                return False
+            try:
+                resolve(name)
+                return True
+            except KeyError:
+                return False
+
         for fn in self.base_tools:
-            if callable(fn) and getattr(fn, "__name__", None):
-                tool_map[fn.__name__] = fn
+            name = getattr(fn, "__name__", None)
+            if callable(fn) and name and is_registered(name):
+                tool_map[name] = fn
                 ordered_tools.append(fn)
 
         if self.skill_registry is not None:
             for skill_fn in self.skill_registry.get_callable_skills_for_role(role):
                 name = getattr(skill_fn, "__name__", None)
-                if callable(skill_fn) and name and name not in tool_map:
+                if callable(skill_fn) and name and name not in tool_map and is_registered(name):
                     tool_map[name] = skill_fn
                     ordered_tools.append(skill_fn)
 
