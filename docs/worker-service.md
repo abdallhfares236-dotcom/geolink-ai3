@@ -49,7 +49,8 @@ The UI and worker must use the same backend. For multiple hosts, set `GEOLINK_QU
 | `GEOLINK_USAGE_DB_PATH` | `data/geolink_usage.sqlite3` | Usage ledger |
 | `GEOLINK_WORKER_ID` | `geolink-model-worker` | Stable runtime worker identity |
 | `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker; Compose templates allow an explicit override |
-| `GEOLINK_ALLOW_FREE_CALLS` | unset | Must be explicitly enabled together with trusted approval, exact provider/model allowlists, and provider credentials |
+| `GEOLINK_ALLOW_FREE_CALLS` | unset | Used only with static environment approval; keep false when using the PostgreSQL approval backend |
+| `GEOLINK_PROVIDER_APPROVAL_BACKEND` | `none` | Set to `postgresql` to resolve task-scoped approvals from the shared PostgreSQL store (currently free-only OpenRouter) |
 | `GEOLINK_PROVIDER_APPROVAL_ID` / `GEOLINK_PROVIDER_APPROVED_BY` / `GEOLINK_PROVIDER_APPROVAL_TASK_ID` | unset | Deployment-injected task-scoped approval metadata; never read from task payloads |
 | `GEOLINK_APPROVED_PROVIDERS` / `GEOLINK_APPROVED_MODELS` | unset | Exact allowlists bound to the configured approval |
 | `GEOLINK_ALLOW_MOCK_CLOUD_TASKS` | unset | Required `true` only for a dedicated PostgreSQL mock/test queue; prevents mock workers from claiming real shared cloud tasks |
