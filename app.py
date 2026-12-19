@@ -282,6 +282,8 @@ if no_gemini_mode:
     st.caption("الوضع المحلي نشط؛ لا يتم استدعاء نموذج خارجي.")
 elif model_name.startswith("OpenRouter مجاني — "):
     st.caption("تم اختيار مسار OpenRouter المجاني المصرح به؛ لا يُسمح بالتحويل التلقائي إلى مزود مدفوع.")
+elif model_name.startswith("مدفوع بموافقة وميزانية — "):
+    st.caption("المزود المدفوع مربوط بموافقة المهمة وميزانيتي المشروع والتشغيل؛ تُحجز التكلفة قبل كل طلب.")
 elif api_key_ready:
     st.caption("بوابة النموذج متاحة.")
 else:
