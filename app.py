@@ -22,8 +22,7 @@ from conversation_model_router import ConversationModelRouter
 from usage_ledger import UsageLedger
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
 from agent_tool_runtime_factory import build_agent_tool_runtime
-from approval_store import ApprovalStore
-from tool_audit_store import ToolAuditStore
+from tool_store_factory import create_tool_stores_from_environment
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -81,12 +80,7 @@ registry = SkillRegistry(
 evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = create_queue_from_environment(database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
-tool_approval_store = ApprovalStore(os.getenv(
-    "GEOLINK_APPROVAL_DB_PATH", "workspace_data/tool_approvals.sqlite3"
-))
-tool_audit_store = ToolAuditStore(os.getenv(
-    "GEOLINK_TOOL_AUDIT_DB_PATH", "workspace_data/tool_audit.sqlite3"
-))
+tool_approval_store, tool_audit_store = create_tool_stores_from_environment()
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.

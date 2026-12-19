@@ -23,6 +23,7 @@ on:
       - feature/app-governed-tool-runtime-wiring-v1
       - fix/block-unbudgeted-local-image-generation-v1
       - feature/secure-tool-approval-workflow-v1
+      - feature/postgres-tool-audit-approvals-v1
   pull_request:
     branches:
       - main
@@ -39,6 +40,7 @@ on:
       - feature/app-governed-tool-runtime-wiring-v1
       - fix/workspace-file-read-boundary-v1
       - fix/block-unbudgeted-local-image-generation-v1
+      - feature/secure-tool-approval-workflow-v1
   workflow_dispatch:
 
 permissions:
