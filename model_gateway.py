@@ -675,7 +675,6 @@ class ModelGateway:
         temperature: float = 0.2,
         timeout: float | None = None,
         explicitly_approved: bool = False,
-        budget_guard: Any | None = None,
     ) -> AgentModelTurn:
         """One provider-specific agent step; no retries or silent provider fallback."""
         import urllib.error
@@ -708,15 +707,10 @@ class ModelGateway:
             raise ValueError("Explicit approval must be boolean.")
         paid_providers = {"openai", "groq", "deepseek", "anthropic", "huggingface"}
         if selected in paid_providers:
-            authorize = getattr(budget_guard, "authorize", None)
-            if not explicitly_approved or not callable(authorize):
-                raise PermissionError("Paid agent inference is closed without a verified budget guard.")
-            decision = authorize(
-                provider=selected, model=model,
-                estimated_input_bytes=sum(len(m.content.encode("utf-8")) for m in messages),
+            raise PermissionError(
+                "Paid agent inference is disabled until a verified budget guard "
+                "and enforceable project/run limits are integrated."
             )
-            if not isinstance(decision, dict) or decision.get("ok") is not True:
-                raise PermissionError("The budget guard did not authorize this agent request.")
         elif selected == "openrouter":
             if not explicitly_approved or not model.endswith(":free") or model == "explicit-model:free":
                 raise PermissionError("OpenRouter agent calls require explicit approval and a named :free model.")
