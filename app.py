@@ -16,6 +16,7 @@ from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 from conversation_router import classify_request, parse_chat_command
 from provider_registry import ProviderRegistry
+from conversation_model_router import ConversationModelRouter
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -26,7 +27,7 @@ ROLE_LABELS = {
 }
 
 TEAM_ROLES_DEFAULT = ["researcher", "coder", "ui_builder", "tester"]
-MODEL_OPTIONS = ["gemini-3.5-flash-lite", "بدون Gemini (وضع محلي)"]
+MODEL_OPTIONS = ["بدون Gemini (وضع محلي)", "gemini-3.5-flash-lite"]
 
 st.set_page_config(
     page_title="GeoLink AI",
@@ -62,6 +63,7 @@ st.markdown(
 governance = GovernanceManager("workspace_data")
 store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
+conversation_model_router = ConversationModelRouter(registry=provider_registry)
 registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
@@ -265,6 +267,30 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
             "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة", trace)
+    if command == "ask-once":
+        if "||" not in payload:
+            return ("الصيغة: /ask-once gemini || اكتب طلبك\n"
+                "أو: /ask-once openrouter meta-llama/llama-3.3-70b-instruct:free || اكتب طلبك", trace)
+        target, prompt = [part.strip() for part in payload.split("||", 1)]
+        fields = target.split()
+        if not fields or not prompt:
+            return ("يجب تحديد المزود والطلب. الصيغة: /ask-once المزود [النموذج] || الطلب", trace)
+        provider = fields[0].lower()
+        model = " ".join(fields[1:]) or None
+        result = conversation_model_router.generate_once(
+            provider=provider,
+            model_name=model,
+            prompt=prompt,
+            explicitly_approved=True,
+        )
+        if not result.get("ok"):
+            return (f"لم يُرسل أي طلب غير مصرح به أو غير صالح إلى المزود: {result.get('error')}", trace)
+        details = f"المزود: {result.get('provider')} · النموذج: {result.get('model') or 'الافتراضي'}"
+        if result.get("is_mock"):
+            details += " · وضع محاكاة محلي؛ لم يحدث استدلال خارجي"
+        if result.get("notice"):
+            details += f"\n{result['notice']}"
+        return (f"{result['text']}\n\n— {details}", trace)
     if command == "providers":
         items = provider_registry.list_capabilities()
         lines = ["حالة سجل مزودي النماذج (التوفر لا يعني اختبار الاتصال):"]
