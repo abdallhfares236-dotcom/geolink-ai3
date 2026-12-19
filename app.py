@@ -145,7 +145,12 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
 def _authenticate_admin_token() -> None:
     supplied = st.session_state.get("geolink_admin_token_input", "")
     expected = os.getenv("GEOLINK_ADMIN_TOKEN", "")
-    st.session_state["geolink_admin_authenticated"] = verify_admin_token(supplied, expected)
+    authenticated = verify_admin_token(supplied, expected)
+    st.session_state["geolink_admin_authenticated"] = authenticated
+    if authenticated:
+        st.session_state["geolink_admin_authenticated_at"] = __import__("time").time()
+    else:
+        st.session_state.pop("geolink_admin_authenticated_at", None)
     # Do not retain the bearer secret in Streamlit session state after comparison.
     st.session_state.pop("geolink_admin_token_input", None)
 
@@ -298,6 +303,7 @@ with st.expander("إعدادات المحادثة", expanded=False):
             st.caption("جلسة مسؤول موثّقة؛ يمكنك مراجعة الموافقات واتخاذ القرار.")
             if st.button("إنهاء جلسة المسؤول", key="geolink_admin_logout"):
                 st.session_state["geolink_admin_authenticated"] = False
+                st.session_state.pop("geolink_admin_authenticated_at", None)
                 st.rerun()
         else:
             st.caption("إدارة الموافقات معطلة لهذه الجلسة حتى التحقق من رمز المسؤول.")
