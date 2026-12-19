@@ -40,7 +40,7 @@ def test_api_executor_runs_only_after_tool_runtime_consumes_durable_approval():
     registry = ToolRegistry()
     registry.register(ToolDefinition(
         name="inventory.create", description="Create inventory item",
-        input_schema={"type": "object", "properties": {"body": {"type": "object"}},
+        input_schema={"type": "object", "properties": {"body": {"type": "object", "additionalProperties": True}},
                       "required": ["body"], "additionalProperties": False},
         permission="propose_change", requires_approval=True, idempotent=False,
     ))
