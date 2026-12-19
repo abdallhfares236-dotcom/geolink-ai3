@@ -35,6 +35,7 @@ on:
       - feature/postgres-approval-store-v1
       - feature/trusted-paid-agent-budget-routing-v1
       - integration/paid-agent-api-execution-v2
+      - integration/app-reviewed-api-runtime-v1
   pull_request:
     branches:
       - main
