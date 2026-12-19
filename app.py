@@ -68,7 +68,7 @@ store = WorkspaceStore("workspace_data", governance=governance)
 provider_registry = ProviderRegistry()
 usage_ledger = UsageLedger("workspace_data/geolink_usage.sqlite3")
 conversation_model_router = ConversationModelRouter(registry=provider_registry, usage_ledger=usage_ledger)
-api_integration = ApiIntegrationEngine()
+api_integration = ApiIntegrationEngine(registry_path="workspace_data/api_tool_contracts.json")
 registry = SkillRegistry(
     skills_dir="custom_skills",
     registry_file="workspace_data/skills_registry.json",
