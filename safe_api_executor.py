@@ -111,12 +111,19 @@ class SafeApiExecutor:
         parsed = urlsplit(operation.base_url)
         host = self._normalize_host(parsed.hostname or "")
         try:
+            ipaddress.ip_address(host)
+            raise ApiExecutionDenied("API base URL must use a reviewed DNS hostname")
+        except ValueError:
+            pass
+        try:
             port = parsed.port or 443
         except ValueError:
             raise ApiExecutionDenied("API port is invalid") from None
         if (parsed.scheme != "https" or parsed.username or parsed.password
                 or parsed.query or parsed.fragment or port != 443):
             raise ApiExecutionDenied("API base URL must be HTTPS on port 443 without credentials or query")
+        if not isinstance(operation.allowed_hosts, (tuple, list)) or not operation.allowed_hosts:
+            raise ApiExecutionDenied("API hostname allowlist is empty or invalid")
         allowlist = {self._normalize_host(x) for x in operation.allowed_hosts}
         if host not in allowlist:
             raise ApiExecutionDenied("API hostname is not in the reviewed allowlist")
@@ -143,6 +150,10 @@ class SafeApiExecutor:
         if not isinstance(operation.requires_approval, bool) or not isinstance(operation.idempotent, bool):
             raise ApiExecutionDenied("operation governance flags are invalid")
         base_path = parsed.path.rstrip("/")
+        if re.search(r"(^|/)\.\.?(/|$)", base_path):
+            raise ApiExecutionDenied("API base path traversal is not permitted")
+        if method != "GET" and not operation.requires_approval:
+            raise ApiExecutionDenied("mutating API operations must require durable approval")
         return parsed, host, port, base_path
 
     def _public_addresses(self, host: str, port: int) -> tuple[str, ...]:
@@ -185,14 +196,20 @@ class SafeApiExecutor:
         parsed, host, port, base_path = self._validate_operation(operation)
         if not isinstance(arguments, Mapping):
             raise ApiExecutionDenied("API arguments must be an object")
+        try:
+            encoded_arguments = json.dumps(dict(arguments), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            raise ApiExecutionDenied("API arguments must be finite JSON") from None
+        if len(encoded_arguments) > 64 * 1024:
+            raise ApiExecutionDenied("API arguments exceed the safety limit")
         if not isinstance(actor_role, str) or not actor_role.strip() or not isinstance(actor_id, str) or not actor_id.strip():
             raise ApiExecutionDenied("trusted actor identity is required")
-        if not self.authorization_check(operation, actor_role, actor_id):
+        if self.authorization_check(operation, actor_role, actor_id) is not True:
             raise ApiExecutionDenied("API operation authorization was denied")
         if operation.requires_approval:
             if not isinstance(approval_id, str) or not approval_id.strip():
                 raise ApiExecutionDenied("a durable approval is required")
-            if not self.approval_verifier(operation.operation_id, arguments, approval_id, actor_id):
+            if self.approval_verifier(operation.operation_id, arguments, approval_id, actor_id) is not True:
                 raise ApiExecutionDenied("durable approval verification failed")
 
         allowed_keys = ({f"path_{x}" for x in operation.path_parameters}
@@ -258,7 +275,7 @@ class SafeApiExecutor:
             raise
         except Exception:
             raise ApiExecutionError("API request failed; response details were withheld") from None
-        if not isinstance(response, Mapping) or not isinstance(response.get("status"), int):
+        if not isinstance(response, Mapping) or type(response.get("status")) is not int:
             raise ApiExecutionError("API transport returned an invalid response")
         status = response["status"]
         if 300 <= status < 400:

@@ -125,3 +125,15 @@ def test_executor_rejects_dot_segments_and_header_injection():
         executor.execute(operation(), {"path_item_id": "1", "header_if-match": "ok\\r\\nX-Evil: yes"},
                          actor_role="researcher", actor_id="actor")
     assert not captured
+
+
+def test_executor_requires_approval_for_every_mutating_method_and_rejects_ip_hosts():
+    executor, _ = make_executor()
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        with pytest.raises(ApiExecutionDenied, match="must require durable approval"):
+            executor.execute(operation(method=method, requires_approval=False),
+                {"path_item_id": "1"}, actor_role="coder", actor_id="actor")
+    with pytest.raises(ApiExecutionDenied, match="DNS hostname"):
+        executor.execute(operation(base_url="https://93.184.216.34/v1",
+            allowed_hosts=("93.184.216.34",)), {"path_item_id": "1"},
+            actor_role="researcher", actor_id="actor")
