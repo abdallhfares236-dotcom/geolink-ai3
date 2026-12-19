@@ -59,3 +59,18 @@ def test_file_reader_rejects_oversized_and_unsupported_files(tmp_path, monkeypat
 
     assert read_tabular_or_json_file(str(large))["ok"] is False
     assert read_tabular_or_json_file(str(unsupported))["ok"] is False
+
+def test_file_reader_default_root_excludes_private_workspace_files(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEOLINK_ALLOWED_FILE_ROOTS", raising=False)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    private_root = tmp_path / "workspace_data"
+    upload_root = private_root / "uploads"
+    upload_root.mkdir(parents=True)
+    private_file = private_root / "secrets.txt"
+    private_file.write_text("private", encoding="utf-8")
+    upload_file = upload_root / "user.txt"
+    upload_file.write_text("uploaded", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert read_tabular_or_json_file(str(private_file))["ok"] is False
+    assert read_tabular_or_json_file(str(upload_file))["ok"] is True
