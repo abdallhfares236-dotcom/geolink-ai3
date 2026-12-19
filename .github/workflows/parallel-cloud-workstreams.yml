@@ -57,6 +57,8 @@ jobs:
               test_model_plan_builder.py test_orchestrator_tool_bridge.py
               test_planning_service.py test_postgres_continuous_planning.py
               test_postgres_planner_lease.py test_postgres_task_queue.py
+              tests/test_background_task_service.py tests/test_orchestrator_continuity.py
+              tests/test_phone_to_cloud_runtime.py tests/test_queue_reconciliation.py
               test_queue_backend_factory.py test_task_queue.py
               test_team_run_coordinator.py test_worker_runtime.py test_worker_service.py
           - workstream: budgets-memory-and-cloud-runtime
