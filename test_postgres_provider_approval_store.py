@@ -42,6 +42,24 @@ def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> N
     task_id = "approved-task-" + uuid.uuid4().hex[:12]
     approval_id = "approval-" + uuid.uuid4().hex[:12]
     try:
+        with pytest.raises(ValueError, match="only free-only OpenRouter calls"):
+            store.grant(
+                approval_id="approval-paid-" + uuid.uuid4().hex[:10],
+                task_id="paid-task-" + uuid.uuid4().hex[:10],
+                approved_by="trusted-admin",
+                allowed_providers={"gemini"},
+                allowed_models={"gemini-2.5-flash"},
+                allow_paid_calls=True,
+            )
+        with pytest.raises(ValueError, match="explicit free model identifiers"):
+            store.grant(
+                approval_id="approval-placeholder-" + uuid.uuid4().hex[:8],
+                task_id="placeholder-task-" + uuid.uuid4().hex[:8],
+                approved_by="trusted-admin",
+                allowed_providers={"openrouter"},
+                allowed_models={"explicit-model:free"},
+                allow_free_calls=True,
+            )
         created = store.grant(
             approval_id=approval_id,
             task_id=task_id,
