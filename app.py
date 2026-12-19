@@ -17,7 +17,7 @@ from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
-from institutional_continuity import InstitutionalContinuity
+from continuity_backend_factory import create_institutional_continuity
 from conversation_router import classify_request, parse_chat_command
 from provider_registry import ProviderRegistry
 from usage_ledger_backend_factory import create_usage_ledger
@@ -81,7 +81,7 @@ registry = SkillRegistry(
 )
 evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = create_queue_from_environment(database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
-continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
+continuity_store = create_institutional_continuity(os.environ)
 
 # Only reviewed, bounded, non-billing tools are exposed to agent turns.
 # Database, arbitrary REST, and image-generation connectors remain unavailable
