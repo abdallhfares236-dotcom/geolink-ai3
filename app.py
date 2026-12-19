@@ -238,6 +238,9 @@ with st.sidebar:
                 st.session_state.pop("agent", None)
             st.rerun()
 
+if st.session_state.get("conversation_model") not in MODEL_OPTIONS:
+    st.session_state["conversation_model"] = MODEL_OPTIONS[0]
+
 with st.expander("إعدادات المحادثة", expanded=False):
     model_name = st.selectbox("النموذج", options=MODEL_OPTIONS, index=0, key="conversation_model")
     modes = ["متكيف", "تحليل أعمق", "برمجة ومهام معقدة", "تخطيط ومهام طويلة"]
