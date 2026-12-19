@@ -26,3 +26,12 @@ def test_agent_actor_id_is_stable_bounded_and_rejects_untrusted_chat_ids():
     assert agent_actor_id("chat-123") == "geolink-agent-chat-123"
     assert agent_actor_id("bad id") is None
     assert agent_actor_id(None) is None
+
+
+def test_admin_principal_cannot_be_forged_by_untrusted_role_or_string_flag():
+    assert approval_principal_from_session(
+        {"geolink_admin_authenticated": "true"}, "geolink-owner"
+    ) == {"authenticated": False}
+    assert approval_principal_from_session(
+        {"geolink_admin_authenticated": True}, "owner with spaces"
+    ) == {"authenticated": False}
