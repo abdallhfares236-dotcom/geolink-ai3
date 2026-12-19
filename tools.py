@@ -137,14 +137,13 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
 
     try:
         if suffix == ".csv":
-            df = pd.read_csv(path, nrows=safe_limit)
+            df = pd.read_csv(path)
             return {
                 "ok": True,
                 "format": "csv",
-                "total_rows": None,
+                "total_rows": int(len(df)),
                 "columns": [str(c) for c in df.columns],
-                "sample_rows": df.to_dict(orient="records"),
-                "truncated": True,
+                "sample_rows": df.head(safe_limit).to_dict(orient="records"),
             }
         if suffix == ".json":
             raw_text = path.read_text(encoding="utf-8")
