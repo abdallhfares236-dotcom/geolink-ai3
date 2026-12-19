@@ -77,6 +77,10 @@ def test_approval_is_bound_to_exact_arguments_and_cannot_be_replayed(tmp_path):
     assert ok is False
     assert changed["status"] == "approval_pending"
     assert calls == []
+    first_use, ok = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
+    assert ok is True
+    assert first_use["status"] == "completed"
+    assert calls == ["original"]
     replay, ok = engine._execute_tool_call("demo.write", {"value": "original"}, tool, "general")
     assert ok is False
     assert replay["status"] == "approval_pending"
@@ -140,3 +144,34 @@ def test_approval_preview_hides_credentials_urls_paths_queries_and_prompts(tmp_p
         assert preview[key] == "[HIDDEN]"
     assert "private.example" not in str(preview)
     assert "do-not-show" not in str(preview)
+
+
+def test_safe_preview_uses_allowlist_for_all_free_form_values(tmp_path):
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "strict-preview.sqlite3"))
+    request = store.create_request(
+        tool_name="demo.write", actor_role="general", requested_by="preview-allowlist",
+        arguments={
+            "method": "POST",
+            "format": "json",
+            "count": 4,
+            "comment": "private free-form note",
+            "content": "secret payload",
+            "command": "cat /etc/passwd",
+            "recipient": "private@example.invalid",
+            "path_hint": "/private/home",
+            "mode": "unsafe mode with spaces",
+        },
+        definition={"name": "demo.write"},
+    )
+    preview = store.get_request(request["request_id"])["arguments_preview"]
+    assert preview["method"] == "POST"
+    assert preview["format"] == "json"
+    assert preview["count"] == 4
+    for key in ("comment", "content", "command", "recipient", "path_hint", "mode"):
+        assert preview[key] == "[HIDDEN]"
+    assert "private free-form note" not in str(preview)
+    assert "secret payload" not in str(preview)
+    assert "cat /etc/passwd" not in str(preview)
+    assert "private@example.invalid" not in str(preview)
