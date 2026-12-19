@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 import streamlit as st
 
@@ -11,6 +12,8 @@ from governance import GovernanceManager
 from agent_tool_catalog import build_agent_tool_runtime
 from tool_audit_backend_factory import create_tool_audit_store
 from approval_backend_factory import create_approval_store
+from approval_service import AuthenticatedApprovalService
+from approval_identity import agent_actor_id, approval_principal_from_session, verify_admin_token
 from upload_safety import safe_upload_destination, validate_upload_size
 from agent_gateway_factory import available_agent_models, create_agent_gateway, LOCAL_MODEL_LABEL
 from skill_registry import AGENT_ROLES, SkillRegistry
@@ -85,9 +88,16 @@ continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "s
 # Only reviewed, bounded, non-billing tools are exposed to agent turns.
 # Database, arbitrary REST, and image-generation connectors remain unavailable
 # until their secret, SSRF, approval, and budget adapters are reviewed.
+approval_store = create_approval_store(os.environ)
+approval_service = AuthenticatedApprovalService(
+    approval_store,
+    principal_provider=lambda: approval_principal_from_session(
+        st.session_state, os.getenv("GEOLINK_ADMIN_ID", "")
+    ),
+)
 tool_registry, tool_execution_engine, base_tools = build_agent_tool_runtime(
     audit_store=create_tool_audit_store(os.environ),
-    approval_store=create_approval_store(os.environ),
+    approval_store=approval_store,
 )
 api_key_ready = False  # Paid Gemini inference stays locked until an enforceable budget guard exists.
 
@@ -122,6 +132,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
             skill_registry=registry,
             governance=governance,
             tool_execution_engine=tool_execution_engine,
+            tool_actor_id=agent_actor_id(chat_id),
             max_turns=8,
         )
         st.session_state.agent_chat_id = chat_id
@@ -130,6 +141,25 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         # The handoff is untrusted context and never grants permissions.
         st.session_state.agent_continuity_context = continuity_store.build_agent_context()
     return st.session_state.agent
+
+
+def _admin_session_active() -> bool:
+    return approval_principal_from_session(
+        st.session_state, os.getenv("GEOLINK_ADMIN_ID", "")
+    ).get("authenticated") is True
+
+
+def _authenticate_admin_token() -> None:
+    supplied = st.session_state.get("geolink_admin_token_input", "")
+    expected = os.getenv("GEOLINK_ADMIN_TOKEN", "")
+    authenticated = verify_admin_token(supplied, expected)
+    st.session_state["geolink_admin_authenticated"] = authenticated
+    if authenticated:
+        st.session_state["geolink_admin_authenticated_at"] = time.time()
+    else:
+        st.session_state.pop("geolink_admin_authenticated_at", None)
+    # Do not retain the bearer secret in Streamlit session state after comparison.
+    st.session_state.pop("geolink_admin_token_input", None)
 
 
 def _render_images_from_message(msg: dict) -> None:
@@ -267,6 +297,25 @@ with st.expander("إعدادات المحادثة", expanded=False):
         current_chat["role"] = selected_role
         store.save_chat(current_chat)
     show_trace = st.toggle("إظهار تفاصيل التنفيذ", value=False)
+    configured_admin_token = os.getenv("GEOLINK_ADMIN_TOKEN", "")
+    if len(configured_admin_token) >= 32 and os.getenv("GEOLINK_ADMIN_ID", "").strip():
+        st.text_input(
+            "رمز مسؤول الموافقات",
+            type="password",
+            key="geolink_admin_token_input",
+            on_change=_authenticate_admin_token,
+            help="يُتحقق من الرمز على الخادم ولا يُحفظ بعد المقارنة.",
+        )
+        if _admin_session_active():
+            st.caption("جلسة مسؤول موثّقة؛ يمكنك مراجعة الموافقات واتخاذ القرار.")
+            if st.button("إنهاء جلسة المسؤول", key="geolink_admin_logout"):
+                st.session_state["geolink_admin_authenticated"] = False
+                st.session_state.pop("geolink_admin_authenticated_at", None)
+                st.rerun()
+        else:
+            st.caption("إدارة الموافقات معطلة لهذه الجلسة حتى التحقق من رمز المسؤول.")
+    else:
+        st.caption("مراجعة الموافقات معطلة: يلزم GEOLINK_ADMIN_ID ورمز GEOLINK_ADMIN_TOKEN بطول 32 محرفاً على الأقل.")
 
 no_gemini_mode = model_name.startswith("بدون Gemini")
 if no_gemini_mode:
@@ -315,7 +364,7 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
     if command == "help":
         return ("كل القدرات تُدار من مربع المحادثة. اكتب /capabilities لعرض حالة المنظومة. الأوامر:\n"
             "/status حالة المؤسسة والطابور\n/providers حالة مزودي النماذج دون كشف المفاتيح\n/tools قائمة الأدوات المتاحة\n/usage سجل استخدام النماذج والتكلفة المعروفة\n/api-tools عمليات API المسجلة\n/openapi-preview || مواصفة OpenAPI JSON\n/jobs المهام الخلفية\n/skills المهارات\n"
-            "/approvals الموافقات المعلقة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
+            "/approvals الموافقات المعلقة\n/approve-tool ID اعتماد طلب أداة\n/reject-tool ID رفض طلب أداة\n/audit سجل التدقيق\n/strategy الأهداف الاستراتيجية\n/sandbox المهارات قيد الاختبار\n/handoff تصدير ملخص تسليم المؤسسة\n"
             "/team الهدف تشغيل فريق الوكلاء\n/background الهدف تنفيذ خلفي\n"
             "/long الهدف || خطوة 1 || خطوة 2 إنشاء مهمة متعددة الخطوات\n"
             "/run-job المعرّف تنفيذ الخطوة التالية\n/resume-job المعرّف استئناف المهمة\n/ask-once مزود [نموذج] || الطلب — طلب واحد بموافقة صريحة", trace)
@@ -408,12 +457,33 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
             f"{'موثقة' if s.get('verified') else 'بحاجة للتحقق'} · "
             f"{', '.join(s.get('roles', []))}" for s in skills[:40]]), trace)
     if command == "approvals":
-        items = registry.list_skill_approval_requests(status="pending")
-        if not items:
-            return ("لا توجد طلبات موافقة معلقة.", trace)
-        return ("طلبات الموافقة المعلقة:\n" + "\n".join(
-            [f"- {i.get('request_id')} · {i.get('actor_role')}" for i in items[:20]]) +
-            "\nالعرض لا يعني الاعتماد؛ يلزم مزود هوية موثوق.", trace)
+        if not _admin_session_active():
+            return ("عرض طلبات الموافقة يتطلب جلسة مسؤول موثّقة من إعدادات المحادثة.", trace)
+        tool_items = approval_service.list_requests(status="pending", limit=30)
+        skill_items = registry.list_skill_approval_requests(status="pending")
+        lines = [
+            f"- أداة: {i.get('tool_name')} · الدور: {i.get('actor_role')} · "
+            f"الطلب: {i.get('request_id')} · ينتهي: {int(i.get('expires_at', 0))}"
+            for i in tool_items
+        ]
+        lines.extend(
+            f"- مهارة: {i.get('actor_role')} · الطلب: {i.get('request_id')}"
+            for i in skill_items[:20]
+        )
+        return ("طلبات الموافقة المعلقة:\n" + ("\n".join(lines) if lines else "لا توجد طلبات معلقة."), trace)
+    if command in {"approve-tool", "reject-tool"}:
+        if st.session_state.get("geolink_admin_authenticated") is not True:
+            return ("رُفض القرار: يلزم رمز مسؤول صحيح وجلسة موثّقة.", trace)
+        request_id = payload.strip()
+        if not request_id or len(request_id) > 128 or any(ch.isspace() for ch in request_id):
+            return (f"الصيغة: /{command} معرّف_الطلب", trace)
+        decision = "approve" if command == "approve-tool" else "reject"
+        result = approval_service.decide(
+            request_id, decision=decision, reason="Authenticated decision from unified chat",
+        )
+        if result.get("ok"):
+            return (f"تم تسجيل القرار {decision} للطلب {request_id}. لا ينفذ الإجراء إلا عند إعادة المحاولة المطابقة، وتُستهلك الموافقة مرة واحدة.", trace)
+        return (f"لم يُقبل القرار: {result.get('status', 'unknown')}؛ لم يُنفذ الإجراء.", trace)
     if command == "audit":
         items = governance.list_audit_events(limit=20)
         tool_items = tool_execution_engine.list_audit_events(limit=20)

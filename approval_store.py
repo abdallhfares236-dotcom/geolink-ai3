@@ -236,6 +236,43 @@ class ApprovalStore:
                 return {"ok": False, "status": "replayed"}
         return {"ok": True, "status": "consumed", "request_id": request_id}
 
+    def find_matching_request(
+        self, *, tool_name: str, actor_role: str, actor_id: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+        status: str = "approved", now: float | None = None,
+    ) -> str | None:
+        """Find a live request bound to the exact actor, tool, arguments and definition."""
+        if status not in {"pending", "approved"}:
+            raise ValueError("status must be pending or approved")
+        if (not isinstance(actor_id, str) or not _ID.fullmatch(actor_id)
+                or not isinstance(arguments, Mapping) or not isinstance(definition, Mapping)):
+            return None
+        try:
+            args_digest = _canonical_digest(dict(arguments))
+            definition_digest = _canonical_digest(dict(definition))
+        except (TypeError, ValueError):
+            return None
+        timestamp = float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):
+            return None
+        with self._connection() as conn:
+            row = conn.execute(
+                """SELECT request_id FROM geolink_tool_approvals
+                   WHERE tool_name=? AND actor_role=? AND requested_by=?
+                     AND arguments_digest=? AND definition_digest=?
+                     AND status=? AND expires_at>?
+                   ORDER BY requested_at DESC LIMIT 1""",
+                (tool_name, actor_role, actor_id, args_digest,
+                 definition_digest, status, timestamp),
+            ).fetchone()
+        return str(row["request_id"]) if row else None
+
+    def find_pending_request(self, **kwargs: Any) -> str | None:
+        return self.find_matching_request(**kwargs, status="pending")
+
+    def find_approved_request(self, **kwargs: Any) -> str | None:
+        return self.find_matching_request(**kwargs, status="approved")
+
     def list_requests(
         self, *, status: str | None = None, limit: int = 50,
     ) -> list[dict[str, Any]]:

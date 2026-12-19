@@ -156,3 +156,107 @@ def test_tool_execution_engine_consumes_postgres_approval_before_live_handler():
     assert replay["ok"] is False
     assert replay["status"] == "approval_consumed"
     assert calls == ["approved-on-postgres"]
+
+
+def test_postgres_approval_store_finds_only_exact_live_requests():
+    url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    from postgres_approval_store import PostgreSQLApprovalStore
+
+    store = PostgreSQLApprovalStore(url)
+    requester = "requester-" + uuid.uuid4().hex[:12]
+    definition = {
+        "name": "safe_echo",
+        "permission": "execute_safe",
+        "requires_approval": True,
+        "idempotent": True,
+        "input_schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+    }
+    arguments = {"value": "exact"}
+    request = store.create_request(
+        tool_name="safe_echo", actor_role="general", requested_by=requester,
+        arguments=arguments, definition=definition, ttl_seconds=120,
+    )
+    lookup = {
+        "tool_name": "safe_echo", "actor_role": "general", "actor_id": requester,
+        "arguments": arguments, "definition": definition,
+    }
+    assert store.find_pending_request(**lookup) == request["request_id"]
+    assert store.find_approved_request(**lookup) is None
+    assert store.find_pending_request(**{**lookup, "arguments": {"value": "changed"}}) is None
+
+    assert store.decide(
+        request["request_id"], decision="approve", decided_by="reviewer-" + uuid.uuid4().hex[:8],
+        decided_role="admin",
+    )["ok"] is True
+    assert store.find_pending_request(**lookup) is None
+    assert store.find_approved_request(**lookup) == request["request_id"]
+
+
+def test_agent_human_approval_lifecycle_roundtrips_postgres():
+    url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    from agent_engine import GeoLinkAgentEngine
+    from approval_service import AuthenticatedApprovalService
+    from postgres_approval_store import PostgreSQLApprovalStore
+    from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+
+    class NeverGateway:
+        MODE_PROFILES = {"متكيف": {}}
+
+    requester = "agent-" + uuid.uuid4().hex[:16]
+    admin = "admin-" + uuid.uuid4().hex[:12]
+    store = PostgreSQLApprovalStore(url)
+    calls = []
+    handler = lambda value: calls.append(value) or {"written": value}
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="test.pg_sensitive_write",
+            description="PostgreSQL approval lifecycle integration test",
+            input_schema={
+                "type": "object",
+                "properties": {"value": {"type": "string", "maxLength": 50}},
+                "required": ["value"],
+                "additionalProperties": False,
+            },
+            permission="propose_change",
+            requires_approval=True,
+        ),
+        handler=handler,
+    )
+    runtime = ToolExecutionEngine(registry, mode="live", approval_store=store)
+    agent = GeoLinkAgentEngine(
+        gateway=NeverGateway(), tools=[handler], tool_execution_engine=runtime,
+        tool_actor_id=requester,
+    )
+
+    first, first_ok = agent._execute_tool_call(
+        "test.pg_sensitive_write", {"value": "pg-approved"}, handler, "coder",
+    )
+    duplicate, duplicate_ok = agent._execute_tool_call(
+        "test.pg_sensitive_write", {"value": "pg-approved"}, handler, "coder",
+    )
+    assert first_ok is False and first["status"] == "approval_pending"
+    assert duplicate_ok is False
+    assert duplicate["approval_request_id"] == first["approval_request_id"]
+    assert calls == []
+
+    service = AuthenticatedApprovalService(
+        store,
+        principal_provider=lambda: {
+            "authenticated": True, "subject": admin, "role": "admin",
+        },
+    )
+    decision = service.decide(first["approval_request_id"], decision="approve")
+    assert decision["ok"] is True
+
+    completed, completed_ok = agent._execute_tool_call(
+        "test.pg_sensitive_write", {"value": "pg-approved"}, handler, "coder",
+    )
+    assert completed_ok is True
+    assert completed["status"] == "completed"
+    assert calls == ["pg-approved"]
+    assert store.get_request(first["approval_request_id"])["status"] == "consumed"

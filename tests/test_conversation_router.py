@@ -56,3 +56,12 @@ def test_explanatory_team_question_stays_in_conversation_lane():
 
 def test_background_phrase_without_execution_intent_stays_in_conversation_lane():
     assert classify_request("اشرح لي معنى المهام التي تعمل في الخلفية").lane == "agent"
+
+
+def test_tool_approval_commands_are_routed_only_as_explicit_commands():
+    assert parse_chat_command("/approvals") == ("approvals", "")
+    assert parse_chat_command("/approve-tool 123e4567-e89b-12d3-a456-426614174000") == (
+        "approve-tool", "123e4567-e89b-12d3-a456-426614174000"
+    )
+    assert parse_chat_command("/reject-tool request-7") == ("reject-tool", "request-7")
+    assert classify_request("/approve-tool request-7").lane == "command"

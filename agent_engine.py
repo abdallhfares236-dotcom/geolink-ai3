@@ -256,10 +256,55 @@ class GeoLinkAgentEngine:
                 "error": "رُفض استدعاء الأداة: محرك الصلاحيات والموافقات غير موصول.",
             }, False
         call_args = self._coerce_arg_types(target_fn, raw_args)
+        actor_id = self.tool_actor_id
         try:
             out = self.tool_execution_engine.execute(
-                tool_name, call_args, actor_role=active_role, actor_id=self.tool_actor_id,
+                tool_name, call_args, actor_role=active_role, actor_id=actor_id,
             )
+            if isinstance(out, dict) and out.get("status") == "approval_required":
+                if not isinstance(actor_id, str) or not actor_id.strip():
+                    return {"ok": False, "status": "approval_identity_unavailable",
+                            "error": "لا توجد هوية منفذ موثوقة؛ لم يُنشأ طلب الموافقة."}, False
+                registered = self.tool_execution_engine.router.resolve(tool_name)
+                from approval_store import ApprovalStore
+                definition = ApprovalStore.definition_payload(registered.definition)
+                approval_store = self.tool_execution_engine.approval_store
+                lookup = {
+                    "tool_name": tool_name, "actor_role": active_role, "actor_id": actor_id,
+                    "arguments": call_args, "definition": definition,
+                }
+                approved_id = (
+                    approval_store.find_approved_request(**lookup)
+                    if approval_store is not None and callable(getattr(approval_store, "find_approved_request", None))
+                    else None
+                )
+                if approved_id:
+                    out = self.tool_execution_engine.execute(
+                        tool_name, call_args, actor_role=active_role, actor_id=actor_id,
+                        approval_request_id=approved_id,
+                    )
+                else:
+                    pending_id = (
+                        approval_store.find_pending_request(**lookup)
+                        if approval_store is not None and callable(getattr(approval_store, "find_pending_request", None))
+                        else None
+                    )
+                    request = ({"ok": True, "request_id": pending_id} if pending_id else
+                        self.tool_execution_engine.request_approval(
+                            tool_name, call_args, actor_role=active_role,
+                            requested_by=actor_id,
+                        ))
+                    if request.get("ok"):
+                        out = {
+                            "ok": False, "status": "approval_pending",
+                            "approval_request_id": request.get("request_id"),
+                            "message": "تم حفظ طلب موافقة بشرية؛ لم يُنفذ الإجراء.",
+                        }
+                    else:
+                        out = {
+                            "ok": False, "status": request.get("status", "approval_unavailable"),
+                            "message": "تعذر إنشاء طلب الموافقة؛ لم يُنفذ الإجراء.",
+                        }
             if isinstance(out, dict):
                 return out, out.get("ok", True) is not False
             return {"ok": True, "result": out}, True
