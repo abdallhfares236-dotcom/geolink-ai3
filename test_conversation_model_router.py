@@ -1,3 +1,5 @@
+import pytest
+
 from conversation_model_router import ConversationModelRouter
 from conversation_router import classify_request, parse_chat_command
 from model_gateway import ModelGateway
