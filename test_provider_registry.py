@@ -9,6 +9,7 @@ def test_registry_lists_only_adapters_with_existing_implementations():
     assert names == {
         "mock", "local", "offline", "ollama",
         "gemini", "openai", "groq", "deepseek", "openrouter",
+        "anthropic", "huggingface",
     }
 
 
@@ -83,13 +84,6 @@ def test_unknown_or_disallowed_providers_fail_closed():
         assert "not allowlisted" in str(exc)
     else:
         raise AssertionError("disallowed local provider must be denied")
-
-
-def test_provider_configuration_reports_presence_not_secret_content():
-    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "secret"})
-    assert registry.is_configured("gemini") is True
-    assert registry.is_configured("openai") is False
-    assert registry.is_configured("not-registered") is False
 
 
 

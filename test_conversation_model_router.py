@@ -129,6 +129,8 @@ def test_capabilities_overview_is_a_chat_command():
         ("openai", {"OPENAI_API_KEY": "test"}),
         ("groq", {"GROQ_API_KEY": "test"}),
         ("deepseek", {"DEEPSEEK_API_KEY": "test"}),
+        ("anthropic", {"ANTHROPIC_API_KEY": "test"}),
+        ("huggingface", {"HF_TOKEN": "test"}),
     ],
 )
 def test_all_paid_providers_fail_closed_before_network_call(provider, environment):

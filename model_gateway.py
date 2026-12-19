@@ -93,6 +93,8 @@ class ModelGateway:
         "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
         "openrouter": ("explicit-model:free", "https://openrouter.ai/api"),
+        "anthropic": ("claude-3-5-haiku-latest", "https://api.anthropic.com"),
+        "huggingface": ("meta-llama/Llama-3.1-8B-Instruct", "https://router.huggingface.co"),
     }
 
     def __init__(self, default_timeout: float = 25.0, default_max_retries: int = 3,
@@ -116,6 +118,8 @@ class ModelGateway:
             "groq": ("GROQ_API_KEY",),
             "deepseek": ("DEEPSEEK_API_KEY",),
             "openrouter": ("OPENROUTER_API_KEY",),
+            "anthropic": ("ANTHROPIC_API_KEY",),
+            "huggingface": ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN"),
         }
         for env_name in env_names.get(provider, ()):
             value = os.getenv(env_name, "").strip()
@@ -132,6 +136,9 @@ class ModelGateway:
             content = candidates[0].get("content") or {}
             parts = content.get("parts") or []
             return "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+        if provider == "anthropic":
+            blocks = payload.get("content") or []
+            return "".join(str(block.get("text") or "") for block in blocks if isinstance(block, dict) and block.get("type") == "text")
         choices = payload.get("choices") or []
         if not choices:
             return ""
@@ -149,7 +156,9 @@ class ModelGateway:
         usage = payload.get("usageMetadata") if provider == "gemini" else payload.get("usage")
         if not isinstance(usage, dict):
             return {}
-        if provider == "gemini":
+        if provider == "anthropic":
+            names = {"input_tokens": "input_tokens", "output_tokens": "output_tokens"}
+        elif provider == "gemini":
             names = {
                 "input_tokens": "promptTokenCount",
                 "output_tokens": "candidatesTokenCount",
@@ -181,7 +190,22 @@ class ModelGateway:
 
         default_model, base_url = self.PROVIDER_DEFAULTS[provider]
         model = (model_name or default_model).strip()
-        if provider == "gemini":
+        if provider == "anthropic":
+            url = f"{base_url}/v1/messages"
+            body: dict[str, Any] = {
+                "model": model,
+                "max_tokens": 2048,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": max(0.0, min(float(temperature), 1.0)),
+            }
+            if system_prompt:
+                body["system"] = system_prompt
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+            }
+        elif provider == "gemini":
             query = urllib.parse.urlencode({"key": api_key})
             url = f"{base_url}/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent?{query}"
             body: dict[str, Any] = {
