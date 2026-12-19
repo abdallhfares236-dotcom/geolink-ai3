@@ -20,6 +20,7 @@ workers, governance, and institutional continuity are reached through the same c
 | Command | Purpose |
 | --- | --- |
 | `/help` | Show command help |
+| `/capabilities` | Show one combined status of models, tools, API contracts, skills, agents, and queue |
 | `/status` | Show queue and institutional status |
 | `/providers` | Show configured provider capabilities without exposing credentials |
 | `/tools` | List registered conversation tools and their descriptions |
