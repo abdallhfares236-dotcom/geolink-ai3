@@ -17,6 +17,19 @@ from typing import Any, Mapping
 from model_gateway import ModelGateway
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse provider redirects so credentials never follow a changed endpoint."""
+
+    def redirect_request(self, request, fp, code, msg, headers, new_url):
+        return None
+
+
+def _provider_urlopen(request: urllib.request.Request, *, timeout: float):
+    """Open one provider request without following HTTP redirects."""
+    opener = urllib.request.build_opener(_NoRedirect())
+    return opener.open(request, timeout=timeout)
+
+
 class LiveProviderError(RuntimeError):
     pass
 
@@ -95,7 +108,7 @@ class LiveModelToolAdapter:
             raise LiveProviderError("provider.insecure_endpoint")
         request = urllib.request.Request(url, data=encoded, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            with _provider_urlopen(request, timeout=self.timeout_seconds) as response:
                 raw = response.read(self.max_response_bytes + 1)
         except urllib.error.HTTPError as exc:
             # Never include response bodies, headers or credentials in error strings.

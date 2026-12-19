@@ -67,6 +67,7 @@ def test_live_openai_compatible_adapter_completes_governed_tool_round_trip(monke
         seen.append((request.full_url, request.headers, timeout))
         return FakeResponse(responses.pop(0))
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     adapter = LiveModelToolAdapter(
         provider, interop, api_key="test-secret", allow_live=True,
         allowed_providers={provider},
@@ -80,6 +81,33 @@ def test_live_openai_compatible_adapter_completes_governed_tool_round_trip(monke
     assert len(seen) == 2
     assert all("Authorization" in headers for _, headers, _ in seen)
     assert all(provider not in url or url.startswith("https://") for url, _, _ in seen)
+
+
+def test_live_provider_transport_refuses_redirects(monkeypatch):
+    from live_model_adapter import _NoRedirect, _provider_urlopen
+    import urllib.error
+    import urllib.request
+
+    calls = []
+
+    class RefusingOpener:
+        def open(self, request, timeout):
+            calls.append((request.full_url, timeout))
+            raise urllib.error.HTTPError(request.full_url, 302, "redirect", {}, None)
+
+    def build_opener(*handlers):
+        assert len(handlers) == 1
+        assert isinstance(handlers[0], _NoRedirect)
+        return RefusingOpener()
+
+    monkeypatch.setattr("urllib.request.build_opener", build_opener)
+    request = urllib.request.Request(
+        "https://api.example.test/v1", headers={"Authorization": "Bearer never-forward"}
+    )
+    with pytest.raises(urllib.error.HTTPError) as error:
+        _provider_urlopen(request, timeout=2)
+    assert error.value.code == 302
+    assert calls == [("https://api.example.test/v1", 2)]
 
 
 def test_live_adapter_requires_explicit_allowlist_and_credentials():
@@ -108,6 +136,7 @@ def test_live_gemini_adapter_maps_function_call_and_response(monkeypatch):
         requests.append(json.loads(request.data.decode()))
         return FakeResponse(responses.pop(0))
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     adapter = LiveModelToolAdapter("gemini", interop, api_key="test-secret",
                                    allow_live=True, allowed_providers={"gemini"})
     result = ModelToolLoop(interop, engine).run(
@@ -128,6 +157,7 @@ def test_provider_health_service_updates_registry_from_real_bounded_probe(monkey
         assert timeout == 1
         return FakeResponse({"data": []})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     result = service.probe("openai")
     assert result.state == "reachable"
     assert health.get("openai").state == "reachable"
@@ -147,6 +177,7 @@ def test_ollama_adapter_is_loopback_only_and_needs_no_api_key(monkeypatch):
         seen.append(request.full_url)
         return FakeResponse({"choices": [{"message": {"content": "local answer"}}]})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     adapter = LiveModelToolAdapter("ollama", interop, environ={}, allow_live=True,
                                    allowed_providers={"ollama"})
     result = adapter([{"role": "user", "content": "hello"}], 0)
@@ -288,6 +319,7 @@ def test_live_anthropic_tool_use_round_trip(monkeypatch):
         requests.append((request.full_url, request.headers, json.loads(request.data.decode())))
         return FakeResponse(responses.pop(0))
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     adapter = LiveModelToolAdapter("anthropic", interop, api_key="test-secret",
                                    allow_live=True, allowed_providers={"anthropic"})
     result = ModelToolLoop(interop, engine).run(
@@ -310,6 +342,7 @@ def test_huggingface_requires_pinned_provider_and_uses_compatible_endpoint(monke
         seen.append((request.full_url, request.headers))
         return FakeResponse({"choices": [{"message": {"content": "HF response"}}]})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     adapter = LiveModelToolAdapter(
         "huggingface", interop, model="deepseek-ai/DeepSeek-V4.1-Flash:novita",
         api_key="hf-test", allow_live=True, allowed_providers={"huggingface"},
@@ -389,6 +422,7 @@ def test_governed_model_tool_service_routes_reserves_budget_and_runs_in_worker(m
             return FakeResponse({"models": []})
         return FakeResponse(responses.pop(0))
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     reservations = []
     settlements = []
     service = GovernedModelToolService(
@@ -427,6 +461,7 @@ def test_governed_model_tool_service_denies_budget_before_model_post(monkeypatch
         methods.append(request.get_method())
         return FakeResponse({"data": []})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
         allowed_providers={"openai"}, capabilities_by_provider={"openai": {"text"}},
@@ -508,6 +543,7 @@ def test_provider_health_probes_claude_and_huggingface_with_native_auth(monkeypa
         seen.append((request.full_url, request.headers))
         return FakeResponse({"data": []})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     assert service.probe("anthropic").state == "reachable"
     assert service.probe("huggingface").state == "reachable"
     assert seen[0][0] == "https://api.anthropic.com/v1/models"
@@ -582,6 +618,7 @@ def test_budgeted_model_worker_uses_trusted_approval_shared_ledger_and_settlemen
             return FakeResponse({"data": []})
         return FakeResponse({"choices": [{"message": {"content": "budgeted live result"}}]})
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("live_model_adapter._provider_urlopen", fake_urlopen)
     service = GovernedModelToolService(
         health_service=health, interop=interop, execution_engine=engine,
         allowed_providers={"openai", "anthropic"},
