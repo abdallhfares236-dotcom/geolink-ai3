@@ -336,7 +336,8 @@ def _command_reply(command: str, payload: str) -> tuple[str, list]:
         )
         if result.get("ok"):
             return (f"تمت ترقية المهارة {payload.strip()} بعد تحقق مسار الموافقة.", trace)
-        request_id = result.get("approval_request_id") or result.get("request_id")
+        request = result.get("approval_request") or {}
+        request_id = request.get("request_id") or result.get("approval_request_id") or result.get("request_id")
         if request_id:
             return (f"المهارة اجتازت الاختبار، وأُنشئ طلب موافقة بشرية {request_id}. لم تُفعّل بعد.", trace)
         return (result.get("error") or "تعذرت ترقية المهارة.", trace)
