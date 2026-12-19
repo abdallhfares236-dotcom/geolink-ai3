@@ -1,6 +1,7 @@
 import pytest
 
 from api_integration_engine import ApiIntegrationEngine, OpenAPIDiscoveryError
+from tool_runtime import ToolDefinition
 from conversation_router import classify_request, parse_chat_command
 
 
@@ -94,17 +95,15 @@ def test_openapi_rejects_composed_schemas_instead_of_weakening_validation():
 
 def test_openapi_registration_preflights_conflicts_without_partial_writes():
     engine = ApiIntegrationEngine()
-    engine.preview_and_register(valid_spec())
-    conflicting = valid_spec()
-    conflicting["paths"]["/new"] = {
-        "get": {"operationId": "newItem", "summary": "new",
-                "responses": {"200": {"description": "ok"}}},
-        "delete": {"operationId": "getItem", "summary": "conflict",
-                   "responses": {"204": {"description": "ok"}}}
-    }
+    engine.registry.register(ToolDefinition(
+        name="deleteitem", description="pre-existing conflicting tool",
+        input_schema={"type": "object", "properties": {}},
+        permission="read",
+    ))
     with pytest.raises(OpenAPIDiscoveryError):
-        engine.preview_and_register(conflicting)
-    assert engine.registry.get("newitem") is None
+        engine.preview_and_register(valid_spec())
+    assert engine.registry.get("getitem") is None
+    assert engine.registry.get("deleteitem").definition.description == "pre-existing conflicting tool"
 
 
 def test_openapi_chat_commands_are_local_and_preserve_json():
