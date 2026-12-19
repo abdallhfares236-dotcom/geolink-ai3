@@ -27,6 +27,7 @@ on:
       - feature/provider-neutral-agent-tool-adapters-v1
       - feature/agent-inference-budget-guard-v1
       - feature/unified-chat-free-provider-routing-v1
+      - test/provider-agent-runtime-end-to-end-v1
   pull_request:
     branches:
       - main
@@ -46,6 +47,7 @@ on:
       - feature/agent-model-protocol-v1
       - feature/provider-neutral-agent-tool-adapters-v1
       - feature/agent-inference-budget-guard-v1
+      - test/provider-agent-runtime-end-to-end-v1
   workflow_dispatch:
 
 permissions:
