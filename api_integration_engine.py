@@ -167,6 +167,11 @@ class ApiIntegrationEngine:
         paths = document.get("paths")
         if not isinstance(paths, Mapping) or not paths or len(paths) > 100:
             raise OpenAPIDiscoveryError("document must contain 1-100 paths")
+        global_security = document.get("security", [])
+        if global_security not in (None, []):
+            raise OpenAPIDiscoveryError(
+                "authenticated OpenAPI operations require a reviewed secret-store adapter; security was not silently ignored"
+            )
         servers = self._validate_servers(document.get("servers", []))
         discovered: list[DiscoveredOperation] = []
         names: set[str] = set()
@@ -177,6 +182,8 @@ class ApiIntegrationEngine:
             if not isinstance(path_item, Mapping):
                 raise OpenAPIDiscoveryError("path item must be an object")
             self._validate_servers(path_item.get("servers"))
+            if path_item.get("security") not in (None, []):
+                raise OpenAPIDiscoveryError("path-level security is not supported until secret-store binding exists")
             common_parameters = path_item.get("parameters", [])
             if not isinstance(common_parameters, list):
                 raise OpenAPIDiscoveryError("path parameters must be an array")
@@ -188,6 +195,8 @@ class ApiIntegrationEngine:
                 if not isinstance(operation, Mapping):
                     raise OpenAPIDiscoveryError("operation must be an object")
                 self._validate_servers(operation.get("servers"))
+                if operation.get("security") not in (None, []):
+                    raise OpenAPIDiscoveryError("operation security requires an explicit secret-store adapter")
                 operation_id = operation.get("operationId", "")
                 if operation_id and (not isinstance(operation_id, str) or len(operation_id) > 120):
                     raise OpenAPIDiscoveryError("operationId is invalid")
@@ -213,6 +222,12 @@ class ApiIntegrationEngine:
                     if key in parameter_keys:
                         raise OpenAPIDiscoveryError("duplicate parameter declarations are not supported")
                     parameter_keys.add(key)
+                    if location == "header" and re.search(
+                        r"(authorization|cookie|token|api[_-]?key|secret|password)", pname, re.I
+                    ):
+                        raise OpenAPIDiscoveryError(
+                            "credential headers must be bound through a reviewed secret store, not tool arguments"
+                        )
                     if location == "path":
                         path_parameter_names.add(pname)
                     properties[key] = self._safe_schema(parameter.get("schema", {}))
