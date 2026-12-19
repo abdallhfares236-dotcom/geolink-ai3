@@ -257,14 +257,14 @@ class GeoLinkAgentEngine:
             }, False
         call_args = self._coerce_arg_types(target_fn, raw_args)
         actor_id = self.tool_actor_id
-        if not isinstance(actor_id, str) or not actor_id.strip():
-            return {"ok": False, "status": "approval_identity_unavailable",
-                    "error": "لا توجد هوية منفذ موثوقة؛ لم يُنفذ الاستدعاء."}, False
         try:
             out = self.tool_execution_engine.execute(
                 tool_name, call_args, actor_role=active_role, actor_id=actor_id,
             )
             if isinstance(out, dict) and out.get("status") == "approval_required":
+                if not isinstance(actor_id, str) or not actor_id.strip():
+                    return {"ok": False, "status": "approval_identity_unavailable",
+                            "error": "لا توجد هوية منفذ موثوقة؛ لم يُنشأ طلب الموافقة."}, False
                 registered = self.tool_execution_engine.router.resolve(tool_name)
                 from approval_store import ApprovalStore
                 definition = ApprovalStore.definition_payload(registered.definition)
