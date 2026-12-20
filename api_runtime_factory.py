@@ -1,0 +1,127 @@
+"""Bind explicitly reviewed OpenAPI contracts to the governed API executor.
+
+All bindings and secret-reference mappings are deployment-owned configuration.
+OpenAPI documents supplied in chat can only create declarative contracts; they
+cannot choose a host, credential, or activate a live connector by themselves.
+"""
+from __future__ import annotations
+
+from dataclasses import fields
+import json
+import re
+from typing import Any, Mapping
+
+from safe_api_executor import (
+    ApiExecutionDenied,
+    ApprovedApiOperation,
+    SafeApiExecutor,
+    attach_reviewed_api_handler,
+)
+from tool_runtime import ToolRegistry
+
+_SECRET_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$")
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,127}$")
+_READ_ROLES = frozenset({"general", "researcher", "coder", "ui_builder", "tester", "admin"})
+_WRITE_ROLES = frozenset({"coder", "ui_builder", "admin"})
+_TUPLE_FIELDS = ("allowed_hosts", "path_parameters", "query_parameters", "header_parameters")
+
+
+class EnvironmentSecretResolver:
+    """Resolve opaque secret references to environment variables without exposing values."""
+    def __init__(self, environ: Mapping[str, str]):
+        raw = str(environ.get("GEOLINK_SECRET_BINDINGS_JSON", "{}"))
+        try:
+            bindings = json.loads(raw)
+        except json.JSONDecodeError:
+            raise ValueError("GEOLINK_SECRET_BINDINGS_JSON must be valid JSON") from None
+        if not isinstance(bindings, dict) or len(bindings) > 100:
+            raise ValueError("secret bindings must be an object with at most 100 entries")
+        normalized: dict[str, str] = {}
+        for ref, env_name in bindings.items():
+            if (not isinstance(ref, str) or not _SECRET_REF.fullmatch(ref)
+                    or not isinstance(env_name, str) or not _ENV_NAME.fullmatch(env_name)):
+                raise ValueError("secret binding contains an invalid reference or environment name")
+            normalized[ref] = env_name
+        self._bindings = normalized
+        self._environ = environ
+
+    def __call__(self, secret_ref: str) -> str:
+        env_name = self._bindings.get(secret_ref)
+        if not env_name:
+            raise ApiExecutionDenied("secret reference is not bound by deployment policy")
+        value = self._environ.get(env_name)
+        if not isinstance(value, str) or not value.strip():
+            raise ApiExecutionDenied("configured API credential is unavailable")
+        return value
+
+
+def _authorized(operation: ApprovedApiOperation, actor_role: str, actor_id: str) -> bool:
+    if not isinstance(actor_id, str) or not actor_id.strip():
+        return False
+    return actor_role in (_READ_ROLES if operation.method.upper() == "GET" else _WRITE_ROLES)
+
+
+def _load_bindings(environ: Mapping[str, str]) -> list[dict[str, Any]]:
+    raw = str(environ.get("GEOLINK_REVIEWED_API_BINDINGS_JSON", "[]"))
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError("GEOLINK_REVIEWED_API_BINDINGS_JSON must be valid JSON") from None
+    if not isinstance(payload, list) or len(payload) > 100:
+        raise ValueError("reviewed API bindings must be an array with at most 100 entries")
+    return payload
+
+
+def bind_reviewed_api_operations(
+    registry: ToolRegistry,
+    base_tools: list[Any],
+    environ: Mapping[str, str],
+) -> dict[str, list[str]]:
+    """Attach only operations whose contracts were already discovered and reviewed."""
+    if not isinstance(registry, ToolRegistry) or not isinstance(base_tools, list):
+        raise TypeError("ToolRegistry and mutable base_tools list are required")
+    bindings = _load_bindings(environ)
+    if not bindings:
+        return {"bound": [], "pending_contracts": []}
+    secret_resolver = EnvironmentSecretResolver(environ)
+    executor = SafeApiExecutor(
+        credential_resolver=secret_resolver,
+        authorization_check=_authorized,
+        # Direct calls without a ToolExecutionEngine context are never approved.
+        approval_verifier=lambda *args: False,
+    )
+    allowed_fields = {item.name for item in fields(ApprovedApiOperation)}
+    seen: set[str] = set()
+    bound: list[str] = []
+    pending: list[str] = []
+    for raw in bindings:
+        if not isinstance(raw, Mapping) or set(raw) - allowed_fields:
+            raise ValueError("reviewed API binding contains unknown fields")
+        values = dict(raw)
+        for name in _TUPLE_FIELDS:
+            if name in values:
+                if not isinstance(values[name], list):
+                    raise ValueError(f"{name} must be an array")
+                values[name] = tuple(values[name])
+        try:
+            operation = ApprovedApiOperation(**values)
+        except TypeError:
+            raise ValueError("reviewed API binding is missing required operation fields") from None
+        if operation.operation_id in seen:
+            raise ValueError("reviewed API operation IDs must be unique")
+        seen.add(operation.operation_id)
+        registered = registry.get(operation.operation_id)
+        if registered is None:
+            pending.append(operation.operation_id)
+            continue
+        if registered.handler is not None:
+            if getattr(registered.handler, "__geolink_api_operation_id__", None) == operation.operation_id:
+                continue
+            raise ApiExecutionDenied("reviewed API contract already has a different live handler")
+        attach_reviewed_api_handler(registry, executor, operation)
+        handler = registry.get(operation.operation_id).handler
+        handler.__geolink_api_operation_id__ = operation.operation_id
+        if handler not in base_tools:
+            base_tools.append(handler)
+        bound.append(operation.operation_id)
+    return {"bound": bound, "pending_contracts": pending}
