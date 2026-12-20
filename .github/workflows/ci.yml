@@ -64,6 +64,7 @@ jobs:
           docker compose -f compose.yaml config --quiet
           bash -n scripts/postgres_backup_loop.sh
           bash -n scripts/postgres_restore_rehearsal.sh
+          bash -n scripts/install_systemd_service.sh
       - name: Run offline and PostgreSQL integration test suite
         run: python -m pytest -q
       - name: Execute guarded cloud evolution dry run
