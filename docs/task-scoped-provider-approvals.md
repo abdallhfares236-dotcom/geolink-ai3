@@ -1,0 +1,47 @@
+# Task-scoped free-model approvals
+
+The scheduled free-model worker is opt-in and does not execute a task unless the
+PostgreSQL approval store returns a valid approval for that exact task ID, provider,
+and model. The approval administration workflow is a separate manual action.
+
+## Grant an approval
+
+1. Ensure the goal has been accepted by the cloud planner and its task is still queued.
+2. Open **Actions → GeoLink Task-Scoped Provider Approval Admin → Run workflow**.
+3. Select the `main` branch and choose `grant`.
+4. Enter the task ID, exact OpenRouter model ID ending in `:free`, a short reason,
+   and the shortest practical TTL.
+5. Confirm the run succeeded and record the approval ID from its summary.
+
+For planner-created sequential steps, task IDs are deterministic:
+- String step 1: `<goal_id>-step-01`.
+- Explicit step ID: `<goal_id>-step-<step_id>`.
+- Replanned step: `<goal_id>-r<revision>-<step_id>`.
+
+The admin CLI verifies that the task exists in the PostgreSQL queue and is still
+queued. It refuses tasks routed to a different provider or an explicit model that
+does not match the requested approval. After the approval record is committed, the
+same transaction path promotes the queue job and its nested task request to the
+`ai.task.approved.openrouter` route. The free worker claims only that route, so
+unapproved tasks remain queued and are not consumed or failed. The authenticated GitHub actor is recorded
+as the approver; it cannot be supplied or spoofed through a workflow input.
+
+This workflow grants only `openrouter` free-only approvals. It always sets
+`allow_paid_calls=false`, requires an explicit model ending in `:free`, and stores
+the reason and expiry in PostgreSQL. It does not call a model or execute the task.
+
+## Revoke an approval
+
+Run the same workflow on `main`, select `revoke`, provide the approval ID, task ID,
+and a reason. Revocation is audited in PostgreSQL and demotes a still-queued task
+back to the generic `ai.task` route so the free worker cannot claim it. On worker
+startup, expired or revoked approval records are also reconciled back to the generic
+route before any task claims. Revocation cannot interrupt a provider request that
+was already in flight.
+
+## Enable the worker only after approval
+
+The separate free-model worker remains disabled unless
+`GEOLINK_ENABLE_FREE_MODEL_WORKER=true`, `GEOLINK_DATABASE_URL`, and
+`OPENROUTER_API_KEY` are configured. Do not enable it while the queue contains
+tasks that have not yet received matching approvals. Unapproved tasks remain on the generic queue route and are not claimed by the free worker.
