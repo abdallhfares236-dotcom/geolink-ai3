@@ -144,7 +144,7 @@ class WorkerService:
             raise ValueError("max_runtime_seconds must be a positive finite number or None")
 
         started = time.time()
-        deadline = started + float(max_runtime_seconds) if max_runtime_seconds is not None else None
+        deadline = time.monotonic() + float(max_runtime_seconds) if max_runtime_seconds is not None else None
         processed = 0
         stats: dict[str, Any] = {
             "worker_id": self.worker_id,
@@ -160,7 +160,7 @@ class WorkerService:
         backoff = self.initial_error_backoff_seconds
 
         while not self._stop_event.is_set():
-            if deadline is not None and time.time() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 break
             try:
                 result = self.run_once()
@@ -177,7 +177,7 @@ class WorkerService:
                 stats["idle_polls"] += 1
                 wait_seconds = self.idle_poll_seconds
                 if deadline is not None:
-                    remaining = deadline - time.time()
+                    remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break
                     wait_seconds = min(wait_seconds, remaining)
@@ -341,4 +341,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
