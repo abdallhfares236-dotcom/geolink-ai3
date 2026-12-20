@@ -446,6 +446,16 @@ def build_default_service(
     # gateway when the local adapter is selected.
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
+    if queue_backend == "postgresql" and provider == "openrouter" and approval_backend != "postgresql":
+        raise ValueError(
+            "shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals"
+        )
+    worker_task_types = (
+        ("ai.task.approved.openrouter",)
+        if queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
+        else ("ai.task",)
+    )
+
     # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = create_queue_from_environment(database_path=database_path)
     registry = WorkerRegistry()
@@ -475,7 +485,7 @@ def build_default_service(
             worker_id=worker_id,
             name="GeoLink model task worker",
             role="general",
-            task_types=("ai.task",),
+            task_types=worker_task_types,
             capabilities=("provider-neutral-model-task", "durable-queue"),
             model_provider=provider,
         ),
