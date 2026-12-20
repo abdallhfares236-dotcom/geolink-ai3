@@ -269,7 +269,7 @@ def test_free_model_planner_builds_valid_dependency_dag_without_tools():
     import json
     from types import SimpleNamespace
     from cloud_planner_service import select_goal_plan, encode_goal, build_goal_steps
-    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    from cloud_planner_service import OPENROUTER_FREE_PREFIX
 
     model_plan = {"steps":[
         {"id":"research","objective":"Research requirements","depends_on":[]},
@@ -318,7 +318,7 @@ def test_planner_rejects_paid_model_selection_and_falls_back_without_calling_fac
 def test_invalid_free_model_plan_falls_back_to_deterministic_plan():
     from types import SimpleNamespace
     from cloud_planner_service import select_goal_plan
-    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    from cloud_planner_service import OPENROUTER_FREE_PREFIX
     class FakeGateway:
         def generate_agent_step(self, *args, **kwargs):
             return SimpleNamespace(
@@ -347,7 +347,7 @@ def test_oversized_free_model_plan_falls_back_before_persistence():
     import json
     from types import SimpleNamespace
     from cloud_planner_service import select_goal_plan
-    from agent_gateway_factory import OPENROUTER_FREE_PREFIX
+    from cloud_planner_service import OPENROUTER_FREE_PREFIX
     oversized = {"steps":[
         {"id":f"step{i}","objective":"x"*900,"depends_on":[]} for i in range(1,6)
     ]}
