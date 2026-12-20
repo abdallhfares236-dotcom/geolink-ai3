@@ -108,7 +108,7 @@ jobs:
           else:
               try:
                   result = json.loads(result_path.read_text(encoding="utf-8"))
-                  details = "\\n".join([
+                  details = "\n".join([
                       f"- Cycles: {result.get('cycles', 0)}",
                       f"- Goals processed: {result.get('processed_goals', 0)}",
                       f"- Goals completed: {result.get('completed_goals', 0)}",
@@ -119,5 +119,5 @@ jobs:
                   details = "Planner result was not valid JSON; inspect the failed step logs."
           with summary_path.open("a", encoding="utf-8") as handle:
               handle.write("## GeoLink planner cycle\\n\\n")
-              handle.write(details + "\\n")
+              handle.write(details + "\n")
           PY
