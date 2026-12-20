@@ -114,8 +114,18 @@ class AgentEvaluationLedger:
             observed_at=timestamp,
         )
         existing = self._records.get(identity)
-        if existing is not None and existing != candidate:
-            raise ValueError("record_id already exists with different evidence")
+        if existing is not None:
+            same_evidence = (
+                existing.agent_id == candidate.agent_id
+                and existing.source == candidate.source
+                and existing.passed == candidate.passed
+                and existing.verified == candidate.verified
+                and existing.evidence_ref == candidate.evidence_ref
+            )
+            if not same_evidence:
+                raise ValueError("record_id already exists with different evidence")
+            # A retry of the same evidence is idempotent; retain the first timestamp.
+            return existing
         self._records[identity] = candidate
         return candidate
 
