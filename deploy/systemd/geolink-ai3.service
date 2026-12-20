@@ -1,0 +1,18 @@
+[Unit]
+Description=GeoLink AI3 persistent Compose runtime
+Requires=docker.service
+After=docker.service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=@GEOLINK_INSTALL_DIR@
+ExecStart=/usr/bin/docker compose -f compose.yaml up -d --build
+ExecStop=/usr/bin/docker compose -f compose.yaml down
+TimeoutStartSec=0
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target
