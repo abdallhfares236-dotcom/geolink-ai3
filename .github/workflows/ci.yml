@@ -141,3 +141,42 @@ jobs:
           EVOLUTION_GOAL: "CI cloud evolution integration check"
           GEOLINK_MEMORY_DB: ${{ runner.temp }}/geolink-memory.sqlite3
         run: python geolink_autonomous_night_shift.py
+      - name: Run bounded PostgreSQL phone-to-cloud smoke
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/postgres-project-memory-store-v1'
+        env:
+          GEOLINK_QUEUE_BACKEND: postgresql
+          GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink@localhost:5432/geolink_test
+          GEOLINK_WORKER_PROVIDER: mock
+          GEOLINK_ALLOW_PAID_CALLS: "false"
+          GEOLINK_ALLOW_FREE_CALLS: "false"
+          GEOLINK_WORKER_ID: phone-cloud-smoke-worker
+          GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
+          GOAL_ID: geolink-smoke-20261220
+          GOAL_OBJECTIVE: Validate one bounded GeoLink cloud goal using PostgreSQL and a mock worker.
+          GOAL_STEP_1: Persist the goal and its first task in PostgreSQL.
+          GOAL_STEP_2: Execute the queued task with the mock worker and advance the planner.
+          GOAL_STEP_3: Verify the completed goal state and replay-safe persistence.
+        run: |
+          set -euo pipefail
+          python -m cloud_planner_service create-goal \
+            --goal-id "$GOAL_ID" \
+            --objective "$GOAL_OBJECTIVE" \
+            --step "$GOAL_STEP_1" \
+            --step "$GOAL_STEP_2" \
+            --step "$GOAL_STEP_3"
+          for step in 1 2 3; do
+            echo "Executing mock worker cycle $step"
+            python -m worker_service --max-tasks 1 --max-runtime-seconds 10
+            python -m cloud_planner_service run --max-cycles 1
+          done
+          python -m cloud_planner_service status --include-completed | tee "$RUNNER_TEMP/goal-status.json"
+          python - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "goal-status.json"), encoding="utf-8") as handle:
+              payload = json.load(handle)
+          goals = payload if isinstance(payload, list) else payload.get("goals", [])
+          goal = next((item for item in goals if item.get("goal_id") == os.environ["GOAL_ID"]), None)
+          if goal is None or goal.get("status") != "completed":
+              raise SystemExit("Bounded PostgreSQL smoke goal did not complete.")
+          print("PASS: PostgreSQL goal completed using mock-only worker execution.")
+          PY
