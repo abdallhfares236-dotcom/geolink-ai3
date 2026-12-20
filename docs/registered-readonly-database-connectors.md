@@ -29,8 +29,8 @@ chat messages, tool arguments, source control, or logs. Private network access
 requires explicit `allow_private_network: true` and an exact host allowlist.
 Loopback, link-local, metadata, multicast, reserved, and unspecified addresses
 are always denied. DNS is resolved and one validated address is pinned into the
-PostgreSQL connection parameters. TLS cannot be disabled; the default is
-`sslmode=require`. Prefer `verify-full` with a configured CA for production.
+PostgreSQL connection parameters. TLS certificate and hostname verification are mandatory; the default is
+`sslmode=verify-full`. Configure the appropriate CA for private database hosts.
 
 ## Configure a SQLite file
 
