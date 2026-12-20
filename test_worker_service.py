@@ -449,3 +449,58 @@ def test_service_external_handoff_rejects_unregistered_routes(tmp_path):
 
     assert queue.list_jobs() == []
     assert store.get("external-service-correlation")["state"] == "authorized"
+
+
+def test_default_worker_dispatches_from_shared_postgresql_queue(monkeypatch, tmp_path):
+    import os
+    from uuid import uuid4
+    from postgres_task_queue import PostgreSQLTaskQueue
+    from worker_service import build_default_service
+
+    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
+    if not database_url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", database_url)
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "postgres-worker-test")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+
+    service = build_default_service()
+    queue = service.dispatcher.queue
+    assert isinstance(queue, PostgreSQLTaskQueue)
+    request = TaskRequest(
+        task_id="postgres-worker-" + uuid4().hex,
+        task_type="ai.task",
+        objective="Verify a shared PostgreSQL worker can complete one mock task",
+        preferred_provider="mock",
+    )
+    queued = queue.enqueue(
+        "ai.task",
+        {"task_request": request.to_dict()},
+        idempotency_key=request.task_id,
+    )
+    try:
+        result = service.run_once()
+        completed = queue.get(queued["job"]["id"])
+        assert result["status"] == "completed"
+        assert completed["status"] == "completed"
+        assert completed["result"]["is_mock"] is True
+    finally:
+        queue.close()
+
+
+def test_worker_runtime_limit_stops_idle_polling_promptly(tmp_path):
+    import time
+
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    started = time.monotonic()
+    stats = service.run_forever(max_runtime_seconds=0.15)
+    elapsed = time.monotonic() - started
+
+    assert stats["status"] == "stopped"
+    assert stats["processed_tasks"] == 0
+    assert elapsed < 1.0
