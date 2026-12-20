@@ -58,6 +58,7 @@ class GeoLinkAgentEngine:
         max_turns: int = 8,
         min_quality_score: float = 65.0,
         max_self_corrections: int = 1,
+        evaluation_ledger: Any = None,
     ):
         self.gateway = gateway
         self.base_tools: List[Callable[..., Any]] = list(tools or [])
@@ -66,7 +67,7 @@ class GeoLinkAgentEngine:
         self.max_turns = max(1, int(max_turns or 8))
         self.min_quality_score = float(min_quality_score)
         self.max_self_corrections = max(0, int(max_self_corrections))
-        self.evaluation_ledger = AgentEvaluationLedger()
+        self.evaluation_ledger = evaluation_ledger if evaluation_ledger is not None else AgentEvaluationLedger()
 
     def record_verified_github_run(
         self,
