@@ -1,0 +1,141 @@
+import pytest
+
+from provider_approval_admin import grant_task_approval, revoke_task_approval
+
+
+class FakeQueue:
+    def __init__(self, job):
+        self.job = job
+
+    def get_by_task_id(self, task_id):
+        if self.job is None:
+            return None
+        return self.job if self.job["payload"]["task_request"]["task_id"] == task_id else None
+
+    def promote_task_for_provider_approval(self, task_id, *, provider, model_name):
+        assert provider == "openrouter"
+        assert self.job["payload"]["task_request"]["task_id"] == task_id
+        self.job["task_type"] = "ai.task.approved.openrouter"
+        self.job["payload"]["task_request"]["task_type"] = "ai.task.approved.openrouter"
+        return self.job
+
+    def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter"):
+        assert provider == "openrouter"
+        if self.job["payload"]["task_request"]["task_id"] != task_id:
+            return False
+        if self.job["status"] != "queued" or self.job["task_type"] != "ai.task.approved.openrouter":
+            return False
+        self.job["task_type"] = "ai.task"
+        self.job["payload"]["task_request"]["task_type"] = "ai.task"
+        return True
+
+
+class FakeApprovalStore:
+    def __init__(self):
+        self.grants = []
+        self.revokes = []
+        self.records = {}
+
+    def grant(self, **kwargs):
+        self.grants.append(kwargs)
+        record = {
+            "status": "approved",
+            "approval_id": kwargs["approval_id"],
+            "task_id": kwargs["task_id"],
+            "allowed_providers": list(kwargs["allowed_providers"]),
+            "allowed_models": list(kwargs["allowed_models"]),
+            "expires_at": 1234567890,
+        }
+        self.records[record["approval_id"]] = record
+        return record
+
+    def get_by_approval_id(self, approval_id):
+        return self.records.get(approval_id)
+
+    def revoke(self, approval_id, *, revoked_by, reason=""):
+        self.revokes.append((approval_id, revoked_by, reason))
+        return approval_id in self.records
+
+
+def _job(task_id="goal-1-step-01", status="queued", provider=None, model=None):
+    return {
+        "status": status,
+        "task_type": "ai.task",
+        "payload": {
+            "task_request": {
+                "task_id": task_id,
+                "task_type": "ai.task",
+                "preferred_provider": provider,
+                "model_name": model,
+            }
+        },
+    }
+
+
+def test_grant_approval_is_bound_to_existing_queued_task_and_one_free_model():
+    store = FakeApprovalStore()
+    record = grant_task_approval(
+        FakeQueue(_job()), store,
+        task_id="goal-1-step-01",
+        model_name="openai/gpt-oss-20b:free",
+        approved_by="repo-maintainer",
+        ttl_seconds=3600,
+        reason="reviewed free model task",
+    )
+    grant = store.grants[0]
+    assert record["status"] == "approved"
+    assert grant["approved_by"] == "github-repo-maintainer"
+    assert grant["allowed_providers"] == ("openrouter",)
+    assert grant["allowed_models"] == ("openai/gpt-oss-20b:free",)
+    assert grant["allow_paid_calls"] is False
+    assert grant["allow_free_calls"] is True
+    assert record["queue_task_type"] == "ai.task.approved.openrouter"
+
+
+def test_grant_refuses_missing_or_non_queued_task():
+    store = FakeApprovalStore()
+    with pytest.raises(ValueError, match="does not match"):
+        grant_task_approval(
+            FakeQueue(None), store, task_id="missing-task",
+            model_name="openai/gpt-oss-20b:free", approved_by="maintainer",
+        )
+    with pytest.raises(ValueError, match="only queued"):
+        grant_task_approval(
+            FakeQueue(_job(status="running")), store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="maintainer",
+        )
+
+
+def test_grant_refuses_provider_or_model_mismatch():
+    store = FakeApprovalStore()
+    with pytest.raises(ValueError, match="different provider"):
+        grant_task_approval(
+            FakeQueue(_job(provider="gemini")), store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="maintainer",
+        )
+    with pytest.raises(ValueError, match="does not match"):
+        grant_task_approval(
+            FakeQueue(_job(model="openai/gpt-4o:free")), store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="maintainer",
+        )
+
+
+def test_revoke_uses_authenticated_actor_and_demotes_queued_task():
+    store = FakeApprovalStore()
+    approval_id = "gh-approval-1"
+    task_id = "goal-1-step-01"
+    store.records[approval_id] = {"approval_id": approval_id, "task_id": task_id}
+    queue = FakeQueue(_job(task_id))
+    queue.promote_task_for_provider_approval(
+        task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+    )
+    result = revoke_task_approval(
+        queue, store, approval_id=approval_id, task_id=task_id,
+        revoked_by="repo-maintainer", reason="no longer needed"
+    )
+    assert result == {
+        "status": "revoked", "approval_id": approval_id,
+        "task_id": task_id, "queue_demoted": True,
+    }
+    assert store.revokes == [(approval_id, "github-repo-maintainer", "no longer needed")]
+    assert queue.job["task_type"] == "ai.task"
