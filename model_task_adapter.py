@@ -36,6 +36,16 @@ class ModelTaskExecutionError(RuntimeError):
         self.retryable = retryable
         super().__init__(error_code)
 
+def _resolve_approved_model_name(request: TaskRequest, approval: TrustedProviderApproval | None) -> str | None:
+    """Use a model from the approval only when it is uniquely and explicitly approved."""
+    if request.model_name is not None:
+        return request.model_name
+    if approval is None:
+        return None
+    approved_models = tuple(sorted(approval.allowed_models))
+    return approved_models[0] if len(approved_models) == 1 else None
+
+
 def create_model_task_handler(
     gateway: Any, *, default_provider: str = "mock",
     system_prompt: str = (
@@ -117,11 +127,12 @@ def create_model_task_handler(
         allowed = approval.allowed_providers if approval is not None else None
         paid_authorized = bool(approval and approval.allow_paid_calls)
         free_authorized = bool(approval and approval.allow_free_calls)
+        effective_model_name = _resolve_approved_model_name(request, approval)
         try:
             selected = registry.select(
                 provider, allowed_providers=allowed,
                 allow_paid_calls=paid_authorized, allow_free_calls=free_authorized,
-                model_name=request.model_name,
+                model_name=effective_model_name,
             )
         except ProviderPolicyError as exc:
             message = str(exc)
@@ -130,8 +141,8 @@ def create_model_task_handler(
                     or "paid provider must be explicitly allowlisted" in message
                     else "model.provider_policy_denied")
             raise ModelTaskExecutionError(code) from None
-        if selected.requires_credential and request.model_name is not None:
-            if approval is None or request.model_name not in approval.allowed_models:
+        if selected.requires_credential:
+            if approval is None or effective_model_name is None or effective_model_name not in approval.allowed_models:
                 raise ModelTaskExecutionError("model.model_not_approved")
 
         # Resolve policy and credential presence before any gateway call. Provider-specific
@@ -146,8 +157,8 @@ def create_model_task_handler(
         if selected.requires_credential:
             # One HTTP attempt only: a timeout/5xx may be an ambiguous billable outcome.
             gateway_args["max_retries"] = 1
-        if request.model_name is not None:
-            gateway_args["model_name"] = request.model_name
+        if effective_model_name is not None:
+            gateway_args["model_name"] = effective_model_name
         response = selected_gateway.generate(**gateway_args)
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True
