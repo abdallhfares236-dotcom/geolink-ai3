@@ -20,7 +20,10 @@ For planner-created sequential steps, task IDs are deterministic:
 
 The admin CLI verifies that the task exists in the PostgreSQL queue and is still
 queued. It refuses tasks routed to a different provider or an explicit model that
-does not match the requested approval. The authenticated GitHub actor is recorded
+does not match the requested approval. After the approval record is committed, the
+same transaction path promotes the queue job and its nested task request to the
+`ai.task.approved.openrouter` route. The free worker claims only that route, so
+unapproved tasks remain queued and are not consumed or failed. The authenticated GitHub actor is recorded
 as the approver; it cannot be supplied or spoofed through a workflow input.
 
 This workflow grants only `openrouter` free-only approvals. It always sets
@@ -29,14 +32,14 @@ the reason and expiry in PostgreSQL. It does not call a model or execute the tas
 
 ## Revoke an approval
 
-Run the same workflow on `main`, select `revoke`, provide the approval ID and a
-reason. Revocation is audited in PostgreSQL and takes effect on subsequent task
-authorization checks.
+Run the same workflow on `main`, select `revoke`, provide the approval ID, task ID,
+and a reason. Revocation is audited in PostgreSQL and demotes a still-queued task
+back to the generic `ai.task` route so the free worker cannot claim it. Revocation
+cannot interrupt a provider request that was already in flight.
 
 ## Enable the worker only after approval
 
 The separate free-model worker remains disabled unless
 `GEOLINK_ENABLE_FREE_MODEL_WORKER=true`, `GEOLINK_DATABASE_URL`, and
 `OPENROUTER_API_KEY` are configured. Do not enable it while the queue contains
-tasks that have not yet received matching approvals. Unapproved tasks are rejected
-before any provider request and recorded as failed.
+tasks that have not yet received matching approvals. Unapproved tasks remain on the generic queue route and are not claimed by the free worker.
