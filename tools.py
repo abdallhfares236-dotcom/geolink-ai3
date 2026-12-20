@@ -3,9 +3,6 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
-import http.client
-import ssl
-from urllib.parse import parse_qsl, unquote, urlparse
 import ipaddress
 import socket
 
