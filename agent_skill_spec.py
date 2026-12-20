@@ -42,7 +42,14 @@ def _validate_name(value: Any) -> str:
         raise ValueError("name must be a string of 1-64 characters")
     if value.startswith("-") or value.endswith("-") or "--" in value:
         raise ValueError("name cannot start/end with a hyphen or contain consecutive hyphens")
-    if any(not (char == "-" or (char.isalnum() and char.islower())) for char in value):
+    if any(
+        not (
+            char == "-"
+            or char.isdigit()
+            or (char.isalpha() and char.islower())
+        )
+        for char in value
+    ):
         raise ValueError("name may contain only lowercase alphanumeric characters and hyphens")
     return value
 
