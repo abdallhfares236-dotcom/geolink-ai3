@@ -21,7 +21,7 @@ class FakeQueue:
 
     def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter"):
         assert provider == "openrouter"
-        if self.job["payload"]["task_request"]["task_id"] != task_id:
+        if self.job is None or self.job["payload"]["task_request"]["task_id"] != task_id:
             return False
         if self.job["status"] != "queued" or self.job["task_type"] != "ai.task.approved.openrouter":
             return False
@@ -72,10 +72,11 @@ def _job(task_id="goal-1-step-01", status="queued", provider=None, model=None):
     }
 
 
-def test_grant_approval_is_bound_to_existing_queued_task_and_one_free_model():
+def test_grant_approval_is_bound_to_existing_queued_task_and_promotes_exact_route():
+    queue = FakeQueue(_job())
     store = FakeApprovalStore()
     record = grant_task_approval(
-        FakeQueue(_job()), store,
+        queue, store,
         task_id="goal-1-step-01",
         model_name="openai/gpt-oss-20b:free",
         approved_by="repo-maintainer",
@@ -84,12 +85,14 @@ def test_grant_approval_is_bound_to_existing_queued_task_and_one_free_model():
     )
     grant = store.grants[0]
     assert record["status"] == "approved"
+    assert record["queue_task_type"] == "ai.task.approved.openrouter"
     assert grant["approved_by"] == "github-repo-maintainer"
     assert grant["allowed_providers"] == ("openrouter",)
     assert grant["allowed_models"] == ("openai/gpt-oss-20b:free",)
     assert grant["allow_paid_calls"] is False
     assert grant["allow_free_calls"] is True
-    assert record["queue_task_type"] == "ai.task.approved.openrouter"
+    assert queue.job["task_type"] == "ai.task.approved.openrouter"
+    assert queue.job["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter"
 
 
 def test_grant_refuses_missing_or_non_queued_task():
@@ -121,11 +124,11 @@ def test_grant_refuses_provider_or_model_mismatch():
 
 
 def test_revoke_uses_authenticated_actor_and_demotes_queued_task():
+    queue = FakeQueue(_job())
     store = FakeApprovalStore()
     approval_id = "gh-approval-1"
     task_id = "goal-1-step-01"
     store.records[approval_id] = {"approval_id": approval_id, "task_id": task_id}
-    queue = FakeQueue(_job(task_id))
     queue.promote_task_for_provider_approval(
         task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
     )
@@ -139,3 +142,14 @@ def test_revoke_uses_authenticated_actor_and_demotes_queued_task():
     }
     assert store.revokes == [(approval_id, "github-repo-maintainer", "no longer needed")]
     assert queue.job["task_type"] == "ai.task"
+
+
+def test_revoke_refuses_approval_for_a_different_task():
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    store.records["gh-approval-2"] = {"approval_id": "gh-approval-2", "task_id": "other-task"}
+    with pytest.raises(ValueError, match="does not belong"):
+        revoke_task_approval(
+            queue, store, approval_id="gh-approval-2", task_id="goal-1-step-01",
+            revoked_by="repo-maintainer",
+        )
