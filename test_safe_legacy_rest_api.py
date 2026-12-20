@@ -1,4 +1,3 @@
-import json
 import socket
 
 import tools
@@ -85,13 +84,13 @@ def test_legacy_rest_tool_rejects_unallowlisted_host_and_private_dns(monkeypatch
 
 def test_legacy_rest_tool_rejects_redirects_and_oversized_responses(monkeypatch):
     configure(monkeypatch)
-    FakePinnedConnection.getresponse = lambda self: FakeResponse(302, b"")
+    monkeypatch.setattr(FakePinnedConnection, "getresponse", lambda self: FakeResponse(302, b""))
     redirect = tools.call_rest_api("https://api.example.com/items")
     assert redirect["ok"] is False
     assert "redirect" in redirect["error"]
 
     configure(monkeypatch)
-    FakePinnedConnection.getresponse = lambda self: FakeResponse(200, b"x" * 1_048_577)
+    monkeypatch.setattr(FakePinnedConnection, "getresponse", lambda self: FakeResponse(200, b"x" * 1_048_577))
     oversized = tools.call_rest_api("https://api.example.com/items")
     assert oversized["ok"] is False
     assert "size" in oversized["error"] or "الحجم" in oversized["error"]
