@@ -99,28 +99,43 @@ def select_goal_plan(
     selection = str(env.get("GEOLINK_PLANNER_MODEL", "")).strip()
     if not selection.startswith(OPENROUTER_FREE_PREFIX) or not selection.endswith(":free"):
         return fallback, "deterministic"
-    factory = gateway_factory or create_agent_gateway
-    prompt = (
-        "Create a dependency-aware work plan for the goal below. Return JSON only, "
-        "with exactly this schema: {\"steps\":[{\"id\":\"analyze\","
-        "\"objective\":\"...\",\"depends_on\":[]}]}. "
-        "Use 2-8 concise steps, IDs matching [a-z][a-z0-9_-]{0,39}, and list only "
-        "dependencies on earlier step IDs. Do not assign workers, choose providers, "
-        "request secrets, or propose external side effects.\nGOAL:\n" + objective
-    )
     try:
-        gateway = factory(selection, environ=env)
-        turn = gateway.generate_agent_step(
-            [
-                AgentMessage(role="system", content="You are a cautious project planner. Output strict JSON only."),
-                AgentMessage(role="user", content=prompt),
-            ],
-            tools=(),
-            mode="تخطيط ومهام طويلة",
-        )
-        if getattr(turn, "tool_calls", ()):
-            raise ValueError("planner must not return tool calls")
-        content = str(getattr(turn, "content", "")).strip()
+        if gateway_factory is not None:
+            if not callable(gateway_factory):
+                raise TypeError("gateway_factory must be callable")
+            gateway = gateway_factory(selection, environ=env)
+            turn = gateway.generate_agent_step(
+                [
+                    AgentMessage(role="system", content="You are a cautious project planner. Output strict JSON only."),
+                    AgentMessage(role="user", content=prompt),
+                ],
+                tools=(),
+                mode="تخطيط ومهام طويلة",
+            )
+            if getattr(turn, "tool_calls", ()):
+                raise ValueError("planner must not return tool calls")
+            content = str(getattr(turn, "content", "")).strip()
+        else:
+            # The production path uses the existing OpenRouter-compatible model
+            # gateway directly. The model ID is taken only from deployment config,
+            # must be explicitly free, and never falls back to another provider.
+            model_name = selection[len(OPENROUTER_FREE_PREFIX):]
+            if (not model_name.endswith(":free") or model_name == "explicit-model:free"):
+                raise ValueError("planner model must be an explicit free-only OpenRouter model")
+            from model_gateway import ModelGateway
+            response = ModelGateway().generate(
+                prompt=prompt,
+                system_prompt="You are a cautious project planner. Output strict JSON only.",
+                provider="openrouter",
+                api_key=str(env.get("OPENROUTER_API_KEY", "")).strip() or None,
+                model_name=model_name,
+                temperature=0.1,
+                timeout=25.0,
+                max_retries=1,
+            )
+            if not isinstance(response, dict) or response.get("ok") is not True or response.get("is_mock") is not False:
+                raise ValueError("free planner model request did not return a live provider response")
+            content = str(response.get("text", "")).strip()
         if content.startswith("```"):
             content = content.split("\n", 1)[-1]
             if content.endswith("```"):
