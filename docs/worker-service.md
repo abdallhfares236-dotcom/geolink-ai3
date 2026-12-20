@@ -85,14 +85,21 @@ real queue/dispatcher path.
 
 ## Bounded cloud-runner mode
 
-For ephemeral runners such as GitHub Actions, the worker accepts bounded execution:
+For a deliberately launched ephemeral worker session, use a small bounded slice:
 
 ```bash
-python -m worker_service --max-tasks 20 --max-runtime-seconds 540
+GEOLINK_QUEUE_BACKEND=postgresql python -m worker_service --max-tasks 1 --max-runtime-seconds 45
 ```
 
 The runtime limit is checked between dispatches so an active task is not abandoned in
 the middle of its handler. The persistent Docker service omits both flags and runs until
-SIGTERM/SIGINT. The scheduled GitHub Actions workflow polls hourly only when
-the repository secret `GEOLINK_DATABASE_URL` is configured; it runs in mock mode and
-never enables free or paid model calls.
+SIGTERM/SIGINT.
+
+The separate scheduled PostgreSQL planner runs every five minutes when its opt-in
+variable and database secret are present. It validates and persists goal plans and
+queues ready tasks; it does **not** start this worker process. This is intentional:
+real model-task execution requires a task-scoped provider approval and exact model
+allowlist. Paid providers additionally require the shared budget ledger plus trusted
+quote and settlement resolvers. The PostgreSQL approval backend currently supports
+free-only OpenRouter tasks. The mock provider remains disabled for shared production
+queues.
