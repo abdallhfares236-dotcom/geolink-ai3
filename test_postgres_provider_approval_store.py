@@ -14,6 +14,7 @@ from postgres_provider_approval_store import (
     PostgreSQLProviderApprovalStore,
     ProviderApprovalConflict,
 )
+from postgres_task_queue import PostgreSQLTaskQueue
 
 DATABASE_URL = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
 pytestmark = pytest.mark.skipif(
@@ -231,6 +232,43 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
                 {"task_request": candidate.to_dict()},
                 idempotency_key=candidate.idempotency_key,
             )
+
+        expired_task_id = "worker-expired-" + uuid.uuid4().hex[:10]
+        expired_approval = store.grant(
+            approval_id="approval-" + uuid.uuid4().hex[:12],
+            task_id=expired_task_id,
+            approved_by="trusted-admin",
+            allowed_providers={"openrouter"},
+            allowed_models={"openai/gpt-oss-20b:free"},
+            allow_free_calls=True,
+            ttl_seconds=600,
+            reason="startup cleanup integration test",
+        )
+        prequeue = PostgreSQLTaskQueue(scoped_url)
+        try:
+            prequeue.enqueue(
+                "ai.task",
+                {"task_request": TaskRequest(
+                    task_id=expired_task_id,
+                    task_type="ai.task",
+                    objective="Expired approval must not be claimed",
+                    preferred_provider="openrouter",
+                    model_name="openai/gpt-oss-20b:free",
+                    idempotency_key="idempotency-" + expired_task_id,
+                ).to_dict()},
+                idempotency_key="idempotency-" + expired_task_id,
+            )
+            prequeue.promote_task_for_provider_approval(
+                expired_task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+            )
+        finally:
+            prequeue.close()
+        with store.engine.begin() as connection:
+            connection.execute(
+                text("UPDATE geolink_provider_approvals SET expires_at=0 WHERE approval_id=:approval"),
+                {"approval": expired_approval["approval_id"]},
+            )
+
         stats = service.run_forever(max_tasks=1)
         assert stats["jobs_completed"] == 1
         assert stats["jobs_failed"] == 0
