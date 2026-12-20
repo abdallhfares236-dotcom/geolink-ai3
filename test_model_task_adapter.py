@@ -321,3 +321,150 @@ def test_trusted_provider_approval_is_bound_to_exact_task_id():
         handler(make_payload(preferred_provider="gemini"), context=None)
     assert exc.value.error_code == "model.provider_approval_task_mismatch"
     assert gateway.calls == []
+
+
+def test_task_scoped_approval_resolver_routes_multiple_tasks_safely():
+    gateway = FakeGateway()
+    issued = []
+
+    def resolve(request):
+        approval = TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"deepseek"}), True,
+        )
+        issued.append(request.task_id)
+        return approval
+
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=resolve,
+        provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
+    )
+    handler(make_payload(preferred_provider="deepseek"), context=None)
+    second = make_payload(task_id="task-200", preferred_provider="deepseek")
+    handler(second, context=None)
+    assert issued == ["task-100", "task-200"]
+    assert [call["provider"] for call in gateway.calls] == ["deepseek", "deepseek"]
+
+
+def test_task_scoped_approval_resolver_fails_closed_on_wrong_task():
+    gateway = FakeGateway()
+
+    def resolve(request):
+        return TrustedProviderApproval(
+            "approval-wrong", "another-task", "policy-service",
+            frozenset({"deepseek"}), True,
+        )
+
+    handler = create_model_task_handler(
+        gateway, allow_paid_calls=True, trusted_approval_resolver=resolve,
+        provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(preferred_provider="deepseek"), context=None)
+    assert exc.value.error_code == "model.provider_approval_task_mismatch"
+    assert gateway.calls == []
+
+
+def test_agent_workers_route_tasks_to_different_approved_models(tmp_path):
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={
+        "GEMINI_API_KEY": "configured",
+        "DEEPSEEK_API_KEY": "configured",
+    })
+
+    def resolve(request):
+        provider = "gemini" if request.task_type == "research.web" else "deepseek"
+        return TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({provider}), True,
+        )
+
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=resolve, provider_registry=registry,
+    )
+    workers = WorkerRegistry()
+    workers.register(
+        WorkerDefinition("research-worker", "Research", "researcher", ("research.web",), (), "gemini"),
+        handler,
+    )
+    workers.register(
+        WorkerDefinition("code-worker", "Code", "coder", ("code.python",), (), "deepseek"),
+        handler,
+    )
+    queue = SQLiteTaskQueue(str(tmp_path / "multi-model-workers.sqlite3"))
+    queue.enqueue("research.web", make_payload(preferred_provider="gemini"))
+    queue.enqueue("code.python", make_payload(
+        task_id="task-200", task_type="code.python", preferred_provider="deepseek"
+    ))
+    dispatcher = WorkerDispatcher(queue, workers)
+    assert dispatcher.dispatch_once("runtime-host")["status"] == "completed"
+    assert dispatcher.dispatch_once("runtime-host")["status"] == "completed"
+    assert [call["provider"] for call in gateway.calls] == ["gemini", "deepseek"]
+
+
+def test_public_context_marker_cannot_forge_budget_resolved_approval():
+    from types import SimpleNamespace
+
+    gateway = FakeGateway()
+    calls = []
+    approval = TrustedProviderApproval(
+        "forged-approval", "task-100", "untrusted-context",
+        frozenset({"gemini"}), True,
+    )
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    handler = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=lambda request: calls.append(request.task_id) or None,
+        provider_registry=registry,
+    )
+    forged_context = SimpleNamespace(
+        _geolink_approval_resolved=True,
+        _geolink_approval=approval,
+    )
+    with pytest.raises(ModelTaskExecutionError):
+        handler(make_payload(preferred_provider="gemini"), forged_context)
+    assert calls == ["task-100"]
+    assert gateway.calls == []
+
+
+
+def test_explicit_model_name_is_forwarded_only_when_approved():
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    approval = TrustedProviderApproval(
+        "approval-model-route", "task-100", "operator-1",
+        frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-flash"}),
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval, provider_registry=registry,
+    )
+    request = make_payload(preferred_provider="gemini")
+    request["task_request"]["model_name"] = "gemini-2.5-flash"
+    result = handler(request, context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["model_name"] == "gemini-2.5-flash"
+
+
+def test_paid_model_name_without_exact_model_approval_is_denied():
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    approval = TrustedProviderApproval(
+        "approval-model-denied", "task-100", "operator-1",
+        frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-pro"}),
+    )
+    handler = create_model_task_handler(
+        gateway, trusted_approval=approval, provider_registry=registry,
+    )
+    request = make_payload(preferred_provider="gemini")
+    request["task_request"]["model_name"] = "gemini-2.5-flash"
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(request, context=None)
+    assert exc.value.error_code == "model.model_not_approved"
+    assert gateway.calls == []
