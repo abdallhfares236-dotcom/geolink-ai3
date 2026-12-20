@@ -81,6 +81,13 @@ class GeoLinkAgentEngine:
         The run payload must come from the trusted GitHub connector. This method
         validates its metadata but does not fetch or authenticate to GitHub itself.
         """
+        if not isinstance(run, dict) or run.get("name") != "GeoLink AI - Baseline CI":
+            return {
+                "recorded": False,
+                "verified": False,
+                "reason": "unsupported_workflow",
+                "agent_id": str(agent_id),
+            }
         verification = verify_github_actions_run(
             run,
             expected_repository=expected_repository,
