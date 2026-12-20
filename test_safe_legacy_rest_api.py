@@ -101,4 +101,6 @@ def test_legacy_rest_tool_rejects_non_https_credentials_and_path_traversal(monke
     assert tools.call_rest_api("http://api.example.com/items")["ok"] is False
     assert tools.call_rest_api("https://user:pass@api.example.com/items")["ok"] is False
     assert tools.call_rest_api("https://api.example.com/a/../admin")["ok"] is False
+    assert tools.call_rest_api("https://api.example.com/a/%2e%2e/admin")["ok"] is False
+    assert tools.call_rest_api("https://api.example.com/items?auth=secret")["ok"] is False
     assert FakePinnedConnection.instances == []
