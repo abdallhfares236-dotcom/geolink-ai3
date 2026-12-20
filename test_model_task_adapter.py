@@ -297,7 +297,8 @@ def test_legacy_paid_boolean_cannot_authorize_without_trusted_approval():
 
 def test_paid_provider_ambiguous_failure_is_never_retryable():
     approval = TrustedProviderApproval(
-        "approval-6", "task-100", "operator-1", frozenset({"deepseek"}), True
+        "approval-6", "task-100", "operator-1", frozenset({"deepseek"}), True,
+        allowed_models=frozenset({"deepseek-chat"}),
     )
     handler = create_model_task_handler(
         FakeGateway({"ok": False, "retryable": True, "error": "timeout"}),
