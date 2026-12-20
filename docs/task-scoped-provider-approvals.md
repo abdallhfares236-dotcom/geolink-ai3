@@ -34,8 +34,10 @@ the reason and expiry in PostgreSQL. It does not call a model or execute the tas
 
 Run the same workflow on `main`, select `revoke`, provide the approval ID, task ID,
 and a reason. Revocation is audited in PostgreSQL and demotes a still-queued task
-back to the generic `ai.task` route so the free worker cannot claim it. Revocation
-cannot interrupt a provider request that was already in flight.
+back to the generic `ai.task` route so the free worker cannot claim it. On worker
+startup, expired or revoked approval records are also reconciled back to the generic
+route before any task claims. Revocation cannot interrupt a provider request that
+was already in flight.
 
 ## Enable the worker only after approval
 
