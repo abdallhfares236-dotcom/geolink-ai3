@@ -1,0 +1,137 @@
+name: GeoLink Task-Scoped Provider Approval Admin
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Grant or revoke a free-only provider approval
+        required: true
+        type: choice
+        options:
+          - grant
+          - revoke
+      task_id:
+        description: Existing queued task ID (required for grant)
+        required: false
+        type: string
+      model_name:
+        description: Exact OpenRouter free model ID (must end in :free)
+        required: false
+        type: string
+        default: openai/gpt-oss-20b:free
+      approval_id:
+        description: Existing approval ID (required for revoke)
+        required: false
+        type: string
+      ttl_seconds:
+        description: Approval lifetime for grant
+        required: true
+        type: choice
+        options:
+          - "900"
+          - "3600"
+          - "21600"
+          - "86400"
+        default: "3600"
+      reason:
+        description: Short audit reason
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-provider-approval-admin
+  cancel-in-progress: false
+
+jobs:
+  administer-approval:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require database secret and authenticated GitHub actor
+        env:
+          DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          ACTOR: ${{ github.actor }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$DATABASE_URL" || -z "$ACTOR" ]]; then
+            echo "::error::GEOLINK_DATABASE_URL and authenticated GitHub actor are required."
+            exit 2
+          fi
+          echo "Approval administration is restricted to a manually dispatched main-branch run."
+
+      - name: Check out main
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install database runtime dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Grant or revoke task-scoped approval
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          OPERATION: ${{ inputs.operation }}
+          TASK_ID: ${{ inputs.task_id }}
+          MODEL_NAME: ${{ inputs.model_name }}
+          APPROVAL_ID: ${{ inputs.approval_id }}
+          TTL_SECONDS: ${{ inputs.ttl_seconds }}
+          REASON: ${{ inputs.reason }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == "grant" ]]; then
+            if [[ -z "$TASK_ID" || -z "$MODEL_NAME" ]]; then
+              echo "::error::grant requires task_id and model_name."
+              exit 2
+            fi
+            python -m provider_approval_admin grant \
+              --task-id "$TASK_ID" \
+              --model-name "$MODEL_NAME" \
+              --ttl-seconds "$TTL_SECONDS" \
+              --reason "$REASON" | tee "$RUNNER_TEMP/provider-approval-result.json"
+          elif [[ "$OPERATION" == "revoke" ]]; then
+            if [[ -z "$APPROVAL_ID" ]]; then
+              echo "::error::revoke requires approval_id."
+              exit 2
+            fi
+            python -m provider_approval_admin revoke \
+              --approval-id "$APPROVAL_ID" \
+              --reason "$REASON" | tee "$RUNNER_TEMP/provider-approval-result.json"
+          else
+            echo "::error::Unsupported approval operation."
+            exit 2
+          fi
+
+      - name: Publish approval audit summary
+        env:
+          RESULT_FILE: ${{ runner.temp }}/provider-approval-result.json
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          result = json.loads(Path(os.environ["RESULT_FILE"]).read_text(encoding="utf-8"))
+          lines = [
+              "## GeoLink provider approval administration",
+              "",
+              f"- Operation: {result.get('status', 'unknown')}",
+              f"- Approval ID: {result.get('approval_id', 'n/a')}",
+              f"- Task ID: {result.get('task_id', 'n/a')}",
+              f"- Providers: {', '.join(result.get('allowed_providers', [])) or 'n/a'}",
+              f"- Models: {', '.join(result.get('allowed_models', [])) or 'n/a'}",
+              f"- Expires at (epoch): {result.get('expires_at', 'n/a')}",
+          ]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
