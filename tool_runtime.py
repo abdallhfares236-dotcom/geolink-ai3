@@ -6,7 +6,7 @@ live handlers must be trusted, reviewed functions with their own resource limits
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 import hashlib
 import json
