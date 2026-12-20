@@ -121,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           for step in 1 2 3; do
-            echo "Executing bounded worker cycle $step"
+            echo "Executing bounded mock worker cycle $step"
             python -m worker_service --max-tasks 1 --max-runtime-seconds 10
             python -m cloud_planner_service run --max-cycles 1
           done
