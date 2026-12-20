@@ -438,7 +438,7 @@ def test_explicit_model_name_is_forwarded_only_when_approved():
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     approval = TrustedProviderApproval(
         "approval-model-route", "task-100", "operator-1",
-        frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
+        frozenset({"gemini"}), True,
         allowed_models=frozenset({"gemini-2.5-flash"}),
     )
     handler = create_model_task_handler(
@@ -456,7 +456,7 @@ def test_paid_model_name_without_exact_model_approval_is_denied():
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     approval = TrustedProviderApproval(
         "approval-model-denied", "task-100", "operator-1",
-        frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
+        frozenset({"gemini"}), True,
         allowed_models=frozenset({"gemini-2.5-pro"}),
     )
     handler = create_model_task_handler(
