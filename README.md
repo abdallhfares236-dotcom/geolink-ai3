@@ -111,3 +111,11 @@
 2. ثبّت الحزم المطلوبة:
    ```bash
    pip install -r requirements.txt
+
+
+## Bounded Phone-to-Cloud smoke test
+
+The `GeoLink Phone-to-Cloud Smoke` GitHub Actions workflow runs a bounded three-step
+goal against an ephemeral PostgreSQL 16 service using the mock provider only.
+It is a CI acceptance check, not an always-on worker or a production database
+deployment. Paid and free model inference are disabled.
