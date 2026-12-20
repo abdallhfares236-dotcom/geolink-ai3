@@ -39,6 +39,9 @@ startup, expired or revoked approval records are also reconciled back to the gen
 route before any task claims. Revocation cannot interrupt a provider request that
 was already in flight.
 
+An approval record is unique per task ID. If it expires or is revoked, re-plan the
+goal to create a new revision-specific task ID before granting a fresh approval.
+
 ## Enable the worker only after approval
 
 The separate free-model worker remains disabled unless
