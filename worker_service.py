@@ -7,10 +7,9 @@ for a worker running on the same host as its loopback Ollama service.
 from __future__ import annotations
 
 import argparse
-import json
-import math
 import os
 import signal
+import socket
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -18,14 +17,16 @@ from typing import Any, Callable, Mapping
 from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
-from postgres_task_queue import PostgreSQLTaskQueue
 from model_task_adapter import create_model_task_handler
-from budget_ledger import BudgetLedger
+
+# Capture supported provider IDs before tests or runtime adapters replace the gateway factory.
+SUPPORTED_MODEL_PROVIDERS = frozenset(ModelGateway.PROVIDER_DEFAULTS)
+from budget_ledger_backend import BudgetLedgerBackend
 from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
-from task_queue import SQLiteTaskQueue
+from queue_backend_factory import create_queue_from_environment
 from usage_ledger import UsageLedger
 from worker_runtime import (
     WorkerDefinition,
@@ -45,6 +46,7 @@ class WorkerService:
         idle_poll_seconds: float = 2.0,
         initial_error_backoff_seconds: float = 1.0,
         max_error_backoff_seconds: float = 30.0,
+        resources_to_close: tuple[Any, ...] = (),
     ) -> None:
         if not isinstance(dispatcher, WorkerDispatcher):
             raise TypeError("dispatcher must be a WorkerDispatcher")
@@ -64,11 +66,28 @@ class WorkerService:
         self.idle_poll_seconds = min(float(idle_poll_seconds), 60.0)
         self.initial_error_backoff_seconds = min(float(initial_error_backoff_seconds), 60.0)
         self.max_error_backoff_seconds = min(float(max_error_backoff_seconds), 300.0)
+        if not isinstance(resources_to_close, tuple):
+            raise TypeError("resources_to_close must be a tuple")
+        if any(resource is None for resource in resources_to_close):
+            raise ValueError("resources_to_close cannot contain None")
+        self._resources_to_close = resources_to_close
         self._stop_event = threading.Event()
 
     def request_stop(self) -> None:
         """Ask the service to stop after its current dispatch attempt."""
         self._stop_event.set()
+
+    def close(self) -> None:
+        """Release backend resources after the polling loop has stopped."""
+        resources = (self.dispatcher.queue, *self._resources_to_close)
+        seen: set[int] = set()
+        for resource in resources:
+            if id(resource) in seen:
+                continue
+            seen.add(id(resource))
+            close = getattr(resource, "close", None)
+            if callable(close):
+                close()
 
     def create_external_handoff_bridge(
         self,
@@ -127,25 +146,24 @@ class WorkerService:
         return self.dispatcher.dispatch_once(self.worker_id)
 
     def run_forever(
-        self, *, max_tasks: int | None = None,
-        max_runtime_seconds: float | None = None,
+        self, *, max_tasks: int | None = None, max_runtime_seconds: float | None = None,
     ) -> dict[str, Any]:
-        """Poll until stopped or a bounded task/runtime limit is reached."""
+        """Poll until stopped; max_tasks is intended for smoke tests and one-shot jobs."""
         if max_tasks is not None and (
             not isinstance(max_tasks, int) or isinstance(max_tasks, bool) or max_tasks < 1
         ):
             raise ValueError("max_tasks must be a positive integer or None")
+
         if max_runtime_seconds is not None and (
             isinstance(max_runtime_seconds, bool)
             or not isinstance(max_runtime_seconds, (int, float))
-            or not math.isfinite(float(max_runtime_seconds))
-            or max_runtime_seconds <= 0
+            or not 1 <= float(max_runtime_seconds) <= 21600
         ):
-            raise ValueError("max_runtime_seconds must be a positive finite number or None")
-
+            raise ValueError("max_runtime_seconds must be between 1 and 21600")
         started = time.time()
         deadline = time.monotonic() + float(max_runtime_seconds) if max_runtime_seconds is not None else None
         processed = 0
+        stop_reason = "requested"
         stats: dict[str, Any] = {
             "worker_id": self.worker_id,
             "status": "running",
@@ -160,7 +178,9 @@ class WorkerService:
         backoff = self.initial_error_backoff_seconds
 
         while not self._stop_event.is_set():
-            if deadline is not None and time.monotonic() >= deadline:
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                stop_reason = "max_runtime"
                 break
             try:
                 result = self.run_once()
@@ -168,20 +188,18 @@ class WorkerService:
             except Exception as exc:
                 stats["dispatch_errors"] += 1
                 stats["last_error_type"] = type(exc).__name__
-                self._stop_event.wait(backoff)
+                wait_for = backoff if remaining is None else min(backoff, max(0.0, remaining))
+                self._stop_event.wait(wait_for)
                 backoff = min(backoff * 2.0, self.max_error_backoff_seconds)
                 continue
 
             status = result.get("status") if isinstance(result, dict) else None
             if status == "idle":
                 stats["idle_polls"] += 1
-                wait_seconds = self.idle_poll_seconds
-                if deadline is not None:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    wait_seconds = min(wait_seconds, remaining)
-                self._stop_event.wait(wait_seconds)
+                wait_for = self.idle_poll_seconds if remaining is None else min(
+                    self.idle_poll_seconds, max(0.0, remaining)
+                )
+                self._stop_event.wait(wait_for)
                 continue
 
             processed += 1
@@ -196,41 +214,172 @@ class WorkerService:
                 stats["last_error_type"] = "UnexpectedDispatchStatus"
 
             if max_tasks is not None and processed >= max_tasks:
+                stop_reason = "max_tasks"
                 break
 
+        if self._stop_event.is_set():
+            stop_reason = "requested"
         stats["status"] = "stopped"
+        stats["stop_reason"] = stop_reason
         stats["processed_tasks"] = processed
         stats["stopped_at"] = time.time()
         stats["duration_seconds"] = round(stats["stopped_at"] - started, 3)
         return stats
 
 
-def build_default_service(
+def create_model_worker_handler(
+    definition: WorkerDefinition,
     *,
-    budget_ledger: BudgetLedger | None = None,
+    gateway: Any | None = None,
+    provider_registry: ProviderRegistry | None = None,
+    trusted_approval: TrustedProviderApproval | None = None,
+    trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
+    budget_ledger: BudgetLedgerBackend | None = None,
     quote_resolver: Any | None = None,
     settlement_resolver: Any | None = None,
+    usage_ledger: Any | None = None,
+) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
+    """Build a specialist model handler whose default model follows its worker definition.
+
+    Paid model workers require trusted approval and all three budget dependencies.
+    The budget gate resolves each task approval once and passes that trusted result
+    internally to the wrapped model handler. The handler still checks the request's
+    explicit provider, task-scoped approval,
+    registry allowlist, and (when configured) budget reservation/settlement at runtime.
+    """
+    if not isinstance(definition, WorkerDefinition):
+        raise TypeError("definition must be a WorkerDefinition")
+    provider = definition.model_provider.strip().lower()
+    if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
+        raise TypeError("trusted_approval must be a TrustedProviderApproval")
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
+    budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    budget_configured = all(item is not None for item in budget_dependencies)
+    if any(item is not None for item in budget_dependencies) and not budget_configured:
+        raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+    registry = provider_registry if provider_registry is not None else ProviderRegistry()
+    if not isinstance(registry, ProviderRegistry):
+        raise TypeError("provider_registry must be a ProviderRegistry")
+    capability = registry.get(provider)
+    paid_provider = capability is not None and capability.requires_budget
+    free_only_provider = capability is not None and capability.billing_mode == "free_only"
+    if (paid_provider or (trusted_approval is not None and trusted_approval.allow_paid_calls)
+            or (trusted_approval_resolver is not None and not free_only_provider)) and not budget_configured:
+        raise ValueError("model workers with paid-provider authorization require budget enforcement")
+    if paid_provider and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("paid model workers require trusted task approval")
+    if paid_provider and trusted_approval is not None and (
+        not trusted_approval.allow_paid_calls or provider not in trusted_approval.allowed_providers
+    ):
+        raise ValueError("trusted approval must allow the worker's declared provider")
+    if free_only_provider and trusted_approval is not None and (
+        not trusted_approval.allow_free_calls or provider not in trusted_approval.allowed_providers
+    ):
+        raise ValueError("trusted approval must allow free calls for the worker's declared provider")
+    if free_only_provider and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("free-only model workers require trusted free-call approval")
+    if gateway is None:
+        gateway = OllamaGateway() if provider == "ollama" else ModelGateway()
+    provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
+    handler = create_model_task_handler(
+        gateway,
+        default_provider=provider,
+        allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
+        trusted_approval=trusted_approval,
+        trusted_approval_resolver=trusted_approval_resolver,
+        provider_registry=registry,
+        provider_gateways=provider_gateways,
+        usage_ledger=usage_ledger,
+    )
+    dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    if any(item is not None for item in dependencies):
+        if not all(item is not None for item in dependencies):
+            raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+        handler = create_budgeted_model_task_handler(
+            handler,
+            ledger=budget_ledger,
+            provider_registry=registry,
+            trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
+            quote_resolver=quote_resolver,
+            settlement_resolver=settlement_resolver,
+        )
+    return handler
+
+
+def build_default_service(
+    *,
+    budget_ledger: BudgetLedgerBackend | None = None,
+    quote_resolver: Any | None = None,
+    settlement_resolver: Any | None = None,
+    trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
+    additional_workers: list[tuple[WorkerDefinition, Callable[[dict[str, Any], Any], Any]]]
+        | tuple[tuple[WorkerDefinition, Callable[[dict[str, Any], Any], Any]], ...] = (),
 ) -> WorkerService:
     """Build a safe worker; paid providers require explicit opt-in.
 
-    Supplying all three budget dependencies enables governed paid execution.
+    Trusted paid approval is accepted only when all three budget dependencies are supplied.
     The ledger must already contain the relevant project/run budgets, while the
     resolver callbacks must be trusted application dependencies backed by
     verified quote and billing sources. No price is inferred from task payloads.
     """
+    if not isinstance(additional_workers, (list, tuple)):
+        raise TypeError("additional_workers must be a list or tuple of (WorkerDefinition, handler) pairs")
+    if any(not isinstance(item, (list, tuple)) or len(item) != 2
+           or not isinstance(item[0], WorkerDefinition) or not callable(item[1])
+           for item in additional_workers):
+        raise TypeError("each additional worker must contain a WorkerDefinition and trusted callable handler")
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
-    queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
-    database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
-    if queue_backend not in {"sqlite", "postgresql"}:
-        raise ValueError("GEOLINK_QUEUE_BACKEND must be sqlite or postgresql")
-    if queue_backend == "postgresql" and not database_url:
-        raise ValueError("GEOLINK_DATABASE_URL is required for the PostgreSQL worker queue")
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
+    if os.getenv("GEOLINK_WORKER_ID_SUFFIX_HOSTNAME", "").strip().lower() in {"1", "true", "yes"}:
+        worker_id = f"{worker_id}-{socket.gethostname()}"
+    if not worker_id or len(worker_id) > 120:
+        raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
+    queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    allow_mock_cloud_tasks = os.getenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if queue_backend == "postgresql" and provider in {"mock", "local", "offline"} and not allow_mock_cloud_tasks:
+        raise ValueError(
+            "mock workers cannot claim a shared PostgreSQL queue unless "
+            "GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true is explicitly set for a dedicated mock/test queue"
+        )
+    approval_backend = os.getenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none").strip().lower()
+    if approval_backend not in {"none", "postgresql"}:
+        raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
+    approval_store = None
+    if approval_backend == "postgresql":
+        if trusted_approval_resolver is not None:
+            raise ValueError("configure either GEOLINK_PROVIDER_APPROVAL_BACKEND or an injected resolver, not both")
+        if queue_backend != "postgresql" or provider != "openrouter":
+            raise ValueError(
+                "PostgreSQL provider approvals currently require a PostgreSQL queue and "
+                "the free-only OpenRouter worker; paid providers require the budgeted worker integration"
+            )
+        if (
+            os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {"1", "true", "yes"}
+            or os.getenv("GEOLINK_ALLOW_FREE_CALLS", "").strip().lower() in {"1", "true", "yes"}
+        ):
+            raise ValueError(
+                "database-backed provider approvals are task-scoped; leave environment approval flags false"
+            )
+        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+        if not database_url:
+            raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL provider approvals")
+        if not os.getenv("OPENROUTER_API_KEY", "").strip():
+            raise ValueError("OPENROUTER_API_KEY is required for the free-only OpenRouter worker")
+        from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
+        approval_store = PostgreSQLProviderApprovalStore(database_url)
+        trusted_approval_resolver = approval_store.resolve_for_task
     # Paid routing is authorized only by an explicit deployment-injected approval
     # record with a non-empty allowlist; a boolean environment flag is insufficient.
     allow_paid_requested = os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    allow_free_requested = os.getenv("GEOLINK_ALLOW_FREE_CALLS", "").strip().lower() in {
         "1", "true", "yes",
     }
     approved_by = os.getenv("GEOLINK_PROVIDER_APPROVED_BY", "").strip()
@@ -241,14 +390,25 @@ def build_default_service(
         for item in os.getenv("GEOLINK_APPROVED_PROVIDERS", "").split(",")
         if item.strip()
     )
+    allowed_models = frozenset(
+        item.strip()
+        for item in os.getenv("GEOLINK_APPROVED_MODELS", "").split(",")
+        if item.strip()
+    )
     trusted_approval = None
-    if allow_paid_requested and approved_by and approval_id and approval_task_id and allowed_providers:
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
+    if trusted_approval_resolver is not None and (allow_paid_requested or allow_free_requested):
+        raise ValueError("use either environment approval or trusted_approval_resolver, not both")
+    if (allow_paid_requested or allow_free_requested) and approved_by and approval_id and approval_task_id and allowed_providers:
         trusted_approval = TrustedProviderApproval(
             approval_id=approval_id,
             task_id=approval_task_id,
             approved_by=approved_by,
             allowed_providers=allowed_providers,
-            allow_paid_calls=True,
+            allow_paid_calls=allow_paid_requested,
+            allowed_models=allowed_models,
+            allow_free_calls=allow_free_requested,
         )
 
     # Validate the complete budget configuration before constructing gateways,
@@ -258,14 +418,25 @@ def build_default_service(
         item is not None for item in budget_dependencies
     ):
         raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
-    if budget_ledger is not None and trusted_approval is None:
-        raise ValueError("budgeted paid execution requires trusted provider approval")
+    if budget_ledger is not None and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("budgeted paid execution requires trusted provider approval or resolver")
+    if (
+        (trusted_approval is not None and trusted_approval.allow_paid_calls)
+        or (trusted_approval_resolver is not None and allow_paid_requested)
+    ) and budget_ledger is None:
+        raise ValueError("trusted paid model execution requires budget_ledger, quote_resolver, and settlement_resolver")
+    if budget_ledger is not None:
+        required_ledger_methods = ("configure_budget", "reserve", "settle", "release", "summary")
+        if any(not callable(getattr(budget_ledger, name, None)) for name in required_ledger_methods):
+            raise TypeError("budget_ledger must implement the BudgetLedgerBackend contract")
+        if not callable(quote_resolver) or not callable(settlement_resolver):
+            raise TypeError("trusted quote and settlement resolvers must be callable")
 
     # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
     # endpoints and never falls back to a paid/cloud provider when unavailable.
     if provider == "ollama":
         gateway: Any = OllamaGateway()
-    elif ProviderRegistry().get(provider) is not None:
+    elif provider in {"mock", "local", "offline"} or provider in SUPPORTED_MODEL_PROVIDERS:
         gateway = ModelGateway()
     else:
         raise ValueError("GEOLINK_WORKER_PROVIDER is not a supported provider")
@@ -276,18 +447,15 @@ def build_default_service(
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
-    queue = (
-        PostgreSQLTaskQueue(database_url)
-        if queue_backend == "postgresql"
-        else SQLiteTaskQueue(database_path)
-    )
+    queue = create_queue_from_environment(database_path=database_path)
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
-        allow_paid_calls=trusted_approval is not None,
+        allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
         trusted_approval=trusted_approval,
+        trusted_approval_resolver=trusted_approval_resolver,
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
         usage_ledger=UsageLedger(usage_path),
@@ -298,6 +466,7 @@ def build_default_service(
             ledger=budget_ledger,
             provider_registry=provider_registry,
             trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
             quote_resolver=quote_resolver,
             settlement_resolver=settlement_resolver,
         )
@@ -312,13 +481,23 @@ def build_default_service(
         ),
         handler,
     )
-    return WorkerService(WorkerDispatcher(queue, registry), worker_id)
+    for definition, trusted_handler in additional_workers:
+        registry.register(definition, trusted_handler)
+    closable_resources = tuple(
+        resource for resource in (budget_ledger, approval_store) if resource is not None
+    )
+    return WorkerService(
+        WorkerDispatcher(queue, registry), worker_id,
+        resources_to_close=closable_resources,
+    )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="GeoLink durable task worker")
-    parser.add_argument("--max-tasks", type=int, default=None)
-    parser.add_argument("--max-runtime-seconds", type=float, default=None)
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Run a durable GeoLink background worker.")
+    parser.add_argument("--max-tasks", type=int, default=None,
+                        help="Stop after processing this many tasks (default: run continuously).")
+    parser.add_argument("--max-runtime-seconds", type=float, default=None,
+                        help="Stop after this bounded runtime (1-21600 seconds).")
     args = parser.parse_args(argv)
     service = build_default_service()
 
@@ -329,16 +508,19 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, stop_service)
     try:
         stats = service.run_forever(
-            max_tasks=args.max_tasks,
-            max_runtime_seconds=args.max_runtime_seconds,
+            max_tasks=args.max_tasks, max_runtime_seconds=args.max_runtime_seconds,
         )
-        print(json.dumps(stats, sort_keys=True))
-        return 0 if stats["dispatch_errors"] == 0 else 1
     finally:
-        close = getattr(service.dispatcher.queue, "close", None)
-        if callable(close):
-            close()
+        service.close()
+    print(
+        "GeoLink worker stopped: "
+        f"reason={stats['stop_reason']} "
+        f"completed={stats['jobs_completed']} "
+        f"failed={stats['jobs_failed']} "
+        f"lease_lost={stats['jobs_lease_lost']} "
+        f"dispatch_errors={stats['dispatch_errors']}"
+    )
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

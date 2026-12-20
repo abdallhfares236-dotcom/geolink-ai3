@@ -4,9 +4,30 @@ Provider authorization comes only from trusted application-injected policy.
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
-from ai_task_protocol import TaskRequest, TaskResult, validate_task_request
+from ai_task_protocol import TaskRequest, TaskResult, validate_task_payload
 from provider_registry import ProviderPolicyError, ProviderRegistry
 from provider_approval import TrustedProviderApproval
+
+_APPROVAL_CONTEXT_TOKEN = object()
+
+
+class _TrustedApprovalContext:
+    """Internal context wrapper carrying a single task-scoped approval resolution."""
+
+    def __init__(self, context: Any, approval: TrustedProviderApproval | None) -> None:
+        self._context = context
+        self._geolink_approval_token = _APPROVAL_CONTEXT_TOKEN
+        self._geolink_approval = approval
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._context, name)
+
+
+def _with_trusted_approval_context(
+    context: Any, approval: TrustedProviderApproval | None
+) -> Any:
+    return _TrustedApprovalContext(context, approval)
+
 
 class ModelTaskExecutionError(RuntimeError):
     """Safe, machine-readable failure raised for queue retry/failure handling."""
@@ -23,6 +44,7 @@ def create_model_task_handler(
     ),
     temperature: float = 0.2, allow_paid_calls: bool = False,
     trusted_approval: TrustedProviderApproval | None = None,
+    trusted_approval_resolver: Callable[[TaskRequest], TrustedProviderApproval | None] | None = None,
     provider_registry: ProviderRegistry | None = None,
     provider_gateways: dict[str, Any] | None = None,
     usage_ledger: Any | None = None,
@@ -36,10 +58,14 @@ def create_model_task_handler(
         raise ValueError("default_provider must be a non-empty string")
     if not isinstance(allow_paid_calls, bool):
         raise ValueError("allow_paid_calls must be a boolean")
-    if allow_paid_calls and trusted_approval is None:
-        raise ValueError("allow_paid_calls alone is not authorization; trusted_approval is required")
+    if trusted_approval is not None and trusted_approval_resolver is not None:
+        raise ValueError("supply trusted_approval or trusted_approval_resolver, not both")
+    if allow_paid_calls and trusted_approval is None and trusted_approval_resolver is None:
+        raise ValueError("paid calls require trusted_approval or trusted_approval_resolver")
     if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
         raise TypeError("trusted_approval must be a TrustedProviderApproval")
+    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
+        raise TypeError("trusted_approval_resolver must be callable")
     if not isinstance(system_prompt, str):
         raise ValueError("system_prompt must be a string")
     if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
@@ -53,10 +79,11 @@ def create_model_task_handler(
         raise TypeError("provider_gateways must map provider ids to gateway adapters")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
-        if not isinstance(payload, dict) or set(payload) != {"task_request"}:
+        if (not isinstance(payload, dict) or "task_request" not in payload
+                or not set(payload).issubset({"task_request", "_geolink"})):
             raise ModelTaskExecutionError("task.invalid_payload")
         try:
-            request = validate_task_request(payload["task_request"])
+            request = validate_task_payload(payload)
         except (TypeError, ValueError):
             raise ModelTaskExecutionError("task.invalid_request") from None
         definition = getattr(context, "definition", None)
@@ -70,14 +97,32 @@ def create_model_task_handler(
             if deadline.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ModelTaskExecutionError("task.deadline_exceeded")
 
-        if trusted_approval is not None and trusted_approval.task_id != request.task_id:
+        approval_resolved_by_budget_gate = (
+            getattr(context, "_geolink_approval_token", None) is _APPROVAL_CONTEXT_TOKEN
+        )
+        if approval_resolved_by_budget_gate:
+            approval = getattr(context, "_geolink_approval", None)
+        else:
+            approval = trusted_approval
+        if not approval_resolved_by_budget_gate and trusted_approval_resolver is not None:
+            try:
+                approval = trusted_approval_resolver(request)
+            except Exception:
+                raise ModelTaskExecutionError("model.provider_approval_unavailable") from None
+            if approval is not None and not isinstance(approval, TrustedProviderApproval):
+                raise ModelTaskExecutionError("model.provider_approval_invalid")
+        if approval is not None and approval.task_id != request.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         provider = (request.preferred_provider or default_provider).strip().lower()
-        allowed = trusted_approval.allowed_providers if trusted_approval is not None else None
-        paid_authorized = bool(trusted_approval and trusted_approval.allow_paid_calls)
+        allowed = approval.allowed_providers if approval is not None else None
+        paid_authorized = bool(approval and approval.allow_paid_calls)
+        free_authorized = bool(approval and approval.allow_free_calls)
         try:
-            selected = registry.select(provider, allowed_providers=allowed,
-                                       allow_paid_calls=paid_authorized)
+            selected = registry.select(
+                provider, allowed_providers=allowed,
+                allow_paid_calls=paid_authorized, allow_free_calls=free_authorized,
+                model_name=request.model_name,
+            )
         except ProviderPolicyError as exc:
             message = str(exc)
             code = ("model.paid_provider_not_authorized"
@@ -85,6 +130,9 @@ def create_model_task_handler(
                     or "paid provider must be explicitly allowlisted" in message
                     else "model.provider_policy_denied")
             raise ModelTaskExecutionError(code) from None
+        if selected.requires_credential and request.model_name is not None:
+            if approval is None or request.model_name not in approval.allowed_models:
+                raise ModelTaskExecutionError("model.model_not_approved")
 
         # Resolve policy and credential presence before any gateway call. Provider-specific
         # adapters (notably Ollama) are selected explicitly; no implicit cloud fallback.
@@ -98,6 +146,8 @@ def create_model_task_handler(
         if selected.requires_credential:
             # One HTTP attempt only: a timeout/5xx may be an ambiguous billable outcome.
             gateway_args["max_retries"] = 1
+        if request.model_name is not None:
+            gateway_args["model_name"] = request.model_name
         response = selected_gateway.generate(**gateway_args)
         if not isinstance(response, dict) or response.get("ok") is not True:
             retryable = isinstance(response, dict) and response.get("retryable") is True

@@ -183,3 +183,148 @@ def test_database_failure_during_post_call_settlement_is_non_retryable(tmp_path)
     assert exc.value.retryable is False
     assert len(gateway.calls) == 1
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 100
+
+
+def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
+    gateway = FakeGateway()
+    ledger = BudgetLedger(str(tmp_path / "dynamic-approval.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-budget-1",
+        limit_minor=1000, currency="USD", policy_ref="policy-1",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-1",
+        limit_minor=500, currency="USD", policy_ref="policy-1",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-2",
+        limit_minor=500, currency="USD", policy_ref="policy-1",
+    )
+    approvals = []
+
+    def resolve(request):
+        approvals.append(request.task_id)
+        return TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"gemini"}), True,
+        )
+
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=resolve, provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval_resolver=resolve,
+        quote_resolver=lambda req, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "quote-" + req.task_id,
+        },
+        settlement_resolver=lambda req, provider, result: {
+            "actual_minor": 80, "settlement_ref": "settle-" + req.task_id,
+        },
+    )
+    first = wrapped(payload(), context=None)
+    second_payload = payload()
+    second_payload["task_request"]["task_id"] = "task-budget-2"
+    second = wrapped(second_payload, context=None)
+    assert first["status"] == second["status"] == "completed"
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 160
+    assert approvals == ["task-budget-1", "task-budget-2"]
+
+
+def test_dynamic_approval_resolver_allows_local_mock_without_reservation(tmp_path):
+    gateway = FakeGateway({
+        "ok": True, "text": "Local result", "provider": "mock", "is_mock": True,
+    })
+    ledger = BudgetLedger(str(tmp_path / "mock-no-approval.sqlite3"))
+    registry = ProviderRegistry(environ={})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=lambda request: None,
+        provider_registry=registry,
+    )
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval_resolver=lambda request: None,
+        quote_resolver=lambda request, provider: {},
+        settlement_resolver=lambda request, provider, result: {},
+    )
+    result = wrapped(payload(preferred_provider="mock"), context=None)
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "mock"
+
+
+
+def test_budget_quote_and_gateway_use_exactly_approved_model(tmp_path):
+    gateway = FakeGateway()
+    ledger = BudgetLedger(str(tmp_path / "model-priced-budget.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-budget-1",
+        limit_minor=1000, currency="USD", policy_ref="policy-model",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-1",
+        limit_minor=500, currency="USD", policy_ref="policy-model",
+    )
+    approval = TrustedProviderApproval(
+        "approval-model-budget", "task-budget-1", "operator-1",
+        frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-flash"}),
+    )
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=lambda request: approval,
+        provider_registry=registry,
+    )
+    quoted_models = []
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval_resolver=lambda request: approval,
+        quote_resolver=lambda request, provider: (
+            quoted_models.append((request.model_name, provider)) or {
+                "amount_minor": 100, "currency": "USD", "quote_ref": "model-quote-1",
+            }
+        ),
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 75, "settlement_ref": "model-settlement-1",
+        },
+    )
+    task = payload(preferred_provider="gemini")
+    task["task_request"]["model_name"] = "gemini-2.5-flash"
+    result = wrapped(task, context=None)
+    assert result["status"] == "completed"
+    assert quoted_models == [("gemini-2.5-flash", "gemini")]
+    assert gateway.calls[0]["model_name"] == "gemini-2.5-flash"
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 75
+
+
+def test_budget_gate_rejects_unapproved_model_before_quote_or_gateway(tmp_path):
+    gateway = FakeGateway()
+    ledger = BudgetLedger(str(tmp_path / "model-denied-budget.sqlite3"))
+    approval = TrustedProviderApproval(
+        "approval-model-denied-budget", "task-budget-1", "operator-1",
+        frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-pro"}),
+    )
+    registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", allow_paid_calls=True,
+        trusted_approval_resolver=lambda request: approval,
+        provider_registry=registry,
+    )
+    quote_calls = []
+    wrapped = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval_resolver=lambda request: approval,
+        quote_resolver=lambda request, provider: quote_calls.append(request.model_name) or {},
+        settlement_resolver=lambda request, provider, result: {},
+    )
+    task = payload(preferred_provider="gemini")
+    task["task_request"]["model_name"] = "gemini-2.5-flash"
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        wrapped(task, context=None)
+    assert exc.value.error_code == "model.model_not_approved"
+    assert quote_calls == []
+    assert gateway.calls == []
