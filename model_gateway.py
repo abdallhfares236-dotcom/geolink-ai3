@@ -92,6 +92,7 @@ class ModelGateway:
         "openai": ("gpt-4o-mini", "https://api.openai.com"),
         "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
+        "openrouter": ("explicit-model:free", "https://openrouter.ai/api"),
     }
 
     def __init__(self, default_timeout: float = 25.0, default_max_retries: int = 3,
@@ -114,6 +115,7 @@ class ModelGateway:
             "openai": ("OPENAI_API_KEY",),
             "groq": ("GROQ_API_KEY",),
             "deepseek": ("DEEPSEEK_API_KEY",),
+            "openrouter": ("OPENROUTER_API_KEY",),
         }
         for env_name in env_names.get(provider, ()):
             value = os.getenv(env_name, "").strip()
@@ -291,6 +293,12 @@ class ModelGateway:
         if selected not in self.PROVIDER_DEFAULTS:
             return {"ok": False, "error": f"مزود غير مدعوم: {selected}",
                     "provider": selected, "attempts": 0, "retryable": False}
+        if selected == "openrouter" and (
+            model_name is None or not model_name.strip().endswith(":free")
+            or model_name.strip() == "explicit-model:free"
+        ):
+            return {"ok": False, "error": "OpenRouter requires an explicit free-only model ID ending in :free.",
+                    "provider": selected, "attempts": 0, "retryable": False}
 
         _, canonical_base_url = self.PROVIDER_DEFAULTS[selected]
         if base_url is not None:
@@ -307,6 +315,12 @@ class ModelGateway:
 
         key = self._provider_key(selected, api_key)
         if not key:
+            if selected == "openrouter":
+                return {
+                    "ok": False, "error": "OpenRouter credential is not configured.",
+                    "provider": selected, "model": model_name,
+                    "attempts": 0, "retryable": False,
+                }
             return {
                 "ok": True, "text": f"[MOCK:{selected}] {prompt}", "provider": selected,
                 "model": model_name or self.PROVIDER_DEFAULTS[selected][0],
@@ -332,19 +346,8 @@ class ModelGateway:
                 break
             time.sleep(min(self.backoff_base * (2 ** (attempt - 1)), 1.0))
 
-        groq_key = os.getenv("GROQ_API_KEY", "").strip()
-        if selected == "gemini" and groq_key and last.get("retryable"):
-            fallback = self._request_provider(
-                provider="groq", api_key=groq_key, prompt=str(prompt),
-                system_prompt=str(system_prompt or ""), model_name=None,
-                temperature=temperature, timeout=safe_timeout,
-            )
-            if fallback.get("ok"):
-                fallback["attempts"] = attempts_limit + 1
-                fallback["fallback_from"] = "gemini"
-                fallback["total_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
-                return fallback
-
+        # No implicit cross-provider fallback: the task-scoped approval and budget
+        # apply only to the explicitly selected provider/model.
         return {
             "ok": False, "error": last.get("error", "فشل استدعاء مزود النموذج."),
             "provider": selected, "model": model_name or self.PROVIDER_DEFAULTS[selected][0],
