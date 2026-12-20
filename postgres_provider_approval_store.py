@@ -62,10 +62,18 @@ class PostgreSQLProviderApprovalStore:
                 ALTER TABLE geolink_provider_approvals
                 ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
             """))
-            connection.execute(text("""
-                ALTER TABLE geolink_provider_approvals
-                ALTER COLUMN task_id TYPE VARCHAR(128)
-            """))
+            task_id_length = connection.execute(text("""
+                SELECT character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'geolink_provider_approvals'
+                  AND column_name = 'task_id'
+            """)).scalar_one_or_none()
+            if task_id_length is not None and task_id_length < 128:
+                connection.execute(text("""
+                    ALTER TABLE geolink_provider_approvals
+                    ALTER COLUMN task_id TYPE VARCHAR(128)
+                """))
             connection.execute(text("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
                 ON geolink_provider_approvals(status, expires_at)
