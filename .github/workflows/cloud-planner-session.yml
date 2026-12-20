@@ -95,6 +95,7 @@ jobs:
         if: always() && steps.config.outputs.configured == 'true'
         env:
           RESULT_FILE: ${{ runner.temp }}/geolink-planner-cycle.json
+          PLANNER_FREE_ENABLED: ${{ steps.config.outputs.free_enabled }}
         run: |
           python - <<'PY'
           import json
@@ -108,7 +109,9 @@ jobs:
           else:
               try:
                   result = json.loads(result_path.read_text(encoding="utf-8"))
+                  mode = "OpenRouter free-only" if os.environ.get("PLANNER_FREE_ENABLED") == "true" else "deterministic fallback"
                   details = "\n".join([
+                      f"- Planning mode: {mode}",
                       f"- Cycles: {result.get('cycles', 0)}",
                       f"- Goals processed: {result.get('processed_goals', 0)}",
                       f"- Goals completed: {result.get('completed_goals', 0)}",
