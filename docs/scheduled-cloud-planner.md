@@ -1,55 +1,45 @@
 # Bounded scheduled PostgreSQL planner
 
-This workflow starts one short planner session every five minutes. It is a low-cost
-periodic execution path for deployments that do not have an always-on planner host.
+This workflow is a low-cost periodic planner runner for deployments that do not have
+an always-on application server. GitHub Actions starts one bounded session every five
+minutes. Each session consumes at most one pending `planner.goal.request`, persists
+its plan in PostgreSQL, and advances eligible plans for one cycle.
 
-## Required opt-in
+## Explicit opt-in
 
-The workflow safely skips unless both conditions are true:
+The workflow safely skips unless both are configured:
 
 - Repository variable `GEOLINK_ENABLE_CLOUD_PLANNER=true`.
-- Repository secret `GEOLINK_DATABASE_URL` points to the shared PostgreSQL database
-  used by chat intake and workers.
+- Repository secret `GEOLINK_DATABASE_URL` pointing to the shared PostgreSQL database
+  used by the chat intake and worker services.
 
-The secret-bearing job is restricted to `refs/heads/main`. Unmerged feature branches
-cannot access the database secret. No credentials are created or changed by this
-workflow.
+No credentials are created or modified by this workflow. The secret-bearing job is
+restricted to `refs/heads/main`; unmerged branches cannot access the database secret.
 
-## What each session does
+## Planning model policy
 
-Each run processes at most one pending goal-intake request and advances one bounded
-planning cycle. It uses deterministic dependency planning in this integration slice.
-Both free and paid model inference are explicitly disabled; no provider key is needed.
-Ready work is persisted into the shared PostgreSQL task queue with stable task
-identities and dependencies.
+Without `GEOLINK_PLANNER_MODEL`, the planner uses deterministic, dependency-ordered
+planning and makes no model API call.
 
-**This scheduled workflow does not execute queued model tasks.** The worker runtime now
-supports the same PostgreSQL queue through `GEOLINK_QUEUE_BACKEND=postgresql`, but
-real task execution remains gated on trusted provider approval and budget enforcement.
-The safe mock provider is for tests and synthetic smoke checks only; it must not be
-used to mark real user goals as completed. This separation prevents mock output from
-being mistaken for actual work.
+To opt into model-assisted planning, set repository variable
+`GEOLINK_PLANNER_MODEL` to a concrete OpenRouter free-model ID ending in `:free`
+(for example, `openai/gpt-oss-20b:free`) and add the repository secret
+`OPENROUTER_API_KEY`. The workflow passes it to the planner as
+`openrouter/<model-id>`. The planner calls only OpenRouter and the selected
+`:free` model, with one HTTP attempt and no cross-provider or paid fallback.
+A missing key or invalid model configuration fails closed.
 
-## Worker runtime interface
+The model proposes only step IDs, objectives and dependencies. GeoLink validates the
+DAG before persistence; the model cannot choose workers, providers, secrets or
+external side effects. If the free-model request fails or returns invalid JSON, the
+planner records a deterministic fallback plan rather than trying a paid provider.
 
-A deployment with its own governed worker configuration can attach a worker to the
-shared queue by setting `GEOLINK_QUEUE_BACKEND=postgresql` and
-`GEOLINK_DATABASE_URL`, then invoking:
+## Operational limits
 
-```bash
-python -m worker_service --max-tasks 1 --max-runtime-seconds 45
-```
-
-The runtime limit and task limit bound the session. Do not enable a cloud provider
-until its credentials, trusted approval, allowlist, and budget/settlement adapters
-are configured and validated. Never put the database URL or provider credentials
-in workflow inputs or task payloads.
-
-## Enablement and operational limits
-
-After merging this workflow to the default branch, set the repository variable and
-secret above. The workflow does not print the database URL or any secret. If either
-setting is absent, it exits successfully before checkout or database access.
-
-This is scheduled periodic work, not a 24/7 daemon. GitHub Actions may delay scheduled
-runs, and each run ends after its bounded cycle.
+- This is periodic execution, not a continuously running daemon.
+- Each run processes at most one pending goal request and advances one planner cycle.
+- GitHub may delay scheduled runs during platform load.
+- The planner persists state and leases in PostgreSQL, so a later runner can resume.
+- Worker execution is a separate workflow. Plans may wait in the shared queue until a
+  governed worker claims them; every model task still needs its own task-scoped approval.
+- For true continuous operation, use `docker-compose.planner.yml` on a persistent host.
