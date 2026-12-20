@@ -36,3 +36,10 @@ Eligibility is not approval. The evaluation engine never auto-approves a change,
 ## Current implementation boundary
 
 The initial `AgentEvaluationLedger` is in-memory and deterministic. It is not yet a durable institution-wide PostgreSQL ledger. The next integration phase should persist immutable evidence records with task/run IDs, source commit SHA, test run URL, verifier identity, timestamps, and append-only audit references. A separate reviewer should independently verify evidence before any promotion.
+
+## Interoperability references
+
+- [Agent Skills specification](https://agentskills.io/specification): portable, on-demand procedural capability packages. Skills package know-how; they do not replace runtime permission enforcement.
+- [Model Context Protocol specification](https://modelcontextprotocol.io/specification/2025-11-25): standardized tool/resource connectivity.
+- [Agent2Agent protocol](https://github.com/a2aproject/A2A/blob/main/docs/specification.md): agent-to-agent task delegation and interoperability.
+- [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai): shared model, agent, tool, MCP, and A2A telemetry vocabulary. The conventions currently identify themselves as Development status, so GeoLink should pin a version and avoid assuming the GenAI attributes are stable.
