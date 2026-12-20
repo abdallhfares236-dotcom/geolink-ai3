@@ -203,6 +203,17 @@ class PostgreSQLProviderApprovalStore:
                    "approval": approval_id})
             return result.rowcount == 1
 
+    def get_by_approval_id(self, approval_id: str) -> dict[str, Any] | None:
+        """Look up an approval record by its immutable audit identifier."""
+        approval_id = self._identifier(approval_id, "approval_id")
+        with self.engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_provider_approvals
+                WHERE approval_id = :approval_id
+                LIMIT 1
+            """), {"approval_id": approval_id}).mappings().first()
+        return self._decode(row)
+
     def get_for_task(self, task_id: str) -> dict[str, Any] | None:
         task_id = self._identifier(task_id, "task_id")
         with self.engine.begin() as connection:
