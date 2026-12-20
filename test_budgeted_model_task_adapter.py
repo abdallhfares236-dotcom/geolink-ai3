@@ -46,7 +46,7 @@ def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None, ledger_
     )
     approval = TrustedProviderApproval(
         "approval-budget-1", "task-budget-1", "operator-1",
-        frozenset({"gemini", "mock", "ollama", "local", "offline"}), True,
+        frozenset({"gemini", "mock", "ollama", "local", "offline"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     inner = create_model_task_handler(
@@ -206,7 +206,7 @@ def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
         approvals.append(request.task_id)
         return TrustedProviderApproval(
             "approval-" + request.task_id, request.task_id, "policy-service",
-            frozenset({"gemini"}), True,
+            frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
         )
 
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
@@ -291,8 +291,8 @@ def test_budget_quote_and_gateway_use_exactly_approved_model(tmp_path):
             "actual_minor": 75, "settlement_ref": "model-settlement-1",
         },
     )
+    # The task does not choose a model; the single-model approval does.
     task = payload(preferred_provider="gemini")
-    task["task_request"]["model_name"] = "gemini-2.5-flash"
     result = wrapped(task, context=None)
     assert result["status"] == "completed"
     assert quoted_models == [("gemini-2.5-flash", "gemini")]

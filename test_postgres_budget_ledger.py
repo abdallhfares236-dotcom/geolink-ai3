@@ -142,6 +142,7 @@ def test_postgres_budget_ledger_integrates_with_model_task_gate(pg_ledger):
                                limit_minor=300, currency="USD", policy_ref="pg-policy")
     approval = TrustedProviderApproval(
         "pg-approval", "pg-budget-task", "policy-service", frozenset({"gemini"}), True,
+        allowed_models=frozenset({"gemini-2.5-flash"}),
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     inner = create_model_task_handler(

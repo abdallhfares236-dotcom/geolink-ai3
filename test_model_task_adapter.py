@@ -37,7 +37,7 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
     gateway = FakeGateway()
     handler = create_model_task_handler(
         gateway, default_provider="gemini", allow_paid_calls=True,
-        trusted_approval=TrustedProviderApproval("approval-1", "task-100", "operator-1", frozenset({"gemini"}), True),
+        trusted_approval=TrustedProviderApproval("approval-1", "task-100", "operator-1", frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"})),
         provider_registry=ProviderRegistry(environ={"GEMINI_API_KEY": "configured"}),
     )
     result = handler(make_payload(), context=None)
@@ -60,6 +60,7 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
         "provider": "gemini",
         "temperature": 0.2,
         "max_retries": 1,
+        "model_name": "gemini-2.5-flash",
     }]
 
 
@@ -67,7 +68,7 @@ def test_preferred_provider_overrides_default_provider():
     gateway = FakeGateway()
     handler = create_model_task_handler(
         gateway, default_provider="mock", allow_paid_calls=True,
-        trusted_approval=TrustedProviderApproval("approval-2", "task-100", "operator-1", frozenset({"deepseek"}), True),
+        trusted_approval=TrustedProviderApproval("approval-2", "task-100", "operator-1", frozenset({"deepseek"}), True, allowed_models=frozenset({"deepseek-chat"})),
         provider_registry=ProviderRegistry(environ={"DEEPSEEK_API_KEY": "configured"}),
     )
     handler(make_payload(preferred_provider="deepseek"), context=None)
@@ -224,7 +225,7 @@ def test_paid_provider_is_blocked_without_explicit_worker_configuration():
 def test_paid_default_provider_requires_trusted_task_approval():
     with pytest.raises(ValueError, match="trusted_approval"):
         create_model_task_handler(FakeGateway(), default_provider="gemini", allow_paid_calls=True)
-    approval = TrustedProviderApproval("approval-3", "task-100", "operator-1", frozenset({"gemini"}), True)
+    approval = TrustedProviderApproval("approval-3", "task-100", "operator-1", frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}))
     handler = create_model_task_handler(
         FakeGateway(), default_provider="gemini", allow_paid_calls=True,
         trusted_approval=approval,
@@ -278,7 +279,8 @@ def test_trusted_approval_must_allow_exact_provider_and_credentials():
     missing_key_handler = create_model_task_handler(
         gateway,
         trusted_approval=TrustedProviderApproval(
-            "approval-5", "task-100", "operator-1", frozenset({"gemini"}), True
+            "approval-5", "task-100", "operator-1", frozenset({"gemini"}), True,
+            allowed_models=frozenset({"gemini-2.5-flash"}),
         ),
         provider_registry=ProviderRegistry(environ={}),
     )
@@ -295,7 +297,8 @@ def test_legacy_paid_boolean_cannot_authorize_without_trusted_approval():
 
 def test_paid_provider_ambiguous_failure_is_never_retryable():
     approval = TrustedProviderApproval(
-        "approval-6", "task-100", "operator-1", frozenset({"deepseek"}), True
+        "approval-6", "task-100", "operator-1", frozenset({"deepseek"}), True,
+        allowed_models=frozenset({"deepseek-chat"}),
     )
     handler = create_model_task_handler(
         FakeGateway({"ok": False, "retryable": True, "error": "timeout"}),
@@ -330,7 +333,7 @@ def test_task_scoped_approval_resolver_routes_multiple_tasks_safely():
     def resolve(request):
         approval = TrustedProviderApproval(
             "approval-" + request.task_id, request.task_id, "policy-service",
-            frozenset({"deepseek"}), True,
+            frozenset({"deepseek"}), True, allowed_models=frozenset({"deepseek-chat"}),
         )
         issued.append(request.task_id)
         return approval
@@ -353,7 +356,7 @@ def test_task_scoped_approval_resolver_fails_closed_on_wrong_task():
     def resolve(request):
         return TrustedProviderApproval(
             "approval-wrong", "another-task", "policy-service",
-            frozenset({"deepseek"}), True,
+            frozenset({"deepseek"}), True, allowed_models=frozenset({"deepseek-chat"}),
         )
 
     handler = create_model_task_handler(
@@ -380,7 +383,7 @@ def test_agent_workers_route_tasks_to_different_approved_models(tmp_path):
         provider = "gemini" if request.task_type == "research.web" else "deepseek"
         return TrustedProviderApproval(
             "approval-" + request.task_id, request.task_id, "policy-service",
-            frozenset({provider}), True,
+            frozenset({provider}), True, allowed_models=frozenset({"gemini-2.5-flash" if provider == "gemini" else "deepseek-chat"}),
         )
 
     handler = create_model_task_handler(
@@ -414,7 +417,7 @@ def test_public_context_marker_cannot_forge_budget_resolved_approval():
     calls = []
     approval = TrustedProviderApproval(
         "forged-approval", "task-100", "untrusted-context",
-        frozenset({"gemini"}), True,
+        frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     handler = create_model_task_handler(
@@ -468,3 +471,29 @@ def test_paid_model_name_without_exact_model_approval_is_denied():
         handler(request, context=None)
     assert exc.value.error_code == "model.model_not_approved"
     assert gateway.calls == []
+
+
+def test_free_worker_uses_the_single_model_bound_to_task_approval():
+    model = "openai/gpt-oss-20b:free"
+    gateway = FakeGateway({
+        "ok": True, "text": "Approved free-model result",
+        "provider": "openrouter", "model": model, "is_mock": False,
+    })
+    approval = TrustedProviderApproval(
+        "approval-free-single-model", "task-100", "operator-1",
+        frozenset({"openrouter"}), False,
+        allowed_models=frozenset({model}), allow_free_calls=True,
+    )
+    handler = create_model_task_handler(
+        gateway,
+        default_provider="openrouter",
+        trusted_approval_resolver=lambda request: approval,
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+
+    result = handler(make_payload(), context=None)
+
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "openrouter"
+    assert gateway.calls[0]["model_name"] == model
+    assert gateway.calls[0]["max_retries"] == 1
