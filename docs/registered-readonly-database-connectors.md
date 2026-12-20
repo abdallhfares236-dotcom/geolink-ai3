@@ -51,6 +51,7 @@ A file outside the allowed path is rejected.
 
 ## Model-visible tools
 
+- `list_database_connections()` returns only configured opaque IDs, dialects, and read-only status; it never reveals URLs, hosts, or credentials.
 - `inspect_database_schema(connection_id)`
 - `query_sql_database(connection_id, sql_query, max_rows=100)`
 
