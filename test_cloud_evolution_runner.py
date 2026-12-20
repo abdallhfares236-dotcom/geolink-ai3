@@ -129,7 +129,7 @@ def test_cloud_runner_dry_run_never_initializes_orchestrator(monkeypatch):
             return {"ok": True}
 
     fake_store = FakeMemoryStore()
-    monkeypatch.setattr(runner, "GeoLinkMemoryStore", lambda: fake_store)
+    monkeypatch.setattr(runner, "create_memory_store", lambda environ: fake_store)
     monkeypatch.setenv("EVOLUTION_DRY_RUN", "true")
     monkeypatch.setenv("EVOLUTION_CYCLES", "2")
     monkeypatch.setenv("EVOLUTION_GOAL", "offline dry run validation")
@@ -152,7 +152,7 @@ def test_live_cloud_runner_blocks_when_no_provider_credentials_exist(monkeypatch
         def load(self, prefer_remote=False):
             return {"run_history": []}
 
-    monkeypatch.setattr(runner, "GeoLinkMemoryStore", FakeMemoryStore)
+    monkeypatch.setattr(runner, "create_memory_store", lambda environ: FakeMemoryStore())
     monkeypatch.setenv("EVOLUTION_DRY_RUN", "false")
     for key in (
         "GEMINI_API_KEY",
