@@ -1,6 +1,11 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from ai_task_protocol import TaskRequest
+from external_handoff_store import ExternalHandoffStore
+from external_task_protocol import ExternalTaskEnvelope
+from budget_ledger import BudgetLedger
 from model_task_adapter import create_model_task_handler
 from model_gateway import ModelGateway
 from task_queue import SQLiteTaskQueue
@@ -291,3 +296,156 @@ def test_mock_default_worker_routes_ollama_task_to_local_adapter(tmp_path, monke
     assert stats["jobs_completed"] == 1
     assert job["result"]["provider"] == "ollama"
     assert local_gateway.calls[0]["provider"] == "ollama"
+
+
+def test_default_worker_can_opt_into_budgeted_paid_execution(tmp_path, monkeypatch):
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "Budgeted integration result",
+                "provider": "gemini", "is_mock": False,
+                "input_tokens": 12, "output_tokens": 8,
+            }
+
+    import worker_service
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "budgeted-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "budgeted-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "budgeted-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-budget-worker")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-budget-worker")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "budgeted-worker-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+
+    ledger = BudgetLedger(str(tmp_path / "worker-budget.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-worker-budget",
+        limit_minor=1000, currency="USD", policy_ref="policy-worker",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="budgeted-worker-task",
+        limit_minor=500, currency="USD", policy_ref="policy-worker",
+    )
+
+    from worker_service import build_default_service
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {
+            "amount_minor": 120, "currency": "USD", "quote_ref": "worker-quote-1",
+        },
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 95, "settlement_ref": "worker-settlement-1",
+        },
+    )
+    request = TaskRequest(
+        task_id="budgeted-worker-task", task_type="ai.task",
+        objective="Run through the budget gate", preferred_provider="gemini",
+        project_id="project-worker-budget",
+    )
+    service.dispatcher.queue.enqueue(
+        "ai.task", {"task_request": request.to_dict()},
+        idempotency_key=request.task_id,
+    )
+
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+    project = ledger.summary(scope_type="project", scope_id="project-worker-budget")
+    run = ledger.summary(scope_type="run", scope_id="budgeted-worker-task")
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["status"] == "completed"
+    assert job["result"]["provider"] == "gemini"
+    assert len(fake.calls) == 1
+    assert project["reserved_minor"] == 0 and project["spent_minor"] == 95
+    assert run["reserved_minor"] == 0 and run["spent_minor"] == 95
+
+
+def test_default_worker_requires_all_budget_dependencies_together(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "partial-budget-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "partial-budget-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="must be supplied together"):
+        build_default_service(quote_resolver=lambda request, provider: {})
+
+    # Invalid deployment configuration must fail before opening runtime databases.
+    assert not (tmp_path / "partial-budget-jobs.sqlite3").exists()
+    assert not (tmp_path / "partial-budget-usage.sqlite3").exists()
+
+
+def _external_envelope(task_type="research.task"):
+    request = TaskRequest(
+        task_id="external-service-task",
+        task_type=task_type,
+        objective="Run through the registered service worker",
+        idempotency_key="external-service-request",
+        project_id="project-service",
+    )
+    return ExternalTaskEnvelope(
+        correlation_id="external-service-correlation",
+        idempotency_key="external-service-handoff",
+        actor_id="external-service-actor",
+        created_at=datetime.now(timezone.utc).isoformat(),
+        request=request,
+    )
+
+
+def test_service_external_handoff_uses_same_registered_queue_and_executes(tmp_path):
+    calls = []
+    queue, service = make_service(
+        tmp_path, lambda payload, context: calls.append(payload["task_request"]["task_id"])
+        or {"processed": True},
+    )
+    store = ExternalHandoffStore(str(tmp_path / "external-handoffs.sqlite3"))
+    bridge = service.create_external_handoff_bridge(
+        store,
+        authenticate=lambda actor: actor == "external-service-actor",
+        authorize=lambda actor, task: actor == "external-service-actor"
+        and task.project_id == "project-service",
+        task_type_routes={"research.task": "service.task"},
+    )
+
+    assert bridge.task_queue is service.dispatcher.queue is queue
+    envelope = _external_envelope()
+    submitted = bridge.submit(
+        envelope, authenticated_actor_id="external-service-actor"
+    )
+    assert submitted["enqueued"] is True
+    assert submitted["job"]["task_type"] == "service.task"
+
+    stats = service.run_forever(max_tasks=1)
+    refreshed = bridge.refresh_status(
+        envelope, authenticated_actor_id="external-service-actor"
+    )
+
+    assert stats["jobs_completed"] == 1
+    assert calls == ["external-service-task"]
+    assert refreshed["handoff"]["state"] == "completed"
+    assert refreshed["job"]["status"] == "completed"
+
+
+def test_service_external_handoff_rejects_unregistered_routes(tmp_path):
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    store = ExternalHandoffStore(str(tmp_path / "unregistered-handoffs.sqlite3"))
+    bridge = service.create_external_handoff_bridge(
+        store,
+        authenticate=lambda actor: True,
+        authorize=lambda actor, task: True,
+    )
+
+    with pytest.raises(ValueError, match="registered worker"):
+        bridge.submit(
+            _external_envelope(), authenticated_actor_id="external-service-actor"
+        )
+
+    assert queue.list_jobs() == []
+    assert store.get("external-service-correlation")["state"] == "authorized"

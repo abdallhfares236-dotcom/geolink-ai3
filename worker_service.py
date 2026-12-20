@@ -10,10 +10,14 @@ import os
 import signal
 import threading
 import time
-from typing import Any
+from typing import Any, Callable, Mapping
 
+from external_handoff_queue_bridge import ExternalHandoffQueueBridge
+from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from budget_ledger import BudgetLedger
+from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
@@ -61,6 +65,58 @@ class WorkerService:
     def request_stop(self) -> None:
         """Ask the service to stop after its current dispatch attempt."""
         self._stop_event.set()
+
+    def create_external_handoff_bridge(
+        self,
+        handoff_store: ExternalHandoffStore,
+        *,
+        authenticate: Callable[[str], bool],
+        authorize: Callable[[str, Any], bool],
+        task_type_routes: Mapping[str, str] | None = None,
+        max_attempts: int = 3,
+    ) -> ExternalHandoffQueueBridge:
+        """Bind authenticated external handoffs to this service's exact queue and worker registry.
+
+        When task_type_routes is omitted, an external task type must already be
+        registered verbatim. When supplied, every external type must have an
+        explicit mapping to a registered queue task type; unknown routes fail closed.
+        """
+        if not isinstance(handoff_store, ExternalHandoffStore):
+            raise TypeError("handoff_store must be an ExternalHandoffStore")
+        if not callable(authenticate) or not callable(authorize):
+            raise TypeError("authenticate and authorize must be callable")
+        if task_type_routes is not None:
+            if not isinstance(task_type_routes, Mapping):
+                raise TypeError("task_type_routes must be a mapping")
+            routes = dict(task_type_routes)
+            if any(
+                not isinstance(source, str) or not source.strip()
+                or not isinstance(target, str) or not target.strip()
+                for source, target in routes.items()
+            ):
+                raise ValueError("task type routes must map non-empty strings")
+        else:
+            routes = None
+
+        def resolve_registered_route(external_task_type: str) -> str:
+            if routes is None:
+                queue_task_type = external_task_type
+            else:
+                if external_task_type not in routes:
+                    raise ValueError("external task type has no explicitly configured route")
+                queue_task_type = routes[external_task_type]
+            if self.dispatcher.registry.for_task_type(queue_task_type) is None:
+                raise ValueError("external task type does not resolve to a registered worker")
+            return queue_task_type
+
+        return ExternalHandoffQueueBridge(
+            handoff_store,
+            self.dispatcher.queue,
+            authenticate=authenticate,
+            authorize=authorize,
+            route_task_type=resolve_registered_route,
+            max_attempts=max_attempts,
+        )
 
     def run_once(self) -> dict[str, Any]:
         """Process at most one supported job, or return idle."""
@@ -126,8 +182,19 @@ class WorkerService:
         return stats
 
 
-def build_default_service() -> WorkerService:
-    """Build a safe worker; paid providers require explicit opt-in."""
+def build_default_service(
+    *,
+    budget_ledger: BudgetLedger | None = None,
+    quote_resolver: Any | None = None,
+    settlement_resolver: Any | None = None,
+) -> WorkerService:
+    """Build a safe worker; paid providers require explicit opt-in.
+
+    Supplying all three budget dependencies enables governed paid execution.
+    The ledger must already contain the relevant project/run budgets, while the
+    resolver callbacks must be trusted application dependencies backed by
+    verified quote and billing sources. No price is inferred from task payloads.
+    """
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
@@ -155,6 +222,16 @@ def build_default_service() -> WorkerService:
             allow_paid_calls=True,
         )
 
+    # Validate the complete budget configuration before constructing gateways,
+    # opening SQLite databases, or creating any runtime resources.
+    budget_dependencies = (budget_ledger, quote_resolver, settlement_resolver)
+    if any(item is not None for item in budget_dependencies) and not all(
+        item is not None for item in budget_dependencies
+    ):
+        raise ValueError("budget_ledger, quote_resolver, and settlement_resolver must be supplied together")
+    if budget_ledger is not None and trusted_approval is None:
+        raise ValueError("budgeted paid execution requires trusted provider approval")
+
     # Ollama is a separate, explicit local provider. Its gateway rejects non-loopback
     # endpoints and never falls back to a paid/cloud provider when unavailable.
     if provider == "ollama":
@@ -169,16 +246,28 @@ def build_default_service() -> WorkerService:
     # gateway when the local adapter is selected.
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
+    # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = SQLiteTaskQueue(database_path)
     registry = WorkerRegistry()
+    provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
         allow_paid_calls=trusted_approval is not None,
         trusted_approval=trusted_approval,
+        provider_registry=provider_registry,
         provider_gateways=provider_gateways,
         usage_ledger=UsageLedger(usage_path),
     )
+    if budget_ledger is not None:
+        handler = create_budgeted_model_task_handler(
+            handler,
+            ledger=budget_ledger,
+            provider_registry=provider_registry,
+            trusted_approval=trusted_approval,
+            quote_resolver=quote_resolver,
+            settlement_resolver=settlement_resolver,
+        )
     registry.register(
         WorkerDefinition(
             worker_id=worker_id,
