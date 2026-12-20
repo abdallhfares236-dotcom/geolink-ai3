@@ -239,6 +239,19 @@ class PostgreSQLTaskQueue:
                    "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
             return self._decode(updated)
 
+    def get_by_task_id(self, task_id: str) -> dict[str, Any] | None:
+        """Find a queued model task by its validated nested TaskRequest identity."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
+            raise ValueError("task_id must be a non-empty string of at most 128 characters")
+        with self.engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_jobs
+                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
+                ORDER BY created_at DESC
+                LIMIT 1
+            """), {"task_id": task_id.strip()}).mappings().first()
+        return self._decode(row)
+
     def get_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
         """Look up a durable job by its stable idempotency key."""
         if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
