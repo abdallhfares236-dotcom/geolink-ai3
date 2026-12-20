@@ -99,6 +99,8 @@ def call_rest_api(
     """Read-only HTTPS GET to an exact allowlisted host, pinned to validated public DNS."""
     if not url or not isinstance(url, str):
         return {"ok": False, "error": "الرابط url مطلوب."}
+    if any(ord(char) < 32 or ord(char) == 127 for char in url):
+        return {"ok": False, "error": "رابط URL يحتوي على محارف تحكم غير مسموحة."}
     connection = None
     try:
         parsed = urlparse(url.strip())
@@ -112,7 +114,7 @@ def call_rest_api(
         ):
             return {"ok": False, "error": "يُسمح بروابط HTTPS صريحة فقط، دون بيانات اعتماد أو أجزاء URL."}
         try:
-            port = parsed.port or 443
+            port = parsed.port if parsed.port is not None else 443
         except ValueError:
             return {"ok": False, "error": "منفذ HTTPS غير صالح."}
         if port != 443:
@@ -133,11 +135,11 @@ def call_rest_api(
             pass
 
         for key, _value in parse_qsl(parsed.query, keep_blank_values=True):
-            if any(marker in key.lower() for marker in ("token", "secret", "password", "api_key", "apikey", "authorization", "signature")):
+            if any(marker in key.lower() for marker in ("token", "secret", "password", "api_key", "api-key", "apikey", "authorization", "signature")):
                 return {"ok": False, "error": "لا يسمح بتمرير بيانات اعتماد داخل query string."}
 
         decoded_path = unquote(parsed.path or "/")
-        if any(part in {".", ".."} for part in decoded_path.split("/")) or "\\" in decoded_path:
+        if any(part in {".", ".."} for part in decoded_path.split("/")) or "\\" in decoded_path or re.search(r"(?i)%2e|%2f|%5c", parsed.path):
             return {"ok": False, "error": "مسار URL يحتوي على مقاطع اجتياز غير مسموحة."}
 
         # Resolve once, reject every unsafe answer, and pin the socket to one
