@@ -86,3 +86,14 @@ For disaster recovery, copy encrypted backups off-host. A backup volume on the s
 - This does not provide high availability, multi-region failover, or exactly-once external side effects.
 - Workspace and some institutional memory stores remain local persistent volumes; do not horizontally scale the web app until those stores are migrated to shared storage.
 - No production database is migrated, no provider key is configured, and no external model is invoked by this starter stack.
+
+## Start automatically at host boot (systemd)
+
+After validating the stack and configuring `.env`, run the installer from the repository directory:
+
+```bash
+sudo bash scripts/install_systemd_service.sh
+systemctl status geolink-ai3.service
+```
+
+The installer validates Compose configuration before installing a systemd unit. The unit starts the stack after Docker and network-online, and Docker restart policies recover individual containers. The installer is not run by CI and does not provision a host.
