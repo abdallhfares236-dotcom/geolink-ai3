@@ -40,7 +40,7 @@ def grant_task_approval(
     if job is None:
         raise ValueError("task_id does not match a queued task")
     if job.get("status") != "queued" or job.get("task_type") != "ai.task":
-        raise ValueError("only unapproved queued ai.task jobs can receive approval")
+        raise ValueError("only queued, unapproved ai.task jobs can receive approval")
     payload = job.get("payload")
     request = payload.get("task_request") if isinstance(payload, dict) else None
     if not isinstance(request, dict) or request.get("task_id") != task_id:
