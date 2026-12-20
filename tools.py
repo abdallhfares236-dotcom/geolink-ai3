@@ -2,21 +2,17 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
-from urllib.error import HTTPError
-from urllib.request import Request, HTTPRedirectHandler, build_opener
+import http.client
 import ipaddress
+import re
 import socket
+import ssl
+from urllib.parse import parse_qsl, unquote, urlparse
 
 import pandas as pd
 from google import genai
 from google.genai import types
 from database_connection_registry import inspect_database_schema, list_database_connections, query_sql_database
-import http.client
-import ssl
-from urllib.parse import parse_qsl, unquote
-
-
 def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, Any]:
     """يقرأ ملف CSV أو JSON أو TXT أو صورة ويعيد ملخصاً أو مسار الصورة."""
     if not file_path or not isinstance(file_path, str):
