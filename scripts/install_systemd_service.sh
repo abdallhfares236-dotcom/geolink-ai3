@@ -24,7 +24,7 @@ command -v sudo >/dev/null || { echo "sudo is required to install the systemd un
   exit 2
 }
 docker compose version >/dev/null
-docker compose -f "$INSTALL_DIR/compose.yaml" config --quiet
+docker compose --project-directory "$INSTALL_DIR" -f "$INSTALL_DIR/compose.yaml" config --quiet
 [[ "$DOCKER_BIN" =~ ^/[A-Za-z0-9._/-]+$ ]] || {
   echo "Docker executable path contains unsupported characters." >&2
   exit 2
