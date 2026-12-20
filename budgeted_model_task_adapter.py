@@ -11,7 +11,7 @@ import re
 from typing import Any, Callable, Mapping
 
 from ai_task_protocol import validate_task_request
-from budget_ledger import BudgetLedger
+from budget_ledger_backend import BudgetLedgerBackend
 from model_task_adapter import ModelTaskExecutionError
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderPolicyError, ProviderRegistry
@@ -23,7 +23,7 @@ SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
 def create_budgeted_model_task_handler(
     handler: Callable[[dict[str, Any], Any], dict[str, Any]],
     *,
-    ledger: BudgetLedger,
+    ledger: BudgetLedgerBackend,
     provider_registry: ProviderRegistry,
     trusted_approval: TrustedProviderApproval,
     quote_resolver: QuoteResolver,
@@ -36,8 +36,11 @@ def create_budgeted_model_task_handler(
     """
     if not callable(handler):
         raise TypeError("handler must be callable")
-    if not isinstance(ledger, BudgetLedger):
-        raise TypeError("ledger must be a BudgetLedger")
+    required_ledger_methods = (
+        "configure_budget", "reserve", "settle", "release", "summary",
+    )
+    if any(not callable(getattr(ledger, name, None)) for name in required_ledger_methods):
+        raise TypeError("ledger must implement the durable budget ledger contract")
     if not isinstance(provider_registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
     if not isinstance(trusted_approval, TrustedProviderApproval):
