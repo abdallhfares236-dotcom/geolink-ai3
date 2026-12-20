@@ -117,6 +117,10 @@ jobs:
                       f"- Goals completed: {result.get('completed_goals', 0)}",
                       f"- Goals blocked: {result.get('blocked_goals', 0)}",
                       f"- Errors: {result.get('errors', 0)}",
+                      f"- Intake errors: {result.get('intake_errors', 0)}",
+                      f"- Planning errors: {result.get('planning_errors', 0)}",
+                      f"- Last error stage: {result.get('last_error_stage') or 'none'}",
+                      f"- Last error type: {result.get('last_error_type') or 'none'}",
                   ])
               except (OSError, ValueError, TypeError):
                   details = "Planner result was not valid JSON; inspect the failed step logs."
