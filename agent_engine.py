@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from google.genai import types
 
 from agent_evaluation import AgentEvaluationLedger
-from evidence_verifier import verify_github_actions_run
+from evidence_verifier import verify_github_actions_run_identity
 from governance import GovernanceManager
 from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
@@ -88,12 +88,12 @@ class GeoLinkAgentEngine:
                 "reason": "unsupported_workflow",
                 "agent_id": str(agent_id),
             }
-        verification = verify_github_actions_run(
+        verification = verify_github_actions_run_identity(
             run,
             expected_repository=expected_repository,
             expected_commit_sha=expected_commit_sha,
         )
-        if not verification["verified"]:
+        if not verification["identity_verified"]:
             return {
                 "recorded": False,
                 "verified": False,
@@ -103,7 +103,7 @@ class GeoLinkAgentEngine:
         record = self.evaluation_ledger.record(
             agent_id=agent_id,
             source="integration_test",
-            passed=True,
+            passed=verification["passed"],
             verified=True,
             evidence_ref=verification["evidence_url"],
             record_id=(
@@ -114,6 +114,8 @@ class GeoLinkAgentEngine:
         return {
             "recorded": True,
             "verified": True,
+            "passed": verification["passed"],
+            "run_outcome": verification["reason"],
             "record_id": record.record_id,
             "agent_id": record.agent_id,
             "evidence_ref": record.evidence_ref,
