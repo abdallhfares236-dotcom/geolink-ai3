@@ -136,11 +136,11 @@ def call_rest_api(
             pass
 
         for key, _value in parse_qsl(parsed.query, keep_blank_values=True):
-            if any(marker in key.lower() for marker in ("token", "secret", "password", "api_key", "api-key", "apikey", "authorization", "signature")):
+            if any(marker in key.lower() for marker in ("token", "secret", "password", "api_key", "api-key", "apikey", "authorization", "auth", "signature", "access_key", "access-key")):
                 return {"ok": False, "error": "لا يسمح بتمرير بيانات اعتماد داخل query string."}
 
         decoded_path = unquote(parsed.path or "/")
-        if any(part in {".", ".."} for part in decoded_path.split("/")) or "\\" in decoded_path or re.search(r"(?i)%2e|%2f|%5c", parsed.path):
+        if any(part in {".", ".."} for part in decoded_path.split("/")) or "\\" in decoded_path or re.search(r"(?i)%2e|%2f|%5c|%0d|%0a", parsed.path):
             return {"ok": False, "error": "مسار URL يحتوي على مقاطع اجتياز غير مسموحة."}
 
         # Resolve once, reject every unsafe answer, and pin the socket to one
