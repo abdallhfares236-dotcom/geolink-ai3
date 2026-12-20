@@ -14,6 +14,7 @@ from typing import Any
 
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from task_queue import SQLiteTaskQueue
@@ -158,7 +159,7 @@ def build_default_service() -> WorkerService:
     # endpoints and never falls back to a paid/cloud provider when unavailable.
     if provider == "ollama":
         gateway: Any = OllamaGateway()
-    elif provider in {"mock", "local", "offline"} or provider in ModelGateway.PROVIDER_DEFAULTS:
+    elif ProviderRegistry().get(provider) is not None:
         gateway = ModelGateway()
     else:
         raise ValueError("GEOLINK_WORKER_PROVIDER is not a supported provider")
