@@ -202,6 +202,25 @@ class DatabaseConnectionRegistry:
             query={"mode": "ro", "uri": "true"},
         )
 
+    def list_connections(self) -> list[dict[str, str]]:
+        """Return safe metadata for configured IDs; never return URLs, hosts, or credentials."""
+        items: list[dict[str, str]] = []
+        for connection_id, binding in sorted(self._bindings().items()):
+            raw_url = str(self.environ.get(binding.url_env, "")).strip()
+            if not raw_url:
+                continue
+            try:
+                dialect = make_url(raw_url).get_backend_name()
+            except Exception:
+                continue
+            if dialect in {"postgresql", "sqlite"}:
+                items.append({
+                    "connection_id": connection_id,
+                    "dialect": dialect,
+                    "access": "read_only",
+                })
+        return items
+
     def resolve_url(self, connection_id: str) -> URL:
         clean_id = self._validate_connection_id(connection_id)
         binding = self._bindings().get(clean_id)
@@ -250,6 +269,14 @@ def _validate_read_query(sql_query: str) -> str:
         raise DatabaseConnectionDenied("SQL query contains a prohibited operation")
     return clean
 
+
+
+def list_database_connections() -> dict[str, Any]:
+    """List server-configured database connection IDs without revealing URLs or hosts."""
+    try:
+        return {"ok": True, "connections": DatabaseConnectionRegistry().list_connections()}
+    except Exception as exc:
+        return {"ok": False, "error": f"database connection listing denied or failed ({type(exc).__name__})"}
 
 def inspect_database_schema(connection_id: str) -> dict[str, Any]:
     """Inspect an explicitly registered database by opaque connection ID only."""
