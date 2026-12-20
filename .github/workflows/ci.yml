@@ -3,6 +3,7 @@ name: GeoLink AI - Baseline CI
 on:
   push:
     branches:
+      - main
       - recovery/phase-0-1-baseline
       - feature/economic-intelligence-engine
       - feature/institutional-continuity-system
