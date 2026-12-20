@@ -16,6 +16,7 @@ from sqlalchemy.engine import Engine
 from provider_approval import TrustedProviderApproval
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
+_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _MAX_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -41,7 +42,7 @@ class PostgreSQLProviderApprovalStore:
         with self.engine.begin() as connection:
             connection.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_provider_approvals (
-                    task_id VARCHAR(120) PRIMARY KEY,
+                    task_id VARCHAR(128) PRIMARY KEY,
                     approval_id VARCHAR(120) NOT NULL UNIQUE,
                     approved_by VARCHAR(120) NOT NULL,
                     allowed_providers_json TEXT NOT NULL,
@@ -60,6 +61,10 @@ class PostgreSQLProviderApprovalStore:
             connection.execute(text("""
                 ALTER TABLE geolink_provider_approvals
                 ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
+            """))
+            connection.execute(text("""
+                ALTER TABLE geolink_provider_approvals
+                ALTER COLUMN task_id TYPE VARCHAR(128)
             """))
             connection.execute(text("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
@@ -99,7 +104,8 @@ class PostgreSQLProviderApprovalStore:
     ) -> dict[str, Any]:
         """Create an approval after the caller has authenticated an administrator."""
         approval_id = self._identifier(approval_id, "approval_id")
-        task_id = self._identifier(task_id, "task_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a valid identifier of at most 128 characters")
         approved_by = self._identifier(approved_by, "approved_by")
         providers = self._allowlist(allowed_providers, _PROVIDER, "allowed_providers")
         models = self._allowlist(allowed_models, _MODEL, "allowed_models")
@@ -229,7 +235,8 @@ class PostgreSQLProviderApprovalStore:
         return self._decode(row)
 
     def get_for_task(self, task_id: str) -> dict[str, Any] | None:
-        task_id = self._identifier(task_id, "task_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a valid identifier of at most 128 characters")
         with self.engine.begin() as connection:
             row = connection.execute(text("""
                 SELECT * FROM geolink_provider_approvals WHERE task_id=:task
