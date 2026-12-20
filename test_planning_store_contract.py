@@ -25,6 +25,9 @@ class CompleteStore:
     def record_plan_jobs(self, **kwargs):
         return None
 
+    def record_plan_dispatch(self, **kwargs):
+        return None
+
     def update_plan_status(self, **kwargs):
         return None
 

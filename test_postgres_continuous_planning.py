@@ -199,3 +199,133 @@ def test_postgres_state_store_satisfies_the_expanded_planning_contract(postgres_
     _, store, _ = postgres_runtime
     assert isinstance(store, PlanningStore)
     assert require_planning_store(store) is store
+
+
+def test_postgres_planner_publishes_dispatch_to_transactional_outbox(postgres_runtime):
+    queue, store, planner = postgres_runtime
+    state = planner.create_goal(
+        "goal_outbox", "Dispatch through durable metadata", "core_team", _builder
+    )
+    assert state["status"] == "queued"
+    events = store.list_events("goal_outbox")
+    dispatch_events = [event for event in events if event["event_type"] == "plan_dispatch_recorded"]
+    assert len(dispatch_events) == 1
+    outbox = store.claim_outbox(owner_id="planner-outbox-check", limit=10)
+    dispatch = [item for item in outbox if item["aggregate_id"] == "goal_outbox"]
+    assert len(dispatch) == 1
+    assert dispatch[0]["event_id"] == dispatch_events[0]["event_id"]
+    assert dispatch[0]["payload_json"]["status"] == "queued"
+    assert len(queue.list_jobs()) == 1
+
+
+def test_postgres_planner_recovers_queue_enqueue_when_metadata_commit_rolls_back(
+    postgres_runtime, monkeypatch,
+):
+    queue, store, planner = postgres_runtime
+    original = PostgreSQLInstitutionalStateStore._insert_outbox
+
+    def fail_once(*args, **kwargs):
+        monkeypatch.setattr(
+            PostgreSQLInstitutionalStateStore, "_insert_outbox",
+            staticmethod(original),
+        )
+        raise RuntimeError("simulated outbox outage")
+
+    monkeypatch.setattr(
+        PostgreSQLInstitutionalStateStore, "_insert_outbox", staticmethod(fail_once)
+    )
+    with pytest.raises(RuntimeError, match="simulated outbox outage"):
+        planner.create_goal(
+            "goal_recovery", "Recover idempotently after metadata rollback",
+            "core_team", _builder,
+        )
+
+    # The queue write happened before the metadata transaction and survives it.
+    assert len(queue.list_jobs()) == 1
+    assert store.get_plan_jobs("goal_recovery", 1) == []
+    assert store.get_goal("goal_recovery")["status"] == "pending"
+    assert store.claim_outbox(owner_id="dispatcher", limit=10) == []
+
+    # A retry reuses the deterministic queue idempotency key, then commits metadata.
+    state = planner.dispatch_ready("goal_recovery")
+    assert state["status"] == "queued"
+    assert len(queue.list_jobs()) == 1
+    assert len(store.get_plan_jobs("goal_recovery", 1)) == 1
+    assert store.get_goal("goal_recovery")["status"] == "queued"
+    claimed = store.claim_outbox(owner_id="dispatcher", limit=10)
+    assert len(claimed) == 1
+    assert claimed[0]["payload_json"]["goal_id"] == "goal_recovery"
+
+def test_postgres_dispatch_rejects_stale_scheduler_generation_without_partial_writes(
+    postgres_runtime,
+):
+    _, store, _ = postgres_runtime
+    store.create_goal(
+        goal_id="goal_fenced_dispatch",
+        objective="Verify dispatch fencing is transactionally enforced",
+        team_id="core_team",
+        run_id="goal_fenced_dispatch-r1",
+        plan={
+            "team_id": "core_team",
+            "run_id": "goal_fenced_dispatch-r1",
+            "steps": [{"step_id": "step_a"}],
+        },
+        event_id="goal-fenced-dispatch-created",
+    )
+
+    old = store.acquire_scheduler_lease(
+        scheduler_name="dispatch-fencing-test",
+        owner_id="old-planner",
+        lease_seconds=1,
+    )
+    assert old is not None
+    time.sleep(1.1)
+    current = store.acquire_scheduler_lease(
+        scheduler_name="dispatch-fencing-test",
+        owner_id="current-planner",
+        lease_seconds=30,
+    )
+    assert current is not None
+    assert current["fencing_generation"] == old["fencing_generation"] + 1
+
+    with pytest.raises(InstitutionalStateConflict, match="lease is missing or stale"):
+        store.record_plan_dispatch(
+            goal_id="goal_fenced_dispatch",
+            revision=1,
+            jobs=[{"step_id": "step_a", "job_id": "stale-job"}],
+            status="queued",
+            event_id="stale-dispatch-event",
+            details={"status": "queued"},
+            scheduler_name="dispatch-fencing-test",
+            scheduler_owner_id="old-planner",
+            fencing_generation=old["fencing_generation"],
+        )
+
+    # The rejected stale write must leave no step mapping, event, or outbox row.
+    assert store.get_plan_jobs("goal_fenced_dispatch", 1) == []
+    assert [event["event_type"] for event in store.list_events("goal_fenced_dispatch")] == [
+        "goal_created"
+    ]
+    assert store.claim_outbox(owner_id="outbox-inspector", limit=10) == []
+
+    # The current fenced owner can publish the same dispatch atomically.
+    store.record_plan_dispatch(
+        goal_id="goal_fenced_dispatch",
+        revision=1,
+        jobs=[{"step_id": "step_a", "job_id": "current-job"}],
+        status="queued",
+        event_id="current-dispatch-event",
+        details={"status": "queued"},
+        scheduler_name="dispatch-fencing-test",
+        scheduler_owner_id="current-planner",
+        fencing_generation=current["fencing_generation"],
+    )
+    assert store.get_plan_jobs("goal_fenced_dispatch", 1) == [
+        {"step_id": "step_a", "job_id": "current-job"}
+    ]
+    assert [event["event_type"] for event in store.list_events("goal_fenced_dispatch")].count(
+        "plan_dispatch_recorded"
+    ) == 1
+    claimed = store.claim_outbox(owner_id="outbox-inspector", limit=10)
+    assert len(claimed) == 1
+    assert claimed[0]["event_id"] == "current-dispatch-event"
