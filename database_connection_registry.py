@@ -166,10 +166,10 @@ class DatabaseConnectionRegistry:
         # Pin the driver connection to one address returned by the validated DNS
         # lookup while preserving the hostname for TLS certificate verification.
         query = dict(url.query)
-        sslmode = str(query.get("sslmode", "require")).lower()
-        if sslmode not in {"require", "verify-ca", "verify-full"}:
-            raise DatabaseConnectionDenied("PostgreSQL TLS cannot be disabled for registered remote connections")
-        query["sslmode"] = sslmode
+        sslmode = str(query.get("sslmode", "verify-full")).lower()
+        if sslmode != "verify-full":
+            raise DatabaseConnectionDenied("PostgreSQL connections require TLS certificate and hostname verification")
+        query["sslmode"] = "verify-full"
         query["hostaddr"] = str(parsed_addresses[0])
         query["connect_timeout"] = "5"
         query["options"] = "-c statement_timeout=5000"
