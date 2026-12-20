@@ -109,6 +109,9 @@ def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> N
             )
         assert store.resolve_for_task(SimpleNamespace(task_id=expired_task)) is None
         assert store.get_for_task(expired_task)["status"] == "expired"
+        unusable = set(store.list_unusable_task_ids())
+        assert expired_task in unusable
+        assert revoked_task_id in unusable
     finally:
         store.close()
         with admin.begin() as connection:
