@@ -11,7 +11,7 @@ import socket
 import pandas as pd
 from google import genai
 from google.genai import types
-from database_connection_registry import inspect_database_schema, query_sql_database
+from database_connection_registry import inspect_database_schema, list_database_connections, query_sql_database
 
 
 def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, Any]:
@@ -230,6 +230,7 @@ def generate_image_file(
 
 
 CONNECTOR_TOOLS = [
+    list_database_connections,
     inspect_database_schema,
     query_sql_database,
     read_tabular_or_json_file,
