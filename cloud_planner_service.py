@@ -1,0 +1,449 @@
+"""PostgreSQL-backed continuous planner process for long-running cloud goals.
+
+The planner schedules validated task envelopes. Worker processes apply their own
+provider policy (mock by default). Optional plan generation uses only an explicitly
+allowed OpenRouter free model; paid planning inference is never enabled here.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import socket
+from typing import Any
+
+from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
+from ai_task_protocol import TaskRequest
+from continuous_planning import ContinuousPlanningEngine, PlanningError
+from agent_protocol import AgentMessage
+
+# The deterministic planner has no gateway dependency. A free-model gateway can be
+# injected when the provider-neutral agent gateway package is installed.
+OPENROUTER_FREE_PREFIX = "openrouter/"
+try:
+    from agent_gateway_factory import create_agent_gateway
+except ImportError:  # pragma: no cover - exercised by deterministic deployments
+    create_agent_gateway = None
+from planning_service import PlanningService
+from postgres_task_queue import PostgreSQLTaskQueue
+from worker_runtime import WorkerDefinition, WorkerRegistry
+
+
+PLANNER_WORKER_ID = "cloud_model_worker"
+PLANNER_TEAM_ID = "cloud_team"
+
+
+def decompose_goal(objective: str) -> list[str]:
+    """Create a bounded dependency-ordered baseline plan without paid inference."""
+    if not isinstance(objective, str) or not objective.strip() or len(objective.strip()) > 2000:
+        raise ValueError("objective must be 1-2000 characters")
+    lines = []
+    for line in objective.splitlines():
+        item = line.strip().lstrip("-*• ").strip()
+        if len(item) > 2 and item[0].isdigit() and item[1] in {".", ")"}:
+            item = item[2:].strip()
+        if item:
+            lines.append(item)
+    if 2 <= len(lines) <= 20:
+        return [item[:1000] for item in lines]
+    target = objective.strip()
+    return [
+        f"Analyze the goal, gather required context, and define acceptance criteria: {target}"[:1000],
+        f"Execute the core work required to achieve the goal: {target}"[:1000],
+        f"Verify deliverables, test outcomes, and record remaining blockers: {target}"[:1000],
+    ]
+
+
+def _normalize_model_plan(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or set(payload) != {"steps"}:
+        raise ValueError("planner output schema is invalid")
+    raw_steps = payload["steps"]
+    if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= 20:
+        raise ValueError("planner must return 1-20 steps")
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw_steps:
+        if not isinstance(item, dict) or set(item) != {"id", "objective", "depends_on"}:
+            raise ValueError("planner step schema is invalid")
+        step_id = item["id"]
+        objective = item["objective"]
+        dependencies = item["depends_on"]
+        if (not isinstance(step_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", step_id)
+                or step_id in seen):
+            raise ValueError("planner step ID is invalid or duplicated")
+        if not isinstance(objective, str) or not objective.strip() or len(objective.strip()) > 1000:
+            raise ValueError("planner step objective is invalid")
+        if (not isinstance(dependencies, list) or len(dependencies) > 20
+                or any(not isinstance(dep, str) or dep not in seen for dep in dependencies)
+                or len(set(dependencies)) != len(dependencies)):
+            raise ValueError("planner dependencies must reference earlier steps only")
+        normalized.append({
+            "id": step_id, "objective": objective.strip(),
+            "depends_on": list(dependencies),
+        })
+        seen.add(step_id)
+    return normalized
+
+
+def select_goal_plan(
+    objective: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    gateway_factory: Any | None = None,
+) -> tuple[list[str] | list[dict[str, Any]], str]:
+    """Use only an explicitly configured free model; otherwise use deterministic planning."""
+    env = os.environ if environ is None else environ
+    fallback = decompose_goal(objective)
+    selection = str(env.get("GEOLINK_PLANNER_MODEL", "")).strip()
+    if not selection.startswith(OPENROUTER_FREE_PREFIX) or not selection.endswith(":free"):
+        return fallback, "deterministic"
+    factory = gateway_factory or create_agent_gateway
+    prompt = (
+        "Create a dependency-aware work plan for the goal below. Return JSON only, "
+        "with exactly this schema: {\"steps\":[{\"id\":\"analyze\","
+        "\"objective\":\"...\",\"depends_on\":[]}]}. "
+        "Use 2-8 concise steps, IDs matching [a-z][a-z0-9_-]{0,39}, and list only "
+        "dependencies on earlier step IDs. Do not assign workers, choose providers, "
+        "request secrets, or propose external side effects.\nGOAL:\n" + objective
+    )
+    try:
+        gateway = factory(selection, environ=env)
+        turn = gateway.generate_agent_step(
+            [
+                AgentMessage(role="system", content="You are a cautious project planner. Output strict JSON only."),
+                AgentMessage(role="user", content=prompt),
+            ],
+            tools=(),
+            mode="تخطيط ومهام طويلة",
+        )
+        if getattr(turn, "tool_calls", ()):
+            raise ValueError("planner must not return tool calls")
+        content = str(getattr(turn, "content", "")).strip()
+        if content.startswith("```"):
+            content = content.split("\n", 1)[-1]
+            if content.endswith("```"):
+                content = content[:-3].strip()
+            if content.lower().startswith("json"):
+                content = content[4:].strip()
+        steps = _normalize_model_plan(json.loads(content))
+        # Validate the encoded payload size before accepting the remote plan.
+        encode_goal("planner-validation", objective, steps, planner_strategy="openrouter_free")
+        return steps, "openrouter_free"
+    except Exception:
+        # No paid fallback: invalid/unavailable free planning falls back locally.
+        return fallback, "deterministic_fallback"
+
+
+def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
+                planner_strategy: str = "explicit") -> str:
+    if not isinstance(goal_id, str) or not goal_id.strip():
+        raise ValueError("goal_id is required")
+    if not isinstance(objective, str) or not objective.strip() or len(objective) > 2000:
+        raise ValueError("objective must be 1-2000 characters")
+    if steps is None:
+        steps = decompose_goal(objective)
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+        raise ValueError("steps must contain 1-20 items")
+    if planner_strategy not in {"explicit", "deterministic", "deterministic_fallback", "openrouter_free"}:
+        raise ValueError("planner strategy is invalid")
+    normalized: list[Any] = []
+    if all(isinstance(step, str) for step in steps):
+        for step in steps:
+            if not step.strip() or len(step.strip()) > 1000:
+                raise ValueError("each step must contain 1-1000 characters")
+            normalized.append(step.strip())
+    elif all(isinstance(step, dict) for step in steps):
+        seen: set[str] = set()
+        for step in steps:
+            if set(step) != {"id", "objective", "depends_on"}:
+                raise ValueError("DAG step schema is invalid")
+            step_id, step_objective, dependencies = step["id"], step["objective"], step["depends_on"]
+            if (not isinstance(step_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", step_id)
+                    or step_id in seen):
+                raise ValueError("DAG step ID is invalid or duplicated")
+            if not isinstance(step_objective, str) or not step_objective.strip() or len(step_objective.strip()) > 1000:
+                raise ValueError("DAG step objective is invalid")
+            if (not isinstance(dependencies, list) or any(not isinstance(dep, str) or dep not in seen for dep in dependencies)
+                    or len(set(dependencies)) != len(dependencies)):
+                raise ValueError("DAG dependencies must reference earlier steps")
+            normalized.append({"id": step_id, "objective": step_objective.strip(),
+                               "depends_on": list(dependencies)})
+            seen.add(step_id)
+    else:
+        raise ValueError("steps must be uniformly strings or DAG step objects")
+    encoded = json.dumps(
+        {"goal_id": goal_id, "objective": objective.strip(), "steps": normalized,
+         "planner_strategy": planner_strategy},
+        ensure_ascii=False, separators=(",", ":"), sort_keys=True,
+    )
+    if len(encoded) > 3900:
+        raise ValueError("encoded goal exceeds the planning engine objective limit")
+    return encoded
+
+
+def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[TeamPlanStep, ...]:
+    """Build a bounded sequential DAG; the planner never trusts model-generated routes."""
+    try:
+        data = json.loads(encoded_objective)
+    except (TypeError, json.JSONDecodeError):
+        raise ValueError("persisted cloud goal payload is invalid") from None
+    if not isinstance(data, dict) or set(data) not in ({"goal_id", "objective", "steps"}, {"goal_id", "objective", "steps", "planner_strategy"}):
+        raise ValueError("persisted cloud goal payload has an invalid schema")
+    goal_id = data["goal_id"]
+    steps = data["steps"]
+    if not isinstance(goal_id, str) or not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+        raise ValueError("persisted cloud goal payload is invalid")
+    if context.get("previous_steps") and context.get("replan_reason"):
+        previous_steps = context["previous_steps"]
+        if not isinstance(previous_steps, list) or not 1 <= len(previous_steps) <= 20:
+            raise ValueError("previous plan snapshot is invalid")
+        revised: list[TeamPlanStep] = []
+        revision = context.get("revision", 1)
+        reason = str(context.get("replan_reason", "blocked work"))[:300]
+        for previous in previous_steps:
+            if not isinstance(previous, dict):
+                raise ValueError("previous plan step is invalid")
+            step_id = previous.get("step_id")
+            worker_id = previous.get("worker_id")
+            task_type = previous.get("task_type")
+            depends_on = previous.get("depends_on")
+            payload = previous.get("payload")
+            status = previous.get("status")
+            if (not isinstance(step_id, str) or not isinstance(worker_id, str)
+                    or not isinstance(task_type, str) or not isinstance(depends_on, list)
+                    or not isinstance(payload, dict) or not isinstance(payload.get("task_request"), dict)):
+                raise ValueError("previous plan step is incomplete")
+            preserved_payload = json.loads(json.dumps(payload, ensure_ascii=False))
+            if status in {"failed", "missing", "blocked"}:
+                request = preserved_payload["task_request"]
+                old_task_id = request.get("task_id")
+                new_task_id = f"{goal_id}-r{revision}-{step_id}"
+                if len(new_task_id) > 120:
+                    raise ValueError("replanned task ID exceeds the queue limit")
+                original = str(request.get("objective") or "")[:1000]
+                request["task_id"] = new_task_id
+                request["idempotency_key"] = new_task_id
+                request["objective"] = f"Resolve the prior blocker ({reason}) and complete: {original}"[:4000]
+                metadata = request.get("metadata") if isinstance(request.get("metadata"), dict) else {}
+                metadata.update({"plan_revision": revision, "replanned_from_task_id": old_task_id,
+                                 "replan_reason": reason})
+                request["metadata"] = metadata
+            revised.append(TeamPlanStep(
+                step_id=step_id, worker_id=worker_id, task_type=task_type,
+                payload=preserved_payload, depends_on=tuple(depends_on),
+            ))
+        return tuple(revised)
+
+    result: list[TeamPlanStep] = []
+    previous_step_id: str | None = None
+    seen_step_ids: set[str] = set()
+    planner_strategy = data.get("planner_strategy", "legacy")
+    for index, item in enumerate(steps, start=1):
+        if isinstance(item, str):
+            step_id = f"step_{index:02d}"
+            objective = item
+            dependencies = (previous_step_id,) if previous_step_id else ()
+        elif isinstance(item, dict) and set(item) == {"id", "objective", "depends_on"}:
+            step_id = item["id"]
+            objective = item["objective"]
+            dependencies = tuple(item["depends_on"])
+            if any(not isinstance(dep, str) or dep not in seen_step_ids for dep in dependencies):
+                raise ValueError("DAG dependencies must reference earlier steps")
+        else:
+            raise ValueError("persisted goal step is invalid")
+        if (not isinstance(step_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", step_id)
+                or step_id in seen_step_ids or not isinstance(objective, str) or not objective.strip()):
+            raise ValueError("persisted goal step ID or objective is invalid")
+        task_id = f"{goal_id}-step-{index:02d}" if isinstance(item, str) else f"{goal_id}-step-{step_id}"
+        request = TaskRequest(
+            task_id=task_id,
+            task_type="ai.task",
+            objective=objective,
+            preferred_provider=None,
+            idempotency_key=task_id,
+            metadata={
+                "source": "cloud_continuous_planner",
+                "goal_id": goal_id,
+                "step_id": step_id,
+                "step_index": index,
+                "planner_strategy": planner_strategy,
+            },
+        )
+        result.append(TeamPlanStep(
+            step_id=step_id,
+            worker_id=PLANNER_WORKER_ID,
+            task_type="ai.task",
+            payload={"task_request": request.to_dict()},
+            depends_on=dependencies,
+        ))
+        previous_step_id = step_id
+        seen_step_ids.add(step_id)
+    return tuple(result)
+
+
+def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
+                          builder=build_goal_steps, limit: int = 10,
+                          worker_id: str | None = None, environ: Mapping[str, str] | None = None,
+                          gateway_factory: Any | None = None) -> dict[str, int]:
+    """Consume durable chat goal requests and persist idempotent multi-step plans."""
+    if not callable(getattr(queue, "claim_next", None)) or not callable(getattr(queue, "complete", None)) or not callable(getattr(queue, "fail", None)):
+        raise TypeError("goal intake requires a lease-based durable queue")
+    if not callable(builder) or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("builder and bounded request limit are required")
+    owner = worker_id or ("cloud-planner-intake-" + socket.gethostname())
+    claimed = created = failed = 0
+    for _ in range(limit):
+        job = queue.claim_next(owner, lease_seconds=90, task_types=("planner.goal.request",))
+        if job is None:
+            break
+        claimed += 1
+        token = job.get("lease_token")
+        try:
+            payload = job.get("payload")
+            if not isinstance(payload, dict):
+                raise ValueError("goal request payload is invalid")
+            goal_id = payload.get("goal_id")
+            objective = payload.get("objective")
+            if (not isinstance(goal_id, str) or not goal_id.strip()
+                    or not isinstance(objective, str) or not objective.strip()
+                    or len(objective) > 2000):
+                raise ValueError("goal request fields are invalid")
+
+            # A bounded recent-goals listing is not an identity lookup: an older goal
+            # may have been committed before a crash but no longer appear in that page.
+            # Read by the durable primary key so replay recovery remains correct at scale.
+            try:
+                result = engine.get_goal(goal_id)
+            except PlanningError as exc:
+                if str(exc) != "goal was not found":
+                    raise
+                result = None
+
+            if result is not None:
+                # The planning engine persists the encoded planner envelope as its
+                # objective field. Compare the original user objective and goal ID
+                # inside that envelope; comparing the raw field to the chat text
+                # incorrectly rejects every replay after a crash before queue ack.
+                persisted = result.get("objective")
+                try:
+                    persisted_data = json.loads(persisted)
+                except (TypeError, json.JSONDecodeError):
+                    raise ValueError("persisted goal cannot be validated for replay") from None
+                if (not isinstance(persisted_data, dict)
+                        or persisted_data.get("goal_id") != goal_id
+                        or persisted_data.get("objective") != objective.strip()):
+                    raise ValueError("goal ID already belongs to a different objective")
+            else:
+                steps, strategy = select_goal_plan(objective, environ=environ, gateway_factory=gateway_factory)
+                encoded = encode_goal(goal_id, objective, steps, planner_strategy=strategy)
+                result = engine.create_goal(goal_id, encoded, PLANNER_TEAM_ID, builder)
+            queue.complete(job["id"], owner, {
+                "goal_id": goal_id, "status": result.get("status", "accepted"),
+                "plan_revision": result.get("revision"), "step_count": len(result.get("steps", [])),
+            }, lease_token=token)
+            created += 1
+        except Exception as exc:
+            failed += 1
+            try:
+                queue.fail(
+                    job["id"], owner, f"goal request failed: {type(exc).__name__}",
+                    retry_delay_seconds=5, retryable=not isinstance(exc, (ValueError, TypeError)),
+                    lease_token=token,
+                )
+            except Exception:
+                pass
+    return {"claimed": claimed, "created": created, "failed": failed}
+
+
+def process_goal_intake_or_raise(queue: Any, engine: ContinuousPlanningEngine, *,
+                                builder=build_goal_steps, limit: int = 1) -> dict[str, int]:
+    """Surface failed intake leases to the planner health result and process exit code."""
+    result = process_goal_requests(queue, engine, builder=builder, limit=limit)
+    if result.get("failed", 0):
+        raise RuntimeError(f"{result['failed']} durable goal request(s) failed intake")
+    return result
+
+
+def build_runtime(database_url: str | None = None):
+    url = (database_url or os.getenv("GEOLINK_DATABASE_URL", "")).strip()
+    if not url:
+        raise ValueError("GEOLINK_DATABASE_URL is required for the cloud planner")
+    queue = PostgreSQLTaskQueue(url)
+    workers = WorkerRegistry()
+    # The planner needs the trusted route definition, not a second execution handler.
+    workers.register(
+        WorkerDefinition(
+            PLANNER_WORKER_ID, "GeoLink cloud model worker", "general",
+            ("ai.task",), capabilities=("durable-background-task",), model_provider="mock",
+        ),
+        lambda payload, context: {"scheduled": True},
+    )
+    manager = AgentTeamManager(workers, queue)
+    manager.register_team(TeamDefinition(
+        PLANNER_TEAM_ID, "GeoLink cloud task team", (PLANNER_WORKER_ID,),
+        "Validated sequential task plans dispatched to the shared PostgreSQL queue.",
+    ))
+    owner = "planner-" + socket.gethostname()
+    engine = ContinuousPlanningEngine(
+        manager, database_url=url, planner_owner_id=owner,
+        planner_lease_name="geolink-cloud-continuous-planner",
+        planner_lease_seconds=30,
+    )
+    return queue, engine
+
+
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="GeoLink PostgreSQL continuous planner")
+    sub = parser.add_subparsers(dest="command", required=True)
+    create = sub.add_parser("create-goal", help="Persist and dispatch a multi-step background goal")
+    create.add_argument("--goal-id", required=True)
+    create.add_argument("--objective", required=True)
+    create.add_argument("--step", action="append", dest="steps",
+                        help="Repeat once per ordered execution step (1-20).")
+    status = sub.add_parser("status", help="List persisted cloud planning goals")
+    status.add_argument("--include-completed", action="store_true")
+    run = sub.add_parser("run", help="Run the continuous planner loop")
+    run.add_argument("--max-cycles", type=int, default=None)
+    args = parser.parse_args(argv)
+
+    queue, engine = build_runtime()
+    try:
+        if args.command == "create-goal":
+            steps = args.steps or decompose_goal(args.objective)
+            encoded = encode_goal(args.goal_id, args.objective, steps)
+            result = engine.create_goal(args.goal_id, encoded, PLANNER_TEAM_ID, build_goal_steps)
+            _print_json(result)
+            return 0
+        if args.command == "status":
+            _print_json(engine.list_goals(include_completed=args.include_completed))
+            return 0
+
+        interval = float(os.getenv("GEOLINK_PLANNER_INTERVAL_SECONDS", "5"))
+        service = PlanningService(
+            engine, build_goal_steps, interval_seconds=interval,
+            before_cycle=lambda: process_goal_intake_or_raise(
+                queue, engine, builder=build_goal_steps, limit=1,
+            ),
+        )
+        def stop_service(_signum: int, _frame: Any) -> None:
+            service.request_stop()
+        signal.signal(signal.SIGTERM, stop_service)
+        signal.signal(signal.SIGINT, stop_service)
+        try:
+            outcome = service.run_forever(max_cycles=args.max_cycles)
+            _print_json(outcome)
+        finally:
+            service.close()
+        return 1 if int(outcome.get("errors", 0)) > 0 else 0
+    finally:
+        queue.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
