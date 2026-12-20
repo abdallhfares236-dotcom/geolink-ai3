@@ -80,7 +80,7 @@ def test_postgresql_connection_always_rejects_loopback_link_local_and_special_ad
 def test_model_cannot_supply_a_raw_database_url_or_unregistered_connection_id():
     env, ip = _postgres_env()
     registry = DatabaseConnectionRegistry(env, dns_resolver=_dns(ip))
-    with pytest.raises(DatabaseConnectionDenied, match="not registered"):
+    with pytest.raises(DatabaseConnectionDenied, match="connection_id is invalid"):
         registry.resolve_url("postgresql://user:password@db.example.test/db")
     with pytest.raises(DatabaseConnectionDenied, match="not registered"):
         registry.resolve_url("unregistered")
@@ -90,7 +90,7 @@ def test_registry_rejects_direct_url_fields_and_malformed_configuration():
     env, ip = _postgres_env()
     config = {"analytics": {"url": env["GEOLINK_TEST_ANALYTICS_URL"]}}
     env["GEOLINK_DATABASE_CONNECTIONS_JSON"] = json.dumps(config)
-    with pytest.raises(DatabaseConnectionDenied, match="environment variable"):
+    with pytest.raises(DatabaseConnectionDenied, match="invalid schema"):
         DatabaseConnectionRegistry(env, dns_resolver=_dns(ip)).resolve_url("analytics")
 
 
