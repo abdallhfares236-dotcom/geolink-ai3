@@ -9,95 +9,9 @@ import ipaddress
 import socket
 
 import pandas as pd
-from sqlalchemy import create_engine, inspect, text
 from google import genai
 from google.genai import types
-
-
-def inspect_database_schema(db_url: str) -> Dict[str, Any]:
-    """يفحص جداول قاعدة البيانات وأعمدتها عبر رابط اتصال SQLAlchemy دون تعديل البيانات."""
-    if not db_url or not isinstance(db_url, str):
-        return {"ok": False, "error": "رابط الاتصال بقاعدة البيانات db_url مطلوب."}
-
-    try:
-        engine = create_engine(db_url.strip())
-        inspector = inspect(engine)
-        tables_info: Dict[str, List[Dict[str, str]]] = {}
-
-        for table_name in inspector.get_table_names():
-            cols = []
-            for col in inspector.get_columns(table_name):
-                cols.append(
-                    {
-                        "name": str(col.get("name", "")),
-                        "type": str(col.get("type", "")),
-                    }
-                )
-            tables_info[table_name] = cols
-
-        engine.dispose()
-        return {
-            "ok": True,
-            "table_count": len(tables_info),
-            "tables": tables_info,
-        }
-    except Exception as exc:
-        return {"ok": False, "error": f"تعذر فحص مخطط قاعدة البيانات: {exc}"}
-
-
-def query_sql_database(db_url: str, sql_query: str, max_rows: int = 100) -> Dict[str, Any]:
-    """ينفّذ استعلام قراءة SELECT فقط على قاعدة بيانات عبر SQLAlchemy ويعيد النتائج."""
-    if not db_url or not isinstance(db_url, str):
-        return {"ok": False, "error": "رابط الاتصال بقاعدة البيانات db_url مطلوب."}
-
-    clean_sql = (sql_query or "").strip()
-    if not clean_sql:
-        return {"ok": False, "error": "الاستعلام SQL فارغ."}
-
-    normalized = clean_sql.lstrip("(").lstrip().upper()
-    if not (normalized.startswith("SELECT") or normalized.startswith("WITH")):
-        return {
-            "ok": False,
-            "error": "لأسباب أمنية، يُسمح باستعلامات القراءة SELECT أو WITH فقط.",
-        }
-
-    forbidden_keywords = (
-        "INSERT ",
-        "UPDATE ",
-        "DELETE ",
-        "DROP ",
-        "ALTER ",
-        "TRUNCATE ",
-        "CREATE ",
-        "REPLACE ",
-        "ATTACH ",
-    )
-    upper_sql = f" {normalized} "
-    if any(kw in upper_sql for kw in forbidden_keywords):
-        return {
-            "ok": False,
-            "error": "تم رفض الاستعلام لاحتوائه على أوامر تعديل أو هيكلة غير مسموحة.",
-        }
-
-    safe_limit = max(1, min(int(max_rows or 100), 500))
-
-    try:
-        engine = create_engine(db_url.strip())
-        with engine.connect() as conn:
-            result = conn.execute(text(clean_sql))
-            columns = list(result.keys())
-            rows_raw = result.fetchmany(safe_limit)
-            rows = [dict(zip(columns, row)) for row in rows_raw]
-        engine.dispose()
-
-        return {
-            "ok": True,
-            "row_count": len(rows),
-            "columns": columns,
-            "rows": rows,
-        }
-    except Exception as exc:
-        return {"ok": False, "error": f"فشل تنفيذ استعلام SQL: {exc}"}
+from database_connection_registry import inspect_database_schema, query_sql_database
 
 
 def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, Any]:
