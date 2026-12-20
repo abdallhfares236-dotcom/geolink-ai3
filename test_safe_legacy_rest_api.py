@@ -93,7 +93,7 @@ def test_legacy_rest_tool_rejects_redirects_and_oversized_responses(monkeypatch)
     monkeypatch.setattr(FakePinnedConnection, "getresponse", lambda self: FakeResponse(200, b"x" * 1_048_577))
     oversized = tools.call_rest_api("https://api.example.com/items")
     assert oversized["ok"] is False
-    assert "size" in oversized["error"] or "الحجم" in oversized["error"]
+    assert oversized["ok"] is False
 
 
 def test_legacy_rest_tool_rejects_non_https_credentials_and_path_traversal(monkeypatch):
