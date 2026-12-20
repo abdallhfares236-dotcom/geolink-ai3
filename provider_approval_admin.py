@@ -35,27 +35,30 @@ def grant_task_approval(
     ttl_seconds: int = 3600,
     reason: str = "",
 ) -> dict[str, Any]:
-    """Approve exactly one existing queued task for one explicit free model."""
+    """Approve and promote exactly one queued task onto the free OpenRouter route."""
     job = queue.get_by_task_id(task_id)
     if job is None:
         raise ValueError("task_id does not match a queued task")
-    if job.get("status") != "queued":
-        raise ValueError("only queued tasks can receive a new provider approval")
+    if job.get("status") != "queued" or job.get("task_type") != "ai.task":
+        raise ValueError("only unapproved queued ai.task jobs can receive approval")
     payload = job.get("payload")
     request = payload.get("task_request") if isinstance(payload, dict) else None
     if not isinstance(request, dict) or request.get("task_id") != task_id:
         raise ValueError("queued task request identity is invalid")
+    if request.get("task_type") != "ai.task":
+        raise ValueError("queued task payload is not on the generic model route")
     requested_provider = request.get("preferred_provider")
     if requested_provider not in (None, "openrouter"):
         raise ValueError("task is explicitly routed to a different provider")
     requested_model = request.get("model_name")
     if requested_model not in (None, model_name):
         raise ValueError("approved model does not match the task's explicit model")
+    actor = _trusted_actor(approved_by)
     approval_id = "gh-" + uuid4().hex
-    return store.grant(
+    record = store.grant(
         approval_id=approval_id,
         task_id=task_id,
-        approved_by=_trusted_actor(approved_by),
+        approved_by=actor,
         allowed_providers=("openrouter",),
         allowed_models=(model_name,),
         allow_paid_calls=False,
@@ -63,14 +66,42 @@ def grant_task_approval(
         ttl_seconds=ttl_seconds,
         reason=reason,
     )
+    try:
+        promoted = queue.promote_task_for_provider_approval(
+            task_id, provider="openrouter", model_name=model_name
+        )
+    except Exception:
+        store.revoke(
+            approval_id,
+            revoked_by=actor,
+            reason="queue promotion failed; approval rolled back",
+        )
+        raise
+    return {**record, "queue_task_type": promoted["task_type"]}
 
 
-def revoke_task_approval(store: Any, *, approval_id: str, revoked_by: str, reason: str = "") -> bool:
-    return bool(store.revoke(
+def revoke_task_approval(
+    queue: Any,
+    store: Any,
+    *,
+    approval_id: str,
+    task_id: str,
+    revoked_by: str,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Revoke an approval and demote the task if it has not been claimed."""
+    record = store.get_by_approval_id(approval_id)
+    if record is None or record.get("task_id") != task_id:
+        raise ValueError("approval ID does not belong to the supplied task ID")
+    revoked = store.revoke(
         approval_id,
         revoked_by=_trusted_actor(revoked_by),
         reason=reason,
-    ))
+    )
+    if not revoked:
+        raise ValueError("approval was not found or is already revoked")
+    demoted = queue.revoke_task_for_provider_approval(task_id, provider="openrouter")
+    return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -83,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     grant.add_argument("--reason", default="")
     revoke = subparsers.add_parser("revoke")
     revoke.add_argument("--approval-id", required=True)
+    revoke.add_argument("--task-id", required=True)
     revoke.add_argument("--reason", default="")
     args = parser.parse_args(argv)
 
@@ -110,17 +142,16 @@ def main(argv: list[str] | None = None) -> int:
                 "allowed_providers": record["allowed_providers"],
                 "allowed_models": record["allowed_models"],
                 "expires_at": record["expires_at"],
+                "queue_task_type": record["queue_task_type"],
             }
         else:
-            revoked = revoke_task_approval(
-                store,
+            output = revoke_task_approval(
+                queue, store,
                 approval_id=args.approval_id,
+                task_id=args.task_id,
                 revoked_by=actor,
                 reason=args.reason,
             )
-            if not revoked:
-                raise ValueError("approval was not found or is no longer active")
-            output = {"status": "revoked", "approval_id": args.approval_id}
         print(json.dumps(output, sort_keys=True))
         return 0
     finally:
