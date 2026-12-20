@@ -89,3 +89,57 @@ def test_postgres_find_by_nested_task_id(pg_queue):
     assert found["id"] == queued["job"]["id"]
     assert found["status"] == "queued"
     assert pg_queue.get_by_task_id("not-a-real-task") is None
+
+
+def test_provider_approval_promotes_only_the_matching_queued_task(pg_queue):
+    task_id = "approved-route-" + uuid.uuid4().hex
+    queued = pg_queue.enqueue(
+        "ai.task",
+        {"task_request": {
+            "task_id": task_id,
+            "task_type": "ai.task",
+            "preferred_provider": None,
+            "model_name": None,
+        }},
+        idempotency_key="approved-route-idem-" + uuid.uuid4().hex,
+    )
+    assert pg_queue.claim_next(
+        worker_id="free-worker", lease_seconds=10,
+        task_types=("ai.task.approved.openrouter",),
+    ) is None
+
+    promoted = pg_queue.promote_task_for_provider_approval(
+        task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+    )
+    assert promoted["id"] == queued["job"]["id"]
+    assert promoted["task_type"] == "ai.task.approved.openrouter"
+    assert promoted["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter"
+
+    claimed = pg_queue.claim_next(
+        worker_id="free-worker", lease_seconds=10,
+        task_types=("ai.task.approved.openrouter",),
+    )
+    assert claimed is not None
+    assert claimed["id"] == queued["job"]["id"]
+
+
+def test_revoking_approval_demotes_only_a_still_queued_task(pg_queue):
+    task_id = "revoke-route-" + uuid.uuid4().hex
+    pg_queue.enqueue(
+        "ai.task",
+        {"task_request": {
+            "task_id": task_id,
+            "task_type": "ai.task",
+            "preferred_provider": "openrouter",
+            "model_name": "openai/gpt-oss-20b:free",
+        }},
+        idempotency_key="revoke-route-idem-" + uuid.uuid4().hex,
+    )
+    pg_queue.promote_task_for_provider_approval(
+        task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+    )
+    assert pg_queue.revoke_task_for_provider_approval(task_id) is True
+    restored = pg_queue.get_by_task_id(task_id)
+    assert restored["status"] == "queued"
+    assert restored["task_type"] == "ai.task"
+    assert restored["payload"]["task_request"]["task_type"] == "ai.task"
