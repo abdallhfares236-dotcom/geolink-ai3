@@ -325,11 +325,10 @@ class PostgreSQLTaskQueue:
             request["task_type"] = "ai.task"
             conn.execute(text("""
                 UPDATE geolink_jobs
-                SET task_type = 'ai.task', payload_json = :payload_json, updated_at = :now
+                SET task_type = 'ai.task', payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
                 WHERE id = :job_id AND status = 'queued'
             """), {
                 "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
-                "now": self._utcnow(),
                 "job_id": job["id"],
             })
         return True
