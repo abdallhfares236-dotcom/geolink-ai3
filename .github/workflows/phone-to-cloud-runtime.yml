@@ -166,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: geolink-goal-${{ github.event.inputs.goal_id }}
+          name: geolink-goal-${{ github.event.inputs.goal_id || 'geolink-smoke-20261220' }}
           path: ${{ runner.temp }}/geolink-result/
           if-no-files-found: ignore
           retention-days: 7
