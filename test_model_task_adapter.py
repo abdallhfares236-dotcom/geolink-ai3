@@ -468,3 +468,29 @@ def test_paid_model_name_without_exact_model_approval_is_denied():
         handler(request, context=None)
     assert exc.value.error_code == "model.model_not_approved"
     assert gateway.calls == []
+
+
+def test_free_worker_uses_the_single_model_bound_to_task_approval():
+    model = "openai/gpt-oss-20b:free"
+    gateway = FakeGateway({
+        "ok": True, "text": "Approved free-model result",
+        "provider": "openrouter", "model": model, "is_mock": False,
+    })
+    approval = TrustedProviderApproval(
+        "approval-free-single-model", "task-100", "operator-1",
+        frozenset({"openrouter"}), False,
+        allowed_models=frozenset({model}), allow_free_calls=True,
+    )
+    handler = create_model_task_handler(
+        gateway,
+        default_provider="openrouter",
+        trusted_approval_resolver=lambda request: approval,
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+
+    result = handler(make_payload(), context=None)
+
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "openrouter"
+    assert gateway.calls[0]["model_name"] == model
+    assert gateway.calls[0]["max_retries"] == 1
