@@ -100,7 +100,7 @@ jobs:
               if not isinstance(goal_id, str) or not goal_id:
                   raise SystemExit("Unified-chat goal intake did not return a durable goal ID.")
               with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-                  env_file.write(f"GOAL_ID={goal_id}\\n")
+                  env_file.write(f"GOAL_ID={goal_id}\n")
               print(json.dumps({"goal_id": goal_id, "queue_job_id": job.get("id")}, sort_keys=True))
           finally:
               queue.close()
