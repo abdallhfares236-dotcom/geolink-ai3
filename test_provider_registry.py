@@ -1,3 +1,5 @@
+import pytest
+
 from provider_registry import ProviderPolicyError, ProviderRegistry
 
 
@@ -6,7 +8,7 @@ def test_registry_lists_only_adapters_with_existing_implementations():
     names = {item.provider_id for item in registry.list_capabilities()}
     assert names == {
         "mock", "local", "offline", "ollama",
-        "gemini", "openai", "groq", "deepseek",
+        "gemini", "openai", "groq", "deepseek", "openrouter",
     }
 
 
@@ -88,3 +90,21 @@ def test_provider_configuration_reports_presence_not_secret_content():
     assert registry.is_configured("gemini") is True
     assert registry.is_configured("openai") is False
     assert registry.is_configured("not-registered") is False
+
+
+
+def test_openrouter_requires_separate_free_approval_and_explicit_free_model():
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    with pytest.raises(ProviderPolicyError):
+        registry.select("openrouter", allowed_providers={"openrouter"},
+                        model_name="openai/gpt-oss-20b:free")
+    with pytest.raises(ProviderPolicyError):
+        registry.select("openrouter", allowed_providers={"openrouter"},
+                        allow_free_calls=True, model_name="openai/gpt-oss-20b")
+    selected = registry.select(
+        "openrouter", allowed_providers={"openrouter"},
+        allow_free_calls=True, model_name="openai/gpt-oss-20b:free",
+    )
+    assert selected.billing_mode == "free_only"
+    assert selected.requires_credential is True
+    assert selected.requires_budget is False
