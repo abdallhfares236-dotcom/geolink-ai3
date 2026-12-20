@@ -1,6 +1,9 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
+  push:
+    branches:
+      - feature/postgres-project-memory-store-v1
   workflow_dispatch:
     inputs:
       goal_id:
@@ -57,11 +60,11 @@ jobs:
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: phone-cloud-worker
       GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
-      GOAL_ID: ${{ inputs.goal_id }}
-      GOAL_OBJECTIVE: ${{ inputs.objective }}
-      GOAL_STEP_1: ${{ inputs.step_1 }}
-      GOAL_STEP_2: ${{ inputs.step_2 }}
-      GOAL_STEP_3: ${{ inputs.step_3 }}
+      GOAL_ID: ${{ inputs.goal_id || 'geolink-smoke-20261220' }}
+      GOAL_OBJECTIVE: ${{ inputs.objective || 'Validate one bounded GeoLink cloud goal using PostgreSQL and a mock worker.' }}
+      GOAL_STEP_1: ${{ inputs.step_1 || 'Persist the goal and its first task in PostgreSQL.' }}
+      GOAL_STEP_2: ${{ inputs.step_2 || 'Execute the queued task with the mock worker and advance the planner.' }}
+      GOAL_STEP_3: ${{ inputs.step_3 || 'Verify the completed goal state and replay-safe persistence.' }}
     steps:
       - name: Check out the selected branch
         uses: actions/checkout@v7
