@@ -29,7 +29,7 @@ An agent can become eligible for a human-reviewed upgrade proposal only when:
 - at least 8 verified, non-mock evidence records exist;
 - the 95% Wilson lower bound is at least 0.65;
 - at least one verified unit or integration test exists;
-- no verified test record is failing.
+- no verified test record is failing. Completed failed Baseline CI runs are retained as negative evidence after repository, exact SHA, run URL, and workflow identity are validated; pending or cancelled runs are not evidence.
 
 Eligibility is not approval. The evaluation engine never auto-approves a change, marks tests as passed, edits agent code, or deploys a capability.
 
