@@ -13,6 +13,7 @@ def _engine():
 def _run(sha: str, conclusion: str = "success"):
     return {
         "id": 12345,
+        "name": "GeoLink AI - Baseline CI",
         "head_sha": sha,
         "status": "completed",
         "conclusion": conclusion,
@@ -65,3 +66,16 @@ def test_verified_ci_evidence_is_idempotent():
     second = engine.record_verified_github_run(**args)
     assert first["record_id"] == second["record_id"]
     assert second["evaluation"]["verified_samples"] == 1
+
+def test_agent_engine_rejects_unrelated_successful_workflow():
+    engine = _engine()
+    sha = "e" * 40
+    run = _run(sha)
+    run["name"] = "GeoLink Cloud Evolution"
+    result = engine.record_verified_github_run(
+        "coder", run,
+        expected_repository="abdallhfares236-dotcom/geolink-ai3",
+        expected_commit_sha=sha,
+    )
+    assert result["recorded"] is False
+    assert result["reason"] == "unsupported_workflow"
