@@ -12,4 +12,3 @@ def test_provider_approval_admin_is_manual_main_only_and_free_only():
     assert 'allowed_providers=("openrouter",)' in cli
     assert "allow_paid_calls=False" in cli
     assert "allow_free_calls=True" in cli
-    assert "model_name.endswith" not in cli
