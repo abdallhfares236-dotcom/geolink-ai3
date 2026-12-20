@@ -286,7 +286,7 @@ class PostgreSQLTaskQueue:
             request["task_type"] = "ai.task.approved.openrouter"
             conn.execute(text("""
                 UPDATE geolink_jobs
-                SET task_type = :task_type, payload_json = :payload_json, updated_at = CURRENT_TIMESTAMP
+                SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
                 WHERE id = :job_id AND status = 'queued'
             """), {
                 "task_type": "ai.task.approved.openrouter",
