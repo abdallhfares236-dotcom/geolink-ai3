@@ -33,9 +33,11 @@ An agent can become eligible for a human-reviewed upgrade proposal only when:
 
 Eligibility is not approval. The evaluation engine never auto-approves a change, marks tests as passed, edits agent code, or deploys a capability.
 
-## Current implementation boundary
+## Persistence and operational configuration
 
-The initial `AgentEvaluationLedger` is in-memory and deterministic. It is not yet a durable institution-wide PostgreSQL ledger. The next integration phase should persist immutable evidence records with task/run IDs, source commit SHA, test run URL, verifier identity, timestamps, and append-only audit references. A separate reviewer should independently verify evidence before any promotion.
+`PostgreSQLAgentEvaluationLedger` persists immutable evidence rows in PostgreSQL and blocks UPDATE, DELETE, and TRUNCATE through database triggers. Inserts are idempotent by record ID; conflicting replays are rejected. The active Streamlit app uses this store only when an operator explicitly configures `GEOLINK_AGENT_EVALUATION_DATABASE_URL`. Without that variable, the app uses the in-memory ledger. The PostgreSQL URL is server-side configuration and must never come from a task or model payload.
+
+CI integration tests use the isolated `GEOLINK_TEST_POSTGRES_URL` service database and per-test schemas. Production deployments should use a dedicated least-privilege role and backups. A separate reviewer must still verify evidence before any promotion.
 
 ## Interoperability references
 
