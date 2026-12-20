@@ -291,8 +291,8 @@ def test_budget_quote_and_gateway_use_exactly_approved_model(tmp_path):
             "actual_minor": 75, "settlement_ref": "model-settlement-1",
         },
     )
+    # The task does not choose a model; the single-model approval does.
     task = payload(preferred_provider="gemini")
-    task["task_request"]["model_name"] = "gemini-2.5-flash"
     result = wrapped(task, context=None)
     assert result["status"] == "completed"
     assert quoted_models == [("gemini-2.5-flash", "gemini")]
