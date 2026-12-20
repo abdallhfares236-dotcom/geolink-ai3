@@ -99,12 +99,16 @@ jobs:
               goal_id = payload.get("goal_id") if isinstance(payload, dict) else None
               if not isinstance(goal_id, str) or not goal_id:
                   raise SystemExit("Unified-chat goal intake did not return a durable goal ID.")
-              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-                  env_file.write(f"GOAL_ID={goal_id}\n")
+              result_path = os.path.join(os.environ["RUNNER_TEMP"], "goal-intake.json")
+              with open(result_path, "w", encoding="utf-8") as result_file:
+                  json.dump({"goal_id": goal_id, "queue_job_id": job.get("id")}, result_file)
               print(json.dumps({"goal_id": goal_id, "queue_job_id": job.get("id")}, sort_keys=True))
           finally:
               queue.close()
           PY
+          GOAL_ID="$(python -c 'import json, os; print(json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "goal-intake.json"), encoding="utf-8"))["goal_id"])')"
+          export GOAL_ID
+          echo "GOAL_ID=$GOAL_ID" >> "$GITHUB_ENV"
           # Intake the actual unified-chat request, persist its plan, and dispatch step one.
           python -m cloud_planner_service run --max-cycles 1
           for step in 1 2 3; do
