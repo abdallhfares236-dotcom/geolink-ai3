@@ -13,11 +13,12 @@ import re
 from typing import Any, Mapping
 
 
-_ALLOWED_PROVIDERS = {"gemini", "openai", "groq", "deepseek", "ollama", "mock", "local", "offline"}
+_ALLOWED_PROVIDERS = {"gemini", "openai", "groq", "deepseek", "openrouter", "ollama", "mock", "local", "offline"}
 _REQUEST_STATUSES = {"queued", "running", "completed", "failed", "blocked"}
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
 _TASK_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{1,99}$")
 _CAPABILITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,79}$")
 _SECRET_KEY_PARTS = (
     "apikey", "token", "password", "secret", "credential",
@@ -90,6 +91,7 @@ class TaskRequest:
     deadline: str | None = None
     idempotency_key: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    model_name: str | None = None
 
     def __post_init__(self) -> None:
         _check_identifier(self.task_id, "task_id")
@@ -129,6 +131,10 @@ class TaskRequest:
             if parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise ValueError("deadline must include a timezone")
         _check_identifier(self.idempotency_key, "idempotency_key", optional=True)
+        if self.model_name is not None and (
+            not isinstance(self.model_name, str) or not _MODEL_NAME.fullmatch(self.model_name)
+        ):
+            raise ValueError("model_name must be a valid explicit model identifier")
         object.__setattr__(self, "metadata", _metadata_copy(self.metadata))
 
     def to_dict(self) -> dict[str, Any]:
@@ -191,6 +197,34 @@ def validate_task_request(value: TaskRequest | Mapping[str, Any]) -> TaskRequest
     if not isinstance(value, Mapping):
         raise TypeError("task request must be a TaskRequest or mapping")
     return TaskRequest(**dict(value))
+
+
+def validate_task_payload(value: Mapping[str, Any]) -> TaskRequest:
+    """Validate a model-task envelope, including optional planner correlation metadata.
+
+    The optional _geolink block is correlation-only metadata added by AgentTeamManager.
+    It is never an approval, capability grant, or source of provider/budget authority.
+    """
+    if not isinstance(value, Mapping) or set(value) not in (
+        {"task_request"}, {"task_request", "_geolink"}
+    ):
+        raise ValueError("task payload must contain task_request and optional _geolink metadata")
+    if "_geolink" in value:
+        metadata = value["_geolink"]
+        required = {"team_id", "run_id", "step_id", "depends_on"}
+        if not isinstance(metadata, Mapping) or set(metadata) != required:
+            raise ValueError("planner correlation metadata has an invalid shape")
+        _check_identifier(metadata["team_id"], "planner team_id")
+        _check_identifier(metadata["run_id"], "planner run_id")
+        _check_identifier(metadata["step_id"], "planner step_id")
+        dependencies = metadata["depends_on"]
+        if not isinstance(dependencies, (list, tuple)) or len(dependencies) > 200:
+            raise ValueError("planner dependencies must be a list of at most 200 step ids")
+        for dependency in dependencies:
+            _check_identifier(dependency, "planner dependency")
+        if len(set(dependencies)) != len(dependencies):
+            raise ValueError("planner dependencies must not contain duplicates")
+    return validate_task_request(value["task_request"])
 
 
 def validate_task_result(value: TaskResult | Mapping[str, Any]) -> TaskResult:
