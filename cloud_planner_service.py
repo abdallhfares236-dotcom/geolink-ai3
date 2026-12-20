@@ -105,7 +105,7 @@ def select_goal_plan(
         '"objective":"...","depends_on":[]}]}. '
         "Use 2-8 concise steps, IDs matching [a-z][a-z0-9_-]{0,39}, and list only "
         "dependencies on earlier step IDs. Do not assign workers, choose providers, "
-        "request secrets, or propose external side effects.\\nGOAL:\\n" + objective
+        "request secrets, or propose external side effects.\nGOAL:\n" + objective
     )
     try:
         if gateway_factory is not None:
