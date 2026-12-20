@@ -17,16 +17,23 @@ The workflow safely skips unless all three are configured:
 No secret is created or changed by this workflow. Configure them in GitHub repository
 Settings only when ready to enable this worker. GitHub activates scheduled workflows only
 from the repository's default branch, so the 15-minute schedule becomes active only after
-this change is reviewed and merged there. A workflow-dispatch run can be used for a
-manual check when the workflow is available on the selected branch.
+this change is reviewed and merged there. For a manual run, select the `main` branch
+so the secret-bearing job is not skipped.
 
 ## Execution policy
 
 The runner is pinned to the OpenRouter worker path and the PostgreSQL task-scoped
 provider-approval resolver. It does not accept approval metadata from task payloads.
 The worker's resolver must find a valid approval for the exact task and allowed free
-model. Both environment-wide free and paid call flags remain false; mock cloud execution
-is also disabled. Paid providers are not routed by this workflow.
+model. If a task omits its model identifier, the worker may use the approval's sole
+allowlisted model; it never chooses from an untrusted task hint. Both environment-wide
+free and paid call flags remain false; mock cloud execution is also disabled. Paid
+providers are not routed by this workflow.
+
+Grant approvals before enabling this worker for a queue containing real tasks. A task
+without a matching approval is rejected before any provider request and recorded as
+failed; it is not silently executed with a default model. Do not opt in while the queue
+contains tasks that have not yet been approved.
 
 The default session processes at most five tasks or runs for at most 300 seconds.
 Manual dispatch can select smaller or larger bounded limits. A task without a valid
