@@ -1,3 +1,5 @@
+import pytest
+
 from provider_approval_admin import grant_task_approval, revoke_task_approval
 
 
@@ -19,6 +21,7 @@ class FakeApprovalStore:
     def grant(self, **kwargs):
         self.grants.append(kwargs)
         return {
+            "status": "approved",
             "approval_id": kwargs["approval_id"],
             "task_id": kwargs["task_id"],
             "allowed_providers": list(kwargs["allowed_providers"]),
@@ -55,7 +58,7 @@ def test_grant_approval_is_bound_to_existing_queued_task_and_one_free_model():
         reason="reviewed free model task",
     )
     grant = store.grants[0]
-    assert record["status"] == "approved" if "status" in record else True
+    assert record["status"] == "approved"
     assert grant["approved_by"] == "github-repo-maintainer"
     assert grant["allowed_providers"] == ("openrouter",)
     assert grant["allowed_models"] == ("openai/gpt-oss-20b:free",)
