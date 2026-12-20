@@ -55,15 +55,13 @@ def test_gateway_retries_transient_503(monkeypatch):
     assert calls["count"] == 3
 
 
-def test_gateway_falls_back_from_gemini_to_groq(monkeypatch):
+def test_gateway_never_falls_back_across_providers_without_task_approval(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "GROQ_TEST_KEY")
+    calls = []
 
     def fake_urlopen(request, timeout=25.0):
-        if "generativelanguage.googleapis.com" in request.full_url:
-            _http_503(request)
-        return FakeResponse(
-            {"choices": [{"message": {"content": "OK_FROM_GROQ_FALLBACK"}}]}
-        )
+        calls.append(request.full_url)
+        _http_503(request)
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     gateway = ModelGateway(default_timeout=5, default_max_retries=2, backoff_base=0)
@@ -71,10 +69,12 @@ def test_gateway_falls_back_from_gemini_to_groq(monkeypatch):
         prompt="ping", provider="gemini", api_key="GEMINI_TEST_KEY", timeout=5
     )
 
-    assert result["ok"] is True
-    assert result["provider"] == "groq"
-    assert result["fallback_from"] == "gemini"
-    assert result["text"] == "OK_FROM_GROQ_FALLBACK"
+    assert result["ok"] is False
+    assert result["provider"] == "gemini"
+    assert "fallback_from" not in result
+    assert len(calls) == 2
+    assert all("generativelanguage.googleapis.com" in url for url in calls)
+    assert not any("api.groq.com" in url for url in calls)
 
 
 def test_gateway_uses_mock_without_credentials(monkeypatch):
