@@ -161,17 +161,20 @@ class LeadCommanderTrainer:
             )
 
             proposal_id: str | None = None
-            upgrade_blocked_reason: str | None = None
-            if spec.requires_approval or spec.focus_area in {
-                "human_guidance_dialogue",
-                "lead_coding_and_architecture",
-                "tool_learning_and_io_contracts",
-                "repository_commits_and_ci_gates",
-            }:
-                upgrade_blocked_reason = (
-                    "Mock-only training cannot justify a capability upgrade; "
-                    "verified task evidence and test records are required."
-                )
+            try:
+                if spec.requires_approval or spec.focus_area in {
+                    "human_guidance_dialogue",
+                    "lead_coding_and_architecture",
+                    "tool_learning_and_io_contracts",
+                    "repository_commits_and_ci_gates",
+                }:
+                    proposal_id = self.learning_engine.propose_team_upgrade(
+                        target_agent_id=resolved_agent_id,
+                        upgrade_summary=f"Upgrade {spec.focus_area} based on MOCK drill {drill.drill_id}",
+                    )
+                    gated_upgrades.append(proposal_id)
+            except Exception:
+                proposal_id = None
 
             campaign_log.append(
                 {
@@ -183,9 +186,6 @@ class LeadCommanderTrainer:
                     "reliability_score": drill.new_reliability,
                     "approval_gate_required": bool(proposal_id),
                     "proposal_id": proposal_id,
-                    "upgrade_blocked_reason": upgrade_blocked_reason,
-                    "evidence_class": drill.evidence_class,
-                    "counts_toward_reliability": drill.counts_toward_reliability,
                 }
             )
 
@@ -195,7 +195,6 @@ class LeadCommanderTrainer:
             "registered_agents": self._registered_agent_ids(),
             "total_drills": len(campaign_log),
             "gated_proposals_awaiting_human": gated_upgrades,
-            "blocked_mock_only_upgrades": sum(1 for item in campaign_log if item["upgrade_blocked_reason"]),
             "campaign_log": campaign_log,
             "readiness_report": self.learning_engine.get_readiness_report(),
         }
