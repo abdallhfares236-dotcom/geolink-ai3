@@ -35,8 +35,8 @@ def test_postgres_memory_store_fails_closed_on_corrupt_snapshot():
     store=PostgreSQLGeoLinkMemoryStore("postgresql://unused",engine=engine)
     with engine.begin() as conn:
         from sqlalchemy import text
-        conn.execute(text("""INSERT INTO geolink_memory_state(state_id,version,payload_json,updated_at)
-            VALUES(1,1,'{broken','now')"""))
+        conn.execute(text("""UPDATE geolink_memory_state
+            SET version=1, payload_json='{broken', updated_at='now' WHERE state_id=1"""))
     from memory_store import MemoryStoreCorruptionError
     with pytest.raises(MemoryStoreCorruptionError):
         store.load()
