@@ -163,3 +163,12 @@ def test_schema_inspection_uses_only_registered_connection_ids(tmp_path, monkeyp
     assert result["ok"] is True
     assert "safe_table" in result["tables"]
     assert list(inspect.signature(inspect_database_schema).parameters) == ["connection_id"]
+
+
+
+def test_postgresql_connection_rejects_tls_downgrade():
+    env, ip = _postgres_env()
+    env["GEOLINK_TEST_ANALYTICS_URL"] += "?sslmode=disable"
+    registry = DatabaseConnectionRegistry(env, dns_resolver=_dns(ip))
+    with pytest.raises(DatabaseConnectionDenied, match="TLS cannot be disabled"):
+        registry.resolve_url("analytics")
