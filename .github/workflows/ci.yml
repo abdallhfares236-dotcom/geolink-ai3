@@ -76,19 +76,37 @@ jobs:
           GEOLINK_ALLOW_FREE_CALLS: "false"
           GEOLINK_WORKER_ID: phone-cloud-smoke-worker
           GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
-          GOAL_ID: geolink-smoke-20261220
           GOAL_OBJECTIVE: Validate one bounded GeoLink cloud goal using PostgreSQL and a mock worker.
-          GOAL_STEP_1: Persist the goal and its first task in PostgreSQL.
-          GOAL_STEP_2: Execute the queued task with the mock worker and advance the planner.
-          GOAL_STEP_3: Verify the completed goal state and replay-safe persistence.
         run: |
           set -euo pipefail
-          python -m cloud_planner_service create-goal \
-            --goal-id "$GOAL_ID" \
-            --objective "$GOAL_OBJECTIVE" \
-            --step "$GOAL_STEP_1" \
-            --step "$GOAL_STEP_2" \
-            --step "$GOAL_STEP_3"
+          python - <<'PY'
+          import json
+          import os
+          from background_task_service import submit_background_goal
+          from queue_backend_factory import create_queue_from_environment
+
+          queue = create_queue_from_environment()
+          try:
+              submitted = submit_background_goal(
+                  queue,
+                  os.environ["GOAL_OBJECTIVE"],
+                  chat_id="ci-phone-cloud-smoke",
+                  mode="CI acceptance",
+                  role="general",
+              )
+              job = submitted.get("job") if isinstance(submitted, dict) else None
+              payload = job.get("payload") if isinstance(job, dict) else None
+              goal_id = payload.get("goal_id") if isinstance(payload, dict) else None
+              if not isinstance(goal_id, str) or not goal_id:
+                  raise SystemExit("Unified-chat goal intake did not return a durable goal ID.")
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                  env_file.write(f"GOAL_ID={goal_id}\\n")
+              print(json.dumps({"goal_id": goal_id, "queue_job_id": job.get("id")}, sort_keys=True))
+          finally:
+              queue.close()
+          PY
+          # Intake the actual unified-chat request, persist its plan, and dispatch step one.
+          python -m cloud_planner_service run --max-cycles 1
           for step in 1 2 3; do
             echo "Executing mock worker cycle $step"
             python -m worker_service --max-tasks 1 --max-runtime-seconds 10
