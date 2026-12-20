@@ -7,10 +7,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Protocol
 
-from task_queue import SQLiteTaskQueue
 from worker_runtime import WorkerRegistry
+
+
+class TeamTaskQueue(Protocol):
+    """Minimal queue contract shared by local and PostgreSQL workers."""
+
+    def enqueue(
+        self,
+        task_type: str,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str,
+        max_attempts: int = 3,
+    ) -> dict[str, Any]: ...
 
 
 _TEAM_ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -45,11 +57,11 @@ class TeamPlan:
 class AgentTeamManager:
     """Validates teams and releases only dependency-ready steps to the durable queue."""
 
-    def __init__(self, workers: WorkerRegistry, queue: SQLiteTaskQueue) -> None:
+    def __init__(self, workers: WorkerRegistry, queue: TeamTaskQueue) -> None:
         if not isinstance(workers, WorkerRegistry):
             raise TypeError("workers must be a WorkerRegistry")
-        if not isinstance(queue, SQLiteTaskQueue):
-            raise TypeError("queue must be a SQLiteTaskQueue")
+        if not callable(getattr(queue, "enqueue", None)):
+            raise TypeError("queue must provide the durable enqueue contract")
         self.workers = workers
         self.queue = queue
         self._teams: dict[str, TeamDefinition] = {}
