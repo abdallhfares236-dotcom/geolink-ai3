@@ -176,3 +176,118 @@ def test_default_worker_rejects_unknown_provider_without_fallback(tmp_path, monk
 
     with pytest.raises(ValueError, match="not a supported provider"):
         build_default_service()
+
+
+def test_default_worker_denies_paid_provider_without_trusted_approval(tmp_path, monkeypatch):
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "should not execute", "provider": "gemini", "is_mock": False}
+
+    import worker_service
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "denied-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "denied-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "denied-paid-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="paid-denied-task", task_type="ai.task",
+        objective="Must be denied", preferred_provider="gemini",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_failed"] == 1
+    assert job["status"] == "failed"
+    assert fake.calls == []
+
+
+def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_path, monkeypatch):
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "Approved test execution",
+                "provider": "gemini", "is_mock": False,
+            }
+
+    import worker_service
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "approved-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "approved-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "approved-paid-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-test-1")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-test-1")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "paid-approved-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="paid-approved-task", task_type="ai.task",
+        objective="Use the approved test adapter", preferred_provider="gemini",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "gemini"
+    assert fake.calls[0]["provider"] == "gemini"
+
+
+def test_mock_default_worker_routes_ollama_task_to_local_adapter(tmp_path, monkeypatch):
+    class FakeOllamaGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "Local-only Ollama response",
+                "provider": "ollama", "is_mock": False,
+            }
+
+    import worker_service
+    local_gateway = FakeOllamaGateway()
+    monkeypatch.setattr(worker_service, "OllamaGateway", lambda: local_gateway)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "mock-ollama-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "mock-ollama-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "mock-default-ollama-task-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    from worker_service import build_default_service
+    service = build_default_service()
+    request = TaskRequest(
+        task_id="ollama-from-mock-worker", task_type="ai.task",
+        objective="Use local model only", preferred_provider="ollama",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "ollama"
+    assert local_gateway.calls[0]["provider"] == "ollama"

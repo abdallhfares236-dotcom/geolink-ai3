@@ -39,13 +39,14 @@ dispatcher.dispatch_once("runtime-1")
 
 ## Execution behavior
 
-- Only the trusted handler created by application code calls `ModelGateway.generate()`. Paid providers are blocked by default: the handler defaults to `mock`, and a worker must be configured with `allow_paid_calls=True` before a task can invoke Gemini, OpenAI, Groq, or DeepSeek. This flag is trusted deployment configuration, never task-payload input.
-- Ollama is an optional local provider (`preferred_provider=ollama`) and does not require paid-provider authorization. Configure `OLLAMA_BASE_URL` only to a loopback address (default `http://127.0.0.1:11434`) and `OLLAMA_MODEL` for the locally installed model. The adapter does not install Ollama or download model weights.\n- The task payload supplies the objective and optional preferred provider; it cannot
+- Only the trusted handler created by application code calls `ModelGateway.generate()`. Paid providers are blocked by default. A boolean `allow_paid_calls=True` is never sufficient: the application must inject a `TrustedProviderApproval` containing an approval ID, approver ID, explicit provider allowlist, and paid-call authorization. The approval is not read from the task envelope or metadata. The registry checks provider allowlisting and credential presence before the gateway call.
+- Ollama is an optional local provider (`preferred_provider=ollama`) and does not require paid-provider authorization. The worker routes it to a dedicated loopback-only `OllamaGateway`, even when the worker's default provider is mock or a cloud model; it never silently sends an Ollama task to a cloud gateway. Configure `OLLAMA_BASE_URL` only to a loopback address (default `http://127.0.0.1:11434`) and `OLLAMA_MODEL` for the locally installed model. The adapter does not install Ollama or download model weights.
+- The task payload supplies the objective and optional preferred provider; it cannot
   override the system prompt, API key, provider base URL, or arbitrary gateway options.
 - The request task type must match the registered worker route.
 - Successful gateway output is normalized to a `TaskResult` dictionary and persisted
   as the queue result.
-- Provider failures raise a safe machine-readable `ModelTaskExecutionError`. Only provider failures explicitly marked retryable consume the queue retry budget; invalid requests, expired deadlines, unsupported budget enforcement, and permanent provider errors fail immediately.
+- Provider failures raise a safe machine-readable `ModelTaskExecutionError`. Ambiguous failures from paid-provider calls are never automatically retried because the first request may already have been billed. The adapter also sets the gateway's internal `max_retries=1` for billable providers, so the gateway does not repeat the request internally. Local/mock providers may use explicitly retryable provider errors.
 - Deadline expiry is checked before a provider call.
 - A supplied budget is rejected with `task.budget_enforcement_unavailable`: the
   current gateway has no reliable cost estimator or hard spend enforcement. No
@@ -63,3 +64,18 @@ dispatcher.dispatch_once("runtime-1")
   volume or a future managed queue adapter.
 - Provider spend limits, cancellation of an in-flight HTTP request at deadline,
   and distributed scheduling are not implemented by this adapter.
+
+
+## Trusted provider approval
+
+The worker service accepts paid-provider approval only through trusted deployment
+configuration: `GEOLINK_ALLOW_PAID_CALLS=true`, `GEOLINK_PROVIDER_APPROVAL_ID`,
+`GEOLINK_PROVIDER_APPROVED_BY`, `GEOLINK_PROVIDER_APPROVAL_TASK_ID`, and a
+comma-separated `GEOLINK_APPROVED_PROVIDERS` allowlist. The approval is bound to
+that exact task ID; it cannot authorize a different queued task. Missing any field
+means no approval is constructed and paid calls remain denied. These environment values must be managed
+by an authenticated operator/deployment secret manager; they are not user task input.
+This is a deployment-injected, single-task approval boundary, not yet a durable
+per-project approval store, interactive approval workflow, or identity provider. The
+long-running default worker should remain in mock/local mode unless an operator
+intentionally scopes an approval to the exact task being dispatched.
