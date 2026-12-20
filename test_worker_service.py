@@ -248,10 +248,28 @@ def test_default_worker_uses_only_explicit_deployment_provider_allowlist(tmp_pat
     monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
 
     from worker_service import build_default_service
-    service = build_default_service()
+    ledger = BudgetLedger(str(tmp_path / "approved-budget.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="approved-project",
+        limit_minor=500, currency="USD", policy_ref="approved-policy",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="paid-approved-task",
+        limit_minor=300, currency="USD", policy_ref="approved-policy",
+    )
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {
+            "amount_minor": 100, "currency": "USD", "quote_ref": "approved-quote",
+        },
+        settlement_resolver=lambda request, provider, result: {
+            "actual_minor": 80, "settlement_ref": "approved-settlement",
+        },
+    )
     request = TaskRequest(
         task_id="paid-approved-task", task_type="ai.task",
         objective="Use the approved test adapter", preferred_provider="gemini",
+        project_id="approved-project",
     )
     service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
     stats = service.run_forever(max_tasks=1)
@@ -451,56 +469,362 @@ def test_service_external_handoff_rejects_unregistered_routes(tmp_path):
     assert store.get("external-service-correlation")["state"] == "authorized"
 
 
-def test_default_worker_dispatches_from_shared_postgresql_queue(monkeypatch, tmp_path):
-    import os
-    from uuid import uuid4
-    from postgres_task_queue import PostgreSQLTaskQueue
+def test_default_service_registers_additional_specialist_workers(tmp_path, monkeypatch):
+    from worker_runtime import WorkerDefinition
     from worker_service import build_default_service
 
-    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
-    if not database_url:
-        pytest.skip("PostgreSQL integration URL is not configured")
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "specialists.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "specialists-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    service = build_default_service(additional_workers=[(
+        WorkerDefinition(
+            "research-specialist", "Research specialist", "researcher",
+            ("research.specialist",), ("web-research",), "gemini",
+        ),
+        lambda payload, context: {"specialist": True},
+    )])
+    registered = service.dispatcher.registry.for_task_type("research.specialist")
+    assert registered is not None
+    assert registered.definition.worker_id == "research-specialist"
+
+
+def test_invalid_budget_backend_fails_before_runtime_database_creation(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    jobs_path = tmp_path / "invalid-ledger-jobs.sqlite3"
+    usage_path = tmp_path / "invalid-ledger-usage.sqlite3"
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(jobs_path))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(usage_path))
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+
+    with pytest.raises(TypeError, match="BudgetLedgerBackend"):
+        build_default_service(
+            budget_ledger=object(),
+            quote_resolver=lambda request, provider: {},
+            settlement_resolver=lambda request, provider, result: {},
+            trusted_approval_resolver=lambda request: None,
+        )
+    assert not jobs_path.exists()
+    assert not usage_path.exists()
+
+
+def test_worker_service_closes_injected_budget_backend(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    class ClosableLedger:
+        def __init__(self):
+            self.closed = 0
+        def configure_budget(self, **kwargs): pass
+        def reserve(self, **kwargs): pass
+        def settle(self, *args, **kwargs): pass
+        def release(self, *args, **kwargs): pass
+        def summary(self, **kwargs): pass
+        def close(self): self.closed += 1
+
+    ledger = ClosableLedger()
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "close-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "close-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+
+    service = build_default_service(
+        budget_ledger=ledger,
+        quote_resolver=lambda request, provider: {},
+        settlement_resolver=lambda request, provider, result: {},
+        trusted_approval_resolver=lambda request: None,
+    )
+    service.close()
+    assert ledger.closed == 1
+
+
+def test_specialist_model_handler_defaults_to_its_registered_provider():
+    from types import SimpleNamespace
+    from ai_task_protocol import TaskRequest
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "local specialist result",
+                    "provider": "ollama", "model": "local-test", "is_mock": False}
+
+    definition = WorkerDefinition(
+        "local-specialist", "Local specialist", "general",
+        ("ai.task",), ("local-model",), "ollama",
+    )
+    gateway = FakeGateway()
+    handler = create_model_worker_handler(definition, gateway=gateway)
+    request = TaskRequest(
+        task_id="local-specialist-task", task_type="ai.task",
+        objective="Run a local specialist task",
+    )
+    result = handler(
+        {"task_request": request.to_dict()},
+        SimpleNamespace(definition=definition),
+    )
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["provider"] == "ollama"
+
+
+def test_paid_specialist_model_requires_trusted_approval_and_budget():
+    import pytest
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    definition = WorkerDefinition(
+        "paid-specialist", "Paid specialist", "general",
+        ("ai.task",), ("analysis",), "gemini",
+    )
+    with pytest.raises(ValueError, match="budget enforcement"):
+        create_model_worker_handler(definition)
+
+
+def test_trusted_paid_approval_without_budget_dependencies_is_rejected(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "no-budget-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "no-budget-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-no-budget")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-no-budget")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "task-no-budget")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+
+    with pytest.raises(ValueError, match="requires budget_ledger"):
+        build_default_service()
+    assert not (tmp_path / "no-budget-jobs.sqlite3").exists()
+    assert not (tmp_path / "no-budget-usage.sqlite3").exists()
+
+
+
+def test_default_worker_routes_to_approved_openrouter_free_model_without_budget(tmp_path, monkeypatch):
+    import worker_service
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "free-only test result",
+                "provider": "openrouter", "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "openrouter-free-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "openrouter-free-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-openrouter-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-openrouter-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "openrouter-free-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "openrouter")
+    monkeypatch.setenv("GEOLINK_APPROVED_MODELS", "openai/gpt-oss-20b:free")
+
+    service = worker_service.build_default_service()
+    request = TaskRequest(
+        task_id="openrouter-free-task", task_type="ai.task",
+        objective="Use an approved free-only model",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "openrouter"
+    assert fake.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+    assert not (tmp_path / "openrouter-free-budget.sqlite3").exists()
+    service.close()
+
+
+def test_default_worker_rejects_free_only_route_without_free_approval(tmp_path, monkeypatch):
+    import worker_service
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "must not execute", "provider": "openrouter",
+                    "model": kwargs.get("model_name"), "is_mock": False}
+
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "openrouter-denied-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "openrouter-denied-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "configured-test-value")
+    monkeypatch.delenv("GEOLINK_ALLOW_FREE_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVED_BY", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_PROVIDERS", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVED_MODELS", raising=False)
+
+    service = worker_service.build_default_service()
+    request = TaskRequest(
+        task_id="openrouter-denied-task", task_type="ai.task",
+        objective="Must be rejected without explicit free approval",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_failed"] == 1
+    assert fake.calls == []
+    service.close()
+
+
+
+def test_free_only_worker_can_resolve_approval_per_task_without_budget():
+    from types import SimpleNamespace
+    from provider_approval import TrustedProviderApproval
+    from provider_registry import ProviderRegistry
+    from worker_runtime import WorkerDefinition
+    from worker_service import create_model_worker_handler
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "resolver-authorized free result",
+                "provider": "openrouter", "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    definition = WorkerDefinition(
+        "openrouter-specialist", "OpenRouter specialist", "researcher",
+        ("ai.task",), ("free-model-routing",), "openrouter",
+    )
+    gateway = FakeGateway()
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    handler = create_model_worker_handler(
+        definition, gateway=gateway, provider_registry=registry,
+        trusted_approval_resolver=lambda request: TrustedProviderApproval(
+            "approval-" + request.task_id, request.task_id, "policy-service",
+            frozenset({"openrouter"}), False,
+            allowed_models=frozenset({"openai/gpt-oss-20b:free"}),
+            allow_free_calls=True,
+        ),
+    )
+    request = TaskRequest(
+        task_id="resolver-free-task", task_type="ai.task",
+        objective="Execute only the approved free model",
+        preferred_provider="openrouter", model_name="openai/gpt-oss-20b:free",
+    )
+    result = handler(
+        {"task_request": request.to_dict()},
+        SimpleNamespace(definition=definition),
+    )
+    assert result["status"] == "completed"
+    assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
+
+
+def test_service_stops_after_a_bounded_runtime(tmp_path):
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    stats = service.run_forever(max_runtime_seconds=1)
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_runtime"
+    assert stats["processed_tasks"] == 0
+    assert stats["duration_seconds"] >= 1
+
+
+def test_service_rejects_invalid_runtime_limit(tmp_path):
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    with pytest.raises(ValueError, match="between 1 and 21600"):
+        service.run_forever(max_runtime_seconds=0.5)
+
+
+
+def test_mock_worker_refuses_shared_postgres_queue_without_explicit_test_opt_in(monkeypatch):
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", raising=False)
+
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="mock workers cannot claim a shared PostgreSQL queue"):
+        build_default_service()
+
+
+def test_mock_worker_requires_explicit_opt_in_for_postgres_even_when_flag_is_false(monkeypatch):
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "false")
+
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true"):
+        build_default_service()
+
+
+@pytest.mark.parametrize("opt_in", ["true", "TRUE", "1", "yes"])
+def test_mock_worker_can_be_explicitly_enabled_for_dedicated_postgres_test_queue(
+    tmp_path, monkeypatch, opt_in
+):
+    from task_queue import SQLiteTaskQueue
+    import worker_service
+
+    queue = SQLiteTaskQueue(str(tmp_path / "dedicated-mock-test-queue.sqlite3"))
+    monkeypatch.setattr(
+        worker_service, "create_queue_from_environment", lambda **kwargs: queue
+    )
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", opt_in)
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "mock-usage.sqlite3"))
+
+    service = worker_service.build_default_service()
+    assert service.dispatcher.queue is queue
+    service.close()
+
+
+def test_mock_postgres_guard_fails_before_opening_any_queue_connection(monkeypatch):
+    import worker_service
+
+    def unexpected_queue_creation(**kwargs):
+        pytest.fail("queue connection must not be opened for a denied mock PostgreSQL worker")
+
+    monkeypatch.setattr(worker_service, "create_queue_from_environment", unexpected_queue_creation)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", raising=False)
+
+    with pytest.raises(ValueError, match="mock workers cannot claim a shared PostgreSQL queue"):
+        worker_service.build_default_service()
+
+
+def test_postgres_provider_approval_backend_requires_openrouter_credential(monkeypatch):
+    import worker_service
 
     monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
-    monkeypatch.setenv("GEOLINK_DATABASE_URL", database_url)
-    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
-    monkeypatch.setenv("GEOLINK_WORKER_ID", "postgres-worker-test")
-    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
-    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", "postgresql+psycopg://user:pass@localhost/geolink")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
     monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
-    service = build_default_service()
-    queue = service.dispatcher.queue
-    assert isinstance(queue, PostgreSQLTaskQueue)
-    request = TaskRequest(
-        task_id="postgres-worker-" + uuid4().hex,
-        task_type="ai.task",
-        objective="Verify a shared PostgreSQL worker can complete one mock task",
-        preferred_provider="mock",
-    )
-    queued = queue.enqueue(
-        "ai.task",
-        {"task_request": request.to_dict()},
-        idempotency_key=request.task_id,
-    )
-    try:
-        result = service.run_once()
-        completed = queue.get(queued["job"]["id"])
-        assert result["status"] == "completed"
-        assert completed["status"] == "completed"
-        assert completed["result"]["is_mock"] is True
-    finally:
-        queue.close()
-
-
-def test_worker_runtime_limit_stops_idle_polling_promptly(tmp_path):
-    import time
-
-    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
-    started = time.monotonic()
-    stats = service.run_forever(max_runtime_seconds=0.15)
-    elapsed = time.monotonic() - started
-
-    assert stats["status"] == "stopped"
-    assert stats["processed_tasks"] == 0
-    assert elapsed < 1.0
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY is required"):
+        worker_service.build_default_service()

@@ -43,8 +43,11 @@ with patch("urllib.request.urlopen", side_effect=fake_urlopen_retry):
     out = gw.generate(prompt="ping", provider="gemini", api_key="TEST_KEY", timeout=25.0)
     assert out["ok"] is True and out["text"] == "OK_AFTER_RETRY" and out["attempts"] == 3
 
-# 2. اختبار التبديل الاحتياطي عند استمرار 503 على gemini مع توفر GROQ_API_KEY
+# 2. Verify a Gemini failure does not invoke an unapproved Groq fallback.
+fallback_attempts = []
+
 def fake_urlopen_fallback(req, timeout=25.0):
+    fallback_attempts.append(req.full_url)
     if "generativelanguage.googleapis.com" in req.full_url:
         raise urllib.error.HTTPError(
             url=req.full_url,
@@ -76,17 +79,17 @@ with patch.dict(os.environ, {"GROQ_API_KEY": "GROQ_TEST_KEY"}, clear=False):
         out_fb = gw.generate(
             prompt="ping", provider="gemini", api_key="GEMINI_TEST_KEY", timeout=25.0
         )
-        assert out_fb["ok"] is True
-        assert out_fb["provider"] == "groq"
-        assert out_fb["fallback_from"] == "gemini"
-        assert out_fb["text"] == "OK_FROM_GROQ_FALLBACK"
+        assert out_fb["ok"] is False
+        assert out_fb["provider"] == "gemini"
+        assert len(fallback_attempts) == 3
+        assert all("generativelanguage.googleapis.com" in url for url in fallback_attempts)
 
 print("ALL GATEWAY TESTS PASSED SUCCESSFULLY")
 
 
-def test_gateway_retry_and_fallback_smoke() -> None:
+def test_gateway_retry_and_no_cross_provider_fallback_smoke() -> None:
     assert gw is not None
     assert call_counter["n"] == 3
     assert out["ok"] is True
-    assert out_fb["ok"] is True
-    assert out_fb["provider"] == "groq"
+    assert out_fb["ok"] is False
+    assert out_fb["provider"] == "gemini"
