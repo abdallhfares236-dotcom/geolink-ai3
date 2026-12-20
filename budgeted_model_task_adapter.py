@@ -10,9 +10,9 @@ import hashlib
 import re
 from typing import Any, Callable, Mapping
 
-from ai_task_protocol import validate_task_payload
+from ai_task_protocol import validate_task_request
 from budget_ledger_backend import BudgetLedgerBackend
-from model_task_adapter import ModelTaskExecutionError, _with_trusted_approval_context
+from model_task_adapter import ModelTaskExecutionError
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderPolicyError, ProviderRegistry
 
@@ -25,8 +25,7 @@ def create_budgeted_model_task_handler(
     *,
     ledger: BudgetLedgerBackend,
     provider_registry: ProviderRegistry,
-    trusted_approval: TrustedProviderApproval | None = None,
-    trusted_approval_resolver: Callable[[Any], TrustedProviderApproval | None] | None = None,
+    trusted_approval: TrustedProviderApproval,
     quote_resolver: QuoteResolver,
     settlement_resolver: SettlementResolver,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
@@ -37,28 +36,23 @@ def create_budgeted_model_task_handler(
     """
     if not callable(handler):
         raise TypeError("handler must be callable")
-    required_ledger_methods = ("configure_budget", "reserve", "settle", "release", "summary")
+    required_ledger_methods = (
+        "configure_budget", "reserve", "settle", "release", "summary",
+    )
     if any(not callable(getattr(ledger, name, None)) for name in required_ledger_methods):
-        raise TypeError("ledger must implement the BudgetLedgerBackend contract")
+        raise TypeError("ledger must implement the durable budget ledger contract")
     if not isinstance(provider_registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
-    if trusted_approval is not None and trusted_approval_resolver is not None:
-        raise ValueError("supply trusted_approval or trusted_approval_resolver, not both")
-    if trusted_approval is None and trusted_approval_resolver is None:
-        raise ValueError("trusted task approval or an approval resolver is required")
-    if trusted_approval is not None and not isinstance(trusted_approval, TrustedProviderApproval):
+    if not isinstance(trusted_approval, TrustedProviderApproval):
         raise TypeError("trusted_approval must be a TrustedProviderApproval")
-    if trusted_approval_resolver is not None and not callable(trusted_approval_resolver):
-        raise TypeError("trusted_approval_resolver must be callable")
     if not callable(quote_resolver) or not callable(settlement_resolver):
         raise TypeError("trusted quote and settlement resolvers are required")
 
     def handle(payload: dict[str, Any], context: Any) -> dict[str, Any]:
-        if (not isinstance(payload, dict) or "task_request" not in payload
-                or not set(payload).issubset({"task_request", "_geolink"})):
+        if not isinstance(payload, dict) or set(payload) != {"task_request"}:
             raise ModelTaskExecutionError("task.invalid_payload")
         try:
-            request = validate_task_payload(payload)
+            request = validate_task_request(payload["task_request"])
         except (TypeError, ValueError):
             raise ModelTaskExecutionError("task.invalid_request") from None
 
@@ -66,38 +60,22 @@ def create_budgeted_model_task_handler(
         if request.preferred_provider is None:
             raise ModelTaskExecutionError("task.explicit_provider_required")
         provider = request.preferred_provider.strip().lower()
-        approval = trusted_approval
-        if trusted_approval_resolver is not None:
-            try:
-                approval = trusted_approval_resolver(request)
-            except Exception:
-                raise ModelTaskExecutionError("model.provider_approval_unavailable") from None
-        if approval is not None and not isinstance(approval, TrustedProviderApproval):
-            raise ModelTaskExecutionError("model.provider_approval_invalid")
-        if approval is not None and request.task_id != approval.task_id:
+        if request.task_id != trusted_approval.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
         try:
             selected = provider_registry.select(
                 provider,
-                allowed_providers=approval.allowed_providers if approval is not None else None,
-                allow_paid_calls=bool(approval and approval.allow_paid_calls),
-                allow_free_calls=bool(approval and approval.allow_free_calls),
-                model_name=request.model_name,
+                allowed_providers=trusted_approval.allowed_providers,
+                allow_paid_calls=trusted_approval.allow_paid_calls,
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
 
-        # Local/mock execution does not need approval or a monetary reservation.
-        resolved_context = _with_trusted_approval_context(context, approval)
-        if not selected.requires_budget:
-            # Local and explicitly approved free-only routes do not reserve monetary budget.
-            return handler(payload, resolved_context)
-        if approval is None:
-            raise ModelTaskExecutionError("model.provider_approval_missing")
-        if request.model_name is not None and request.model_name not in approval.allowed_models:
-            raise ModelTaskExecutionError("model.model_not_approved")
+        # Local/mock execution does not need a monetary reservation.
+        if not selected.requires_credential:
+            return handler(payload, context)
 
-        if not approval.allow_paid_calls or provider not in approval.allowed_providers:
+        if not trusted_approval.allow_paid_calls or provider not in trusted_approval.allowed_providers:
             raise ModelTaskExecutionError("model.paid_provider_not_authorized")
         if not request.project_id:
             raise ModelTaskExecutionError("budget.project_scope_required")
@@ -139,7 +117,7 @@ def create_budgeted_model_task_handler(
         # Once the request is sent, any unexpected exception is ambiguous: keep the
         # reservation and make the queue outcome non-retryable to avoid duplicate billing.
         try:
-            result = handler(payload, resolved_context)
+            result = handler(payload, context)
         except ModelTaskExecutionError:
             raise
         except Exception:
