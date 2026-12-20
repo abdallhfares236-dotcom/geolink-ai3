@@ -60,6 +60,7 @@ def test_model_task_handler_calls_existing_gateway_and_normalizes_result():
         "provider": "gemini",
         "temperature": 0.2,
         "max_retries": 1,
+        "model_name": "gemini-2.5-flash",
     }]
 
 
