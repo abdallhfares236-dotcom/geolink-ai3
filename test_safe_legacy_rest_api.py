@@ -87,7 +87,7 @@ def test_legacy_rest_tool_rejects_redirects_and_oversized_responses(monkeypatch)
     monkeypatch.setattr(FakePinnedConnection, "getresponse", lambda self: FakeResponse(302, b""))
     redirect = tools.call_rest_api("https://api.example.com/items")
     assert redirect["ok"] is False
-    assert "redirect" in redirect["error"]
+    assert "إعادة توجيه" in redirect["error"]
 
     configure(monkeypatch)
     monkeypatch.setattr(FakePinnedConnection, "getresponse", lambda self: FakeResponse(200, b"x" * 1_048_577))
