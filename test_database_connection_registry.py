@@ -42,7 +42,7 @@ def test_postgresql_connection_is_server_resolved_allowlisted_and_ip_pinned():
 
     assert url.host == "db.example.test"
     assert url.query["hostaddr"] == ip
-    assert url.query["sslmode"] == "require"
+    assert url.query["sslmode"] == "verify-full"
     assert url.query["connect_timeout"] == "5"
     assert url.query["options"] == "-c statement_timeout=5000"
     assert url.password == "top-secret"
@@ -168,7 +168,7 @@ def test_schema_inspection_uses_only_registered_connection_ids(tmp_path, monkeyp
 
 def test_postgresql_connection_rejects_tls_downgrade():
     env, ip = _postgres_env()
-    env["GEOLINK_TEST_ANALYTICS_URL"] += "?sslmode=disable"
+    env["GEOLINK_TEST_ANALYTICS_URL"] += "?sslmode=require"
     registry = DatabaseConnectionRegistry(env, dns_resolver=_dns(ip))
-    with pytest.raises(DatabaseConnectionDenied, match="TLS cannot be disabled"):
+    with pytest.raises(DatabaseConnectionDenied, match="require TLS certificate"):
         registry.resolve_url("analytics")
