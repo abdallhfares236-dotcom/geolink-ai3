@@ -277,7 +277,7 @@ class ExternalHandoffQueueBridge:
                 raise
             existing_job = self._existing_verified_job(parsed)
             return {
-                "ok": True, "enqueued": False,
+                "ok": True, "enqueued": bool(queued.get("created")),
                 "handoff": record, "job": existing_job,
             }
         return {

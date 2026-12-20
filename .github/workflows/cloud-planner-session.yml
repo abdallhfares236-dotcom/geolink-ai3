@@ -1,0 +1,96 @@
+name: GeoLink Bounded PostgreSQL Planner
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-bounded-cloud-planner
+  cancel-in-progress: false
+
+jobs:
+  bounded-planner:
+    name: Process durable goals and advance plans
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require explicit planner opt-in and PostgreSQL
+        id: config
+        env:
+          ENABLE_PLANNER: ${{ vars.GEOLINK_ENABLE_CLOUD_PLANNER }}
+          DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${ENABLE_PLANNER,,}" != "true" || -z "$DATABASE_URL" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Cloud planner is disabled or PostgreSQL is not configured; safely skipping."
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::One deterministic planning cycle is enabled; external inference is disabled."
+
+      - name: Check out repository
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install planner runtime dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Process one bounded planner cycle
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_QUEUE_BACKEND: postgresql
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
+          GEOLINK_ALLOW_FREE_CALLS: "false"
+          GEOLINK_ALLOW_PAID_CALLS: "false"
+        run: |
+          set -euo pipefail
+          python -m cloud_planner_service run --max-cycles 1 \
+            | tee "$RUNNER_TEMP/geolink-planner-cycle.json"
+
+      - name: Publish planner cycle summary
+        if: always() && steps.config.outputs.configured == 'true'
+        env:
+          RESULT_FILE: ${{ runner.temp }}/geolink-planner-cycle.json
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          result_path = Path(os.environ["RESULT_FILE"])
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          if not result_path.exists():
+              details = "Planner did not produce a cycle result; inspect the failed step logs."
+          else:
+              try:
+                  result = json.loads(result_path.read_text(encoding="utf-8"))
+                  details = "\\n".join([
+                      f"- Cycles: {result.get('cycles', 0)}",
+                      f"- Goals processed: {result.get('processed_goals', 0)}",
+                      f"- Goals completed: {result.get('completed_goals', 0)}",
+                      f"- Goals blocked: {result.get('blocked_goals', 0)}",
+                      f"- Errors: {result.get('errors', 0)}",
+                  ])
+              except (OSError, ValueError, TypeError):
+                  details = "Planner result was not valid JSON; inspect the failed step logs."
+          with summary_path.open("a", encoding="utf-8") as handle:
+              handle.write("## GeoLink planner cycle\\n\\n")
+              handle.write(details + "\\n")
+          PY
