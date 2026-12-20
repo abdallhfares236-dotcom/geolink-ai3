@@ -118,6 +118,6 @@ jobs:
               except (OSError, ValueError, TypeError):
                   details = "Planner result was not valid JSON; inspect the failed step logs."
           with summary_path.open("a", encoding="utf-8") as handle:
-              handle.write("## GeoLink planner cycle\\n\\n")
+              handle.write("## GeoLink planner cycle\n\n")
               handle.write(details + "\n")
           PY
