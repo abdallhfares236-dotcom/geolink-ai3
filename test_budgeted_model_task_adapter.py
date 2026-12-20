@@ -46,7 +46,7 @@ def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None, ledger_
     )
     approval = TrustedProviderApproval(
         "approval-budget-1", "task-budget-1", "operator-1",
-        frozenset({"gemini", "mock", "ollama", "local", "offline"}), True,
+        frozenset({"gemini", "mock", "ollama", "local", "offline"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
     inner = create_model_task_handler(
@@ -206,7 +206,7 @@ def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
         approvals.append(request.task_id)
         return TrustedProviderApproval(
             "approval-" + request.task_id, request.task_id, "policy-service",
-            frozenset({"gemini"}), True,
+            frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
         )
 
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
@@ -269,7 +269,7 @@ def test_budget_quote_and_gateway_use_exactly_approved_model(tmp_path):
     )
     approval = TrustedProviderApproval(
         "approval-model-budget", "task-budget-1", "operator-1",
-        frozenset({"gemini"}), True,
+        frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
         allowed_models=frozenset({"gemini-2.5-flash"}),
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
@@ -305,7 +305,7 @@ def test_budget_gate_rejects_unapproved_model_before_quote_or_gateway(tmp_path):
     ledger = BudgetLedger(str(tmp_path / "model-denied-budget.sqlite3"))
     approval = TrustedProviderApproval(
         "approval-model-denied-budget", "task-budget-1", "operator-1",
-        frozenset({"gemini"}), True,
+        frozenset({"gemini"}), True, allowed_models=frozenset({"gemini-2.5-flash"}),
         allowed_models=frozenset({"gemini-2.5-pro"}),
     )
     registry = ProviderRegistry(environ={"GEMINI_API_KEY": "configured"})
