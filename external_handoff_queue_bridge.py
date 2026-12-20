@@ -2,8 +2,9 @@
 
 Authentication and authorization are injected by the hosting application. This
 module never treats actor_id as proof of identity and never executes a task.
-The handoff journal and queue are separate SQLite databases: retries use a
-stable queue idempotency key to recover safely from the enqueue/transition gap.
+The handoff journal is durable local storage and the task queue may be SQLite or
+PostgreSQL: retries use a stable queue idempotency key to recover safely from the
+enqueue/transition gap.
 """
 from __future__ import annotations
 
@@ -12,7 +13,6 @@ import re
 
 from external_handoff_store import ExternalHandoffStore, HandoffConflict
 from external_task_protocol import ExternalTaskEnvelope, validate_external_task
-from task_queue import SQLiteTaskQueue
 
 
 class ExternalHandoffAuthorizationError(PermissionError):
@@ -30,7 +30,7 @@ class ExternalHandoffQueueBridge:
     def __init__(
         self,
         handoff_store: ExternalHandoffStore,
-        task_queue: SQLiteTaskQueue,
+        task_queue: Any,
         *,
         authenticate: Callable[[str], bool],
         authorize: Callable[[str, Any], bool],
@@ -39,8 +39,11 @@ class ExternalHandoffQueueBridge:
     ) -> None:
         if not isinstance(handoff_store, ExternalHandoffStore):
             raise TypeError("handoff_store must be an ExternalHandoffStore")
-        if not isinstance(task_queue, SQLiteTaskQueue):
-            raise TypeError("task_queue must be a SQLiteTaskQueue")
+        if any(
+            not callable(getattr(task_queue, name, None))
+            for name in ("enqueue", "get_by_idempotency_key")
+        ):
+            raise TypeError("task_queue must implement the durable handoff queue contract")
         if not callable(authenticate) or not callable(authorize) or not callable(route_task_type):
             raise TypeError("authenticate, authorize, and route_task_type must be callable")
         if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 20:

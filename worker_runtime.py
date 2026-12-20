@@ -9,9 +9,23 @@ from dataclasses import dataclass, field
 import math
 import re
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
-from task_queue import LeaseError, SQLiteTaskQueue
+from task_queue import LeaseError
+
+
+class WorkerTaskQueue(Protocol):
+    """Durable queue contract shared by SQLite and PostgreSQL workers."""
+
+    def claim_next(self, worker_id: str, lease_seconds: float = 60.0,
+                   task_types: list[str] | tuple[str, ...] | None = None) -> dict[str, Any] | None: ...
+    def heartbeat(self, job_id: str, worker_id: str, lease_seconds: float = 60.0,
+                  *, lease_token: str | None = None) -> bool: ...
+    def complete(self, job_id: str, worker_id: str, result: Any = None,
+                 *, lease_token: str | None = None) -> dict[str, Any]: ...
+    def fail(self, job_id: str, worker_id: str, error: str, *,
+             retry_delay_seconds: float = 0.0, retryable: bool = True,
+             lease_token: str | None = None) -> dict[str, Any]: ...
 
 
 _WORKER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -124,9 +138,10 @@ class WorkerRegistry:
 class WorkerDispatcher:
     """Claims only supported jobs and invokes their registered trusted handlers."""
 
-    def __init__(self, queue: SQLiteTaskQueue, registry: WorkerRegistry) -> None:
-        if not isinstance(queue, SQLiteTaskQueue):
-            raise TypeError("queue must be a SQLiteTaskQueue")
+    def __init__(self, queue: WorkerTaskQueue, registry: WorkerRegistry) -> None:
+        required = ("claim_next", "heartbeat", "complete", "fail")
+        if any(not callable(getattr(queue, name, None)) for name in required):
+            raise TypeError("queue must implement the durable worker queue contract")
         if not isinstance(registry, WorkerRegistry):
             raise TypeError("registry must be a WorkerRegistry")
         self.queue = queue
