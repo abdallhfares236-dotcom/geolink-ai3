@@ -64,33 +64,71 @@ jobs:
           python -m cloud_planner_service run --max-cycles 1 \
             | tee "$RUNNER_TEMP/geolink-planner-cycle.json"
 
+      - name: Run one bounded PostgreSQL worker slice
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_QUEUE_BACKEND: postgresql
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_WORKER_PROVIDER: mock
+          GEOLINK_WORKER_ID: geolink-scheduled-${{ github.run_id }}
+          GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-worker-usage.sqlite3
+          GEOLINK_ALLOW_FREE_CALLS: "false"
+          GEOLINK_ALLOW_PAID_CALLS: "false"
+        run: |
+          set -euo pipefail
+          python -m worker_service --max-tasks 1 --max-runtime-seconds 45 \
+            | tee "$RUNNER_TEMP/geolink-worker-session.json"
+
+      - name: Advance planner after worker progress
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_QUEUE_BACKEND: postgresql
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
+          GEOLINK_ALLOW_FREE_CALLS: "false"
+          GEOLINK_ALLOW_PAID_CALLS: "false"
+        run: |
+          set -euo pipefail
+          python -m cloud_planner_service run --max-cycles 1 \
+            | tee "$RUNNER_TEMP/geolink-planner-followup.json"
+
       - name: Publish planner cycle summary
         if: always() && steps.config.outputs.configured == 'true'
         env:
           RESULT_FILE: ${{ runner.temp }}/geolink-planner-cycle.json
+          WORKER_FILE: ${{ runner.temp }}/geolink-worker-session.json
+          FOLLOWUP_FILE: ${{ runner.temp }}/geolink-planner-followup.json
         run: |
           python - <<'PY'
           import json
           import os
           from pathlib import Path
 
-          result_path = Path(os.environ["RESULT_FILE"])
           summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
-          if not result_path.exists():
-              details = "Planner did not produce a cycle result; inspect the failed step logs."
-          else:
+          def read_json(name):
+              path = Path(os.environ[name])
+              if not path.exists():
+                  return None
               try:
-                  result = json.loads(result_path.read_text(encoding="utf-8"))
-                  details = "\\n".join([
-                      f"- Cycles: {result.get('cycles', 0)}",
-                      f"- Goals processed: {result.get('processed_goals', 0)}",
-                      f"- Goals completed: {result.get('completed_goals', 0)}",
-                      f"- Goals blocked: {result.get('blocked_goals', 0)}",
-                      f"- Errors: {result.get('errors', 0)}",
-                  ])
+                  return json.loads(path.read_text(encoding="utf-8"))
               except (OSError, ValueError, TypeError):
-                  details = "Planner result was not valid JSON; inspect the failed step logs."
+                  return None
+          planner = read_json("RESULT_FILE")
+          worker = read_json("WORKER_FILE")
+          followup = read_json("FOLLOWUP_FILE")
+          lines = [
+              "## GeoLink bounded cloud session",
+              "",
+              f"- Planner cycle: {planner.get('cycles', 0) if planner else 'no result'}",
+              f"- Goal requests accepted: {planner.get('processed_goals', 0) if planner else 'unknown'}",
+              f"- Goals completed: {planner.get('completed_goals', 0) if planner else 'unknown'}",
+              f"- Goals blocked: {planner.get('blocked_goals', 0) if planner else 'unknown'}",
+              f"- Worker tasks processed: {worker.get('processed_tasks', 0) if worker else 'no result'}",
+              f"- Worker tasks completed: {worker.get('jobs_completed', 0) if worker else 'unknown'}",
+              f"- Worker task failures: {worker.get('jobs_failed', 0) if worker else 'unknown'}",
+              f"- Follow-up planner cycle: {followup.get('cycles', 0) if followup else 'no result'}",
+              f"- Planner errors: {(planner.get('errors', 0) + followup.get('errors', 0)) if planner and followup else 'unknown'}",
+          ]
           with summary_path.open("a", encoding="utf-8") as handle:
-              handle.write("## GeoLink planner cycle\\n\\n")
-              handle.write(details + "\\n")
+              handle.write("\\n".join(lines) + "\\n")
           PY
