@@ -58,13 +58,21 @@ class PlanningService:
         ):
             raise ValueError("max_cycles must be a positive integer or None")
         cycles = processed = completed = blocked = errors = 0
+        intake_errors = planning_errors = 0
+        last_error_stage: str | None = None
+        last_error_type: str | None = None
+        last_error_at: float | None = None
         self._stop_event.clear()
         while not self._stop_event.is_set():
             if self.before_cycle is not None:
                 try:
                     self.before_cycle()
-                except Exception:
+                except Exception as exc:
                     errors += 1
+                    intake_errors += 1
+                    last_error_stage = "intake"
+                    last_error_type = type(exc).__name__
+                    last_error_at = time.time()
             try:
                 outcome = self.engine.advance_all(
                     self.builder, max_goals=self.max_goals_per_cycle
@@ -73,10 +81,24 @@ class PlanningService:
                 processed += int(outcome.get("processed", 0))
                 completed += int(outcome.get("completed", 0))
                 blocked += int(outcome.get("blocked", 0))
-                errors += int(outcome.get("errors", 0))
-            except Exception:
+                reported_errors = int(outcome.get("errors", 0))
+                errors += reported_errors
+                if reported_errors:
+                    planning_errors += reported_errors
+                    last_error_stage = "planning"
+                    reported_type = outcome.get("last_error_type")
+                    last_error_type = (
+                        reported_type if isinstance(reported_type, str) and reported_type
+                        else "PlanningEngineReportedError"
+                    )
+                    last_error_at = time.time()
+            except Exception as exc:
                 cycles += 1
                 errors += 1
+                planning_errors += 1
+                last_error_stage = "planning"
+                last_error_type = type(exc).__name__
+                last_error_at = time.time()
             if max_cycles is not None and cycles >= max_cycles:
                 break
             self._stop_event.wait(self.interval_seconds)
@@ -87,4 +109,9 @@ class PlanningService:
             "completed_goals": completed,
             "blocked_goals": blocked,
             "errors": errors,
+            "intake_errors": intake_errors,
+            "planning_errors": planning_errors,
+            "last_error_stage": last_error_stage,
+            "last_error_type": last_error_type,
+            "last_error_at": last_error_at,
         }
