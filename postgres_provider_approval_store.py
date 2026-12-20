@@ -203,6 +203,20 @@ class PostgreSQLProviderApprovalStore:
                    "approval": approval_id})
             return result.rowcount == 1
 
+    def list_unusable_task_ids(self, *, limit: int = 500) -> list[str]:
+        """Return task IDs whose approvals are revoked or expired for queue cleanup."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit must be an integer between 1 and 5000")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT task_id FROM geolink_provider_approvals
+                WHERE status IN ('revoked','expired')
+                   OR (status = 'approved' AND expires_at <= EXTRACT(EPOCH FROM clock_timestamp()))
+                ORDER BY expires_at ASC
+                LIMIT :limit
+            """), {"limit": limit}).mappings().all()
+        return [str(row["task_id"]) for row in rows]
+
     def get_by_approval_id(self, approval_id: str) -> dict[str, Any] | None:
         """Look up an approval record by its immutable audit identifier."""
         approval_id = self._identifier(approval_id, "approval_id")
