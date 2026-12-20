@@ -239,6 +239,101 @@ class PostgreSQLTaskQueue:
                    "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
             return self._decode(updated)
 
+    def get_by_task_id(self, task_id: str) -> dict[str, Any] | None:
+        """Find a queued model task by its validated nested TaskRequest identity."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
+            raise ValueError("task_id must be a non-empty string of at most 128 characters")
+        with self.engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_jobs
+                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
+                ORDER BY created_at DESC
+                LIMIT 1
+            """), {"task_id": task_id.strip()}).mappings().first()
+        return self._decode(row)
+
+    def promote_task_for_provider_approval(
+        self, task_id: str, *, provider: str, model_name: str
+    ) -> dict[str, Any]:
+        """Move one queued generic task onto a provider-specific approved route."""
+        if provider != "openrouter":
+            raise ValueError("only the free-only OpenRouter approval route is supported")
+        if not isinstance(model_name, str) or not model_name.strip().endswith(":free"):
+            raise ValueError("approved OpenRouter model must be an explicit :free model")
+        with self.engine.begin() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_jobs
+                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
+                ORDER BY created_at DESC
+                LIMIT 1
+                FOR UPDATE
+            """), {"task_id": task_id}).mappings().first()
+            job = self._decode(row)
+            if job is None:
+                raise ValueError("task_id does not match a queued task")
+            if job.get("status") != "queued" or job.get("task_type") != "ai.task":
+                raise ValueError("only unapproved queued ai.task jobs can be promoted")
+            payload = job.get("payload")
+            request = payload.get("task_request") if isinstance(payload, dict) else None
+            if not isinstance(request, dict) or request.get("task_id") != task_id:
+                raise ValueError("queued task request identity is invalid")
+            if request.get("task_type") != "ai.task":
+                raise ValueError("queued task request is not on the generic model route")
+            if request.get("preferred_provider") not in (None, provider):
+                raise ValueError("task is explicitly routed to a different provider")
+            if request.get("model_name") not in (None, model_name):
+                raise ValueError("approved model does not match the task's explicit model")
+            request["task_type"] = "ai.task.approved.openrouter"
+            conn.execute(text("""
+                UPDATE geolink_jobs
+                SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
+                WHERE id = :job_id AND status = 'queued'
+            """), {
+                "task_type": "ai.task.approved.openrouter",
+                "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                "job_id": job["id"],
+            })
+            updated = conn.execute(
+                text("SELECT * FROM geolink_jobs WHERE id=:id"),
+                {"id": job["id"]},
+            ).mappings().first()
+        return self._decode(updated)
+
+    def revoke_task_for_provider_approval(self, task_id: str, *, provider: str = "openrouter") -> bool:
+        """Return a still-queued approved task to the generic, non-claimable route."""
+        if provider != "openrouter":
+            raise ValueError("only the free-only OpenRouter approval route is supported")
+        with self.engine.begin() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_jobs
+                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
+                ORDER BY created_at DESC
+                LIMIT 1
+                FOR UPDATE
+            """), {"task_id": task_id}).mappings().first()
+            job = self._decode(row)
+            if job is None or job.get("status") != "queued":
+                return False
+            if job.get("task_type") != "ai.task.approved.openrouter":
+                return False
+            payload = job.get("payload")
+            request = payload.get("task_request") if isinstance(payload, dict) else None
+            if not isinstance(request, dict) or request.get("task_id") != task_id:
+                raise ValueError("approved task request identity is invalid")
+            if request.get("task_type") != "ai.task.approved.openrouter":
+                raise ValueError("approved task payload route does not match queue route")
+            request["task_type"] = "ai.task"
+            conn.execute(text("""
+                UPDATE geolink_jobs
+                SET task_type = 'ai.task', payload_json = :payload_json, updated_at = :now
+                WHERE id = :job_id AND status = 'queued'
+            """), {
+                "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                "now": self._utcnow(),
+                "job_id": job["id"],
+            })
+        return True
+
     def get_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
         """Look up a durable job by its stable idempotency key."""
         if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
