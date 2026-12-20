@@ -172,3 +172,34 @@ def test_postgresql_connection_rejects_tls_downgrade():
     registry = DatabaseConnectionRegistry(env, dns_resolver=_dns(ip))
     with pytest.raises(DatabaseConnectionDenied, match="require TLS certificate"):
         registry.resolve_url("analytics")
+
+
+
+def test_connection_discovery_returns_only_opaque_ids_and_safe_metadata():
+    from database_connection_registry import list_database_connections
+
+    env = {
+        "GEOLINK_DATABASE_CONNECTIONS_JSON": json.dumps({
+            "analytics": {
+                "url_env": "GEOLINK_ANALYTICS_URL",
+                "allowed_hosts": ["db.example.test"],
+                "allow_private_network": True,
+            },
+            "local_ledger": {
+                "url_env": "GEOLINK_LEDGER_URL",
+                "allowed_paths": ["/var/lib/geolink"],
+            },
+        }),
+        "GEOLINK_ANALYTICS_URL": "postgresql+psycopg://user:password@db.example.test:5432/analytics",
+        "GEOLINK_LEDGER_URL": "sqlite:////var/lib/geolink/ledger.sqlite",
+    }
+    # The listing does not need to connect to PostgreSQL or disclose its host/URL.
+    from database_connection_registry import DatabaseConnectionRegistry
+    result = DatabaseConnectionRegistry(env).list_connections()
+
+    assert result == [
+        {"connection_id": "analytics", "dialect": "postgresql", "access": "read_only"},
+        {"connection_id": "local_ledger", "dialect": "sqlite", "access": "read_only"},
+    ]
+    assert "password" not in str(result)
+    assert "db.example.test" not in str(result)
