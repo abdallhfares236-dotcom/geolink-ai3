@@ -100,12 +100,13 @@ jobs:
               --ttl-seconds "$TTL_SECONDS" \
               --reason "$REASON" | tee "$RUNNER_TEMP/provider-approval-result.json"
           elif [[ "$OPERATION" == "revoke" ]]; then
-            if [[ -z "$APPROVAL_ID" ]]; then
-              echo "::error::revoke requires approval_id."
+            if [[ -z "$APPROVAL_ID" || -z "$TASK_ID" ]]; then
+              echo "::error::revoke requires approval_id and task_id."
               exit 2
             fi
             python -m provider_approval_admin revoke \
               --approval-id "$APPROVAL_ID" \
+              --task-id "$TASK_ID" \
               --reason "$REASON" | tee "$RUNNER_TEMP/provider-approval-result.json"
           else
             echo "::error::Unsupported approval operation."
