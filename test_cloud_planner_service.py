@@ -450,3 +450,76 @@ def test_goal_intake_recovers_existing_sqlite_goal_after_queue_ack_crash(tmp_pat
     assert queue.get(request["id"])["status"] == "completed"
     assert len([job for job in queue.list_jobs() if job["task_type"] == "ai.task"]) == 1
     engine.close()
+
+
+def test_free_model_planner_uses_direct_openrouter_gateway_when_no_factory(monkeypatch):
+    import json
+    import model_gateway
+    from cloud_planner_service import select_goal_plan
+
+    calls = []
+    model_plan = {"steps": [
+        {"id": "research", "objective": "Research requirements", "depends_on": []},
+        {"id": "verify", "objective": "Verify the result", "depends_on": ["research"]},
+    ]}
+
+    class FakeModelGateway:
+        def generate(self, **kwargs):
+            calls.append(kwargs)
+            return {
+                "ok": True,
+                "is_mock": False,
+                "provider": "openrouter",
+                "model": kwargs["model_name"],
+                "text": json.dumps(model_plan),
+            }
+
+    monkeypatch.setattr(model_gateway, "ModelGateway", FakeModelGateway)
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={
+            "GEOLINK_PLANNER_MODEL": "openrouter/vendor/model:free",
+            "OPENROUTER_API_KEY": "configured-test-only",
+        },
+    )
+
+    assert strategy == "openrouter_free"
+    assert [item["id"] for item in steps] == ["research", "verify"]
+    assert calls == [{
+        "prompt": calls[0]["prompt"],
+        "system_prompt": "You are a cautious project planner. Output strict JSON only.",
+        "provider": "openrouter",
+        "api_key": "configured-test-only",
+        "model_name": "vendor/model:free",
+        "temperature": 0.1,
+        "timeout": 25.0,
+        "max_retries": 1,
+    }]
+    assert "Do not assign workers" in calls[0]["prompt"]
+
+
+def test_free_model_planner_falls_back_when_openrouter_is_unavailable(monkeypatch):
+    import model_gateway
+    from cloud_planner_service import select_goal_plan
+
+    calls = []
+
+    class FakeModelGateway:
+        def generate(self, **kwargs):
+            calls.append(kwargs)
+            return {"ok": False, "is_mock": False, "retryable": False}
+
+    monkeypatch.setattr(model_gateway, "ModelGateway", FakeModelGateway)
+    steps, strategy = select_goal_plan(
+        "Build a verified service",
+        environ={
+            "GEOLINK_PLANNER_MODEL": "openrouter/vendor/model:free",
+            "OPENROUTER_API_KEY": "",
+        },
+    )
+
+    assert strategy == "deterministic_fallback"
+    assert len(steps) == 3
+    assert calls[0]["provider"] == "openrouter"
+    assert calls[0]["api_key"] is None
+    assert calls[0]["max_retries"] == 1
