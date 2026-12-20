@@ -103,6 +103,7 @@ services:
     volumes:
       - geolink_postgres_backups:/backups
       - ./scripts/postgres_backup_loop.sh:/usr/local/bin/postgres_backup_loop.sh:ro
+      - ./scripts/postgres_restore_rehearsal.sh:/usr/local/bin/postgres_restore_rehearsal.sh:ro
     entrypoint: ["/bin/bash", "/usr/local/bin/postgres_backup_loop.sh"]
     networks: [geolink_internal]
 
