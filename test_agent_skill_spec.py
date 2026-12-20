@@ -134,7 +134,7 @@ def test_skill_names_may_contain_lowercase_digits():
             root,
             name="pdf2text-v2",
             frontmatter=(
-                "name: pdf2text-v2\\n"
+                "name: pdf2text-v2\n"
                 "description: Convert PDF files into validated text."
             ),
         )
