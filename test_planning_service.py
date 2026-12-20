@@ -28,8 +28,8 @@ def test_planning_service_runs_bounded_repeating_cycles():
         "intake_errors": 0, "planning_errors": 2,
         "last_error_stage": "planning",
         "last_error_type": "PlanningEngineReportedError",
-        "last_error_at": pytest.approx(result["last_error_at"]),
     }
+    assert isinstance(result["last_error_at"], (int, float)) and result["last_error_at"] > 0
 
 
 @pytest.mark.parametrize("interval", [0, 0.5, 3601, True, "5"])
