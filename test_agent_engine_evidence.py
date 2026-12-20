@@ -36,7 +36,7 @@ def test_agent_engine_records_only_exact_successful_github_run():
     assert result["evaluation"]["verified_test_records"] == 1
 
 
-def test_agent_engine_rejects_failed_or_wrong_sha_ci_evidence():
+def test_agent_engine_records_failed_ci_as_verified_negative_evidence_and_rejects_wrong_sha():
     engine = _engine()
     sha = "b" * 40
     failed = engine.record_verified_github_run(
@@ -49,9 +49,14 @@ def test_agent_engine_rejects_failed_or_wrong_sha_ci_evidence():
         expected_repository="abdallhfares236-dotcom/geolink-ai3",
         expected_commit_sha=sha,
     )
-    assert failed["recorded"] is False
+    assert failed["recorded"] is True
+    assert failed["verified"] is True
+    assert failed["passed"] is False
     assert mismatched["recorded"] is False
-    assert engine.evaluation_ledger.report("tester")["verified_samples"] == 0
+    report = engine.evaluation_ledger.report("tester")
+    assert report["verified_samples"] == 1
+    assert report["failures"] == 1
+    assert report["failed_test_records"] == 1
 
 
 def test_verified_ci_evidence_is_idempotent():
