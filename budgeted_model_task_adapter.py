@@ -6,13 +6,18 @@ and are never automatically retried by this adapter.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import re
 from typing import Any, Callable, Mapping
 
 from ai_task_protocol import validate_task_payload
 from budget_ledger_backend import BudgetLedgerBackend
-from model_task_adapter import ModelTaskExecutionError, _with_trusted_approval_context
+from model_task_adapter import (
+    ModelTaskExecutionError,
+    _resolve_approved_model_name,
+    _with_trusted_approval_context,
+)
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderPolicyError, ProviderRegistry
 
@@ -76,13 +81,18 @@ def create_budgeted_model_task_handler(
             raise ModelTaskExecutionError("model.provider_approval_invalid")
         if approval is not None and request.task_id != approval.task_id:
             raise ModelTaskExecutionError("model.provider_approval_task_mismatch")
+        effective_model_name = _resolve_approved_model_name(request, approval)
+        effective_request = (
+            request if effective_model_name == request.model_name
+            else replace(request, model_name=effective_model_name)
+        )
         try:
             selected = provider_registry.select(
                 provider,
                 allowed_providers=approval.allowed_providers if approval is not None else None,
                 allow_paid_calls=bool(approval and approval.allow_paid_calls),
                 allow_free_calls=bool(approval and approval.allow_free_calls),
-                model_name=request.model_name,
+                model_name=effective_model_name,
             )
         except ProviderPolicyError:
             raise ModelTaskExecutionError("model.provider_policy_denied") from None
@@ -94,7 +104,7 @@ def create_budgeted_model_task_handler(
             return handler(payload, resolved_context)
         if approval is None:
             raise ModelTaskExecutionError("model.provider_approval_missing")
-        if request.model_name is not None and request.model_name not in approval.allowed_models:
+        if effective_model_name is None or effective_model_name not in approval.allowed_models:
             raise ModelTaskExecutionError("model.model_not_approved")
 
         if not approval.allow_paid_calls or provider not in approval.allowed_providers:
@@ -106,7 +116,7 @@ def create_budgeted_model_task_handler(
             raise ModelTaskExecutionError("budget.use_trusted_quote_policy")
 
         try:
-            quote = quote_resolver(request, selected.provider_id)
+            quote = quote_resolver(effective_request, selected.provider_id)
         except Exception:
             raise ModelTaskExecutionError("budget.quote_unavailable") from None
         if not isinstance(quote, Mapping) or set(quote) != {"amount_minor", "currency", "quote_ref"}:
@@ -151,7 +161,7 @@ def create_budgeted_model_task_handler(
             raise ModelTaskExecutionError("model.provider_outcome_ambiguous", retryable=False)
 
         try:
-            settlement = settlement_resolver(request, selected.provider_id, result)
+            settlement = settlement_resolver(effective_request, selected.provider_id, result)
         except Exception:
             raise ModelTaskExecutionError("budget.settlement_pending", retryable=False) from None
         if not isinstance(settlement, Mapping) or set(settlement) != {"actual_minor", "settlement_ref"}:
