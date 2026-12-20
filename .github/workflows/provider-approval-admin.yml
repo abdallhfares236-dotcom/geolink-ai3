@@ -132,6 +132,8 @@ jobs:
               f"- Providers: {', '.join(result.get('allowed_providers', [])) or 'n/a'}",
               f"- Models: {', '.join(result.get('allowed_models', [])) or 'n/a'}",
               f"- Expires at (epoch): {result.get('expires_at', 'n/a')}",
+              f"- Queue demoted on revoke: {result.get('queue_demoted', 'n/a')}",
+              f"- Queue route: {result.get('queue_task_type', 'n/a')}",
           ]
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
               handle.write("\n".join(lines) + "\n")
