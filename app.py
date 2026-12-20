@@ -4,7 +4,7 @@ from pathlib import Path
 import streamlit as st
 
 from agent_engine import GeoLinkAgentEngine
-from background_task_service import recent_background_jobs, submit_background_task
+from background_task_service import recent_background_jobs, submit_background_task, submit_background_goal
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from math_engine import MATH_TOOLS
@@ -12,7 +12,7 @@ from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
-from task_queue import SQLiteTaskQueue
+from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 
 ROLE_LABELS = {
@@ -65,7 +65,9 @@ registry = SkillRegistry(
     governance=governance,
 )
 evolution = EvolutionManager(registry=registry, governance=governance)
-background_queue = SQLiteTaskQueue(os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3"))
+background_queue = create_queue_from_environment(
+    database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3")
+)
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
@@ -666,7 +668,38 @@ if user_prompt:
         st.markdown(user_prompt)
         _render_images_from_message(user_msg)
 
-    if background_mode:
+    goal_command, _, goal_objective = user_prompt.strip().partition(" ")
+    if goal_command.lower() == "/goal":
+        if not goal_objective.strip():
+            answer = "اكتب الهدف بعد الأمر /goal."
+        elif temp_file_path:
+            answer = "لم أرسل الهدف: المرفق المحلي غير متاح لخدمة التخطيط السحابي بأمان."
+        else:
+            try:
+                queued = submit_background_goal(
+                    background_queue,
+                    goal_objective.strip(),
+                    chat_id=current_chat["id"],
+                    mode=current_chat.get("mode", "متكيف"),
+                    role=current_chat.get("role", "general"),
+                )
+                job = queued["job"]
+                payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+                goal_id = payload.get("goal_id", "قيد التسجيل")
+                answer = (
+                    f"أُرسل الهدف إلى طابور التخطيط السحابي. معرّف الطلب: "
+                    f"`{job['id']}`، ومعرّف الهدف: `{goal_id}`. "
+                    "سيُقسّمه المخطط إلى خطوات مترابطة في دورة الجدولة القادمة؛ "
+                    "وهذا تأكيد تسجيل وليس تأكيد اكتمال."
+                )
+            except Exception as exc:
+                answer = f"تعذر إرسال الهدف إلى المخطط السحابي ({type(exc).__name__}). تحقق من إعداد PostgreSQL المشترك."
+        assistant_msg = {"role": "assistant", "content": answer}
+        with st.chat_message("assistant"):
+            st.markdown(answer)
+        current_chat["messages"].append(assistant_msg)
+        store.save_chat(current_chat)
+    elif background_mode:
         if temp_file_path:
             answer = "لم تُرسل المهمة: المرفقات المحلية غير متاحة للعامل الخلفي بعد. أزل المرفق أو استخدم المعالجة الفورية."
             assistant_msg = {"role": "assistant", "content": answer}
