@@ -2,8 +2,9 @@
 
 Authentication and authorization are injected by the hosting application. This
 module never treats actor_id as proof of identity and never executes a task.
-The handoff journal and queue are separate SQLite databases: retries use a
-stable queue idempotency key to recover safely from the enqueue/transition gap.
+The handoff journal is durable local storage and the task queue may be SQLite or
+PostgreSQL: retries use a stable queue idempotency key to recover safely from the
+enqueue/transition gap.
 """
 from __future__ import annotations
 
