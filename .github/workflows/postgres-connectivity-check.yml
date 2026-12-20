@@ -1,0 +1,56 @@
+name: PostgreSQL Connectivity Check
+
+on:
+  push:
+    branches:
+      - ops/postgres-connectivity-check
+    paths:
+      - ".github/workflows/postgres-connectivity-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-postgres-connectivity-check
+  cancel-in-progress: false
+
+jobs:
+  postgres-connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL driver
+        run: python -m pip install --disable-pip-version-check "psycopg[binary]>=3.2,<4"
+      - name: Verify database connection without exposing credentials
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import psycopg
+
+          dsn = os.environ.get("GEOLINK_DATABASE_URL", "").strip()
+          if not dsn:
+              print("FAIL: GitHub secret GEOLINK_DATABASE_URL is missing or empty.")
+              sys.exit(2)
+          try:
+              with psycopg.connect(dsn, connect_timeout=12) as conn:
+                  with conn.cursor() as cur:
+                      cur.execute("SELECT 1")
+                      value = cur.fetchone()[0]
+                      cur.execute("SHOW server_version")
+                      version = cur.fetchone()[0]
+              if value != 1:
+                  raise RuntimeError("Health query returned an unexpected result.")
+              print("PASS: PostgreSQL connection established; SELECT 1 succeeded.")
+              print(f"PostgreSQL server version: {version}")
+          except Exception as exc:
+              print(f"FAIL: PostgreSQL connection/query failed ({type(exc).__name__}).")
+              sys.exit(1)
+          PY
