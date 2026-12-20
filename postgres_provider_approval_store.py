@@ -232,7 +232,7 @@ class PostgreSQLProviderApprovalStore:
                 WHERE approval_id = :approval_id
                 LIMIT 1
             """), {"approval_id": approval_id}).mappings().first()
-        return self._decode(row)
+        return self._public_record(row) if row is not None else None
 
     def get_for_task(self, task_id: str) -> dict[str, Any] | None:
         if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
