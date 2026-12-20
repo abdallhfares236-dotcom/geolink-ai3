@@ -17,18 +17,24 @@ UNIT_TARGET="/etc/systemd/system/geolink-ai3.service"
   echo "Systemd unit template is missing." >&2
   exit 2
 }
-command -v docker >/dev/null || { echo "Docker Engine is required." >&2; exit 2; }
+DOCKER_BIN="$(command -v docker)" || { echo "Docker Engine is required." >&2; exit 2; }
+command -v sudo >/dev/null || { echo "sudo is required to install the systemd unit." >&2; exit 2; }
+[[ "$INSTALL_DIR" == /* && "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || {
+  echo "Install path must be absolute and contain only letters, digits, dot, underscore, slash, or hyphen." >&2
+  exit 2
+}
 docker compose version >/dev/null
 docker compose -f "$INSTALL_DIR/compose.yaml" config --quiet
-
-if [[ "$INSTALL_DIR" == *$'\n'* || "$INSTALL_DIR" == *'|'* ]]; then
-  echo "Install path cannot contain newlines or the | character." >&2
+[[ "$DOCKER_BIN" =~ ^/[A-Za-z0-9._/-]+$ ]] || {
+  echo "Docker executable path contains unsupported characters." >&2
   exit 2
-fi
+}
 
 tmp_unit="$(mktemp)"
 trap 'rm -f "$tmp_unit"' EXIT
-sed "s|@GEOLINK_INSTALL_DIR@|$INSTALL_DIR|g" "$INSTALL_DIR/$UNIT_SOURCE" > "$tmp_unit"
+sed -e "s|@GEOLINK_INSTALL_DIR@|$INSTALL_DIR|g" \
+    -e "s|@GEOLINK_DOCKER_BIN@|$DOCKER_BIN|g" \
+    "$INSTALL_DIR/$UNIT_SOURCE" > "$tmp_unit"
 sudo install -o root -g root -m 0644 "$tmp_unit" "$UNIT_TARGET"
 sudo systemctl daemon-reload
 sudo systemctl enable --now geolink-ai3.service
