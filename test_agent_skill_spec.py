@@ -125,3 +125,18 @@ def test_reject_skill_directory_escape():
             pytest.skip("symlink creation is unavailable")
         with pytest.raises(ValueError, match="escapes"):
             parse_agent_skill(link, root_dir=root)
+
+def test_skill_names_may_contain_lowercase_digits():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _write_skill(
+            root,
+            name="pdf2text-v2",
+            frontmatter=(
+                "name: pdf2text-v2\\n"
+                "description: Convert PDF files into validated text."
+            ),
+        )
+        manifest = parse_agent_skill(folder, root_dir=root)
+        assert manifest.name == "pdf2text-v2"
