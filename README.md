@@ -10,7 +10,7 @@
 * `skill_registry.py`: سجل المهارات (`SkillRegistry`) وفحص الكود عبر `AST` وتقييم المصادر والرخص وربط المهارات بالأدوار المتخصصة.
 * `task_and_chat_manager.py`: إدارة المحادثات والمهام طويلة الأمد عبر ملفات JSON خفيفة (`WorkspaceStore`) دون قاعدة بيانات داخلية.
 * `database_connection_registry.py`: موصلات قواعد البيانات المسجلة خادمياً عبر `connection_id` فقط، مع allowlists للمضيفين/المسارات، وحماية DNS، واتصالات PostgreSQL/SQLite للقراءة فقط؛ لا تقبل عناوين قواعد البيانات من النموذج.
-* `tools.py`: أدوات فحص المخطط والاستعلام عبر معرّفات الاتصال المعتمدة، وقراءة ملفات `CSV` / `JSON` / `TXT`، واستدعاء `REST API`.
+* `tools.py`: اكتشاف معرّفات الاتصالات الآمنة وفحص المخطط والاستعلام عبر معرّفات الاتصال المعتمدة، وقراءة ملفات `CSV` / `JSON` / `TXT`، واستدعاء `REST API`.
 * `math_engine.py`: دوال الحسابات والإحصاء والتحليل الهندسي والجيوتقني (`describe_numeric_series`، `compute_slope_factor_of_safety`، `evaluate_linear_expression`).
 * `requirements.txt`: حزم التشغيل المطلوبة (`google-genai`، `SQLAlchemy`، `streamlit`، `pandas`).
 * `.gitignore`: استبعاد الملفات المؤقتة، وبيانات التشغيل (`workspace_data/`، `custom_skills/`)، والملفات الحساسة، وملفات قواعد البيانات (`*.db`، `*.sqlite`).
