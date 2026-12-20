@@ -71,11 +71,16 @@ def grant_task_approval(
             task_id, provider="openrouter", model_name=model_name
         )
     except Exception:
-        store.revoke(
-            approval_id,
-            revoked_by=actor,
-            reason="queue promotion failed; approval rolled back",
-        )
+        try:
+            store.revoke(
+                approval_id,
+                revoked_by=actor,
+                reason="queue promotion failed; approval rollback attempted",
+            )
+        except Exception:
+            # The generic queue route is not claimable by the OpenRouter worker.
+            # Preserve the promotion error; an operator can reconcile the orphan record.
+            pass
         raise
     return {**record, "queue_task_type": promoted["task_type"]}
 
