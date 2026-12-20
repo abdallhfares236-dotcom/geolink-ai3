@@ -93,4 +93,7 @@
 ## Evidence-based agent learning and controlled evolution
 
 `agent_evaluation.py` introduces a deterministic evidence ledger, Beta(2,2) posterior reliability estimate, and a 95% Wilson lower confidence bound. Mock drills and unverified outcomes are explicitly excluded from capability confidence. Upgrade proposals require repeated verified non-mock evidence and at least one passing unit/integration test; proposal submission never marks tests as passed or grants automatic approval. The current ledger is in-memory pending a PostgreSQL persistence adapter. See [docs/evidence-based-agent-evaluation.md](docs/evidence-based-agent-evaluation.md).
-\n## Portable Agent Skills\n\n\`agent_skill_spec.py\` validates the open Agent Skills `SKILL.md` format, supports metadata-only discovery and on-demand instruction loading, and keeps skill-declared tools separate from server-side authorization. See [docs/portable-agent-skills.md](docs/portable-agent-skills.md).\n
+
+## Portable Agent Skills
+
+`agent_skill_spec.py` validates the open Agent Skills `SKILL.md` format, supports metadata-only discovery and on-demand instruction loading, and keeps skill-declared tools separate from server-side authorization. See [docs/portable-agent-skills.md](docs/portable-agent-skills.md).
