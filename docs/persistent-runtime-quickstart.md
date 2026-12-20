@@ -96,4 +96,4 @@ sudo bash scripts/install_systemd_service.sh
 systemctl status geolink-ai3.service
 ```
 
-The installer validates Compose configuration before installing a systemd unit. The unit starts the stack after Docker and network-online, and Docker restart policies recover individual containers. The installer is not run by CI and does not provision a host.
+The installer validates Compose configuration, requires an absolute safe install path, resolves the Docker executable, and then installs a systemd unit. The unit starts the stack after Docker and network-online, and Docker restart policies recover individual containers. The installer is not run by CI and does not provision a host.
