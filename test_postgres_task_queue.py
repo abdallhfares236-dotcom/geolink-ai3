@@ -75,3 +75,17 @@ def test_postgres_skip_locked_claims_distinct_jobs_concurrently(pg_queue):
         thread.join()
     assert len(claimed) == 8
     assert len(set(claimed)) == 8
+
+
+def test_postgres_find_by_nested_task_id(pg_queue):
+    task_id = "approval-target-" + uuid.uuid4().hex
+    queued = pg_queue.enqueue(
+        "ai.task",
+        {"task_request": {"task_id": task_id, "objective": "approved task"}},
+        idempotency_key="team-run-step-" + uuid.uuid4().hex,
+    )
+    found = pg_queue.get_by_task_id(task_id)
+    assert found is not None
+    assert found["id"] == queued["job"]["id"]
+    assert found["status"] == "queued"
+    assert pg_queue.get_by_task_id("not-a-real-task") is None
