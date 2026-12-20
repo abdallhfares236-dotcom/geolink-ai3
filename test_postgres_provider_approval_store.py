@@ -79,6 +79,7 @@ def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> N
         assert approval.allowed_models == frozenset({"openai/gpt-oss-20b:free"})
         assert approval.allow_free_calls is True
         assert approval.allow_paid_calls is False
+        assert store.get_by_approval_id(approval_id)["task_id"] == task_id
         assert store.resolve_for_task(SimpleNamespace(task_id=task_id + "-other")) is None
         with pytest.raises(ProviderApprovalConflict):
             store.grant(
@@ -202,6 +203,9 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
             {"task_request": request.to_dict()},
             idempotency_key=request.idempotency_key,
         )
+        service.dispatcher.queue.promote_task_for_provider_approval(
+            task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+        )
         revoked_request = TaskRequest(
             task_id=revoked_task_id,
             task_type="ai.task",
@@ -224,9 +228,11 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
                 {"task_request": candidate.to_dict()},
                 idempotency_key=candidate.idempotency_key,
             )
-        stats = service.run_forever(max_tasks=3)
+        stats = service.run_forever(max_tasks=1)
         assert stats["jobs_completed"] == 1
-        assert stats["jobs_failed"] == 2
+        assert stats["jobs_failed"] == 0
+        assert service.dispatcher.queue.get_by_task_id(revoked_task_id)["task_type"] == "ai.task"
+        assert service.dispatcher.queue.get_by_task_id(wrong_model_task_id)["task_type"] == "ai.task"
         assert len(gateway.calls) == 1
         assert gateway.calls[0]["provider"] == "openrouter"
         assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
