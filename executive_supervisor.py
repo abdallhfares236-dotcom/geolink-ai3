@@ -49,16 +49,24 @@ def gaps_from_diagnostics(
         severity = finding.get("severity", "medium")
         impact = severity if severity in {"low", "medium", "high", "critical"} else "medium"
         evidence = [f"diagnostic:{code}"]
-        for key in (
-            "failed_workflows", "workflow_runs_observed", "failed_queue_tasks",
-            "queued_tasks", "running_tasks", "expired_leases", "queue_jobs_observed",
-        ):
-            value = snapshot.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                evidence.append(f"observed:{key}={value}")
-        if snapshot.get("workflow_telemetry_error"):
-            evidence.append("observed:workflow_telemetry_error")
         cause = str(finding.get("cause", "Unclassified operational gap"))[:500]
+        if code == "runtime.telemetry_gaps":
+            # Counts naturally change between cycles; they are not new evidence
+            # that a missing signal has been restored. Fingerprint this gap by
+            # the unavailable signal description, not unrelated queue counters.
+            evidence.append(f"missing_signals:{cause}")
+            if snapshot.get("workflow_telemetry_error"):
+                evidence.append("observed:workflow_telemetry_error")
+        else:
+            for key in (
+                "failed_workflows", "workflow_runs_observed", "failed_queue_tasks",
+                "queued_tasks", "running_tasks", "expired_leases", "queue_jobs_observed",
+            ):
+                value = snapshot.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    evidence.append(f"observed:{key}={value}")
+            if snapshot.get("workflow_telemetry_error"):
+                evidence.append("observed:workflow_telemetry_error")
         action = str(finding.get("action", "Investigate with read-only evidence"))[:500]
         slug = re.sub(r"[^a-z0-9_-]+", "-", code.casefold()).strip("-")[:40]
         gaps.append(CapabilityGap(
