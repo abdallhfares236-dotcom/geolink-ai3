@@ -583,7 +583,11 @@ def build_default_service(
     closable_resources = tuple(
         resource for resource in (budget_ledger, approval_store) if resource is not None
     )
-    presence_store = WorkerPresenceStore(queue.engine) if queue_backend == "postgresql" else None
+    presence_store = (
+        WorkerPresenceStore(queue.engine)
+        if queue_backend == "postgresql" and hasattr(queue, "engine")
+        else None
+    )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
