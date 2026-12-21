@@ -124,7 +124,12 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "planning.blocked", "severity": "medium",
                          "cause": "Tasks remain blocked by dependencies or policy.",
                          "action": "Reconcile dependency states and approval expiry, then replan only unfinished steps."})
-    missing_metrics = [name for name in ("failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks")
+    failed_tasks = snapshot.get("failed_queue_tasks", 0)
+    if isinstance(failed_tasks, int) and failed_tasks > 0:
+        findings.append({"code": "queue.failed_tasks", "severity": "high",
+                         "cause": "One or more durable queue tasks are in failed state.",
+                         "action": "Inspect each task's sanitized failure reason and attempt history; fix the cause before replaying idempotent work."})
+    missing_metrics = [name for name in ("failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks", "failed_queue_tasks")
                        if name not in snapshot]
     if missing_metrics or snapshot.get("workflow_telemetry_error"):
         findings.append({"code": "runtime.telemetry_gaps", "severity": "low",
