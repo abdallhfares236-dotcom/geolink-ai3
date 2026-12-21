@@ -175,3 +175,59 @@ def test_staging_approval_requires_every_quality_and_security_gate(engine):
     )
     assert result["status"] == "staging_approved"
     assert result["activation_performed"] is False
+
+
+
+def test_hash_chain_verification_detects_tampered_lifecycle_head(engine):
+    from sqlalchemy import text
+
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    store.record_decision(
+        proposal_id=pid, event_id="event-head", action="request_changes",
+        approval_receipt={"signature": "valid-test-signature"},
+    )
+    with engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_workforce_lifecycle_heads
+            SET last_hash=:bad_hash WHERE proposal_id=:proposal_id
+        """), {"bad_hash": "f" * 64, "proposal_id": pid})
+    result = store.verify_chain(pid)
+    assert result["valid"] is False
+    assert result["complete"] is True
+    assert result["reason"] == "lifecycle_head_mismatch"
+
+
+def test_hash_chain_verification_never_accepts_a_truncated_prefix(engine):
+    from datetime import datetime
+    from sqlalchemy import text
+
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    rows = [{
+        "event_id": f"bulk-event-{index}",
+        "proposal_id": pid,
+        "sequence": index,
+        "action": "reject",
+        "resulting_status": "rejected",
+        "actor_id": "test-reviewer",
+        "receipt_id": f"receipt-{index}",
+        "receipt_hash": "0" * 64,
+        "previous_hash": "0" * 64,
+        "event_hash": "0" * 64,
+        "details_json": "{}",
+        "created_at": datetime.utcnow(),
+    } for index in range(1, 502)]
+    with engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO geolink_workforce_lifecycle_events
+            (event_id,proposal_id,sequence,action,resulting_status,actor_id,receipt_id,
+             receipt_hash,previous_hash,event_hash,details_json,created_at)
+            VALUES (:event_id,:proposal_id,:sequence,:action,:resulting_status,:actor_id,
+             :receipt_id,:receipt_hash,:previous_hash,:event_hash,:details_json,:created_at)
+        """), rows)
+    result = store.verify_chain(pid)
+    assert result["valid"] is False
+    assert result["complete"] is False
+    assert result["reason"] == "verification_limit_exceeded"
+    assert result["total_events"] == 501
