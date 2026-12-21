@@ -101,20 +101,29 @@ def test_model_intelligence_research_persists_structured_study_proposal():
     class KnowledgeStore:
         def __init__(self):
             self.studies = []
+        def list_studies(self, *, limit):
+            assert limit == 5
+            return [{"study_id": "prior-study-123", "model_name": "Earlier model",
+                     "family_id": "encoder_only", "license_status": "open_restrictive"}]
         def record_study(self, candidate):
             self.studies.append(candidate)
             return {"study_id": "c" * 64, "stored": True,
                     "claims_verified": False, "requires_human_review": True}
     store = KnowledgeStore()
-    handler = create_research_task_handler(
-        lambda payload, context: {
+    captured = []
+    def model_handler(payload, context):
+        captured.append(payload)
+        return {
             "task_id": request.task_id, "status": "completed",
             "summary": json.dumps({"model_study": study}),
             "provider": "mock", "is_mock": True,
-        },
-        provider=Provider(), knowledge_store=store,
+        }
+    handler = create_research_task_handler(
+        model_handler, provider=Provider(), knowledge_store=store,
     )
     result = handler({"task_request": request.to_dict()}, SimpleNamespace())
     assert store.studies == [study]
     assert result["model_knowledge_record"]["study_id"] == "c" * 64
+    assert "Earlier model" in captured[0]["task_request"]["objective"]
+    assert captured[0]["task_request"]["metadata"]["prior_model_study_ids"] == ["prior-study-123"]
     assert result["model_study_rejected"] is False
