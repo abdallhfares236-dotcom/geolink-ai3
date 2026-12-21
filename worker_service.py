@@ -450,8 +450,21 @@ def build_default_service(
         raise ValueError(
             "shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals"
         )
+    approved_specialist_routes = (
+        "ai.task.approved.openrouter",
+        "ai.task.approved.openrouter.reasoning",
+        "ai.task.approved.openrouter.research",
+        "ai.task.approved.openrouter.architecture",
+        "ai.task.approved.openrouter.coding",
+        "ai.task.approved.openrouter.testing",
+        "ai.task.approved.openrouter.security",
+        "ai.task.approved.openrouter.integration",
+        "ai.task.approved.openrouter.innovation",
+        "ai.task.approved.openrouter.operations",
+        "ai.task.approved.openrouter.coordination",
+    )
     worker_task_types = (
-        ("ai.task.approved.openrouter",)
+        approved_specialist_routes
         if queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
         else ("ai.task",)
     )
