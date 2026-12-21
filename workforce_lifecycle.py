@@ -289,5 +289,6 @@ class WorkforceLifecycleStore:
                 "receipt_id","receipt_hash","previous_hash","event_hash"
             )},
             "details": json.loads(row["details_json"]),
-            "created_at": row["created_at"].isoformat()\n            if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+            "created_at": row["created_at"].isoformat()
+            if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         } for row in rows]
