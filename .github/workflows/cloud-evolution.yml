@@ -33,7 +33,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: geolink-cloud-evolution
+  group: geolink-cloud-evolution-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
