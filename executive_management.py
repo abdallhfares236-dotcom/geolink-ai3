@@ -160,8 +160,8 @@ class ExecutiveManagementKernel:
             evidence=gap.evidence,
         )
 
+    @staticmethod
     def propose_skill_evolution(
-        self,
         *,
         proposal_id: str,
         skill_id: str,
