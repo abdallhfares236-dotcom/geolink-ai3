@@ -46,6 +46,12 @@ class FakeExecutiveStore:
     def __init__(self, events):
         self.events = events
 
+    def get_cycle(self, cycle_id):
+        for event in self.events:
+            if event[0] == "executive_cycle" and event[1] == cycle_id:
+                return {"cycle_id": cycle_id, "cycle": event[2]}
+        return None
+
     def record_cycle(self, cycle_id, cycle):
         self.events.append(("executive_cycle", cycle_id, cycle))
         return {"record_id": cycle_id, "stored": True}
