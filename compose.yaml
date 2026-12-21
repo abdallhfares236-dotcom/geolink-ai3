@@ -1,0 +1,119 @@
+name: geolink-ai3
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: geolink
+      POSTGRES_USER: geolink
+      POSTGRES_PASSWORD: ${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD in .env}
+    volumes:
+      - geolink_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U geolink -d geolink"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks: [geolink_internal]
+
+  web:
+    build: .
+    image: geolink-ai3:local
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${GEOLINK_WEB_BIND:-127.0.0.1}:8501:8501"
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
+      GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
+      GEOLINK_MEMORY_DB: /app/data/platform_memory.sqlite3
+      GEOLINK_CONTINUITY_DB: /app/data/institutional_continuity.sqlite3
+    volumes:
+      - geolink_app_data:/app/data
+      - geolink_workspace:/app/workspace_data
+      - geolink_skills:/app/custom_skills
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks: [geolink_internal]
+
+  planner:
+    build: .
+    image: geolink-ai3:local
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "cloud_planner_service", "run"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
+      GEOLINK_PLANNER_INTERVAL_SECONDS: "5"
+    networks: [geolink_internal]
+
+  # Deliberately mock-only: this is a safe, isolated starter runtime, not a
+  # production model worker. It must only use this Compose stack's own database.
+  worker:
+    build: .
+    image: geolink-ai3:local
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "worker_service"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
+      GEOLINK_DB_PATH: /tmp/geolink-unused.sqlite3
+      GEOLINK_USAGE_DB_PATH: /tmp/geolink-worker-usage.sqlite3
+      GEOLINK_WORKER_ID: geolink-mock-worker
+      GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
+      GEOLINK_WORKER_PROVIDER: mock
+      GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
+      GEOLINK_ALLOW_PAID_CALLS: "false"
+      GEOLINK_ALLOW_FREE_CALLS: "false"
+    networks: [geolink_internal]
+
+  postgres-backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: geolink
+      PGUSER: geolink
+      PGPASSWORD: ${GEOLINK_POSTGRES_PASSWORD:?Set GEOLINK_POSTGRES_PASSWORD in .env}
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_SECONDS: "86400"
+      BACKUP_RETENTION_DAYS: "14"
+    volumes:
+      - geolink_postgres_backups:/backups
+      - ./scripts/postgres_backup_loop.sh:/usr/local/bin/postgres_backup_loop.sh:ro
+      - ./scripts/postgres_restore_rehearsal.sh:/usr/local/bin/postgres_restore_rehearsal.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/postgres_backup_loop.sh"]
+    networks: [geolink_internal]
+
+volumes:
+  geolink_postgres_data:
+  geolink_postgres_backups:
+  geolink_app_data:
+  geolink_workspace:
+  geolink_skills:
+
+networks:
+  geolink_internal:
+    driver: bridge
