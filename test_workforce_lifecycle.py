@@ -27,6 +27,39 @@ def trusted_verifier(receipt, proposal_id, action):
     return {"actor_id": "verified-reviewer-42", "receipt_id": f"receipt-{proposal_id}-{action}"}
 
 
+def verified_staging_evidence(details):
+    evidence = details.get("evidence_bundle")
+    if not isinstance(evidence, dict):
+        return False
+    required = (
+        "evaluation_report_sha256", "security_review_sha256",
+        "license_scan_sha256", "sandbox_run_sha256",
+    )
+    import re
+    return all(
+        isinstance(evidence.get(key), str)
+        and re.fullmatch(r"[0-9a-f]{64}", evidence[key]) is not None
+        for key in required
+    )
+
+
+def staging_details(**overrides):
+    details = {
+        "evaluation_passed": True,
+        "security_review_passed": True,
+        "license_verified": True,
+        "sandbox_tests_passed": True,
+        "evidence_bundle": {
+            "evaluation_report_sha256": "a" * 64,
+            "security_review_sha256": "b" * 64,
+            "license_scan_sha256": "c" * 64,
+            "sandbox_run_sha256": "d" * 64,
+        },
+    }
+    details.update(overrides)
+    return details
+
+
 def test_lifecycle_requires_trusted_verifier_and_never_trusts_actor_input(engine):
     pid = proposal(engine)
     store = WorkforceLifecycleStore(engine)
@@ -39,14 +72,13 @@ def test_lifecycle_requires_trusted_verifier_and_never_trusts_actor_input(engine
 
 def test_lifecycle_records_authenticated_approval_as_staging_only(engine):
     pid = proposal(engine)
-    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    store = WorkforceLifecycleStore(
+        engine, trusted_verifier, staging_evidence_verifier=verified_staging_evidence
+    )
     result = store.record_decision(
         proposal_id=pid, event_id="event-approve", action="approve_staging",
         approval_receipt={"signature": "valid-test-signature"},
-        details={
-            "evaluation_passed": True, "security_review_passed": True,
-            "license_verified": True, "sandbox_tests_passed": True,
-        },
+        details=staging_details(),
     )
     assert result["status"] == "staging_approved"
     assert result["activation_performed"] is False
@@ -98,13 +130,13 @@ def test_lifecycle_event_chain_links_each_decision(engine):
         proposal_id=pid, event_id="event-changes", action="request_changes",
         approval_receipt={"signature": "valid-test-signature"},
     )
+    store = WorkforceLifecycleStore(
+        engine, trusted_verifier, staging_evidence_verifier=verified_staging_evidence
+    )
     second = store.record_decision(
         proposal_id=pid, event_id="event-stage", action="approve_staging",
         approval_receipt={"signature": "valid-test-signature"},
-        details={
-            "evaluation_passed": True, "security_review_passed": True,
-            "license_verified": True, "sandbox_tests_passed": True,
-        },
+        details=staging_details(),
     )
     events = store.list_events(pid)
     assert len(events) == 2
@@ -163,28 +195,48 @@ def test_hash_chain_verification_detects_tampering(engine):
 
 def test_staging_approval_requires_every_quality_and_security_gate(engine):
     pid = proposal(engine)
-    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    store = WorkforceLifecycleStore(
+        engine, trusted_verifier, staging_evidence_verifier=verified_staging_evidence
+    )
     with pytest.raises(WorkforceLifecycleError, match="sandbox_tests_passed"):
         store.record_decision(
             proposal_id=pid, event_id="event-incomplete-gates", action="approve_staging",
             approval_receipt={"signature": "valid-test-signature"},
-            details={
-                "evaluation_passed": True, "security_review_passed": True,
-                "license_verified": True,
-            },
+            details=staging_details(sandbox_tests_passed=False),
         )
     result = store.record_decision(
         proposal_id=pid, event_id="event-all-gates", action="approve_staging",
         approval_receipt={"signature": "valid-test-signature"},
-        details={
-            "evaluation_passed": True, "security_review_passed": True,
-            "license_verified": True, "sandbox_tests_passed": True,
-        },
+        details=staging_details(),
     )
     assert result["status"] == "staging_approved"
     assert result["activation_performed"] is False
 
 
+
+
+def test_staging_approval_rejects_boolean_flags_without_independent_evidence_verifier(engine):
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    with pytest.raises(WorkforceLifecycleError, match="independent staging evidence verifier"):
+        store.record_decision(
+            proposal_id=pid, event_id="event-unverified-evidence", action="approve_staging",
+            approval_receipt={"signature": "valid-test-signature"},
+            details=staging_details(),
+        )
+
+
+def test_staging_evidence_verifier_failure_fails_closed(engine):
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(
+        engine, trusted_verifier, staging_evidence_verifier=lambda details: False
+    )
+    with pytest.raises(WorkforceLifecycleError, match="not independently verified"):
+        store.record_decision(
+            proposal_id=pid, event_id="event-failed-evidence", action="approve_staging",
+            approval_receipt={"signature": "valid-test-signature"},
+            details=staging_details(),
+        )
 
 def test_hash_chain_verification_detects_tampered_lifecycle_head(engine):
     from sqlalchemy import text
