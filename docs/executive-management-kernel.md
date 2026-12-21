@@ -1,0 +1,49 @@
+# GeoLink Executive Management Kernel
+
+## Purpose
+
+The executive layer turns the operator's high-level directive into a managed institutional portfolio. It provides a reporting structure, domain directors, specialist routing, incident escalation, capability-gap intake, and reviewable workforce proposals.
+
+## Organization
+
+- **Chief executive:** receives the operator's goals and protects the institutional mission.
+- **Chief of staff:** owns portfolio sequencing, dependencies, cadence, and the decision register.
+- **Research director:** evidence gathering, model intelligence, standards, and technology scouting.
+- **Engineering director:** architecture, implementation, API integration, and delivery.
+- **Operations director:** durable storage, queues, runtime reliability, backups, and recovery.
+- **Security and governance director:** identity, approvals, secrets boundaries, and audit.
+- **Evaluation director:** tests, benchmarks, regression gates, and capability promotion.
+- **Specialist workers:** bounded assignments reporting to the relevant director.
+
+## Continuous management loop
+
+1. Observe workflow, queue, storage, provider, worker, and research telemetry.
+2. Diagnose a gap using evidence, not an invented assumption.
+3. Rank the gap by impact and blocked work.
+4. Assign a director and the narrowest available specialist.
+5. Parallelize independent work within policy limits.
+6. Implement on a feature branch; test and record provenance.
+7. Recover failed work with bounded retries and a rollback/containment plan.
+8. Re-evaluate the result and carry unresolved blockers into the next cycle.
+9. Propose a new logical employee or skill when the existing workforce cannot close the gap.
+10. Require evaluation, security, license, and human review before a new executable worker is activated.
+
+## Workforce lifecycle
+
+A capability gap may create a **proposal** for a new logical specialist, with mission, required skills, evidence, and acceptance tests. A proposal is not an active worker. Generated code is never executed merely because a model proposed it. New executable handlers must pass sandboxing, tests, security and license review, task routing checks, and authenticated human approval.
+
+## Authority boundaries
+
+The operator directs goals and approves sensitive decisions. The executive kernel may plan and recommend bounded work. It does not:
+- create or retrieve credentials;
+- grant API/provider/tool permissions;
+- bypass task-scoped approvals or budgets;
+- spend money or enable paid inference;
+- install unreviewed packages or execute untrusted generated code;
+- deploy to production, merge pull requests, or write directly to main.
+
+Storage growth means approved schema/object-store capacity planning, retention, quotas, backups, encryption, and restore verification—not unlimited uncontrolled storage. API connectivity means discovering documented interfaces, implementing authenticated and allowlisted adapters, and testing them; it does not bypass authentication, paywalls, rate limits, or access controls.
+
+## Runtime reality
+
+The kernel is a deterministic coordination and policy layer. A durable scheduler and PostgreSQL-backed runtime must invoke it for recurring cycles and persist cycle/decision records. A GitHub Actions schedule is periodic bounded execution, not a continuously running daemon. A successful plan submission does not prove a worker executed it; verify persisted task, worker, and result records independently.
