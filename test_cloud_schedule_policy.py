@@ -11,5 +11,4 @@ def test_cloud_pulse_health_check_runs_hourly():
 def test_scheduled_cloud_evolution_runs_every_six_hours_in_dry_run():
     workflow = Path(".github/workflows/cloud-evolution.yml").read_text(encoding="utf-8")
     assert 'cron: "23 */6 * * *"' in workflow
-    assert "github.event_name == 'schedule' || inputs.enable_model_calls != true" in workflow
-    assert "auto_commit" not in workflow or "auto_commit" in workflow
+    assert "EVOLUTION_DRY_RUN: ${{ github.event_name == 'schedule' || inputs.enable_model_calls != true }}" in workflow
