@@ -28,6 +28,8 @@ DOMAIN_BY_FINDING = {
     "planning.blocked": "architecture",
     "queue.failed_tasks": "runtime",
     "runtime.telemetry_gaps": "runtime",
+    "workers.offline": "runtime",
+    "workers.stale": "runtime",
 }
 
 
@@ -61,6 +63,8 @@ def gaps_from_diagnostics(
             for key in (
                 "failed_workflows", "workflow_runs_observed", "failed_queue_tasks",
                 "queued_tasks", "running_tasks", "expired_leases", "queue_jobs_observed",
+                "worker_handlers_registered", "worker_handlers_online",
+                "worker_handlers_stale", "worker_runtime_processes_online",
             ):
                 value = snapshot.get(key)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
