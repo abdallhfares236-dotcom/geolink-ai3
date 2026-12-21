@@ -108,19 +108,6 @@ class WorkforceLifecycleStore:
             raise WorkforceLifecycleError("verifier must return trusted actor_id and receipt_id")
         receipt_hash = sha256(self._canonical({"receipt": approval_receipt}).encode()).hexdigest()
         normalized_details = details or {}
-        if action == "approve_staging":
-            required_gates = (
-                "evaluation_passed", "security_review_passed", "license_verified",
-                "sandbox_tests_passed",
-            )
-            failed_gates = [
-                gate for gate in required_gates
-                if normalized_details.get(gate) is not True
-            ]
-            if failed_gates:
-                raise WorkforceLifecycleError(
-                    "staging approval requires all gates: " + ", ".join(failed_gates)
-                )
         details_json = self._canonical(normalized_details)
         with self.engine.begin() as conn:
             proposal = conn.execute(text("""
@@ -159,6 +146,19 @@ class WorkforceLifecycleStore:
                 raise WorkforceLifecycleError(
                     f"transition {head['status']} -> {_ALLOWED_ACTIONS[action]} is not allowed"
                 )
+            if action == "approve_staging":
+                required_gates = (
+                    "evaluation_passed", "security_review_passed", "license_verified",
+                    "sandbox_tests_passed",
+                )
+                failed_gates = [
+                    gate for gate in required_gates
+                    if normalized_details.get(gate) is not True
+                ]
+                if failed_gates:
+                    raise WorkforceLifecycleError(
+                        "staging approval requires all gates: " + ", ".join(failed_gates)
+                    )
             sequence = int(head["last_sequence"]) + 1
             resulting_status = _ALLOWED_ACTIONS[action]
             body = {
