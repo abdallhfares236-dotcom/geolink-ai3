@@ -21,6 +21,7 @@ on:
       - feature/workforce-lifecycle-audit-v1
       - feature/workforce-lifecycle-chain-verification-v1
       - feature/github-actions-workforce-approval-v1
+      - feature/workforce-approval-dispatch-v1
   pull_request:
     branches:
       - main
