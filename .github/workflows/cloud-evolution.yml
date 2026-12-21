@@ -31,7 +31,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: geolink-cloud-evolution
+  # Keep independent PR refs from replacing one another's pending validation run.
+  group: geolink-cloud-evolution-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
