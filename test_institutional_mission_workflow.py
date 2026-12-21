@@ -1,9 +1,9 @@
 from pathlib import Path
 
 
-def test_institutional_mission_workflow_is_daily_opt_in_and_main_only():
+def test_institutional_mission_workflow_is_six_hour_opt_in_and_main_only():
     workflow = Path(".github/workflows/institutional-autonomous-mission.yml").read_text(encoding="utf-8")
-    assert 'cron: "7 1 * * *"' in workflow
+    assert 'cron: "7 */6 * * *"' in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "vars.GEOLINK_ENABLE_CLOUD_PLANNER" in workflow
     assert "secrets.GEOLINK_DATABASE_URL" in workflow
