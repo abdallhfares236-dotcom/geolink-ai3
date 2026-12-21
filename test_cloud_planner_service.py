@@ -224,6 +224,70 @@ def test_goal_request_processor_recovers_existing_goal_without_recent_list_scan(
     assert queue.failed == []
 
 
+def test_goal_request_replay_skips_existing_executive_cycle():
+    from cloud_planner_service import process_goal_requests
+
+    objective = "Recover a persisted goal without changing its executive record"
+    goal_id = "goal-replay-cycle-01"
+    existing = {
+        "goal_id": goal_id,
+        "objective": encode_goal(goal_id, objective, ["Analyze", "Verify"]),
+        "status": "queued",
+        "revision": 1,
+        "steps": [{"step_id": "analyze"}, {"step_id": "verify"}],
+    }
+
+    class Queue:
+        def __init__(self):
+            self.claimed = False
+            self.completed = []
+            self.failed = []
+
+        def claim_next(self, *args, **kwargs):
+            if self.claimed:
+                return None
+            self.claimed = True
+            return {
+                "id": "request-replayed-cycle",
+                "lease_token": "lease-replayed-cycle",
+                "payload": {"goal_id": goal_id, "objective": objective},
+            }
+
+        def complete(self, job_id, worker_id, result, *, lease_token):
+            self.completed.append((job_id, result, lease_token))
+
+        def fail(self, *args, **kwargs):
+            self.failed.append((args, kwargs))
+
+    class Engine:
+        def get_goal(self, requested_id):
+            assert requested_id == goal_id
+            return dict(existing)
+
+    class ExecutiveStore:
+        def __init__(self):
+            self.lookups = []
+            self.records = []
+
+        def get_cycle(self, cycle_id):
+            self.lookups.append(cycle_id)
+            return {"cycle_id": cycle_id, "cycle": {"directive": "already durable"}}
+
+        def record_cycle(self, cycle_id, cycle):
+            self.records.append((cycle_id, cycle))
+            raise AssertionError("replay must not regenerate an existing executive cycle")
+
+    queue, store = Queue(), ExecutiveStore()
+    result = process_goal_requests(
+        queue, Engine(), worker_id="planner-replay-cycle-test", executive_store=store,
+    )
+    assert result == {"claimed": 1, "created": 1, "failed": 0}
+    assert store.lookups == [goal_id]
+    assert store.records == []
+    assert queue.completed[0][0] == "request-replayed-cycle"
+    assert queue.failed == []
+
+
 def test_goal_request_processor_does_not_treat_planning_store_errors_as_missing_goal():
     from cloud_planner_service import process_goal_requests
     from continuous_planning import PlanningError
