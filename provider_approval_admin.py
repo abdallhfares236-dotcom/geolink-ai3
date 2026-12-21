@@ -39,14 +39,17 @@ def grant_task_approval(
     job = queue.get_by_task_id(task_id)
     if job is None:
         raise ValueError("task_id does not match a queued task")
-    if job.get("status") != "queued" or job.get("task_type") != "ai.task":
-        raise ValueError("only queued, unapproved ai.task jobs can receive approval")
+    original_route = job.get("task_type")
+    if (job.get("status") != "queued" or not isinstance(original_route, str)
+            or not re.fullmatch(r"ai\.task(?:\.[a-z0-9_-]+)*", original_route)
+            or original_route.startswith("ai.task.approved.")):
+        raise ValueError("only queued, unapproved ai.task specialist jobs can receive approval")
     payload = job.get("payload")
     request = payload.get("task_request") if isinstance(payload, dict) else None
     if not isinstance(request, dict) or request.get("task_id") != task_id:
         raise ValueError("queued task request identity is invalid")
-    if request.get("task_type") != "ai.task":
-        raise ValueError("queued task payload is not on the generic model route")
+    if request.get("task_type") != original_route:
+        raise ValueError("queued task payload route does not match the queue route")
     requested_provider = request.get("preferred_provider")
     if requested_provider not in (None, "openrouter"):
         raise ValueError("task is explicitly routed to a different provider")
