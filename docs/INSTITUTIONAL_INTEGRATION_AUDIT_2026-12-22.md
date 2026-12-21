@@ -26,6 +26,9 @@ The baseline workflow uses a concurrency group per ref with `cancel-in-progress:
 ### P1 — Open PR backlog is a dependency graph, not a flat merge queue
 Many open PRs target other feature branches rather than `main`. Examples include the executive/workforce chain #151–#158 and older approval, agent, memory, and runtime stacks. Merging a child directly into main without its parent can omit required contracts or create misleading green checks. Each stack needs explicit ancestry and a tested integration target.
 
+### P1 — CI workflow overlap between candidate PRs
+PR #139 also modifies `.github/workflows/ci.yml`, the same file changed by audit PR #159. These changes must be reconciled on one integration branch; do not merge both independently without refreshing the second branch and rerunning checks. Recheck PR #139's CI diff against the non-cancelling concurrency change before merging.
+
 ### P1 — Merge-ready candidates need controlled integration
 The six clean, passing candidates (#139, #141, #142, #148, #149, #150) are candidates for sequential integration, not blanket approval. Review their diffs for overlapping workflow, deployment, database migration, and security changes; merge one at a time and re-run main checks after each merge.
 
