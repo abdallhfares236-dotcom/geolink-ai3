@@ -29,7 +29,7 @@ def test_specialist_routing_is_deterministic_and_role_specific(objective, skill_
 def test_runtime_diagnostics_produce_bounded_recovery_actions():
     findings = diagnose_runtime({
         "failed_workflows": 1, "idle_worker_cycles": 4,
-        "expired_leases": 2, "blocked_tasks": 1,
+        "expired_leases": 2, "blocked_tasks": 1, "failed_queue_tasks": 0,
     })
     assert {item["code"] for item in findings} == {
         "workflow.failures", "workers.idle", "queue.expired_leases", "planning.blocked",
