@@ -76,11 +76,13 @@ jobs:
           GEOLINK_MEMORY_DB: ${{ runner.temp }}/geolink-memory.sqlite3
         run: python geolink_autonomous_night_shift.py
       - name: Run bounded PostgreSQL phone-to-cloud smoke
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/postgres-project-memory-store-v1'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/feature/postgres-project-memory-store-v1' || github.ref == 'refs/heads/feature/workforce-approval-dispatch-v1')
         env:
           GEOLINK_QUEUE_BACKEND: postgresql
           GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink_test@localhost:5432/geolink_test
           GEOLINK_WORKER_PROVIDER: mock
+          # The job uses only its disposable PostgreSQL service container and mock inference.
+          GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_FREE_CALLS: "false"
           GEOLINK_WORKER_ID: phone-cloud-smoke-worker
