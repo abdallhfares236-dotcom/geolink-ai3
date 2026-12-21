@@ -374,9 +374,14 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
             # Replays after a crash are idempotent because the goal ID is the cycle key.
             durable_executive_store = executive_store or getattr(engine, "executive_store", None)
             if durable_executive_store is not None:
-                executive = ExecutiveManagementKernel()
-                cycle = executive.plan_cycle(objective)
-                durable_executive_store.record_cycle(goal_id, executive.as_record(cycle))
+                # A crash can occur after the goal is persisted but before the queue
+                # lease is acknowledged. Replaying must not regenerate a timestamped
+                # cycle with a different content hash under the same primary key.
+                existing_cycle = durable_executive_store.get_cycle(goal_id)
+                if existing_cycle is None:
+                    executive = ExecutiveManagementKernel()
+                    cycle = executive.plan_cycle(objective)
+                    durable_executive_store.record_cycle(goal_id, executive.as_record(cycle))
             queue.complete(job["id"], owner, {
                 "goal_id": goal_id, "status": result.get("status", "accepted"),
                 "plan_revision": result.get("revision"), "step_count": len(result.get("steps", [])),
