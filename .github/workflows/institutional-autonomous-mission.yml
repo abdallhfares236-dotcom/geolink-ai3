@@ -2,7 +2,7 @@ name: GeoLink Institutional Autonomous Mission
 
 on:
   schedule:
-    - cron: "7 1 * * *"
+    - cron: "7 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  submit-daily-mission:
+  submit-six-hour-mission:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -49,7 +49,7 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         run: python -m pip install -r requirements-dev.txt
 
-      - name: Submit one idempotent daily institutional goal
+      - name: Submit one idempotent six-hour institutional goal
         if: steps.config.outputs.configured == 'true'
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
@@ -61,7 +61,7 @@ jobs:
           {
             echo "## GeoLink institutional mission"
             echo "- Trigger: ${{ github.event_name }}"
-            echo "- Submission is idempotent per UTC day."
+            echo "- Submission is idempotent per six-hour UTC slot."
             echo "- The PostgreSQL planner and separately governed workers execute the durable goal."
             echo "- A successful submission is not proof that a worker or live model completed a task."
           } >> "$GITHUB_STEP_SUMMARY"
