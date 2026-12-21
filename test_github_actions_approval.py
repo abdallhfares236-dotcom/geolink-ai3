@@ -11,7 +11,7 @@ def valid_environment(**overrides):
         "GITHUB_RUN_ID": "123456789",
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_ACTOR": "repo-admin",
-        "GITHUB_TRIGGERING_ACTOR": "repo-admin",
+        "GEOLINK_GITHUB_TRIGGERING_ACTOR": "repo-admin",
         "GITHUB_REPOSITORY": "abdallhfares236-dotcom/geolink-ai3",
         "GEOLINK_WORKFORCE_APPROVER_ALLOWLIST": "repo-admin",
     }
@@ -35,8 +35,8 @@ def test_github_dispatch_receipt_is_bound_to_authenticated_runner_context():
     {"GITHUB_EVENT_NAME": "push"},
     {"GITHUB_REF": "refs/heads/feature/untrusted"},
     {"GITHUB_RUN_ATTEMPT": "2"},
-    {"GITHUB_ACTOR": "contributor", "GITHUB_TRIGGERING_ACTOR": "contributor"},
-    {"GITHUB_TRIGGERING_ACTOR": "different-user"},
+    {"GITHUB_ACTOR": "contributor", "GEOLINK_GITHUB_TRIGGERING_ACTOR": "contributor"},
+    {"GEOLINK_GITHUB_TRIGGERING_ACTOR": "different-user"},
     {"GITHUB_REPOSITORY": "attacker/other-repo"},
     {"GITHUB_WORKFLOW": "Unrelated workflow"},
 ])
