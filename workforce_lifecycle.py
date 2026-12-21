@@ -43,13 +43,21 @@ class WorkforceLifecycleError(ValueError):
 class WorkforceLifecycleStore:
     """Immutable review-event log with a per-proposal tamper-evident hash chain."""
 
-    def __init__(self, engine: Engine, approval_verifier: ApprovalVerifier | None = None) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        approval_verifier: ApprovalVerifier | None = None,
+        staging_evidence_verifier: Callable[[dict[str, Any]], bool] | None = None,
+    ) -> None:
         if not isinstance(engine, Engine):
             raise TypeError("engine must be a SQLAlchemy Engine")
         if approval_verifier is not None and not callable(approval_verifier):
             raise TypeError("approval_verifier must be callable")
+        if staging_evidence_verifier is not None and not callable(staging_evidence_verifier):
+            raise TypeError("staging_evidence_verifier must be callable")
         self.engine = engine
         self.approval_verifier = approval_verifier
+        self.staging_evidence_verifier = staging_evidence_verifier
         with self.engine.begin() as conn:
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_workforce_lifecycle_heads (
@@ -158,6 +166,20 @@ class WorkforceLifecycleStore:
                 if failed_gates:
                     raise WorkforceLifecycleError(
                         "staging approval requires all gates: " + ", ".join(failed_gates)
+                    )
+                if self.staging_evidence_verifier is None:
+                    raise WorkforceLifecycleError(
+                        "independent staging evidence verifier is not configured"
+                    )
+                try:
+                    evidence_verified = self.staging_evidence_verifier(normalized_details)
+                except Exception as exc:
+                    raise WorkforceLifecycleError(
+                        "staging evidence verification failed closed"
+                    ) from exc
+                if evidence_verified is not True:
+                    raise WorkforceLifecycleError(
+                        "staging evidence was not independently verified"
                     )
             sequence = int(head["last_sequence"]) + 1
             resulting_status = _ALLOWED_ACTIONS[action]
