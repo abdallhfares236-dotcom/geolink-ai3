@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: geolink-institutional-mission
@@ -48,6 +49,14 @@ jobs:
       - name: Install queue runtime
         if: steps.config.outputs.configured == 'true'
         run: python -m pip install -r requirements-dev.txt
+
+      - name: Diagnose recent workflows and PostgreSQL queue before planning
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: python -m scripts.diagnose_institution
 
       - name: Submit one idempotent six-hour institutional goal
         if: steps.config.outputs.configured == 'true'
