@@ -1,0 +1,74 @@
+import pytest
+
+from executive_supervisor import gaps_from_diagnostics, supervise_snapshot
+
+
+class FakeStore:
+    def __init__(self):
+        self.cycles = {}
+        self.proposals = {}
+
+    def record_cycle(self, key, value):
+        if key in self.cycles and self.cycles[key] != value:
+            raise ValueError("record_id already exists with different content")
+        self.cycles[key] = value
+        return {"record_id": key, "stored": True}
+
+    def record_workforce_proposal(self, key, value):
+        if key in self.proposals and self.proposals[key] != value:
+            raise ValueError("record_id already exists with different content")
+        self.proposals[key] = value
+        return {"record_id": key, "stored": True}
+
+
+def test_diagnostics_become_evidence_backed_gaps_and_route_to_directors():
+    snapshot = {"failed_workflows": 2, "workflow_runs_observed": 10}
+    findings = [{
+        "code": "workflow.failures", "severity": "high",
+        "cause": "CI failed", "action": "Inspect failing job logs",
+    }]
+    gaps = gaps_from_diagnostics(snapshot, findings)
+    assert len(gaps) == 1
+    assert gaps[0].domain == "software"
+    assert gaps[0].impact == "high"
+    assert "observed:failed_workflows=2" in gaps[0].evidence
+
+
+def test_no_incident_finding_does_not_invent_workforce_or_gaps():
+    gaps = gaps_from_diagnostics({}, [{
+        "code": "runtime.no_observed_incident", "severity": "info",
+        "cause": "No incident", "action": "Continue monitoring",
+    }])
+    assert gaps == []
+
+
+def test_supervision_persists_cycle_and_reviewable_staff_proposals():
+    store = FakeStore()
+    result = supervise_snapshot(
+        {"failed_queue_tasks": 1, "generated_at": 123},
+        cycle_id="run-123-attempt-1",
+        store=store,
+    )
+    assert result["status"] == "recorded"
+    assert result["gap_count"] == 1
+    assert result["work_item_count"] == 1
+    assert result["activation_performed"] is False
+    proposal = next(iter(store.proposals.values()))
+    assert proposal["status"] == "proposed"
+    assert proposal["requires_human_approval"] is True
+    assert proposal["activation_performed"] is False
+
+
+def test_supervision_is_idempotent_for_same_cycle_and_snapshot():
+    store = FakeStore()
+    snapshot = {"expired_leases": 2, "generated_at": 456}
+    first = supervise_snapshot(snapshot, cycle_id="same-run", store=store)
+    second = supervise_snapshot(snapshot, cycle_id="same-run", store=store)
+    assert first["cycle"] == second["cycle"]
+    assert len(store.cycles) == 1
+    assert len(store.proposals) == 1
+
+
+def test_supervision_rejects_unstable_or_invalid_cycle_identifier():
+    with pytest.raises(ValueError):
+        supervise_snapshot({}, cycle_id="", store=FakeStore())
