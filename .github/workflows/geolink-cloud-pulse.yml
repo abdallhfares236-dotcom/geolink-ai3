@@ -7,7 +7,7 @@ on:
       - fix/main-cloud-pulse-ref-integrity
   workflow_dispatch:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 * * * *"
 
 permissions:
   contents: read
