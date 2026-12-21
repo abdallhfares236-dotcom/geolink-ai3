@@ -139,9 +139,19 @@ def create_research_task_handler(
             raise TypeError("governed model handler returned an invalid result")
         knowledge_record = None
         study_rejected = False
-        if knowledge_store is not None and isinstance(result.get("model_study"), dict):
+        study_candidate = result.get("model_study")
+        if knowledge_store is not None and not isinstance(study_candidate, dict):
+            summary = result.get("summary")
+            if isinstance(summary, str):
+                try:
+                    parsed_summary = json.loads(summary)
+                    if isinstance(parsed_summary, dict):
+                        study_candidate = parsed_summary.get("model_study")
+                except (TypeError, ValueError):
+                    study_candidate = None
+        if knowledge_store is not None and isinstance(study_candidate, dict):
             try:
-                knowledge_record = knowledge_store.record_study(result["model_study"])
+                knowledge_record = knowledge_store.record_study(study_candidate)
             except (TypeError, ValueError):
                 # Model output is a proposal, not trusted metadata; invalid records are not persisted.
                 study_rejected = True
