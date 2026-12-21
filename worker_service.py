@@ -36,6 +36,7 @@ from worker_runtime import (
     WorkerDispatcher,
     WorkerRegistry,
 )
+from worker_presence_store import WorkerPresenceStore
 
 
 class WorkerService:
@@ -50,6 +51,7 @@ class WorkerService:
         initial_error_backoff_seconds: float = 1.0,
         max_error_backoff_seconds: float = 30.0,
         resources_to_close: tuple[Any, ...] = (),
+        presence_store: WorkerPresenceStore | None = None,
     ) -> None:
         if not isinstance(dispatcher, WorkerDispatcher):
             raise TypeError("dispatcher must be a WorkerDispatcher")
@@ -74,6 +76,9 @@ class WorkerService:
         if any(resource is None for resource in resources_to_close):
             raise ValueError("resources_to_close cannot contain None")
         self._resources_to_close = resources_to_close
+        if presence_store is not None and not callable(getattr(presence_store, "record_snapshot", None)):
+            raise TypeError("presence_store must implement record_snapshot")
+        self.presence_store = presence_store
         self._stop_event = threading.Event()
 
     def request_stop(self) -> None:
@@ -179,6 +184,9 @@ class WorkerService:
             "started_at": started,
         }
         backoff = self.initial_error_backoff_seconds
+        last_presence_at = 0.0
+        self._publish_presence("running", stats)
+        last_presence_at = time.monotonic()
 
         while not self._stop_event.is_set():
             remaining = None if deadline is None else deadline - time.monotonic()
@@ -191,6 +199,9 @@ class WorkerService:
             except Exception as exc:
                 stats["dispatch_errors"] += 1
                 stats["last_error_type"] = type(exc).__name__
+                if time.monotonic() - last_presence_at >= 15.0:
+                    self._publish_presence("running", stats)
+                    last_presence_at = time.monotonic()
                 wait_for = backoff if remaining is None else min(backoff, max(0.0, remaining))
                 self._stop_event.wait(wait_for)
                 backoff = min(backoff * 2.0, self.max_error_backoff_seconds)
@@ -216,6 +227,9 @@ class WorkerService:
                 stats["jobs_failed"] += 1
                 stats["last_error_type"] = "UnexpectedDispatchStatus"
 
+            if time.monotonic() - last_presence_at >= 15.0:
+                self._publish_presence("running", stats)
+                last_presence_at = time.monotonic()
             if max_tasks is not None and processed >= max_tasks:
                 stop_reason = "max_tasks"
                 break
@@ -227,7 +241,23 @@ class WorkerService:
         stats["processed_tasks"] = processed
         stats["stopped_at"] = time.time()
         stats["duration_seconds"] = round(stats["stopped_at"] - started, 3)
+        self._publish_presence("stopped", stats)
         return stats
+
+    def _publish_presence(self, runtime_status: str, stats: Mapping[str, Any]) -> None:
+        """Publish process liveness without allowing telemetry failure to stop workers."""
+        if self.presence_store is None:
+            return
+        try:
+            self.presence_store.record_snapshot(
+                self.dispatcher.registry.list_workers(),
+                runtime_worker_id=self.worker_id,
+                runtime_status=runtime_status,
+                stats=stats,
+            )
+        except Exception:
+            if isinstance(stats, dict):
+                stats["presence_errors"] = int(stats.get("presence_errors", 0)) + 1
 
 
 def create_model_worker_handler(
@@ -537,9 +567,11 @@ def build_default_service(
     closable_resources = tuple(
         resource for resource in (budget_ledger, approval_store) if resource is not None
     )
+    presence_store = WorkerPresenceStore(queue.engine) if queue_backend == "postgresql" else None
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
+        presence_store=presence_store,
     )
 
 
