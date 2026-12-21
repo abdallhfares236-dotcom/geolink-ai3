@@ -271,25 +271,30 @@ class PostgreSQLTaskQueue:
             job = self._decode(row)
             if job is None:
                 raise ValueError("task_id does not match a queued task")
-            if job.get("status") != "queued" or job.get("task_type") != "ai.task":
-                raise ValueError("only unapproved queued ai.task jobs can be promoted")
+            original_route = job.get("task_type")
+            if (job.get("status") != "queued" or not isinstance(original_route, str)
+                    or not re.fullmatch(r"ai\.task(?:\.[a-z0-9_-]+)*", original_route)
+                    or original_route.startswith("ai.task.approved.")):
+                raise ValueError("only unapproved queued ai.task specialist routes can be promoted")
             payload = job.get("payload")
             request = payload.get("task_request") if isinstance(payload, dict) else None
             if not isinstance(request, dict) or request.get("task_id") != task_id:
                 raise ValueError("queued task request identity is invalid")
-            if request.get("task_type") != "ai.task":
-                raise ValueError("queued task request is not on the generic model route")
+            if request.get("task_type") != original_route:
+                raise ValueError("queued task request route does not match the queue route")
             if request.get("preferred_provider") not in (None, provider):
                 raise ValueError("task is explicitly routed to a different provider")
             if request.get("model_name") not in (None, model_name):
                 raise ValueError("approved model does not match the task's explicit model")
-            request["task_type"] = "ai.task.approved.openrouter"
+            approved_route = "ai.task.approved.openrouter" + original_route[len("ai.task"):]
+            request["task_type"] = approved_route
             conn.execute(text("""
                 UPDATE geolink_jobs
                 SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
                 WHERE id = :job_id AND status = 'queued'
             """), {
-                "task_type": "ai.task.approved.openrouter",
+                "task_type": approved_route,
+                "task_type": original_route,
                 "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
                 "job_id": job["id"],
             })
@@ -314,18 +319,21 @@ class PostgreSQLTaskQueue:
             job = self._decode(row)
             if job is None or job.get("status") != "queued":
                 return False
-            if job.get("task_type") != "ai.task.approved.openrouter":
+            approved_route = job.get("task_type")
+            if (not isinstance(approved_route, str)
+                    or not re.fullmatch(r"ai\.task\.approved\.openrouter(?:\.[a-z0-9_-]+)*", approved_route)):
                 return False
+            original_route = "ai.task" + approved_route[len("ai.task.approved.openrouter"):]
             payload = job.get("payload")
             request = payload.get("task_request") if isinstance(payload, dict) else None
             if not isinstance(request, dict) or request.get("task_id") != task_id:
                 raise ValueError("approved task request identity is invalid")
-            if request.get("task_type") != "ai.task.approved.openrouter":
+            if request.get("task_type") != approved_route:
                 raise ValueError("approved task payload route does not match queue route")
-            request["task_type"] = "ai.task"
+            request["task_type"] = original_route
             conn.execute(text("""
                 UPDATE geolink_jobs
-                SET task_type = 'ai.task', payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
+                SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
                 WHERE id = :job_id AND status = 'queued'
             """), {
                 "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
