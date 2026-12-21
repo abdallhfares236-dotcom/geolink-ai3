@@ -116,14 +116,19 @@ class WorkforceLifecycleStore:
             if proposal is None:
                 raise WorkforceLifecycleError("workforce proposal does not exist")
             existing = conn.execute(text("""
-                SELECT event_id, event_hash, resulting_status FROM geolink_workforce_lifecycle_events
-                WHERE event_id=:event_id
+                SELECT event_id, proposal_id, action, actor_id, receipt_id, receipt_hash,
+                       details_json, event_hash, resulting_status
+                FROM geolink_workforce_lifecycle_events WHERE event_id=:event_id
             """), {"event_id": event_id}).mappings().first()
             if existing is not None:
                 # Exact event replay is idempotent; event IDs cannot be repurposed.
-                if existing["event_id"] != event_id:
-                    raise WorkforceLifecycleError("event_id conflict")
-                return {"event_id": event_id, "status": existing["resulting_status"], "stored": True, "replayed": True}
+                if (existing["proposal_id"] != proposal_id or existing["action"] != action
+                        or existing["actor_id"] != actor_id or existing["receipt_id"] != receipt_id
+                        or existing["receipt_hash"] != receipt_hash
+                        or existing["details_json"] != details_json):
+                    raise WorkforceLifecycleError("event_id already exists with different content")
+                return {"event_id": event_id, "status": existing["resulting_status"],
+                        "event_hash": existing["event_hash"], "stored": True, "replayed": True}
             conn.execute(text("""
                 INSERT INTO geolink_workforce_lifecycle_heads
                     (proposal_id,status,last_sequence,last_hash)
@@ -168,6 +173,28 @@ class WorkforceLifecycleStore:
             "status": resulting_status, "event_hash": event_hash, "stored": True,
             "activation_performed": False, "replayed": False,
         }
+
+
+    def verify_chain(self, proposal_id: str) -> dict[str, Any]:
+        """Recompute every stored event hash and verify the sequence linkage."""
+        events = self.list_events(proposal_id, limit=500)
+        previous_hash = "0" * 64
+        for expected_sequence, event in enumerate(events, start=1):
+            if event["sequence"] != expected_sequence or event["previous_hash"] != previous_hash:
+                return {"valid": False, "verified_events": expected_sequence - 1}
+            body = {
+                "event_id": event["event_id"], "proposal_id": event["proposal_id"],
+                "sequence": event["sequence"], "action": event["action"],
+                "resulting_status": event["resulting_status"], "actor_id": event["actor_id"],
+                "receipt_id": event["receipt_id"], "receipt_hash": event["receipt_hash"],
+                "previous_hash": event["previous_hash"],
+                "details_json": self._canonical(event["details"]),
+            }
+            digest = sha256(self._canonical(body).encode("utf-8")).hexdigest()
+            if digest != event["event_hash"]:
+                return {"valid": False, "verified_events": expected_sequence - 1}
+            previous_hash = digest
+        return {"valid": True, "verified_events": len(events), "last_hash": previous_hash}
 
     def list_events(self, proposal_id: str, limit: int = 100) -> list[dict[str, Any]]:
         if not isinstance(proposal_id, str) or not proposal_id.strip() or len(proposal_id) > 160:
