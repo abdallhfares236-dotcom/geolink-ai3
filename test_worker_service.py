@@ -852,6 +852,7 @@ def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypa
         assert "ai.task.approved.openrouter" in service.dispatcher.registry.task_types
         assert "ai.task.approved.openrouter.research" in service.dispatcher.registry.task_types
         assert "ai.task.approved.openrouter.security" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.openrouter.model_intelligence" in service.dispatcher.registry.task_types
         assert "ai.task" not in service.dispatcher.registry.task_types
     finally:
         service.close()
