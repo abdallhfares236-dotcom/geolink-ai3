@@ -33,7 +33,7 @@ def test_collect_snapshot_counts_failed_runs_and_expired_leases(monkeypatch):
     snapshot = collect_snapshot(repository="owner/repo", token="test-token", queue=Queue(), now=100)
     assert snapshot["failed_workflows"] == 1
     assert snapshot["workflow_runs_observed"] == 3
-    assert snapshot["blocked_tasks"] == 1
+    assert snapshot["failed_queue_tasks"] == 1
     assert snapshot["queued_tasks"] == 1
     assert snapshot["running_tasks"] == 2
     assert snapshot["expired_leases"] == 1
