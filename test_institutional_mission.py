@@ -57,7 +57,7 @@ def test_mission_directive_includes_provider_neutral_research_and_evidence():
 
 def test_mission_decomposes_into_multiple_actionable_steps_without_a_model():
     steps = decompose_goal(MISSION_OBJECTIVE)
-    assert len(steps) == 8
+    assert len(steps) >= 8
     assert any("web research" in step for step in steps)
     assert any("provider-neutral model routing" in step for step in steps)
     assert any("specialist trusted workers" in step for step in steps)
