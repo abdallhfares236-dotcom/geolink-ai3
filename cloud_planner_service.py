@@ -296,6 +296,7 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                 "step_id": step_id,
                 "step_index": index,
                 "planner_strategy": planner_strategy,
+                "skill_id": specialist.skill_id if specialist is not None else "general",
             },
         )
         result.append(TeamPlanStep(
