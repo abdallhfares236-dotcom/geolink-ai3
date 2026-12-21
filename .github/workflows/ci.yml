@@ -20,6 +20,7 @@ on:
       - feature/executive-review-inbox-v1
       - feature/workforce-lifecycle-audit-v1
       - feature/workforce-lifecycle-chain-verification-v1
+      - feature/github-actions-workforce-approval-v1
   pull_request:
     branches:
       - main
