@@ -44,3 +44,14 @@ def test_store_rejects_non_json_and_unbounded_list_limit(store):
         store.record_cycle("goal-2", {"bad": object()})
     with pytest.raises(ValueError):
         store.list_cycles(1000)
+
+
+def test_skill_evolution_proposal_uses_same_durable_review_register(store):
+    proposal = {
+        "proposal_id": "skill-research-v2",
+        "skill_id": "research",
+        "decision": "eligible_for_review",
+        "requires_human_approval": True,
+        "activation_performed": False,
+    }
+    assert store.record_skill_proposal("skill-research-v2", proposal)["stored"] is True
