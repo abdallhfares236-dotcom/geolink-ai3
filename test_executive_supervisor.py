@@ -15,6 +15,10 @@ class FakeStore:
         self.cycles[key] = value
         return {"record_id": key, "stored": True}
 
+    def get_workforce_proposal(self, key):
+        value = self.proposals.get(key)
+        return {"proposal_id": key, "proposal": value} if value is not None else None
+
     def record_workforce_proposal(self, key, value):
         if key in self.proposals and self.proposals[key] != value:
             raise ValueError("record_id already exists with different content")
@@ -81,6 +85,16 @@ def test_supervision_is_idempotent_for_same_cycle_and_snapshot():
     assert first["cycle"] == second["cycle"]
     assert len(store.cycles) == 1
     assert len(store.proposals) == 1
+
+
+def test_repeated_evidence_does_not_duplicate_workforce_proposals_across_cycles():
+    store = FakeStore()
+    snapshot = complete_snapshot(failed_queue_tasks=2, generated_at=789)
+    first = supervise_snapshot(snapshot, cycle_id="cycle-first", store=store)
+    second = supervise_snapshot(snapshot, cycle_id="cycle-second", store=store)
+    assert first["gap_count"] == second["gap_count"] == 1
+    assert len(store.proposals) == 1
+    assert second["workforce_proposals"][0]["existing"] is True
 
 
 def test_supervision_rejects_unstable_or_invalid_cycle_identifier():
