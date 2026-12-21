@@ -462,6 +462,7 @@ def build_default_service(
         "ai.task.approved.openrouter.innovation",
         "ai.task.approved.openrouter.operations",
         "ai.task.approved.openrouter.coordination",
+        "ai.task.approved.openrouter.model_intelligence",
     )
     worker_task_types = (
         approved_specialist_routes
