@@ -84,3 +84,21 @@ def test_workforce_review_inbox_is_bounded_and_validates_limit(store):
         store.list_workforce_proposals(limit=0)
     with pytest.raises(ValueError):
         store.list_workforce_proposals(limit=True)
+
+
+def test_get_workforce_proposal_uses_exact_id_not_bounded_inbox(store):
+    expected = {
+        "proposal_id": "staff-exact-01",
+        "role": "runtime_specialist",
+        "status": "proposed",
+        "requires_human_approval": True,
+        "activation_performed": False,
+    }
+    store.record_workforce_proposal("staff-exact-01", expected)
+    result = store.get_workforce_proposal("staff-exact-01")
+    assert result is not None
+    assert result["proposal_id"] == "staff-exact-01"
+    assert result["proposal"] == expected
+    assert store.get_workforce_proposal("staff-missing-02") is None
+    with pytest.raises(ValueError):
+        store.get_workforce_proposal("")
