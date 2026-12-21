@@ -30,6 +30,18 @@ MODEL_FAMILIES = (
         ("quadratic attention cost without efficient variants", "hallucination and prompt sensitivity", "knowledge staleness"),
         ("licensed pretrained checkpoint", "instruction tuning or adapters", "retrieval and tool augmentation", "distillation from permitted teacher outputs"),
         ("held-out reasoning", "code execution tests", "tool-call exactness", "long-context retrieval")),
+    ModelFamily("encoder_only", "Encoder-only bidirectional Transformer",
+        "Bidirectional self-attention builds contextual representations without an autoregressive decoder.",
+        ("classification", "token labeling", "semantic representation", "reranking backbones"),
+        ("not natively generative", "task adaptation can be data hungry"),
+        ("licensed encoder checkpoint", "contrastive representation tuning", "task-specific heads"),
+        ("classification F1", "retrieval Recall@k", "calibration")),
+    ModelFamily("retrieval_augmented", "Retrieval-augmented generation systems",
+        "A retriever selects external evidence that is injected into a generator's context with provenance.",
+        ("fresh knowledge", "source-grounded answers", "domain-specific knowledge without full retraining"),
+        ("retrieval misses", "source conflicts", "prompt injection", "citation faithfulness"),
+        ("hybrid lexical-vector retrieval", "reranking", "citation verification", "graph retrieval"),
+        ("Recall@k", "answer faithfulness", "citation precision", "freshness")),
     ModelFamily("encoder_decoder", "Encoder-decoder Transformer",
         "An encoder builds bidirectional input representations and a decoder generates conditioned outputs.",
         ("translation", "summarization", "structured text transformation"),
@@ -120,7 +132,7 @@ def validate_model_study(study: dict[str, Any]) -> dict[str, Any]:
     for url in urls:
         if not isinstance(url, str) or not re.fullmatch(r"https://[^\s]+", url):
             raise ValueError("model study sources must be HTTPS URLs")
-    if study["license_status"] not in {"open_permissive", "open_restrictive", "commercial", "research_only", "unknown"}:
+    if study["license_status"] not in {"open_permissive", "open_restrictive", "commercial_licensed", "commercial", "research_only", "unknown"}:
         raise ValueError("invalid license_status")
     for field in ("capabilities_claimed", "limitations"):
         if not isinstance(study[field], list) or not study[field] or any(
@@ -139,7 +151,7 @@ def validate_model_study(study: dict[str, Any]) -> dict[str, Any]:
         "benchmark_protocol": protocol,
         "limitations": [str(x)[:240] for x in study["limitations"]],
         "claims_verified": False,
-        "reproduction_authorized": study["license_status"] in {"open_permissive", "open_restrictive"},
+        "reproduction_authorized": study["license_status"] in {"open_permissive", "open_restrictive", "commercial_licensed"},
         "requires_human_review": True,
     }
 
