@@ -11,7 +11,7 @@ def test_model_family_map_covers_major_architecture_and_system_classes():
     assert len(families) >= 10
     assert {"decoder_transformer", "mixture_of_experts", "diffusion",
             "vision_language", "speech_audio", "embedding_reranker",
-            "state_space", "world_model", "agent_system"} <= families
+            "state_space", "world_model", "agent_system", "encoder_only", "retrieval_augmented"} <= families
     assert get_model_family("mixture_of_experts").evaluation_tasks
 
 
@@ -76,3 +76,16 @@ def test_capability_comparison_does_not_pick_automatic_winner():
     )
     assert result["metrics"]["pass_rate"]["absolute_delta"] == pytest.approx(0.1)
     assert result["automatic_winner"] is None
+
+
+def test_commercial_artifact_requires_explicit_license_status_for_reproduction():
+    study = validate_model_study({
+        "model_name": "Licensed commercial model",
+        "family_id": "vision_language",
+        "source_urls": ["https://example.org/model-card"],
+        "license_status": "commercial_licensed",
+        "capabilities_claimed": ["visual question answering"],
+        "benchmark_protocol": {"dataset": "held-out VQA", "metrics": ["accuracy"]},
+        "limitations": ["license scope must be reviewed"],
+    })
+    assert study["reproduction_authorized"] is True
