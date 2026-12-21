@@ -103,6 +103,21 @@ def test_supervision_rejects_unstable_or_invalid_cycle_identifier():
 
 
 
+def test_telemetry_gap_evidence_ignores_unrelated_changing_counters():
+    finding = [{
+        "code": "runtime.telemetry_gaps", "severity": "low",
+        "cause": "Some operational signals were unavailable: idle_worker_cycles, blocked_tasks",
+        "action": "Restore worker telemetry",
+    }]
+    first = gaps_from_diagnostics(
+        {"failed_queue_tasks": 1, "workflow_runs_observed": 10}, finding,
+    )
+    second = gaps_from_diagnostics(
+        {"failed_queue_tasks": 8, "workflow_runs_observed": 30}, finding,
+    )
+    assert first[0].evidence == second[0].evidence
+
+
 def test_telemetry_gaps_route_to_operations_director():
     gaps = gaps_from_diagnostics({}, [{
         "code": "runtime.telemetry_gaps", "severity": "high",
