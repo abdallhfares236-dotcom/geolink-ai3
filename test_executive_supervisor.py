@@ -42,10 +42,23 @@ def test_no_incident_finding_does_not_invent_workforce_or_gaps():
     assert gaps == []
 
 
+def complete_snapshot(**overrides):
+    values = {
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "generated_at": 123,
+    }
+    values.update(overrides)
+    return values
+
+
 def test_supervision_persists_cycle_and_reviewable_staff_proposals():
     store = FakeStore()
     result = supervise_snapshot(
-        {"failed_queue_tasks": 1, "generated_at": 123},
+        complete_snapshot(failed_queue_tasks=1),
         cycle_id="run-123-attempt-1",
         store=store,
     )
@@ -61,7 +74,7 @@ def test_supervision_persists_cycle_and_reviewable_staff_proposals():
 
 def test_supervision_is_idempotent_for_same_cycle_and_snapshot():
     store = FakeStore()
-    snapshot = {"expired_leases": 2, "generated_at": 456}
+    snapshot = complete_snapshot(expired_leases=2, generated_at=456)
     first = supervise_snapshot(snapshot, cycle_id="same-run", store=store)
     second = supervise_snapshot(snapshot, cycle_id="same-run", store=store)
     assert first["cycle"] == second["cycle"]
