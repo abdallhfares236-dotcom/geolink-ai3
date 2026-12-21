@@ -97,6 +97,7 @@ class DuckDuckGoResearchProvider:
 
 def create_research_task_handler(
     model_handler: Any, *, provider: DuckDuckGoResearchProvider | None = None,
+    knowledge_store: Any = None,
 ):
     """Retrieve evidence, then pass only bounded source excerpts to the governed model handler."""
     if not callable(model_handler):
@@ -136,8 +137,18 @@ def create_research_task_handler(
         result = model_handler({"task_request": updated_request}, context)
         if not isinstance(result, dict):
             raise TypeError("governed model handler returned an invalid result")
+        knowledge_record = None
+        study_rejected = False
+        if knowledge_store is not None and isinstance(result.get("model_study"), dict):
+            try:
+                knowledge_record = knowledge_store.record_study(result["model_study"])
+            except (TypeError, ValueError):
+                # Model output is a proposal, not trusted metadata; invalid records are not persisted.
+                study_rejected = True
         return {**result, "evidence": sources,
                 "retrieved_at": max(item["retrieved_at"] for item in sources),
-                "evidence_count": len(sources)}
+                "evidence_count": len(sources),
+                "model_knowledge_record": knowledge_record,
+                "model_study_rejected": study_rejected}
 
     return handle
