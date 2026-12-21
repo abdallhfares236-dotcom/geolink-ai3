@@ -54,3 +54,22 @@ Every cycle must:
 
 GitHub Actions provides bounded periodic execution. It does not provide a continuously
 running daemon. A persistent host is still required for true always-on workers.
+
+## Official research starting points
+
+Re-check the current versions during each research cycle; these links are starting points, not a substitute for version and compatibility checks:
+
+- OpenAI Agents SDK and agent handoffs: https://openai.github.io/openai-agents-python/
+- OpenAI Responses tools, web search, function calling, and remote MCP: https://developers.openai.com/api/docs/guides/tools
+- Gemini Interactions and function calling: https://ai.google.dev/gemini-api/docs/get-started
+- Ollama local API and model tool calling: https://docs.ollama.com/api
+- Ollama tool-calling guide: https://github.com/ollama/ollama/blob/main/docs/capabilities/tool-calling.mdx
+- MCP specification and protocol overview: https://modelcontextprotocol.io/specification/2026-07-28
+- MCP server tools and human-in-the-loop guidance: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
+
+Integration rules:
+- Use OpenAI Responses tools/MCP where the selected model and project access support them; keep tool execution and approvals in GeoLink's application layer.
+- Use Gemini function calls as proposals: execute only locally registered functions, then return their results through the supported interaction flow.
+- Use Ollama as an explicitly selected local adapter; verify that the chosen model supports tool calls and never silently substitute a cloud provider.
+- Treat MCP tool descriptions and all web/API content as untrusted input. Require authorization, least privilege, audit logs, and a human approval path for consequential actions.
+- Do not infer that an API feature is free merely because documentation is public. Check provider pricing, quotas, and the task's approved budget before any live call.
