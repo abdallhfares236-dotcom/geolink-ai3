@@ -35,9 +35,7 @@ without a matching approval is rejected before any provider request and recorded
 failed; it is not silently executed with a default model. Do not opt in while the queue
 contains tasks that have not yet been approved.
 
-The default session processes at most five tasks or runs for at most 300 seconds.
-Manual dispatch can select smaller or larger bounded limits. A task without a valid
-task-scoped approval is rejected by the worker's provider policy.
+Scheduled polls process at most one approved task and stop after 120 seconds, limiting idle runner use while keeping the queue checked every 15 minutes. Manual dispatch retains the operator-selected limits (default: five tasks or 300 seconds; selectable up to ten tasks or 600 seconds). A task without a valid task-scoped approval is rejected by the worker's provider policy.
 
 ## Operational limits
 
