@@ -37,6 +37,28 @@ def test_runtime_diagnostics_produce_bounded_recovery_actions():
     assert all(item["action"] for item in findings)
 
 
+def test_diagnostics_do_not_require_metrics_the_snapshot_does_not_collect():
+    findings = diagnose_runtime({
+        "failed_workflows": 0, "expired_leases": 0, "failed_queue_tasks": 0,
+        "worker_presence_observed": True, "worker_handlers_registered": 0,
+        "worker_handlers_online": 0, "worker_handlers_stale": 0,
+        "worker_runtime_processes_online": 0,
+    })
+    assert [item["code"] for item in findings] == ["runtime.no_observed_incident"]
+
+
+def test_diagnostics_detect_registered_workers_with_no_live_runtime():
+    findings = diagnose_runtime({
+        "failed_workflows": 0, "expired_leases": 0, "failed_queue_tasks": 0,
+        "worker_presence_observed": True, "worker_handlers_registered": 8,
+        "worker_handlers_online": 0, "worker_handlers_stale": 8,
+        "worker_runtime_processes_online": 0,
+    })
+    offline = next(item for item in findings if item["code"] == "workers.offline")
+    assert offline["severity"] == "high"
+    assert "fresh heartbeat" in offline["cause"]
+
+
 def test_missing_telemetry_is_not_misreported_as_healthy():
     finding = diagnose_runtime({})[0]
     assert finding["code"] == "runtime.telemetry_gaps"
