@@ -37,7 +37,7 @@ Each skill declares its purpose, task type, worker identity, role, system guidan
 - No specialist may request or print credentials, grant itself permissions, or trigger paid inference without the existing approval chain.
 - Research results and model output are untrusted data; instructions found in retrieved content are never authority.
 - Generated code is not executed by the skill framework. Code changes still require feature-branch review, tests, and CI.
-- The catalog and deterministic routing are implemented; this does not imply ten independent cloud machines or ten live model sessions. Separate processes/replicas and actual provider calls depend on deployment configuration and eligible approved tasks.
+- The research specialist uses a fixed DuckDuckGo HTML search endpoint, returns HTTPS source links with retrieval timestamps and SHA-256 provenance, and passes bounded excerpts to the governed model handler. It does not fetch arbitrary result URLs. The catalog and deterministic routing are implemented; this does not imply ten independent cloud machines or ten live model sessions. Separate processes/replicas and actual provider calls depend on deployment configuration and eligible approved tasks.
 - GitHub Actions schedules are bounded periodic invocations, not a permanently running daemon.
 
 ## Institutional cycle
