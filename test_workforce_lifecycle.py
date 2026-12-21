@@ -97,6 +97,10 @@ def test_lifecycle_event_chain_links_each_decision(engine):
     second = store.record_decision(
         proposal_id=pid, event_id="event-stage", action="approve_staging",
         approval_receipt={"signature": "valid-test-signature"},
+        details={
+            "evaluation_passed": True, "security_review_passed": True,
+            "license_verified": True, "sandbox_tests_passed": True,
+        },
     )
     events = store.list_events(pid)
     assert len(events) == 2
