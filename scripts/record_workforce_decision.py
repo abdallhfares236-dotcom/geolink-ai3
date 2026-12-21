@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from typing import Any, Mapping
 
 from sqlalchemy import create_engine
@@ -15,6 +16,19 @@ from workforce_lifecycle import WorkforceLifecycleStore
 
 
 _ALLOWED_DISPATCH_ACTIONS = {"request_changes", "reject", "start_retraining", "retire"}
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)\\b(?:api[_-]?key|access[_-]?token|password|client[_-]?secret|private[_-]?key)"
+    r"\\s*[:=]\\s*\\S+|\\bBearer\\s+[A-Za-z0-9._~+/=-]{12,}"
+)
+
+
+def validate_dispatch_input(action: str, reason: str) -> None:
+    if action not in _ALLOWED_DISPATCH_ACTIONS:
+        raise ValueError("action is not enabled in the workforce review workflow")
+    if not isinstance(reason, str) or len(reason) > 500:
+        raise ValueError("reason must be at most 500 characters")
+    if _SECRET_ASSIGNMENT.search(reason):
+        raise ValueError("reason must not contain credentials or bearer tokens")
 
 
 def record_dispatch_decision(
@@ -31,10 +45,7 @@ def record_dispatch_decision(
         ("postgresql://", "postgresql+psycopg://", "postgres://")
     ):
         raise ValueError("a shared PostgreSQL GEOLINK_DATABASE_URL is required")
-    if action not in _ALLOWED_DISPATCH_ACTIONS:
-        raise ValueError("action is not enabled in the workforce review workflow")
-    if not isinstance(reason, str) or len(reason) > 500:
-        raise ValueError("reason must be at most 500 characters")
+    validate_dispatch_input(action, reason)
     env = dict(os.environ if environ is None else environ)
     engine = create_engine(database_url, pool_pre_ping=True, future=True)
     try:
