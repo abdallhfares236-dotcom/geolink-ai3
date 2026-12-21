@@ -89,3 +89,17 @@
 2. ثبّت الحزم المطلوبة:
    ```bash
    pip install -r requirements.txt
+   ```
+
+## Evidence-based agent learning and controlled evolution
+
+`agent_evaluation.py` introduces a deterministic evidence ledger, Beta(2,2) posterior reliability estimate, and a 95% Wilson lower confidence bound. Mock drills and unverified outcomes are explicitly excluded from capability confidence. Upgrade proposals require repeated verified non-mock evidence and at least one passing unit/integration test; proposal submission never marks tests as passed or grants automatic approval. The PostgreSQL ledger is append-only, idempotent, and selected only when `GEOLINK_AGENT_EVALUATION_DATABASE_URL` is explicitly configured; otherwise the runtime remains in-memory. See [docs/evidence-based-agent-evaluation.md](docs/evidence-based-agent-evaluation.md) and [docs/portable-agent-skills.md](docs/portable-agent-skills.md).
+
+## Portable Agent Skills
+
+`agent_skill_spec.py` validates the open Agent Skills `SKILL.md` format, supports metadata-only discovery and on-demand instruction loading, and keeps skill-declared tools separate from server-side authorization. See [docs/portable-agent-skills.md](docs/portable-agent-skills.md).
+
+
+## Durable agent evaluation evidence
+
+`postgres_agent_evaluation.py` provides an append-only PostgreSQL evidence ledger with idempotent inserts and mutation-blocking triggers. The Streamlit runtime uses it only when `GEOLINK_AGENT_EVALUATION_DATABASE_URL` is explicitly configured; otherwise it stays in-memory. See [docs/evidence-based-agent-evaluation.md](docs/evidence-based-agent-evaluation.md).

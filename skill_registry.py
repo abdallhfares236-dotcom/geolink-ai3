@@ -733,6 +733,26 @@ class SkillRegistry:
             result["status"] = "staged_for_review"
         return result
 
+    def discover_portable_skills(self) -> Dict[str, Any]:
+        """Discover Agent Skills metadata without activating or granting tools."""
+        from agent_skill_spec import discover_agent_skills
+
+        return discover_agent_skills(self.skills_dir)
+
+    def load_portable_skill(self, skill_name: str) -> Dict[str, Any]:
+        """Load one reviewed SKILL.md body on demand; bundled scripts are never executed."""
+        from agent_skill_spec import parse_agent_skill
+
+        clean_name = str(skill_name or "").strip()
+        if not clean_name or clean_name != Path(clean_name).name:
+            raise ValueError("invalid skill name")
+        manifest = parse_agent_skill(
+            self.skills_dir / clean_name,
+            root_dir=self.skills_dir,
+            include_instructions=True,
+        )
+        return manifest.to_dict(include_instructions=True)
+
     def list_skills(self, role: Optional[str] = None) -> List[Dict[str, Any]]:
         """يعيد المهارات المسجلة، ويمكن تصفيتها حسب الدور."""
         items = self._load_registry()

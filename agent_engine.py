@@ -4,6 +4,8 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from google.genai import types
 
+from agent_evaluation import AgentEvaluationLedger
+from evidence_verifier import verify_github_actions_run_identity
 from governance import GovernanceManager
 from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
@@ -56,6 +58,7 @@ class GeoLinkAgentEngine:
         max_turns: int = 8,
         min_quality_score: float = 65.0,
         max_self_corrections: int = 1,
+        evaluation_ledger: Any = None,
     ):
         self.gateway = gateway
         self.base_tools: List[Callable[..., Any]] = list(tools or [])
@@ -64,6 +67,68 @@ class GeoLinkAgentEngine:
         self.max_turns = max(1, int(max_turns or 8))
         self.min_quality_score = float(min_quality_score)
         self.max_self_corrections = max(0, int(max_self_corrections))
+        self.evaluation_ledger = evaluation_ledger if evaluation_ledger is not None else AgentEvaluationLedger()
+
+    def record_verified_github_run(
+        self,
+        agent_id: str,
+        run: Dict[str, Any],
+        *,
+        expected_repository: str,
+        expected_commit_sha: str,
+    ) -> Dict[str, Any]:
+        """Record CI evidence only after exact repository/SHA/success verification.
+
+        The run payload must come from the trusted GitHub connector. This method
+        validates its metadata but does not fetch or authenticate to GitHub itself.
+        """
+        if not isinstance(run, dict) or run.get("name") != "GeoLink AI - Baseline CI":
+            return {
+                "recorded": False,
+                "verified": False,
+                "reason": "unsupported_workflow",
+                "agent_id": str(agent_id),
+            }
+        verification = verify_github_actions_run_identity(
+            run,
+            expected_repository=expected_repository,
+            expected_commit_sha=expected_commit_sha,
+        )
+        if not verification["identity_verified"]:
+            return {
+                "recorded": False,
+                "verified": False,
+                "reason": verification["reason"],
+                "agent_id": str(agent_id),
+            }
+        record = self.evaluation_ledger.record(
+            agent_id=agent_id,
+            source="integration_test",
+            passed=verification["passed"],
+            verified=True,
+            evidence_ref=verification["evidence_url"],
+            record_id=(
+                f"gha:{agent_id}:{verification['run_id']}:"
+                f"{verification['commit_sha']}"
+            ),
+        )
+        return {
+            "recorded": True,
+            "verified": True,
+            "passed": verification["passed"],
+            "run_outcome": verification["reason"],
+            "record_id": record.record_id,
+            "agent_id": record.agent_id,
+            "evidence_ref": record.evidence_ref,
+            "evaluation": self.evaluation_ledger.report(agent_id),
+        }
+
+    def get_agent_evaluation_report(self, agent_id: str) -> Dict[str, Any]:
+        """Return verified historical evidence separately from per-answer heuristics."""
+        return {
+            "evidence": self.evaluation_ledger.report(agent_id),
+            "promotion_gate": self.evaluation_ledger.promotion_decision(agent_id),
+        }
 
     @staticmethod
     def _normalize_role(role: Optional[str]) -> str:
@@ -283,6 +348,9 @@ class GeoLinkAgentEngine:
             "passed": passed,
             "score": final_score,
             "threshold": self.min_quality_score,
+            "score_type": "single_response_heuristic_not_capability_reliability",
+            "historical_verified_evidence": self.evaluation_ledger.report(role),
+            "promotion_gate": self.evaluation_ledger.promotion_decision(role),
             "symbolic": symbolic,
             "notes": notes,
         }

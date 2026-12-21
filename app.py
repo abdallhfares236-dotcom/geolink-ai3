@@ -14,6 +14,7 @@ from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
+from postgres_agent_evaluation import create_agent_evaluation_ledger_from_environment
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -69,6 +70,7 @@ background_queue = create_queue_from_environment(
     database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3")
 )
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
+evaluation_ledger = create_agent_evaluation_ledger_from_environment()
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
@@ -104,6 +106,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
             skill_registry=registry,
             governance=governance,
             max_turns=8,
+            evaluation_ledger=evaluation_ledger,
         )
         st.session_state.agent_chat_id = chat_id
         st.session_state.agent_model = model
