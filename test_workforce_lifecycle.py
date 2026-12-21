@@ -155,8 +155,8 @@ def test_hash_chain_verification_detects_tampering(engine):
     with engine.begin() as conn:
         conn.execute(text("""
             UPDATE geolink_workforce_lifecycle_events
-            SET details_json='{"tampered":true}' WHERE event_id='event-verified'
-        """))
+            SET details_json=:details_json WHERE event_id=:event_id
+        """), {"details_json": '{"tampered":true}', "event_id": "event-verified"})
     assert store.verify_chain(pid)["valid"] is False
 
 
