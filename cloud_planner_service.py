@@ -30,6 +30,8 @@ from planning_service import PlanningService
 from postgres_task_queue import PostgreSQLTaskQueue
 from worker_runtime import WorkerDefinition, WorkerRegistry
 from agent_capability_framework import SkillRegistry, route_specialist
+from executive_management import ExecutiveManagementKernel
+from executive_management_store import ExecutiveManagementStore
 
 
 PLANNER_WORKER_ID = "cloud_model_worker"
@@ -314,7 +316,8 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
 def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                           builder=build_goal_steps, limit: int = 10,
                           worker_id: str | None = None, environ: Mapping[str, str] | None = None,
-                          gateway_factory: Any | None = None) -> dict[str, int]:
+                          gateway_factory: Any | None = None,
+                          executive_store: ExecutiveManagementStore | None = None) -> dict[str, int]:
     """Consume durable chat goal requests and persist idempotent multi-step plans."""
     if not callable(getattr(queue, "claim_next", None)) or not callable(getattr(queue, "complete", None)) or not callable(getattr(queue, "fail", None)):
         raise TypeError("goal intake requires a lease-based durable queue")
@@ -367,6 +370,13 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                 steps, strategy = select_goal_plan(objective, environ=environ, gateway_factory=gateway_factory)
                 encoded = encode_goal(goal_id, objective, steps, planner_strategy=strategy)
                 result = engine.create_goal(goal_id, encoded, PLANNER_TEAM_ID, builder)
+            # Persist an executive-level decision record before acknowledging intake.
+            # Replays after a crash are idempotent because the goal ID is the cycle key.
+            durable_executive_store = executive_store or getattr(engine, "executive_store", None)
+            if durable_executive_store is not None:
+                executive = ExecutiveManagementKernel()
+                cycle = executive.plan_cycle(objective)
+                durable_executive_store.record_cycle(goal_id, executive.as_record(cycle))
             queue.complete(job["id"], owner, {
                 "goal_id": goal_id, "status": result.get("status", "accepted"),
                 "plan_revision": result.get("revision"), "step_count": len(result.get("steps", [])),
@@ -433,6 +443,8 @@ def build_runtime(database_url: str | None = None):
         planner_lease_name="geolink-cloud-continuous-planner",
         planner_lease_seconds=30,
     )
+    # Executive records share the exact PostgreSQL engine/database used by the task queue.
+    engine.executive_store = ExecutiveManagementStore(queue.engine)
     return queue, engine
 
 
