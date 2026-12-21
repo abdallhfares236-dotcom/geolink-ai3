@@ -80,8 +80,9 @@ jobs:
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "false"
           GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-free-worker-usage.sqlite3
-          MAX_TASKS: ${{ inputs.max_tasks || '5' }}
-          MAX_RUNTIME_SECONDS: ${{ inputs.max_runtime_seconds || '300' }}
+          # Scheduled polls stay deliberately small; manual runs retain operator-selected limits.
+          MAX_TASKS: ${{ github.event_name == 'schedule' && '1' || inputs.max_tasks || '5' }}
+          MAX_RUNTIME_SECONDS: ${{ github.event_name == 'schedule' && '120' || inputs.max_runtime_seconds || '300' }}
         run: |
           set -euo pipefail
           python -m worker_service \
