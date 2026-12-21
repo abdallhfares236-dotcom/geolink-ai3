@@ -38,6 +38,23 @@ def test_chat_goal_is_queued_for_postgres_planner_without_model_call():
     assert job["status"] == "queued"
 
 
+def test_chat_goal_id_always_satisfies_planner_identifier_contract(monkeypatch):
+    import background_task_service
+
+    # Exercise the UUID edge case that previously failed only when the first
+    # hexadecimal character happened to be numeric.
+    monkeypatch.setattr(
+        background_task_service, "uuid4",
+        lambda: SimpleNamespace(hex="5" * 32),
+    )
+    queue = FakePostgresQueue()
+    result = submit_background_goal(queue, "Build a durable planner", chat_id="chat-123")
+    goal_id = result["job"]["payload"]["goal_id"]
+    assert goal_id == "chat-" + ("5" * 32)
+    assert goal_id[0].islower() and goal_id[0].isalpha()
+    assert len(goal_id) <= 64
+
+
 def test_chat_goal_requires_postgresql_and_rejects_embedded_credentials():
     queue = FakePostgresQueue()
     queue.engine.dialect.name = "sqlite"

@@ -76,7 +76,8 @@ def submit_background_goal(
         raise ValueError("mode must be a non-empty string of at most 80 characters")
     if not isinstance(role, str) or not role.strip() or len(role) > 40:
         raise ValueError("role must be a non-empty string of at most 40 characters")
-    goal_id = uuid4().hex
+    # ContinuousPlanningEngine requires a lowercase identifier beginning with a letter.
+    goal_id = f"chat-{uuid4().hex}"
     payload = {
         "goal_id": goal_id, "objective": objective, "chat_id": chat_id,
         "mode": mode, "role": role, "source": "unified_chat",
