@@ -849,6 +849,9 @@ def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypa
 
     service = build_default_service()
     try:
-        assert service.dispatcher.registry.task_types == ("ai.task.approved.openrouter",)
+        assert "ai.task.approved.openrouter" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.openrouter.research" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.openrouter.security" in service.dispatcher.registry.task_types
+        assert "ai.task" not in service.dispatcher.registry.task_types
     finally:
         service.close()
