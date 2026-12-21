@@ -15,18 +15,21 @@ class FakeQueue:
     def promote_task_for_provider_approval(self, task_id, *, provider, model_name):
         assert provider == "openrouter"
         assert self.job["payload"]["task_request"]["task_id"] == task_id
-        self.job["task_type"] = "ai.task.approved.openrouter"
-        self.job["payload"]["task_request"]["task_type"] = "ai.task.approved.openrouter"
+        original_route = self.job["task_type"]
+        approved_route = "ai.task.approved.openrouter" + original_route[len("ai.task"):]
+        self.job["task_type"] = approved_route
+        self.job["payload"]["task_request"]["task_type"] = approved_route
         return self.job
 
     def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter"):
         assert provider == "openrouter"
         if self.job is None or self.job["payload"]["task_request"]["task_id"] != task_id:
             return False
-        if self.job["status"] != "queued" or self.job["task_type"] != "ai.task.approved.openrouter":
+        if self.job["status"] != "queued" or not self.job["task_type"].startswith("ai.task.approved.openrouter"):
             return False
-        self.job["task_type"] = "ai.task"
-        self.job["payload"]["task_request"]["task_type"] = "ai.task"
+        original_route = "ai.task" + self.job["task_type"][len("ai.task.approved.openrouter"):]
+        self.job["task_type"] = original_route
+        self.job["payload"]["task_request"]["task_type"] = original_route
         return True
 
 
