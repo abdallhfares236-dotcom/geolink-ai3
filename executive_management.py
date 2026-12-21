@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import math
 import re
 from typing import Any, Iterable
 
@@ -79,6 +80,19 @@ class WorkforceProposal:
 
 
 @dataclass(frozen=True)
+class SkillEvolutionProposal:
+    proposal_id: str
+    skill_id: str
+    baseline_metrics: dict[str, float]
+    candidate_metrics: dict[str, float]
+    metric_directions: dict[str, str]
+    evidence: tuple[str, ...]
+    decision: str
+    blockers: tuple[str, ...]
+    requires_human_approval: bool = True
+
+
+@dataclass(frozen=True)
 class ExecutiveWorkItem:
     work_id: str
     director: str
@@ -144,6 +158,62 @@ class ExecutiveManagementKernel:
             proposal_id=proposal_id, role=f"{gap.domain}_specialist",
             mission=mission, required_skills=skills, acceptance_tests=tests,
             evidence=gap.evidence,
+        )
+
+    def propose_skill_evolution(
+        self,
+        *,
+        proposal_id: str,
+        skill_id: str,
+        baseline_metrics: dict[str, float],
+        candidate_metrics: dict[str, float],
+        metric_directions: dict[str, str],
+        evidence: Iterable[str],
+    ) -> SkillEvolutionProposal:
+        """Compare a candidate skill revision using explicit metric semantics."""
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{2,79}", proposal_id or ""):
+            raise ValueError("proposal_id is invalid")
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", skill_id or ""):
+            raise ValueError("skill_id is invalid")
+        if not isinstance(baseline_metrics, dict) or not baseline_metrics:
+            raise ValueError("baseline_metrics must be a non-empty mapping")
+        if not isinstance(candidate_metrics, dict) or set(candidate_metrics) != set(baseline_metrics):
+            raise ValueError("candidate metrics must match baseline metric names")
+        if not isinstance(metric_directions, dict) or set(metric_directions) != set(baseline_metrics):
+            raise ValueError("every metric requires an explicit direction")
+        normalized_baseline: dict[str, float] = {}
+        normalized_candidate: dict[str, float] = {}
+        blockers: list[str] = []
+        improved = False
+        for metric, baseline in baseline_metrics.items():
+            candidate = candidate_metrics[metric]
+            direction = metric_directions[metric]
+            if (not isinstance(metric, str) or not metric.strip()
+                    or isinstance(baseline, bool) or not isinstance(baseline, (int, float))
+                    or isinstance(candidate, bool) or not isinstance(candidate, (int, float))
+                    or not math.isfinite(float(baseline)) or not math.isfinite(float(candidate))):
+                raise ValueError("metric values must be finite numbers")
+            if direction not in {"higher", "lower"}:
+                raise ValueError("metric direction must be higher or lower")
+            base_value, candidate_value = float(baseline), float(candidate)
+            normalized_baseline[metric] = base_value
+            normalized_candidate[metric] = candidate_value
+            delta = candidate_value - base_value
+            if (direction == "higher" and delta < 0) or (direction == "lower" and delta > 0):
+                blockers.append(f"regression:{metric}")
+            elif delta != 0:
+                improved = True
+        evidence_items = tuple(item.strip() for item in evidence if isinstance(item, str) and item.strip())
+        if not evidence_items:
+            blockers.append("reproducible_evidence_required")
+        if not improved:
+            blockers.append("measurable_improvement_required")
+        return SkillEvolutionProposal(
+            proposal_id=proposal_id, skill_id=skill_id,
+            baseline_metrics=normalized_baseline, candidate_metrics=normalized_candidate,
+            metric_directions=dict(metric_directions), evidence=evidence_items,
+            decision="eligible_for_review" if not blockers else "blocked",
+            blockers=tuple(blockers),
         )
 
     def plan_cycle(
