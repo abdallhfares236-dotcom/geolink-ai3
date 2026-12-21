@@ -131,8 +131,23 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "queue.failed_tasks", "severity": "high",
                          "cause": "One or more durable queue tasks are in failed state.",
                          "action": "Inspect each task's sanitized failure reason and attempt history; fix the cause before replaying idempotent work."})
-    missing_metrics = [name for name in ("failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks", "failed_queue_tasks")
+    presence_observed = snapshot.get("worker_presence_observed")
+    registered_workers = snapshot.get("worker_handlers_registered", 0)
+    online_processes = snapshot.get("worker_runtime_processes_online", 0)
+    stale_workers = snapshot.get("worker_handlers_stale", 0)
+    if presence_observed is True and isinstance(registered_workers, int) and registered_workers > 0:
+        if isinstance(online_processes, int) and online_processes == 0:
+            findings.append({"code": "workers.offline", "severity": "high",
+                             "cause": "Worker handlers are registered, but no runtime process has a fresh heartbeat.",
+                             "action": "Inspect the worker service, database connectivity, process supervisor and lease recovery before restarting workers."})
+        elif isinstance(stale_workers, int) and stale_workers > 0:
+            findings.append({"code": "workers.stale", "severity": "medium",
+                             "cause": "One or more registered worker handlers have stale process heartbeats.",
+                             "action": "Compare runtime IDs and heartbeat timestamps, then recover only the stale process without replaying active leases."})
+    missing_metrics = [name for name in ("failed_workflows", "expired_leases", "failed_queue_tasks")
                        if name not in snapshot]
+    if "worker_presence_observed" in snapshot and presence_observed is not True:
+        missing_metrics.append("worker_presence")
     if missing_metrics or snapshot.get("workflow_telemetry_error"):
         findings.append({"code": "runtime.telemetry_gaps", "severity": "low",
                          "cause": "Some operational signals were unavailable: " + ", ".join(missing_metrics or ["workflow_api"]),
