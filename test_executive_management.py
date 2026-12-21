@@ -59,7 +59,7 @@ def test_worker_promotion_fails_closed_until_all_reviews_and_approval_exist():
         security_review_passed=True, license_verified=True,
     )
     assert blocked["decision"] == "blocked"
-    assert "authenticated_human_approval_required" in blocked["blockers"]
+    assert "trusted_approval_receipt_required" in blocked["blockers"]
     assert blocked["activation_performed"] is False
 
 
@@ -69,7 +69,9 @@ def test_worker_promotion_is_only_eligible_after_gates_not_automatically_activat
         security_review_passed=True, license_verified=True,
         authenticated_approver="operator:verified",
     )
-    assert decision["decision"] == "eligible_for_review"
+    assert decision["decision"] == "blocked"
+    assert "trusted_approval_receipt_required" in decision["blockers"]
+    assert decision["approved_by"] is None
     assert decision["activation_performed"] is False
 
 
