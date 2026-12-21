@@ -1,7 +1,7 @@
 # Scheduled free-model cloud worker
 
 This workflow provides bounded, periodic worker sessions on GitHub-hosted runners. It is
-not a continuously running service: scheduled sessions start every 5 minutes and stop
+not a continuously running service: scheduled sessions start every 5 minutes, offset by two minutes after the planner's five-minute cycle and stop
 after the configured task or runtime limit. Use the Docker worker service for a genuinely
 long-lived process on an independently hosted machine.
 
