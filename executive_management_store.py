@@ -106,3 +106,39 @@ class ExecutiveManagementStore:
             "created_at": row["created_at"].isoformat()
             if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         } for row in rows]
+
+    def list_workforce_proposals(
+        self, *, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """Return a bounded, newest-first review inbox without mutating proposal state.
+
+        Status is read from the canonical JSON payload because proposals are
+        immutable decision records; a future review decision is stored as a new
+        event rather than silently rewriting the original proposal.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if status is not None and (
+            not isinstance(status, str)
+            or status not in {"proposed", "eligible_for_review", "blocked", "approved", "rejected"}
+        ):
+            raise ValueError("unsupported proposal status")
+        with self.engine.connect() as connection:
+            rows = connection.execute(text("""
+                SELECT proposal_id, proposal_json, created_at
+                FROM geolink_workforce_proposals
+                ORDER BY created_at DESC, proposal_id ASC
+                LIMIT :limit
+            """), {"limit": limit}).mappings().all()
+        results = []
+        for row in rows:
+            proposal = json.loads(row["proposal_json"])
+            if status is not None and proposal.get("status", proposal.get("decision")) != status:
+                continue
+            results.append({
+                "proposal_id": row["proposal_id"],
+                "proposal": proposal,
+                "created_at": row["created_at"].isoformat()
+                if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+            })
+        return results
