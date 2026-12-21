@@ -1,4 +1,4 @@
-"""Submit one idempotent daily GeoLink institutional engineering mission to PostgreSQL."""
+"""Submit one idempotent six-hourly GeoLink institutional engineering mission to PostgreSQL."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def mission_id_for_slot(value: date | datetime | str | None = None) -> str:
     return f"geolink-institution-{slot:%Y%m%d-%H}"
 
 def submit_institutional_mission(queue: Any, value: date | datetime | str | None = None) -> dict[str, Any]:
-    """Enqueue the daily mission once; repeated workflow retries return the same job."""
+    """Enqueue the current six-hour mission once; retries in the same slot return the same job."""
     if not callable(getattr(queue, "enqueue", None)):
         raise TypeError("queue must provide enqueue")
     mission_id = mission_id_for_slot(value)
