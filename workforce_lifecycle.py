@@ -107,7 +107,21 @@ class WorkforceLifecycleStore:
                 or not isinstance(receipt_id, str) or not receipt_id.strip() or len(receipt_id) > 200):
             raise WorkforceLifecycleError("verifier must return trusted actor_id and receipt_id")
         receipt_hash = sha256(self._canonical({"receipt": approval_receipt}).encode()).hexdigest()
-        details_json = self._canonical(details or {})
+        normalized_details = details or {}
+        if action == "approve_staging":
+            required_gates = (
+                "evaluation_passed", "security_review_passed", "license_verified",
+                "sandbox_tests_passed",
+            )
+            failed_gates = [
+                gate for gate in required_gates
+                if normalized_details.get(gate) is not True
+            ]
+            if failed_gates:
+                raise WorkforceLifecycleError(
+                    "staging approval requires all gates: " + ", ".join(failed_gates)
+                )
+        details_json = self._canonical(normalized_details)
         with self.engine.begin() as conn:
             proposal = conn.execute(text("""
                 SELECT proposal_id FROM geolink_workforce_proposals
