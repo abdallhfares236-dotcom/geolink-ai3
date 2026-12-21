@@ -91,3 +91,9 @@ def test_failed_queue_tasks_create_recovery_findings():
     }) if item["code"] == "queue.failed_tasks")
     assert finding["severity"] == "high"
     assert "attempt history" in finding["action"]
+
+
+def test_model_intelligence_objectives_route_to_dedicated_specialist():
+    skill = route_specialist("Study model architectures, MoE, distillation and reproduce capabilities")
+    assert skill.skill_id == "model_intelligence"
+    assert skill.task_type == "ai.task.model_intelligence"
