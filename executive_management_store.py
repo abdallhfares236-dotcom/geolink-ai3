@@ -85,6 +85,13 @@ class ExecutiveManagementStore:
             proposal_id, proposal,
         )
 
+    def record_skill_proposal(self, proposal_id: str, proposal: dict[str, Any]) -> dict[str, Any]:
+        """Persist an evidence-gated skill evolution proposal without activating it."""
+        return self._record(
+            "geolink_workforce_proposals", "proposal_id", "proposal_json",
+            proposal_id, proposal,
+        )
+
     def list_cycles(self, limit: int = 50) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200")
