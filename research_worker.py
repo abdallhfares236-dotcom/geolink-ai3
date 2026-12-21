@@ -6,6 +6,7 @@ this module never fetches arbitrary result URLs or executes page instructions.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from hashlib import sha256
 from html import unescape
 from html.parser import HTMLParser
