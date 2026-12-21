@@ -16,6 +16,7 @@ GeoLink now has a reviewed skill catalog and typed specialist task routes. The i
 | Innovation | Technology scouting and hypothesis evaluation | `ai.task.innovation` |
 | Operations | Runtime diagnostics and recovery | `ai.task.operations` |
 | Coordination | Delegation, dependencies, reconciliation, replanning | `ai.task.coordination` |
+| Model intelligence | Model architecture research, capability benchmarking, licensed reproduction plans | `ai.task.model_intelligence` |
 
 The generic `ai.task` route remains available for ordinary work. Institutional missions are decomposed into typed specialist steps and registered with the shared PostgreSQL planner team. The worker service registers matching trusted handlers with role-specific instructions. Worker processes can be replicated against the same durable queue; task claims remain governed by queue leases.
 
