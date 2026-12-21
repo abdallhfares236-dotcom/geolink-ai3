@@ -1,0 +1,76 @@
+import pytest
+
+from agent_capability_framework import (
+    SkillRegistry, diagnose_runtime, evaluate_technology_candidate, route_specialist,
+)
+
+
+def test_skill_registry_exposes_distinct_reusable_specialist_capabilities():
+    registry = SkillRegistry()
+    skills = registry.list_skills()
+    assert len(skills) >= 10
+    assert len({item["task_type"] for item in skills}) == len(skills)
+    assert all(item["required_evidence"] and item["guardrails"] for item in skills)
+
+
+@pytest.mark.parametrize(("objective", "skill_id"), [
+    ("Research current MCP standards and official docs", "research"),
+    ("Implement a retry bug fix", "coding"),
+    ("Review security and SSRF risks", "security"),
+    ("Run regression tests and verify", "testing"),
+    ("Diagnose worker failure and recovery", "operations"),
+    ("Coordinate parallel agents and replan", "coordination"),
+    ("Evaluate an emerging technology hypothesis", "innovation"),
+])
+def test_specialist_routing_is_deterministic_and_role_specific(objective, skill_id):
+    assert route_specialist(objective).skill_id == skill_id
+
+
+def test_runtime_diagnostics_produce_bounded_recovery_actions():
+    findings = diagnose_runtime({
+        "failed_workflows": 1, "idle_worker_cycles": 4,
+        "expired_leases": 2, "blocked_tasks": 1,
+    })
+    assert {item["code"] for item in findings} == {
+        "workflow.failures", "workers.idle", "queue.expired_leases", "planning.blocked",
+    }
+    assert all(item["action"] for item in findings)
+
+
+def test_missing_telemetry_is_not_misreported_as_healthy():
+    finding = diagnose_runtime({})[0]
+    assert finding["code"] == "runtime.no_observed_incident"
+    assert "do not infer health" in finding["action"]
+
+
+def test_technology_candidate_requires_sources_and_security_and_reproducible_evidence():
+    decision = evaluate_technology_candidate({
+        "name": "Candidate protocol", "source_urls": ["https://example.org/spec"],
+        "maturity": "stable", "license": "open",
+        "security_reviewed": True, "reproducible_test": True,
+    })
+    assert decision["decision"] == "eligible_for_human_review"
+    assert decision["auto_install"] is False
+    assert decision["auto_enable"] is False
+
+
+def test_experimental_or_unreviewed_technology_remains_research_only():
+    decision = evaluate_technology_candidate({
+        "name": "Unproven framework", "source_urls": ["https://example.org"],
+        "maturity": "experimental", "license": "unknown",
+        "security_reviewed": False, "reproducible_test": False,
+    })
+    assert decision["decision"] == "research_only"
+    assert set(decision["blockers"]) == {
+        "experimental_maturity", "license_unverified",
+        "security_review_required", "reproducible_test_required",
+    }
+
+
+def test_candidate_rejects_non_https_or_missing_provenance():
+    with pytest.raises(ValueError):
+        evaluate_technology_candidate({
+            "name": "bad", "source_urls": ["http://example.org"],
+            "maturity": "stable", "license": "open",
+            "security_reviewed": True, "reproducible_test": True,
+        })
