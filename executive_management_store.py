@@ -79,6 +79,25 @@ class ExecutiveManagementStore:
             "geolink_executive_cycles", "cycle_id", "cycle_json", cycle_id, cycle
         )
 
+    def get_cycle(self, cycle_id: str) -> dict[str, Any] | None:
+        """Fetch one exact executive cycle so crash recovery can avoid regenerating it."""
+        if not isinstance(cycle_id, str) or not cycle_id.strip() or len(cycle_id) > 160:
+            raise ValueError("cycle_id must contain 1-160 characters")
+        with self.engine.connect() as connection:
+            row = connection.execute(text("""
+                SELECT cycle_id, cycle_json, created_at
+                FROM geolink_executive_cycles
+                WHERE cycle_id=:cycle_id
+            """), {"cycle_id": cycle_id}).mappings().first()
+        if row is None:
+            return None
+        return {
+            "cycle_id": row["cycle_id"],
+            "cycle": json.loads(row["cycle_json"]),
+            "created_at": row["created_at"].isoformat()
+            if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+        }
+
     def record_workforce_proposal(self, proposal_id: str, proposal: dict[str, Any]) -> dict[str, Any]:
         return self._record(
             "geolink_workforce_proposals", "proposal_id", "proposal_json",
