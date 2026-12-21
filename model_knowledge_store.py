@@ -78,5 +78,5 @@ class ModelKnowledgeStore:
             "study_id": row["study_id"], "model_name": row["model_name"],
             "family_id": row["family_id"], "license_status": row["license_status"],
             "study": json.loads(row["study_json"]),
-            "created_at": row["created_at"].isoformat(),
+            "created_at": row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         } for row in rows]
