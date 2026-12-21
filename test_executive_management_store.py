@@ -1,0 +1,46 @@
+import pytest
+from sqlalchemy import create_engine
+
+from executive_management_store import ExecutiveManagementStore
+
+
+@pytest.fixture
+def store():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        yield ExecutiveManagementStore(engine)
+    finally:
+        engine.dispose()
+
+
+def test_cycle_records_are_idempotent(store):
+    cycle = {"directive": "Build durable memory", "work_items": [], "escalations": []}
+    first = store.record_cycle("goal-2026-12-21", cycle)
+    second = store.record_cycle("goal-2026-12-21", cycle)
+    assert first == second
+    assert len(store.list_cycles()) == 1
+
+
+def test_cycle_id_cannot_be_reused_for_different_content(store):
+    store.record_cycle("goal-1", {"directive": "First"})
+    with pytest.raises(ValueError, match="different content"):
+        store.record_cycle("goal-1", {"directive": "Changed"})
+
+
+def test_workforce_proposal_is_persisted_without_activation(store):
+    proposal = {
+        "proposal_id": "staff-storage-gap-01",
+        "role": "storage_specialist",
+        "status": "proposed",
+        "requires_human_approval": True,
+        "activation_performed": False,
+    }
+    result = store.record_workforce_proposal(proposal["proposal_id"], proposal)
+    assert result["stored"] is True
+
+
+def test_store_rejects_non_json_and_unbounded_list_limit(store):
+    with pytest.raises(ValueError):
+        store.record_cycle("goal-2", {"bad": object()})
+    with pytest.raises(ValueError):
+        store.list_cycles(1000)
