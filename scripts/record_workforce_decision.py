@@ -17,8 +17,8 @@ from workforce_lifecycle import WorkforceLifecycleStore
 
 _ALLOWED_DISPATCH_ACTIONS = {"request_changes", "reject", "start_retraining", "retire"}
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?i)\\b(?:api[_-]?key|access[_-]?token|password|client[_-]?secret|private[_-]?key)"
-    r"\\s*[:=]\\s*\\S+|\\bBearer\\s+[A-Za-z0-9._~+/=-]{12,}"
+    r"(?i)\b(?:api[_-]?key|access[_-]?token|password|client[_-]?secret|private[_-]?key)"
+    r"\s*[:=]\s*\S+|\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"
 )
 
 
