@@ -265,7 +265,12 @@ class ExecutiveManagementKernel:
         license_verified: bool,
         authenticated_approver: str | None = None,
     ) -> dict[str, Any]:
-        """Return a decision record; activation still belongs to the approved deployment path."""
+        """Return preflight readiness only; this method cannot authenticate an approver.
+
+        Identity-bearing approval is recorded separately by WorkforceLifecycleStore,
+        which requires an injected trusted receipt verifier. A caller-supplied string
+        must never be interpreted as authenticated identity.
+        """
         if not re.fullmatch(r"[a-z][a-z0-9_-]{2,79}", proposal_id or ""):
             raise ValueError("proposal_id is invalid")
         checks = {
@@ -275,14 +280,13 @@ class ExecutiveManagementKernel:
         }
         blockers = [name for name, passed in checks.items() if not passed]
         if self.policy.require_human_approval_for_new_executable_workers:
-            if not isinstance(authenticated_approver, str) or not authenticated_approver.strip():
-                blockers.append("authenticated_human_approval_required")
+            blockers.append("trusted_approval_receipt_required")
         return {
             "proposal_id": proposal_id,
             "decision": "eligible_for_review" if not blockers else "blocked",
             "checks": checks,
             "blockers": blockers,
-            "approved_by": authenticated_approver.strip() if not blockers else None,
+            "approved_by": None,
             "activation_performed": False,
         }
 
