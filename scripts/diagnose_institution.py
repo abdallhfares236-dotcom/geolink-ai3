@@ -33,7 +33,7 @@ def collect_snapshot(*, repository: str, token: str, queue: Any, now: float | No
             snapshot["workflow_telemetry_error"] = type(exc).__name__
     jobs = queue.list_jobs(limit=500)
     current = time.time() if now is None else float(now)
-    snapshot["blocked_tasks"] = sum(1 for job in jobs if job.get("status") == "failed")
+    snapshot["failed_queue_tasks"] = sum(1 for job in jobs if job.get("status") == "failed")
     snapshot["queued_tasks"] = sum(1 for job in jobs if job.get("status") == "queued")
     snapshot["running_tasks"] = sum(1 for job in jobs if job.get("status") == "running")
     snapshot["expired_leases"] = sum(
