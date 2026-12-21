@@ -180,6 +180,7 @@ class WorkerService:
             "jobs_lease_lost": 0,
             "idle_polls": 0,
             "dispatch_errors": 0,
+            "presence_errors": 0,
             "last_error_type": None,
             "started_at": started,
         }
@@ -208,6 +209,9 @@ class WorkerService:
                 continue
 
             status = result.get("status") if isinstance(result, dict) else None
+            if time.monotonic() - last_presence_at >= 15.0:
+                self._publish_presence("running", stats)
+                last_presence_at = time.monotonic()
             if status == "idle":
                 stats["idle_polls"] += 1
                 wait_for = self.idle_poll_seconds if remaining is None else min(
@@ -227,9 +231,6 @@ class WorkerService:
                 stats["jobs_failed"] += 1
                 stats["last_error_type"] = "UnexpectedDispatchStatus"
 
-            if time.monotonic() - last_presence_at >= 15.0:
-                self._publish_presence("running", stats)
-                last_presence_at = time.monotonic()
             if max_tasks is not None and processed >= max_tasks:
                 stop_reason = "max_tasks"
                 break
