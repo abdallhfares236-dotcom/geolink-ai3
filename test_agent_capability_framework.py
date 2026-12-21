@@ -39,8 +39,16 @@ def test_runtime_diagnostics_produce_bounded_recovery_actions():
 
 def test_missing_telemetry_is_not_misreported_as_healthy():
     finding = diagnose_runtime({})[0]
+    assert finding["code"] == "runtime.telemetry_gaps"
+    assert "before declaring the platform healthy" in finding["action"]
+
+
+def test_complete_clean_telemetry_can_report_no_observed_incident():
+    finding = diagnose_runtime({
+        "failed_workflows": 0, "idle_worker_cycles": 0,
+        "expired_leases": 0, "blocked_tasks": 0,
+    })[0]
     assert finding["code"] == "runtime.no_observed_incident"
-    assert "do not infer health" in finding["action"]
 
 
 def test_technology_candidate_requires_sources_and_security_and_reproducible_evidence():
