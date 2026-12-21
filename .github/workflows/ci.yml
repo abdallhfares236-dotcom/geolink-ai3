@@ -1,5 +1,5 @@
 name: GeoLink AI - Baseline CI
-# Specialist workforce and evidence-research branches run the full regression suite before review.
+# Specialist workforce, evidence research, and diagnostics run the full regression suite.
 
 on:
   push:
