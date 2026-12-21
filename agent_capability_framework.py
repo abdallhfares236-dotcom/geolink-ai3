@@ -77,8 +77,8 @@ def route_specialist(objective: str, registry: SkillRegistry | None = None) -> S
     text = objective.casefold()
     rules = (
         ("security", ("security", "threat", "secret", "ssrf", "authorization", "approved tools", "governed interfaces", "أمن", "ثغرة")),
-        ("testing", ("test", "pytest", "verify", "regression", "اختبار", "تحقق")),
         ("coding", ("implement", "code", "refactor", "bug", "fix", "برمج", "تنفيذ", "إصلاح")),
+        ("testing", ("test", "pytest", "verify", "regression", "اختبار", "تحقق")),
         ("research", ("research", "web", "documentation", "standard", "paper", "بحث", "وثائق", "معيار")),
         ("architecture", ("provider-neutral", "model routing", "routing architecture", "مزود", "توجيه النماذج")),
         ("coordination", ("specialist trusted workers", "reconcile", "unfinished work", "فرق الوكلاء", "تنسيق")),
