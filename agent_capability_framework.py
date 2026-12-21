@@ -124,6 +124,12 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "planning.blocked", "severity": "medium",
                          "cause": "Tasks remain blocked by dependencies or policy.",
                          "action": "Reconcile dependency states and approval expiry, then replan only unfinished steps."})
+    missing_metrics = [name for name in ("failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks")
+                       if name not in snapshot]
+    if missing_metrics or snapshot.get("workflow_telemetry_error"):
+        findings.append({"code": "runtime.telemetry_gaps", "severity": "low",
+                         "cause": "Some operational signals were unavailable: " + ", ".join(missing_metrics or ["workflow_api"]),
+                         "action": "Restore read-only telemetry access and add worker heartbeat/idle metrics before declaring the platform healthy."})
     if not findings:
         findings.append({"code": "runtime.no_observed_incident", "severity": "info",
                          "cause": "No supported incident signal was present in this snapshot.",
