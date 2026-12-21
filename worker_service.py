@@ -52,6 +52,7 @@ class WorkerService:
         max_error_backoff_seconds: float = 30.0,
         resources_to_close: tuple[Any, ...] = (),
         presence_store: WorkerPresenceStore | None = None,
+        presence_heartbeat_seconds: float = 15.0,
     ) -> None:
         if not isinstance(dispatcher, WorkerDispatcher):
             raise TypeError("dispatcher must be a WorkerDispatcher")
@@ -78,7 +79,12 @@ class WorkerService:
         self._resources_to_close = resources_to_close
         if presence_store is not None and not callable(getattr(presence_store, "record_snapshot", None)):
             raise TypeError("presence_store must implement record_snapshot")
+        if (isinstance(presence_heartbeat_seconds, bool)
+                or not isinstance(presence_heartbeat_seconds, (int, float))
+                or not 1.0 <= float(presence_heartbeat_seconds) <= 300.0):
+            raise ValueError("presence_heartbeat_seconds must be between 1 and 300")
         self.presence_store = presence_store
+        self.presence_heartbeat_seconds = float(presence_heartbeat_seconds)
         self._stop_event = threading.Event()
 
     def request_stop(self) -> None:
@@ -185,9 +191,21 @@ class WorkerService:
             "started_at": started,
         }
         backoff = self.initial_error_backoff_seconds
-        last_presence_at = 0.0
-        self._publish_presence("running", stats)
-        last_presence_at = time.monotonic()
+        presence_stop = threading.Event()
+        presence_thread = None
+        if self.presence_store is not None:
+            self._publish_presence("running", stats)
+
+            def publish_presence_loop() -> None:
+                while not presence_stop.wait(self.presence_heartbeat_seconds):
+                    self._publish_presence("running", stats)
+
+            presence_thread = threading.Thread(
+                target=publish_presence_loop,
+                name=f"geolink-presence-{self.worker_id[:24]}",
+                daemon=True,
+            )
+            presence_thread.start()
 
         while not self._stop_event.is_set():
             remaining = None if deadline is None else deadline - time.monotonic()
@@ -200,18 +218,12 @@ class WorkerService:
             except Exception as exc:
                 stats["dispatch_errors"] += 1
                 stats["last_error_type"] = type(exc).__name__
-                if time.monotonic() - last_presence_at >= 15.0:
-                    self._publish_presence("running", stats)
-                    last_presence_at = time.monotonic()
                 wait_for = backoff if remaining is None else min(backoff, max(0.0, remaining))
                 self._stop_event.wait(wait_for)
                 backoff = min(backoff * 2.0, self.max_error_backoff_seconds)
                 continue
 
             status = result.get("status") if isinstance(result, dict) else None
-            if time.monotonic() - last_presence_at >= 15.0:
-                self._publish_presence("running", stats)
-                last_presence_at = time.monotonic()
             if status == "idle":
                 stats["idle_polls"] += 1
                 wait_for = self.idle_poll_seconds if remaining is None else min(
@@ -237,6 +249,9 @@ class WorkerService:
 
         if self._stop_event.is_set():
             stop_reason = "requested"
+        presence_stop.set()
+        if presence_thread is not None:
+            presence_thread.join(timeout=max(1.0, self.presence_heartbeat_seconds * 2.0))
         stats["status"] = "stopped"
         stats["stop_reason"] = stop_reason
         stats["processed_tasks"] = processed
