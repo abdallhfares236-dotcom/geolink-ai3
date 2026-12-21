@@ -53,6 +53,9 @@ jobs:
       GEOLINK_QUEUE_BACKEND: postgresql
       GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_cloud
       GEOLINK_WORKER_PROVIDER: mock
+      # This workflow owns an ephemeral PostgreSQL service container; mock execution is
+      # explicitly permitted only for this isolated, non-production smoke environment.
+      GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
       GEOLINK_ALLOW_PAID_CALLS: "false"
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: phone-cloud-worker
