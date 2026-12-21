@@ -103,6 +103,26 @@ def test_supervision_rejects_unstable_or_invalid_cycle_identifier():
 
 
 
+def test_worker_offline_findings_become_evidence_backed_capability_gaps():
+    snapshot = {
+        "worker_presence_observed": True,
+        "worker_handlers_registered": 6,
+        "worker_handlers_online": 0,
+        "worker_handlers_stale": 6,
+        "worker_runtime_processes_online": 0,
+    }
+    findings = [{
+        "code": "workers.offline", "severity": "high",
+        "cause": "Worker handlers are registered, but no runtime process has a fresh heartbeat.",
+        "action": "Inspect the worker service and recover the stale runtime.",
+    }]
+    gaps = gaps_from_diagnostics(snapshot, findings)
+    assert len(gaps) == 1
+    assert gaps[0].domain == "runtime"
+    assert "observed:worker_handlers_registered=6" in gaps[0].evidence
+    assert "observed:worker_runtime_processes_online=0" in gaps[0].evidence
+
+
 def test_telemetry_gap_evidence_ignores_unrelated_changing_counters():
     finding = [{
         "code": "runtime.telemetry_gaps", "severity": "low",
