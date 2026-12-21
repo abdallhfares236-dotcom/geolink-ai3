@@ -30,6 +30,7 @@ from queue_backend_factory import create_queue_from_environment
 from usage_ledger import UsageLedger
 from agent_capability_framework import SkillRegistry
 from research_worker import create_research_task_handler
+from model_knowledge_store import ModelKnowledgeStore
 from worker_runtime import (
     WorkerDefinition,
     WorkerDispatcher,
@@ -524,7 +525,12 @@ def build_default_service(
                 quote_resolver=quote_resolver, settlement_resolver=settlement_resolver,
             )
         if skill.skill_id in {"research", "model_intelligence"}:
-            specialist_handler = create_research_task_handler(specialist_handler)
+            knowledge_store = ModelKnowledgeStore(queue.engine) if (
+                skill.skill_id == "model_intelligence" and hasattr(queue, "engine")
+            ) else None
+            specialist_handler = create_research_task_handler(
+                specialist_handler, knowledge_store=knowledge_store,
+            )
         registry.register(definition, specialist_handler)
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
