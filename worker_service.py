@@ -523,7 +523,7 @@ def build_default_service(
                 trusted_approval=trusted_approval, trusted_approval_resolver=trusted_approval_resolver,
                 quote_resolver=quote_resolver, settlement_resolver=settlement_resolver,
             )
-        if skill.skill_id == "research":
+        if skill.skill_id in {"research", "model_intelligence"}:
             specialist_handler = create_research_task_handler(specialist_handler)
         registry.register(definition, specialist_handler)
     for definition, trusted_handler in additional_workers:
