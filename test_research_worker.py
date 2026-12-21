@@ -72,3 +72,49 @@ def test_research_handler_retries_when_no_sources_are_available():
     with pytest.raises(ResearchUnavailableError):
         handler({"task_request": request.to_dict()}, SimpleNamespace())
     assert called == []
+
+
+def test_model_intelligence_research_persists_structured_study_proposal():
+    import json
+    request = TaskRequest(
+        task_id="model-intelligence-task", task_type="ai.task.model_intelligence",
+        objective="Study a public decoder transformer model architecture",
+        idempotency_key="model-intelligence-task",
+    )
+    study = {
+        "model_name": "Public model",
+        "family_id": "decoder_transformer",
+        "source_urls": ["https://example.org/paper"],
+        "license_status": "open_restrictive",
+        "capabilities_claimed": ["tool calling"],
+        "benchmark_protocol": {"dataset": "held-out tools", "metrics": ["exact_match"]},
+        "limitations": ["limited context"],
+    }
+    class Provider:
+        def search(self, query):
+            return [{
+                "url": "https://example.org/paper", "title": "Architecture paper",
+                "snippet": "A public architecture description.",
+                "retrieved_at": "2026-12-21T00:00:00+00:00",
+                "content_sha256": "b" * 64,
+            }]
+    class KnowledgeStore:
+        def __init__(self):
+            self.studies = []
+        def record_study(self, candidate):
+            self.studies.append(candidate)
+            return {"study_id": "c" * 64, "stored": True,
+                    "claims_verified": False, "requires_human_review": True}
+    store = KnowledgeStore()
+    handler = create_research_task_handler(
+        lambda payload, context: {
+            "task_id": request.task_id, "status": "completed",
+            "summary": json.dumps({"model_study": study}),
+            "provider": "mock", "is_mock": True,
+        },
+        provider=Provider(), knowledge_store=store,
+    )
+    result = handler({"task_request": request.to_dict()}, SimpleNamespace())
+    assert store.studies == [study]
+    assert result["model_knowledge_record"]["study_id"] == "c" * 64
+    assert result["model_study_rejected"] is False
