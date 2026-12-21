@@ -46,7 +46,7 @@ def test_missing_telemetry_is_not_misreported_as_healthy():
 def test_complete_clean_telemetry_can_report_no_observed_incident():
     finding = diagnose_runtime({
         "failed_workflows": 0, "idle_worker_cycles": 0,
-        "expired_leases": 0, "blocked_tasks": 0,
+        "expired_leases": 0, "blocked_tasks": 0, "failed_queue_tasks": 0,
     })[0]
     assert finding["code"] == "runtime.no_observed_incident"
 
@@ -82,3 +82,12 @@ def test_candidate_rejects_non_https_or_missing_provenance():
             "maturity": "stable", "license": "open",
             "security_reviewed": True, "reproducible_test": True,
         })
+
+
+def test_failed_queue_tasks_create_recovery_findings():
+    finding = next(item for item in diagnose_runtime({
+        "failed_queue_tasks": 2, "failed_workflows": 0,
+        "idle_worker_cycles": 0, "expired_leases": 0, "blocked_tasks": 0,
+    }) if item["code"] == "queue.failed_tasks")
+    assert finding["severity"] == "high"
+    assert "attempt history" in finding["action"]
