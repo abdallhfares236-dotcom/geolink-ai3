@@ -26,7 +26,7 @@ DOMAIN_BY_FINDING = {
     "queue.expired_leases": "runtime",
     "planning.blocked": "architecture",
     "queue.failed_tasks": "runtime",
-    "runtime.telemetry_gaps": "operations",
+    "runtime.telemetry_gaps": "runtime",
 }
 
 
