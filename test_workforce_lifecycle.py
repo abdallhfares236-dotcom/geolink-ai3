@@ -43,7 +43,10 @@ def test_lifecycle_records_authenticated_approval_as_staging_only(engine):
     result = store.record_decision(
         proposal_id=pid, event_id="event-approve", action="approve_staging",
         approval_receipt={"signature": "valid-test-signature"},
-        details={"evaluation": "passed", "security_review": "passed"},
+        details={
+            "evaluation_passed": True, "security_review_passed": True,
+            "license_verified": True, "sandbox_tests_passed": True,
+        },
     )
     assert result["status"] == "staging_approved"
     assert result["activation_performed"] is False
@@ -147,3 +150,28 @@ def test_hash_chain_verification_detects_tampering(engine):
             SET details_json='{"tampered":true}' WHERE event_id='event-verified'
         """))
     assert store.verify_chain(pid)["valid"] is False
+
+
+
+def test_staging_approval_requires_every_quality_and_security_gate(engine):
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    with pytest.raises(WorkforceLifecycleError, match="sandbox_tests_passed"):
+        store.record_decision(
+            proposal_id=pid, event_id="event-incomplete-gates", action="approve_staging",
+            approval_receipt={"signature": "valid-test-signature"},
+            details={
+                "evaluation_passed": True, "security_review_passed": True,
+                "license_verified": True,
+            },
+        )
+    result = store.record_decision(
+        proposal_id=pid, event_id="event-all-gates", action="approve_staging",
+        approval_receipt={"signature": "valid-test-signature"},
+        details={
+            "evaluation_passed": True, "security_review_passed": True,
+            "license_verified": True, "sandbox_tests_passed": True,
+        },
+    )
+    assert result["status"] == "staging_approved"
+    assert result["activation_performed"] is False
