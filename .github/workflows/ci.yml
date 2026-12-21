@@ -11,6 +11,8 @@ on:
       - feature/persistent-memory-and-autonomy-phase-2
       - feature/distributed-agent-coordination-phase-3
       - feature/trusted-task-provider-approval
+      - feature/institutional-autonomous-mission-v1
+      - feature/approved-task-queue-routing-v2
       - feature/postgres-project-memory-store-v1
   pull_request:
     branches:
