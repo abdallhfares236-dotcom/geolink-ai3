@@ -7,6 +7,7 @@ provider permissions.
 from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
 import json
 import os
 import re
@@ -96,7 +97,17 @@ def supervise_snapshot(
     proposals = []
     for gap in gaps:
         proposal = kernel.propose_workforce(gap)
-        proposal_id = f"staff-{cycle_id}-{gap.gap_id}"[:160]
+        fingerprint_payload = {
+            "domain": gap.domain,
+            "symptom": gap.symptom,
+            "evidence": list(gap.evidence),
+            "impact": gap.impact,
+        }
+        fingerprint = sha256(json.dumps(
+            fingerprint_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()[:12]
+        proposal_id = f"staff-{gap.gap_id}-{fingerprint}"[:160]
         proposal = replace(proposal, proposal_id=proposal_id)
         payload = {
             "proposal_id": proposal.proposal_id,
@@ -109,7 +120,14 @@ def supervise_snapshot(
             "requires_human_approval": True,
             "activation_performed": False,
         }
-        proposals.append(store.record_workforce_proposal(proposal_id, payload))
+        # The same observed gap can appear in many six-hour cycles. Reuse its
+        # evidence fingerprint so identical unresolved work is not spammed into
+        # the human inbox; changed evidence creates a distinct review proposal.
+        existing = store.get_workforce_proposal(proposal_id)
+        if existing is None:
+            proposals.append(store.record_workforce_proposal(proposal_id, payload))
+        else:
+            proposals.append({"record_id": proposal_id, "stored": False, "existing": True})
     return {
         "status": "recorded",
         "cycle_id": cycle_id,
