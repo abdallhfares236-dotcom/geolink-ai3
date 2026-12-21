@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/institutional-autonomous-mission-v1
   workflow_dispatch:
     inputs:
       enable_model_calls:
