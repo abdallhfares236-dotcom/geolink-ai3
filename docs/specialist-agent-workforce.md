@@ -49,7 +49,7 @@ Every cycle should retain source URLs and retrieval timestamps, task IDs, skill/
 
 ## Model intelligence and capability reproduction
 
-The dedicated `model_intelligence` specialist studies public, source-backed model research and turns findings into testable capability hypotheses. The catalog in `model_intelligence_lab.py` covers autoregressive decoder Transformers, encoder-decoder models, sparse Mixture-of-Experts, diffusion/flow models, vision-language systems, speech/audio, embeddings and rerankers, state-space sequence models, world models, and tool-using agent systems.
+The dedicated `model_intelligence` specialist studies public, source-backed model research and turns findings into testable capability hypotheses. The catalog in `model_intelligence_lab.py` covers encoder-only, encoder-decoder and autoregressive decoder Transformers, sparse Mixture-of-Experts, diffusion/flow models, vision-language systems, speech/audio, embeddings and rerankers, retrieval-augmented generation, state-space sequence models, world models, and tool-using agent systems.
 
 For every candidate, the lab records:
 - model family and documented mechanism, separating published facts from hypotheses;
