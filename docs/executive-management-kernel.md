@@ -30,7 +30,7 @@ The executive layer turns the operator's high-level directive into a managed ins
 
 ## Workforce lifecycle
 
-A capability gap may create a **proposal** for a new logical specialist, with mission, required skills, evidence, and acceptance tests. A proposal is not an active worker. Generated code is never executed merely because a model proposed it. New executable handlers must pass sandboxing, tests, security and license review, task routing checks, and authenticated human approval.
+A capability gap may create a **proposal** for a new logical specialist, with mission, required skills, evidence, and acceptance tests. A proposal is not an active worker. Existing agent skills can also receive evidence-gated evolution proposals: baseline and candidate metrics must have explicit higher/lower semantics, show a measurable improvement, and avoid regression. Proposals are stored in the PostgreSQL review register but are not automatically installed or activated. Generated code is never executed merely because a model proposed it. New executable handlers must pass sandboxing, tests, security and license review, task routing checks, and authenticated human approval.
 
 ## Authority boundaries
 
