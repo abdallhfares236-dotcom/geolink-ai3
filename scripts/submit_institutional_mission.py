@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from datetime import date, datetime, timezone
 import os
 from typing import Any
@@ -69,7 +70,7 @@ def main() -> int:
     queue = PostgreSQLTaskQueue(database_url)
     try:
         result = submit_institutional_mission(queue, args.date)
-        print({"mission": mission_id_for_date(args.date), "queue_result": result})
+        print(json.dumps({"mission": mission_id_for_date(args.date), "queue_result": result}, ensure_ascii=False, default=str))
         return 0
     finally:
         queue.close()
