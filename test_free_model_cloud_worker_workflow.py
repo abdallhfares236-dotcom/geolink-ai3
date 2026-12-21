@@ -22,3 +22,5 @@ def test_scheduled_free_model_worker_uses_bounded_sessions():
     assert '--max-runtime-seconds "$MAX_RUNTIME_SECONDS"' in workflow
     assert 'default: "5"' in workflow
     assert 'default: "300"' in workflow
+    assert "github.event_name == 'schedule' && '1' || inputs.max_tasks || '5'" in workflow
+    assert "github.event_name == 'schedule' && '120' || inputs.max_runtime_seconds || '300'" in workflow
