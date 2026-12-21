@@ -30,6 +30,55 @@ def make_service(tmp_path, handler, *, idle_poll_seconds=0.01):
     )
 
 
+def test_service_publishes_start_and_stop_presence_without_task_payloads(tmp_path):
+    class Presence:
+        def __init__(self):
+            self.snapshots = []
+
+        def record_snapshot(self, workers, *, runtime_worker_id, runtime_status, stats):
+            self.snapshots.append({
+                "workers": workers,
+                "runtime_worker_id": runtime_worker_id,
+                "runtime_status": runtime_status,
+                "stats": dict(stats),
+            })
+
+    presence = Presence()
+    queue = SQLiteTaskQueue(str(tmp_path / "presence-service.sqlite3"))
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition("research_worker", "Researcher", "researcher",
+                         ("service.task",), ("evidence-research",), "mock"),
+        lambda payload, context: {"ok": True},
+    )
+    service = WorkerService(
+        WorkerDispatcher(queue, registry), "runtime-presence",
+        presence_store=presence,
+    )
+    queue.enqueue("service.task", {"secret_payload": "must-not-be-recorded"})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_completed"] == 1
+    assert [row["runtime_status"] for row in presence.snapshots] == ["running", "stopped"]
+    assert presence.snapshots[-1]["runtime_worker_id"] == "runtime-presence"
+    assert presence.snapshots[-1]["workers"][0]["worker_id"] == "research_worker"
+    assert "secret_payload" not in str(presence.snapshots)
+
+
+def test_presence_store_failure_does_not_interrupt_worker_execution(tmp_path):
+    class BrokenPresence:
+        def record_snapshot(self, *args, **kwargs):
+            raise RuntimeError("telemetry database unavailable")
+
+    queue, service = make_service(
+        tmp_path, lambda payload, context: {"ok": True},
+    )
+    service.presence_store = BrokenPresence()
+    queue.enqueue("service.task", {"value": "continue"})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_completed"] == 1
+    assert stats["presence_errors"] == 2
+
+
 def test_service_processes_multiple_jobs_then_stops_at_limit(tmp_path):
     calls = []
     queue, service = make_service(
