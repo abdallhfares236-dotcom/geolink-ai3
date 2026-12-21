@@ -1,5 +1,6 @@
 import pytest
 
+from executive_management import ExecutiveManagementKernel
 from executive_supervisor import gaps_from_diagnostics, supervise_snapshot
 
 
@@ -85,3 +86,17 @@ def test_supervision_is_idempotent_for_same_cycle_and_snapshot():
 def test_supervision_rejects_unstable_or_invalid_cycle_identifier():
     with pytest.raises(ValueError):
         supervise_snapshot({}, cycle_id="", store=FakeStore())
+
+
+
+def test_telemetry_gaps_route_to_operations_director():
+    gaps = gaps_from_diagnostics({}, [{
+        "code": "runtime.telemetry_gaps", "severity": "high",
+        "cause": "Queue telemetry is unavailable",
+        "action": "Restore read-only queue telemetry",
+    }])
+    assert len(gaps) == 1
+    assert gaps[0].domain == "runtime"
+    cycle = ExecutiveManagementKernel().plan_cycle("Repair telemetry", gaps)
+    assert cycle.work_items[0].director == "operations_director"
+    assert cycle.work_items[0].specialist == "operations_worker"
