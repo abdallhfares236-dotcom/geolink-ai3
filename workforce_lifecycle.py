@@ -190,12 +190,46 @@ class WorkforceLifecycleStore:
 
 
     def verify_chain(self, proposal_id: str) -> dict[str, Any]:
-        """Recompute every stored event hash and verify the sequence linkage."""
+        """Verify the complete bounded chain and its authoritative head record.
+
+        Never report a truncated prefix as a valid complete chain. Chains longer
+        than the verification safety bound fail closed until a paginated verifier
+        is used; the stored head is checked so head-row tampering is also detected.
+        """
+        if not isinstance(proposal_id, str) or not proposal_id.strip() or len(proposal_id) > 160:
+            raise WorkforceLifecycleError("invalid proposal_id")
+        with self.engine.connect() as conn:
+            total_events = int(conn.execute(text("""
+                SELECT COUNT(*) FROM geolink_workforce_lifecycle_events
+                WHERE proposal_id=:proposal_id
+            """), {"proposal_id": proposal_id}).scalar_one())
+            head = conn.execute(text("""
+                SELECT status,last_sequence,last_hash
+                FROM geolink_workforce_lifecycle_heads
+                WHERE proposal_id=:proposal_id
+            """), {"proposal_id": proposal_id}).mappings().first()
+        if total_events > 500:
+            return {
+                "valid": False, "complete": False,
+                "reason": "verification_limit_exceeded",
+                "verified_events": 0, "total_events": total_events,
+            }
         events = self.list_events(proposal_id, limit=500)
+        if len(events) != total_events:
+            return {
+                "valid": False, "complete": False,
+                "reason": "event_count_changed_during_verification",
+                "verified_events": 0, "total_events": total_events,
+            }
         previous_hash = "0" * 64
         for expected_sequence, event in enumerate(events, start=1):
             if event["sequence"] != expected_sequence or event["previous_hash"] != previous_hash:
-                return {"valid": False, "verified_events": expected_sequence - 1}
+                return {
+                    "valid": False, "complete": True,
+                    "reason": "event_sequence_or_link_mismatch",
+                    "verified_events": expected_sequence - 1,
+                    "total_events": total_events,
+                }
             body = {
                 "event_id": event["event_id"], "proposal_id": event["proposal_id"],
                 "sequence": event["sequence"], "action": event["action"],
@@ -206,9 +240,36 @@ class WorkforceLifecycleStore:
             }
             digest = sha256(self._canonical(body).encode("utf-8")).hexdigest()
             if digest != event["event_hash"]:
-                return {"valid": False, "verified_events": expected_sequence - 1}
+                return {
+                    "valid": False, "complete": True,
+                    "reason": "event_hash_mismatch",
+                    "verified_events": expected_sequence - 1,
+                    "total_events": total_events,
+                }
             previous_hash = digest
-        return {"valid": True, "verified_events": len(events), "last_hash": previous_hash}
+        if head is None:
+            if total_events:
+                return {
+                    "valid": False, "complete": True, "reason": "lifecycle_head_missing",
+                    "verified_events": total_events, "total_events": total_events,
+                }
+            return {
+                "valid": True, "complete": True, "verified_events": 0,
+                "total_events": 0, "last_hash": previous_hash, "status": "proposed",
+            }
+        expected_status = events[-1]["resulting_status"] if events else "proposed"
+        if (int(head["last_sequence"]) != total_events
+                or head["last_hash"] != previous_hash
+                or head["status"] != expected_status):
+            return {
+                "valid": False, "complete": True, "reason": "lifecycle_head_mismatch",
+                "verified_events": total_events, "total_events": total_events,
+            }
+        return {
+            "valid": True, "complete": True, "verified_events": total_events,
+            "total_events": total_events, "last_hash": previous_hash,
+            "status": expected_status,
+        }
 
     def list_events(self, proposal_id: str, limit: int = 100) -> list[dict[str, Any]]:
         if not isinstance(proposal_id, str) or not proposal_id.strip() or len(proposal_id) > 160:
