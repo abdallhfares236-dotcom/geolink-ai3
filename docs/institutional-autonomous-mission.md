@@ -1,6 +1,6 @@
 # GeoLink Institutional Autonomous Engineering Mission
 
-The daily mission is a durable PostgreSQL goal request, not a prompt that disappears
+The six-hourly mission is a durable PostgreSQL goal request, not a prompt that disappears
 when a chat session closes.
 
 ## What the institution is instructed to do
@@ -23,9 +23,8 @@ The workflow runs only on `main` and safely skips unless:
 - Repository secret `GEOLINK_DATABASE_URL` points to the same PostgreSQL database
   used by the planner and chat intake.
 
-The mission is scheduled once daily at 01:07 UTC. The mission ID is stable per UTC
-date, so retries and manual reruns do not enqueue duplicate daily goals. Use
-`workflow_dispatch` to submit the current day's mission on demand.
+The mission is scheduled every six hours at minute 07 UTC. The mission ID is stable per six-hour UTC slot, so retries and manual reruns do not enqueue duplicate goals within a slot. Use
+`workflow_dispatch` to submit the current six-hour slot's mission on demand.
 
 ## Model and tool policy
 
