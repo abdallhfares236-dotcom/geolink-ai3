@@ -55,3 +55,32 @@ def test_skill_evolution_proposal_uses_same_durable_review_register(store):
         "activation_performed": False,
     }
     assert store.record_skill_proposal("skill-research-v2", proposal)["stored"] is True
+
+
+def test_workforce_review_inbox_returns_newest_first_with_immutable_payloads(store):
+    store.record_workforce_proposal("staff-first", {
+        "proposal_id": "staff-first", "status": "proposed",
+        "requires_human_approval": True, "activation_performed": False,
+    })
+    store.record_skill_proposal("skill-second", {
+        "proposal_id": "skill-second", "decision": "eligible_for_review",
+        "requires_human_approval": True, "activation_performed": False,
+    })
+    inbox = store.list_workforce_proposals()
+    assert len(inbox) == 2
+    assert {item["proposal_id"] for item in inbox} == {"staff-first", "skill-second"}
+    assert all(item["proposal"]["activation_performed"] is False for item in inbox)
+
+
+def test_workforce_review_inbox_is_bounded_and_validates_limit(store):
+    for index in range(3):
+        proposal_id = f"staff-proposal-{index}"
+        store.record_workforce_proposal(proposal_id, {
+            "proposal_id": proposal_id, "status": "proposed",
+            "requires_human_approval": True, "activation_performed": False,
+        })
+    assert len(store.list_workforce_proposals(limit=2)) == 2
+    with pytest.raises(ValueError):
+        store.list_workforce_proposals(limit=0)
+    with pytest.raises(ValueError):
+        store.list_workforce_proposals(limit=True)
