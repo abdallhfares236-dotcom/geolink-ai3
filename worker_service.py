@@ -28,6 +28,7 @@ from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from queue_backend_factory import create_queue_from_environment
 from usage_ledger import UsageLedger
+from agent_capability_framework import SkillRegistry
 from worker_runtime import (
     WorkerDefinition,
     WorkerDispatcher,
@@ -450,6 +451,7 @@ def build_default_service(
     queue = create_queue_from_environment(database_path=database_path)
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
+    usage_ledger = UsageLedger(usage_path)
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
@@ -458,7 +460,7 @@ def build_default_service(
         trusted_approval_resolver=trusted_approval_resolver,
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
-        usage_ledger=UsageLedger(usage_path),
+        usage_ledger=usage_ledger,
     )
     if budget_ledger is not None:
         handler = create_budgeted_model_task_handler(
@@ -481,6 +483,34 @@ def build_default_service(
         ),
         handler,
     )
+    # Specialist roles share the governed model gateway but have isolated task routes
+    # and role-specific instructions. The same task-scoped approval/budget gate applies.
+    skill_registry = SkillRegistry()
+    skill_roles = {"planner": "planner", "researcher": "researcher", "coder": "coder",
+                   "tester": "tester", "reviewer": "reviewer", "architect": "architect",
+                   "integrator": "integrator", "diagnostician": "diagnostician"}
+    for skill in skill_registry._skills.values():
+        definition = WorkerDefinition(
+            worker_id=skill.worker_id, name=skill.name,
+            role=skill_roles.get(skill.role, "general"),
+            task_types=(skill.task_type,),
+            capabilities=("specialist-skill", skill.skill_id, "task-scoped-provider-policy"),
+            model_provider=provider,
+        )
+        specialist_handler = create_model_task_handler(
+            gateway, default_provider=provider, system_prompt=skill.system_guidance,
+            allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
+            trusted_approval=trusted_approval, trusted_approval_resolver=trusted_approval_resolver,
+            provider_registry=provider_registry, provider_gateways=provider_gateways,
+            usage_ledger=usage_ledger,
+        )
+        if budget_ledger is not None:
+            specialist_handler = create_budgeted_model_task_handler(
+                specialist_handler, ledger=budget_ledger, provider_registry=provider_registry,
+                trusted_approval=trusted_approval, trusted_approval_resolver=trusted_approval_resolver,
+                quote_resolver=quote_resolver, settlement_resolver=settlement_resolver,
+            )
+        registry.register(definition, specialist_handler)
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
     closable_resources = tuple(
