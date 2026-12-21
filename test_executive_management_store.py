@@ -27,6 +27,18 @@ def test_cycle_id_cannot_be_reused_for_different_content(store):
         store.record_cycle("goal-1", {"directive": "Changed"})
 
 
+def test_get_cycle_uses_exact_id_for_replay_recovery(store):
+    expected = {"directive": "Stable goal intake", "work_items": [], "escalations": []}
+    store.record_cycle("goal-replay-01", expected)
+    result = store.get_cycle("goal-replay-01")
+    assert result is not None
+    assert result["cycle_id"] == "goal-replay-01"
+    assert result["cycle"] == expected
+    assert store.get_cycle("goal-missing-02") is None
+    with pytest.raises(ValueError):
+        store.get_cycle("")
+
+
 def test_workforce_proposal_is_persisted_without_activation(store):
     proposal = {
         "proposal_id": "staff-storage-gap-01",
