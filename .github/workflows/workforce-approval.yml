@@ -37,6 +37,7 @@ jobs:
       GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
       GEOLINK_WORKFORCE_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_WORKFORCE_APPROVER_ALLOWLIST }}
       GEOLINK_APPROVAL_REPOSITORY: ${{ github.repository }}
+      GEOLINK_GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
       PROPOSAL_ID: ${{ inputs.proposal_id }}
       DECISION_ACTION: ${{ inputs.action }}
       DECISION_REASON: ${{ inputs.reason }}
