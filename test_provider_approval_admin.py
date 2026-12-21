@@ -153,3 +153,20 @@ def test_revoke_refuses_approval_for_a_different_task():
             queue, store, approval_id="gh-approval-2", task_id="goal-1-step-01",
             revoked_by="repo-maintainer",
         )
+
+
+def test_grant_approval_preserves_specialist_task_route():
+    task_id = "goal-1-research"
+    job = _job(task_id)
+    job["task_type"] = "ai.task.research"
+    job["payload"]["task_request"]["task_type"] = "ai.task.research"
+    queue = FakeQueue(job)
+    store = FakeApprovalStore()
+    record = grant_task_approval(
+        queue, store, task_id=task_id,
+        model_name="openai/gpt-oss-20b:free",
+        approved_by="repo-maintainer", ttl_seconds=3600,
+        reason="approved research specialist",
+    )
+    assert record["queue_task_type"] == "ai.task.approved.openrouter.research"
+    assert queue.job["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter.research"
