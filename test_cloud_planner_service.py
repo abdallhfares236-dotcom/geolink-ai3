@@ -523,3 +523,19 @@ def test_free_model_planner_falls_back_when_openrouter_is_unavailable(monkeypatc
     assert calls[0]["provider"] == "openrouter"
     assert calls[0]["api_key"] is None
     assert calls[0]["max_retries"] == 1
+
+
+def test_institutional_mission_routes_workstreams_to_distinct_specialist_workers():
+    from cloud_planner_service import build_goal_steps, encode_goal
+    from scripts.submit_institutional_mission import MISSION_OBJECTIVE
+    from agent_capability_framework import SkillRegistry
+
+    encoded = encode_goal("geolink-institution-test", MISSION_OBJECTIVE)
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert len(plan) >= 8
+    assert any(step.worker_id == "research_worker" and step.task_type == "ai.task.research" for step in plan)
+    assert any(step.worker_id == "coding_worker" and step.task_type == "ai.task.coding" for step in plan)
+    assert any(step.worker_id == "operations_worker" and step.task_type == "ai.task.operations" for step in plan)
+    assert any(step.worker_id == "security_worker" and step.task_type == "ai.task.security" for step in plan)
+    registered = {skill["worker_id"] for skill in SkillRegistry().list_skills()}
+    assert {step.worker_id for step in plan if step.worker_id != "cloud_model_worker"}.issubset(registered)
