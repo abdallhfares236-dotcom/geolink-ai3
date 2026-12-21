@@ -93,3 +93,42 @@ def test_gap_requires_evidence_and_valid_impact():
         CapabilityGap("storage-gap-02", "storage", "No evidence", ())
     with pytest.raises(ValueError):
         gap(impact="catastrophic")
+
+
+def test_skill_upgrade_requires_measured_improvement_and_evidence():
+    proposal = ExecutiveManagementKernel.propose_skill_evolution(
+        proposal_id="skill-research-v2",
+        skill_id="research",
+        baseline_metrics={"claim_precision": 0.80, "latency_ms": 120},
+        candidate_metrics={"claim_precision": 0.86, "latency_ms": 110},
+        metric_directions={"claim_precision": "higher", "latency_ms": "lower"},
+        evidence=("benchmark run 42", "dataset hash sha256:abc"),
+    )
+    assert proposal.decision == "eligible_for_review"
+    assert proposal.requires_human_approval is True
+
+
+def test_skill_upgrade_is_blocked_on_regression_or_missing_evidence():
+    proposal = ExecutiveManagementKernel.propose_skill_evolution(
+        proposal_id="skill-coding-v2",
+        skill_id="coding",
+        baseline_metrics={"pass_rate": 0.95, "latency_ms": 100},
+        candidate_metrics={"pass_rate": 0.90, "latency_ms": 90},
+        metric_directions={"pass_rate": "higher", "latency_ms": "lower"},
+        evidence=(),
+    )
+    assert proposal.decision == "blocked"
+    assert "regression:pass_rate" in proposal.blockers
+    assert "reproducible_evidence_required" in proposal.blockers
+
+
+def test_skill_upgrade_rejects_ambiguous_metric_direction():
+    with pytest.raises(ValueError):
+        ExecutiveManagementKernel.propose_skill_evolution(
+            proposal_id="skill-research-v3",
+            skill_id="research",
+            baseline_metrics={"quality": 1.0},
+            candidate_metrics={"quality": 2.0},
+            metric_directions={"quality": "unknown"},
+            evidence=("benchmark",),
+        )
