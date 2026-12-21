@@ -2,6 +2,8 @@ from datetime import date, datetime, timezone
 
 import pytest
 
+from cloud_planner_service import decompose_goal
+
 from scripts.submit_institutional_mission import (
     MISSION_OBJECTIVE,
     mission_id_for_slot,
@@ -50,3 +52,13 @@ def test_mission_directive_includes_provider_neutral_research_and_evidence():
     assert "web research" in MISSION_OBJECTIVE
     assert "untrusted data" in MISSION_OBJECTIVE
     assert "never push directly to main" in MISSION_OBJECTIVE
+
+
+
+def test_mission_decomposes_into_multiple_actionable_steps_without_a_model():
+    steps = decompose_goal(MISSION_OBJECTIVE)
+    assert len(steps) == 8
+    assert any("web research" in step for step in steps)
+    assert any("provider-neutral model routing" in step for step in steps)
+    assert any("specialist trusted workers" in step for step in steps)
+    assert all(1 <= len(step) <= 1000 for step in steps)
