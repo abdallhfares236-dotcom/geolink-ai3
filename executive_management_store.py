@@ -107,6 +107,26 @@ class ExecutiveManagementStore:
             if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         } for row in rows]
 
+
+    def get_workforce_proposal(self, proposal_id: str) -> dict[str, Any] | None:
+        """Fetch one exact proposal by primary key without relying on a bounded inbox page."""
+        if not isinstance(proposal_id, str) or not proposal_id.strip() or len(proposal_id) > 160:
+            raise ValueError("proposal_id must contain 1-160 characters")
+        with self.engine.connect() as connection:
+            row = connection.execute(text("""
+                SELECT proposal_id, proposal_json, created_at
+                FROM geolink_workforce_proposals
+                WHERE proposal_id=:proposal_id
+            """), {"proposal_id": proposal_id}).mappings().first()
+        if row is None:
+            return None
+        return {
+            "proposal_id": row["proposal_id"],
+            "proposal": json.loads(row["proposal_json"]),
+            "created_at": row["created_at"].isoformat()
+            if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+        }
+
     def list_workforce_proposals(self, limit: int = 50) -> list[dict[str, Any]]:
         """Return a bounded, newest-first review inbox without mutating proposal state.
 
