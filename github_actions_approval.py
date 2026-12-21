@@ -65,7 +65,7 @@ class GitHubActionsApprovalVerifier:
     def _trusted_context(self) -> dict[str, str] | None:
         env = self.environ
         actor = env.get("GITHUB_ACTOR", "").strip()
-        triggering_actor = env.get("GITHUB_TRIGGERING_ACTOR", "").strip()
+        triggering_actor = env.get("GEOLINK_GITHUB_TRIGGERING_ACTOR", "").strip()
         run_id = env.get("GITHUB_RUN_ID", "").strip()
         if (
             env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
