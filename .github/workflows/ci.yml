@@ -18,6 +18,7 @@ on:
       - feature/executive-management-kernel-v1
       - feature/continuous-executive-supervision-v1
       - feature/executive-review-inbox-v1
+      - feature/workforce-lifecycle-audit-v1
   pull_request:
     branches:
       - main
