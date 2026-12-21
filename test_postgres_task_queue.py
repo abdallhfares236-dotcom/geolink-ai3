@@ -143,3 +143,34 @@ def test_revoking_approval_demotes_only_a_still_queued_task(pg_queue):
     assert restored["status"] == "queued"
     assert restored["task_type"] == "ai.task"
     assert restored["payload"]["task_request"]["task_type"] == "ai.task"
+
+
+def test_provider_approval_preserves_specialist_route_and_revoke_restores_it(pg_queue):
+    task_id = "approved-research-" + uuid.uuid4().hex
+    queued = pg_queue.enqueue(
+        "ai.task.research",
+        {"task_request": {
+            "task_id": task_id, "task_type": "ai.task.research",
+            "preferred_provider": "openrouter", "model_name": None,
+        }},
+        idempotency_key="approved-research-idem-" + uuid.uuid4().hex,
+    )
+    promoted = pg_queue.promote_task_for_provider_approval(
+        task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+    )
+    assert promoted["id"] == queued["job"]["id"]
+    assert promoted["task_type"] == "ai.task.approved.openrouter.research"
+    assert promoted["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter.research"
+    claimed = pg_queue.claim_next(
+        "specialist-free-worker", lease_seconds=10,
+        task_types=("ai.task.approved.openrouter.research",),
+    )
+    assert claimed is not None
+    assert claimed["task_type"] == "ai.task.approved.openrouter.research"
+    pg_queue.fail(claimed["id"], "specialist-free-worker", "test retry", retryable=True,
+                  lease_token=claimed["lease_token"])
+    # Requeue the task and verify revocation restores the original specialist route.
+    pg_queue.revoke_task_for_provider_approval(task_id)
+    restored = pg_queue.get_by_task_id(task_id)
+    assert restored["task_type"] == "ai.task.research"
+    assert restored["payload"]["task_request"]["task_type"] == "ai.task.research"
