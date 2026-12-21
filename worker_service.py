@@ -351,6 +351,8 @@ def build_default_service(
     approval_backend = os.getenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none").strip().lower()
     if approval_backend not in {"none", "postgresql"}:
         raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
+    if queue_backend == "postgresql" and provider == "openrouter" and approval_backend != "postgresql":
+        raise ValueError("shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals")
     approval_store = None
     if approval_backend == "postgresql":
         if trusted_approval_resolver is not None:
@@ -472,8 +474,6 @@ def build_default_service(
             quote_resolver=quote_resolver,
             settlement_resolver=settlement_resolver,
         )
-    if queue_backend == "postgresql" and provider == "openrouter" and approval_backend != "postgresql":
-        raise ValueError("shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals")
     generic_task_type = (
         "ai.task.approved.openrouter"
         if queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
