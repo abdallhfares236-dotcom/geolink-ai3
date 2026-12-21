@@ -80,6 +80,7 @@ jobs:
       - name: Grant or revoke task-scoped approval
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GITHUB_ACTOR: ${{ github.actor }}
           OPERATION: ${{ inputs.operation }}
           TASK_ID: ${{ inputs.task_id }}
           MODEL_NAME: ${{ inputs.model_name }}
