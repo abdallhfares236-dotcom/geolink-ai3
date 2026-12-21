@@ -472,12 +472,19 @@ def build_default_service(
             quote_resolver=quote_resolver,
             settlement_resolver=settlement_resolver,
         )
+    if queue_backend == "postgresql" and provider == "openrouter" and approval_backend != "postgresql":
+        raise ValueError("shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals")
+    generic_task_type = (
+        "ai.task.approved.openrouter"
+        if queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
+        else "ai.task"
+    )
     registry.register(
         WorkerDefinition(
             worker_id=worker_id,
             name="GeoLink model task worker",
             role="general",
-            task_types=("ai.task",),
+            task_types=(generic_task_type,),
             capabilities=("provider-neutral-model-task", "durable-queue"),
             model_provider=provider,
         ),
@@ -490,10 +497,15 @@ def build_default_service(
                    "tester": "tester", "reviewer": "reviewer", "architect": "architect",
                    "integrator": "integrator", "diagnostician": "diagnostician"}
     for skill in skill_registry._skills.values():
+        specialist_task_type = (
+            "ai.task.approved.openrouter" + skill.task_type[len("ai.task"):]
+            if queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
+            else skill.task_type
+        )
         definition = WorkerDefinition(
             worker_id=skill.worker_id, name=skill.name,
             role=skill_roles.get(skill.role, "general"),
-            task_types=(skill.task_type,),
+            task_types=(specialist_task_type,),
             capabilities=("specialist-skill", skill.skill_id, "task-scoped-provider-policy"),
             model_provider=provider,
         )
