@@ -42,6 +42,33 @@ def collect_snapshot(*, repository: str, token: str, queue: Any, now: float | No
         and job["lease_until"] <= current
     )
     snapshot["queue_jobs_observed"] = len(jobs)
+    engine = getattr(queue, "engine", None)
+    if engine is not None:
+        try:
+            from sqlalchemy import text
+            with engine.connect() as connection:
+                workers = connection.execute(text("""
+                    SELECT runtime_worker_id, runtime_status, last_seen_at
+                    FROM geolink_worker_presence
+                """)).mappings().all()
+            fresh = [
+                row for row in workers
+                if row["runtime_status"] == "running"
+                and current - float(row["last_seen_at"]) <= 45.0
+            ]
+            snapshot["worker_presence_observed"] = True
+            snapshot["worker_handlers_registered"] = len(workers)
+            snapshot["worker_handlers_online"] = len(fresh)
+            snapshot["worker_handlers_stale"] = len(workers) - len(fresh)
+            snapshot["worker_runtime_processes_online"] = len({
+                row["runtime_worker_id"] for row in fresh
+            })
+        except Exception as exc:
+            # Diagnostics stay read-only: a missing table is reported, never created here.
+            snapshot["worker_presence_observed"] = False
+            snapshot["worker_presence_error"] = type(exc).__name__
+    else:
+        snapshot["worker_presence_observed"] = False
     return snapshot
 
 
