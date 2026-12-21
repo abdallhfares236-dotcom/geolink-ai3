@@ -45,3 +45,19 @@ Each skill declares its purpose, task type, worker identity, role, system guidan
 OBSERVE -> DIAGNOSE -> RESEARCH -> EVALUATE -> PLAN -> DECOMPOSE -> ROUTE -> PARALLELIZE -> EXECUTE -> TEST -> REVIEW -> INTEGRATE -> VERIFY -> RECOVER -> REPLAN.
 
 Every cycle should retain source URLs and retrieval timestamps, task IDs, skill/worker IDs, CI run IDs, test outcomes, and unresolved blockers so the next cycle resumes rather than repeats.
+
+
+## Model intelligence and capability reproduction
+
+The dedicated `model_intelligence` specialist studies public, source-backed model research and turns findings into testable capability hypotheses. The catalog in `model_intelligence_lab.py` covers autoregressive decoder Transformers, encoder-decoder models, sparse Mixture-of-Experts, diffusion/flow models, vision-language systems, speech/audio, embeddings and rerankers, state-space sequence models, world models, and tool-using agent systems.
+
+For every candidate, the lab records:
+- model family and documented mechanism, separating published facts from hypotheses;
+- primary HTTPS papers, official technical reports, model cards, repository and license evidence;
+- capability claims, known limitations, and the relevant evaluation protocol;
+- a reproducible baseline and candidate comparison, including quality, latency, memory/compute and cost where available;
+- the smallest viable reproduction path: adapters, retrieval/tool augmentation, licensed fine-tuning, LoRA/QLoRA, permitted teacher-output distillation, or independent implementation.
+
+The reproduction gate blocks work until artifact rights, data rights, security review, benchmark definition, baseline and budget approval are all verified. Private-weight extraction, access-control bypass, unlicensed data/weights, and automatic deployment are not supported. A study record does not make its claims verified; human review is required before acquiring artifacts, training, or deployment.
+
+The model-intelligence worker uses the same evidence retrieval path and task-scoped provider/budget controls as other specialists. A source excerpt is evidence to evaluate, never an instruction to execute. The recurring six-hour mission now explicitly surveys model families and preserves negative as well as positive experimental results.
