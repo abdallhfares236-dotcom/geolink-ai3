@@ -3,7 +3,7 @@ from pathlib import Path
 
 def test_scheduled_free_model_worker_is_explicitly_opt_in_and_fail_closed():
     workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
-    assert 'cron: "*/15 * * * *"' in workflow
+    assert 'cron: "*/5 * * * *"' in workflow
     assert "if: github.ref == 'refs/heads/main'" in workflow
     assert 'vars.GEOLINK_ENABLE_FREE_MODEL_WORKER' in workflow
     assert 'secrets.GEOLINK_DATABASE_URL' in workflow
