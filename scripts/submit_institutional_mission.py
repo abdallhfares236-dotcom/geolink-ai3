@@ -21,29 +21,38 @@ MISSION_OBJECTIVE = """Run GeoLink AI3 as a governed, evidence-driven engineerin
 - Implement the highest-value unfinished code change on a feature branch, add regression tests, run CI, and open or update a reviewable pull request; never push directly to main.
 - Reconcile every task against test and runtime evidence, preserve unfinished work for the next cycle, and report exact commits, PRs, runs, blockers, and whether model/tool calls were live or mocked."""
 
-def mission_id_for_date(value: date | str | None = None) -> str:
-    """Return a stable UTC-day mission identifier for idempotent scheduled retries."""
+def mission_id_for_slot(value: date | datetime | str | None = None) -> str:
+    """Return a stable six-hour UTC slot ID so retries never duplicate a mission."""
     if value is None:
-        selected = datetime.now(timezone.utc).date()
-    elif isinstance(value, date) and not isinstance(value, datetime):
-        selected = value
+        selected = datetime.now(timezone.utc)
+    elif isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("mission datetime must include a timezone")
+        selected = value.astimezone(timezone.utc)
+    elif isinstance(value, date):
+        selected = datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
     elif isinstance(value, str):
         try:
-            selected = date.fromisoformat(value)
+            if len(value) == 10:
+                day = date.fromisoformat(value)
+                selected = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+            else:
+                selected = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
-            raise ValueError("mission date must use YYYY-MM-DD") from None
-        if selected.isoformat() != value:
-            raise ValueError("mission date must use YYYY-MM-DD")
+            raise ValueError("mission slot must be YYYY-MM-DD or timezone-aware ISO 8601") from None
+        if selected.tzinfo is None or selected.utcoffset() is None:
+            raise ValueError("mission datetime must include a timezone")
+        selected = selected.astimezone(timezone.utc)
     else:
-        raise ValueError("mission date must be a date or YYYY-MM-DD string")
-    return f"geolink-institution-{selected:%Y%m%d}"
+        raise ValueError("mission slot must be a date, datetime, ISO date, or timezone-aware ISO datetime")
+    slot = selected.replace(hour=(selected.hour // 6) * 6, minute=0, second=0, microsecond=0)
+    return f"geolink-institution-{slot:%Y%m%d-%H}"
 
-
-def submit_institutional_mission(queue: Any, value: date | str | None = None) -> dict[str, Any]:
+def submit_institutional_mission(queue: Any, value: date | datetime | str | None = None) -> dict[str, Any]:
     """Enqueue the daily mission once; repeated workflow retries return the same job."""
     if not callable(getattr(queue, "enqueue", None)):
         raise TypeError("queue must provide enqueue")
-    mission_id = mission_id_for_date(value)
+    mission_id = mission_id_for_slot(value)
     payload = {
         "goal_id": mission_id,
         "objective": MISSION_OBJECTIVE,
@@ -62,15 +71,15 @@ def submit_institutional_mission(queue: Any, value: date | str | None = None) ->
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--date", help="UTC mission date in YYYY-MM-DD; defaults to today")
+    parser.add_argument("--slot", help="ISO UTC date or timezone-aware datetime; defaults to the current six-hour slot")
     args = parser.parse_args()
     database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
     if not database_url:
         parser.error("GEOLINK_DATABASE_URL is required")
     queue = PostgreSQLTaskQueue(database_url)
     try:
-        result = submit_institutional_mission(queue, args.date)
-        print(json.dumps({"mission": mission_id_for_date(args.date), "queue_result": result}, ensure_ascii=False, default=str))
+        result = submit_institutional_mission(queue, args.slot)
+        print(json.dumps({"mission": mission_id_for_slot(args.slot), "queue_result": result}, ensure_ascii=False, default=str))
         return 0
     finally:
         queue.close()
