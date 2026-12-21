@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: geolink-baseline-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   baseline-checks:
