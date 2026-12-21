@@ -114,3 +114,36 @@ def test_lifecycle_replay_and_limit_are_bounded(engine):
     assert replay["event_hash"] == first["event_hash"]
     with pytest.raises(WorkforceLifecycleError):
         store.list_events(pid, limit=0)
+
+
+
+def test_event_id_cannot_be_reused_for_a_different_decision(engine):
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    store.record_decision(
+        proposal_id=pid, event_id="same-event", action="request_changes",
+        approval_receipt={"signature": "valid-test-signature"},
+    )
+    with pytest.raises(WorkforceLifecycleError, match="different content"):
+        store.record_decision(
+            proposal_id=pid, event_id="same-event", action="reject",
+            approval_receipt={"signature": "valid-test-signature"},
+        )
+
+
+def test_hash_chain_verification_detects_tampering(engine):
+    from sqlalchemy import text
+
+    pid = proposal(engine)
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    store.record_decision(
+        proposal_id=pid, event_id="event-verified", action="request_changes",
+        approval_receipt={"signature": "valid-test-signature"},
+    )
+    assert store.verify_chain(pid)["valid"] is True
+    with engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_workforce_lifecycle_events
+            SET details_json='{"tampered":true}' WHERE event_id='event-verified'
+        """))
+    assert store.verify_chain(pid)["valid"] is False
