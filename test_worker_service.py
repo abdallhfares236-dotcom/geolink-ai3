@@ -64,6 +64,37 @@ def test_service_publishes_start_and_stop_presence_without_task_payloads(tmp_pat
     assert "secret_payload" not in str(presence.snapshots)
 
 
+def test_presence_heartbeat_continues_during_long_running_handler(tmp_path):
+    import time
+
+    class Presence:
+        def __init__(self):
+            self.statuses = []
+
+        def record_snapshot(self, workers, *, runtime_worker_id, runtime_status, stats):
+            self.statuses.append(runtime_status)
+
+    presence = Presence()
+    queue = SQLiteTaskQueue(str(tmp_path / "busy-presence-service.sqlite3"))
+    registry = WorkerRegistry()
+    def slow_handler(payload, context):
+        time.sleep(1.15)
+        return {"ok": True}
+    registry.register(
+        WorkerDefinition("busy_worker", "Busy worker", "general", ("service.busy",)),
+        slow_handler,
+    )
+    service = WorkerService(
+        WorkerDispatcher(queue, registry), "runtime-busy-presence",
+        presence_store=presence, presence_heartbeat_seconds=1.0,
+    )
+    queue.enqueue("service.busy", {"task": "long"})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_completed"] == 1
+    assert presence.statuses.count("running") >= 2
+    assert presence.statuses[-1] == "stopped"
+
+
 def test_presence_store_failure_does_not_interrupt_worker_execution(tmp_path):
     class BrokenPresence:
         def record_snapshot(self, *args, **kwargs):
