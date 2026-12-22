@@ -16,3 +16,6 @@ The workflow derives identity from GitHub's runner context, checks the actor aga
 - The selected action is audited in the PostgreSQL append-only lifecycle chain.
 - No model calls, paid provider calls, deployment, credentials, or repository writes are performed.
 - A missing database URL or empty allowlist fails closed.
+
+
+Database prerequisite: apply `migrations/20261223_executive_management.sql` before enabling this workflow. The runtime does not create or alter executive or workforce audit tables; use a least-privilege application database role.
