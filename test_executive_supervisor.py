@@ -39,6 +39,31 @@ def test_diagnostics_become_evidence_backed_gaps_and_route_to_directors():
     assert "observed:failed_workflows=2" in gaps[0].evidence
 
 
+@pytest.mark.parametrize(
+    ("finding_code", "expected_domain"),
+    [
+        ("queue.telemetry_unavailable", "runtime"),
+        ("workflow.telemetry_unavailable", "software"),
+    ],
+)
+def test_telemetry_collection_failures_become_executive_capability_gaps(
+    finding_code, expected_domain,
+):
+    from agent_capability_framework import diagnose_runtime
+
+    snapshot = {
+        "queue_telemetry_error": "OperationalError",
+        "workflow_telemetry_error": "HTTPError",
+    }
+    findings = diagnose_runtime(snapshot)
+    matching = [finding for finding in findings if finding["code"] == finding_code]
+    assert len(matching) == 1
+    gaps = gaps_from_diagnostics(snapshot, matching)
+    assert len(gaps) == 1
+    assert gaps[0].domain == expected_domain
+    assert f"diagnostic:{finding_code}" in gaps[0].evidence
+
+
 def test_no_incident_finding_does_not_invent_workforce_or_gaps():
     gaps = gaps_from_diagnostics({}, [{
         "code": "runtime.no_observed_incident", "severity": "info",
