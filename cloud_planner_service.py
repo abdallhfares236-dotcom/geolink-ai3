@@ -15,6 +15,8 @@ import signal
 import socket
 from typing import Any, Mapping
 
+from sqlalchemy import create_engine
+
 from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
 from ai_task_protocol import TaskRequest
 from continuous_planning import ContinuousPlanningEngine, PlanningError
@@ -533,10 +535,20 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         interval = float(os.getenv("GEOLINK_PLANNER_INTERVAL_SECONDS", "5"))
+        executive_engine = None
+        executive_store = None
+        if os.getenv("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() in {"1", "true", "yes"}:
+            database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+            if not database_url:
+                raise ValueError("GEOLINK_DATABASE_URL is required for executive goal intake")
+            from executive_management_store import ExecutiveManagementStore
+            executive_engine = create_engine(database_url, pool_pre_ping=True, future=True)
+            executive_store = ExecutiveManagementStore(executive_engine)
         service = PlanningService(
             engine, build_goal_steps, interval_seconds=interval,
             before_cycle=lambda: process_goal_intake_or_raise(
                 queue, engine, builder=build_goal_steps, limit=1,
+                executive_store=executive_store,
             ),
         )
         def stop_service(_signum: int, _frame: Any) -> None:
@@ -548,6 +560,8 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(outcome)
         finally:
             service.close()
+            if executive_engine is not None:
+                executive_engine.dispose()
         return 1 if int(outcome.get("errors", 0)) > 0 else 0
     finally:
         queue.close()
