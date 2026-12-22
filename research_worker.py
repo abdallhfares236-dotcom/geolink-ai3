@@ -34,7 +34,8 @@ class _DuckDuckGoParser(HTMLParser):
         if tag == "a" and "result__a" in classes:
             href = values.get("href") or ""
             parsed = urlparse(href)
-            if parsed.netloc.endswith("duckduckgo.com"):
+            host = (parsed.hostname or "").lower()
+            if host == "duckduckgo.com" or host.endswith(".duckduckgo.com"):
                 target = parse_qs(parsed.query).get("uddg", [""])[0]
                 href = unquote(target)
             if urlparse(href).scheme == "https":
