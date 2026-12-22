@@ -2,7 +2,7 @@ from pathlib import Path
 
 
 def test_phone_to_cloud_manual_workflow_explicitly_allows_only_its_mock_worker():
-    workflow = Path(".github/workflows/phone-to-cloud-manual.yml").read_text(encoding="utf-8")
+    workflow = Path(".github/workflows/phone-to-cloud-runtime.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
     assert 'GEOLINK_WORKER_PROVIDER: mock' in workflow
     assert 'GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"' in workflow
