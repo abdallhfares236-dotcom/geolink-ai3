@@ -17,6 +17,7 @@ def test_duckduckgo_parser_extracts_https_sources_and_rejects_non_https():
       </a>
       <div class="result__snippet">Primary source excerpt</div>
       <a class="result__a" href="http://unsafe.example.org">Unsafe</a>
+      <a class="result__a" href="https://notduckduckgo.com/l/?uddg=https%3A%2F%2Fevil.example%2Fspoof">Spoofed redirect host</a>
     """)
     assert len(parser.items) == 1
     assert parser.items[0]["url"] == "https://example.org/spec"
