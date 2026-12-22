@@ -76,6 +76,18 @@ def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, 
         return {"ok": False, "error": f"تعذر قراءة الملف: {exc}"}
 
 
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to a previously validated IP while retaining TLS hostname checks."""
+
+    def __init__(self, host: str, port: int, pinned_ip: str, timeout: int):
+        super().__init__(host, port=port, timeout=timeout, context=ssl.create_default_context())
+        self._pinned_ip = pinned_ip
+
+    def connect(self) -> None:
+        raw_socket = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(raw_socket, server_hostname=self.host)
+
+
 def call_rest_api(
     url: str,
     method: str = "GET",
