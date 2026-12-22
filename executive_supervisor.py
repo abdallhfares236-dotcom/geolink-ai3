@@ -154,6 +154,19 @@ def supervise_snapshot(
     }
 
 
+def executive_dispatch_block_reason(
+    snapshot: dict[str, Any],
+    *,
+    planner_enabled: bool,
+) -> str | None:
+    """Require planner availability and observable worker presence before enqueue."""
+    if planner_enabled is not True:
+        return "cloud_planner_disabled"
+    if not isinstance(snapshot, dict) or snapshot.get("worker_presence_observed") is not True:
+        return "worker_presence_unavailable"
+    return None
+
+
 def dispatch_cycle_work_items(
     cycle_id: str,
     cycle: dict[str, Any],
@@ -286,14 +299,17 @@ def main() -> int:
         planner_enabled = os.getenv(
             "GEOLINK_ENABLE_CLOUD_PLANNER", ""
         ).strip().lower() in {"1", "true", "yes"}
-        if dispatch_enabled and planner_enabled:
+        block_reason = executive_dispatch_block_reason(
+            snapshot, planner_enabled=planner_enabled,
+        )
+        if dispatch_enabled and block_reason is None:
             result["dispatch"] = dispatch_cycle_work_items(
                 cycle_id, result["cycle"], database_url=database_url,
             )
         elif dispatch_enabled:
             result["dispatch"] = {
                 "status": "blocked",
-                "reason": "GEOLINK_ENABLE_CLOUD_PLANNER must be true before executive dispatch",
+                "reason": block_reason,
                 "submitted": False,
             }
         else:
