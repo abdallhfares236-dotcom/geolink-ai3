@@ -6,6 +6,7 @@ import re
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
+_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class TrustedProviderApproval:
     def __post_init__(self) -> None:
         if not isinstance(self.approval_id, str) or not _ID.fullmatch(self.approval_id):
             raise ValueError("approval_id must be a valid identifier")
-        if not isinstance(self.task_id, str) or not _ID.fullmatch(self.task_id):
+        if not isinstance(self.task_id, str) or not _TASK_ID.fullmatch(self.task_id):
             raise ValueError("task_id must be a valid identifier")
         if not isinstance(self.approved_by, str) or not _ID.fullmatch(self.approved_by):
             raise ValueError("approved_by must be a valid identifier")

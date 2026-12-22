@@ -30,10 +30,12 @@ allowlisted model; it never chooses from an untrusted task hint. Both environmen
 free and paid call flags remain false; mock cloud execution is also disabled. Paid
 providers are not routed by this workflow.
 
-Grant approvals before enabling this worker for a queue containing real tasks. A task
-without a matching approval is rejected before any provider request and recorded as
-failed; it is not silently executed with a default model. Do not opt in while the queue
-contains tasks that have not yet been approved.
+Grant approvals before enabling this worker for a queue containing real tasks. The
+approval-admin workflow promotes only the exact approved task to
+`ai.task.approved.openrouter`; this worker claims only that route. Unapproved tasks
+remain queued on the generic `ai.task` route and are not consumed or failed. Revoked
+or expired approvals are demoted before claims on worker startup. Do not opt in until
+the approvals for the tasks you intend to run have been granted.
 
 The default session processes at most five tasks or runs for at most 300 seconds.
 Manual dispatch can select smaller or larger bounded limits. A task without a valid
