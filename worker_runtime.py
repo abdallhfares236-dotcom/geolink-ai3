@@ -30,7 +30,7 @@ class WorkerTaskQueue(Protocol):
 
 _WORKER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
 _TASK_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{1,99}$")
-_ALLOWED_ROLES = {"general", "planner", "researcher", "coder", "reviewer", "tester"}
+_ALLOWED_ROLES = {"general", "planner", "researcher", "coder", "reviewer", "tester", "architect", "integrator", "diagnostician"}
 
 
 @dataclass(frozen=True)
