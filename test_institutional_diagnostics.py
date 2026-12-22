@@ -29,7 +29,12 @@ class Response:
 
 def test_collect_snapshot_counts_failed_runs_and_expired_leases(monkeypatch):
     import scripts.diagnose_institution as diagnostics
-    monkeypatch.setattr(diagnostics, "urlopen", lambda request, timeout: Response())
+    class Opener:
+        def open(self, request, timeout):
+            assert timeout == 12
+            assert request.get_header("Authorization") == "Bearer test-token"
+            return Response()
+    monkeypatch.setattr(diagnostics, "build_opener", lambda handler: Opener())
     snapshot = collect_snapshot(repository="owner/repo", token="test-token", queue=Queue(), now=100)
     assert snapshot["failed_workflows"] == 1
     assert snapshot["workflow_runs_observed"] == 3
@@ -37,3 +42,31 @@ def test_collect_snapshot_counts_failed_runs_and_expired_leases(monkeypatch):
     assert snapshot["queued_tasks"] == 1
     assert snapshot["running_tasks"] == 2
     assert snapshot["expired_leases"] == 1
+
+
+
+def test_diagnostics_redirect_handler_rejects_cross_host_redirects():
+    from urllib.request import Request
+    import scripts.diagnose_institution as diagnostics
+
+    request = Request("https://api.github.com/repos/owner/repo/actions/runs")
+    handler = diagnostics._RejectRedirects()
+    assert handler.redirect_request(
+        request, None, 302, "Found", {}, "https://attacker.example/collect"
+    ) is None
+
+
+def test_diagnostics_rejects_non_https_github_api_base(monkeypatch):
+    import pytest
+    import scripts.diagnose_institution as diagnostics
+
+    monkeypatch.setenv("GITHUB_API_URL", "http://api.github.com")
+    monkeypatch.setattr(
+        diagnostics, "build_opener",
+        lambda *args, **kwargs: pytest.fail("opener must not be created for an unsafe API URL"),
+    )
+    snapshot = diagnostics.collect_snapshot(
+        repository="owner/repo", token="test-token", queue=Queue(), now=100
+    )
+    assert snapshot["workflow_telemetry_error"] == "invalid_api_url"
+    assert "failed_workflows" not in snapshot
