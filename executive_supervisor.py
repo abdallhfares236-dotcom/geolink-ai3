@@ -282,7 +282,12 @@ def main() -> int:
                 handle.write(f"- Findings: {result['finding_count']}\n")
                 handle.write(f"- Capability gaps: {result['gap_count']}\n")
                 handle.write(f"- Assigned work items: {result['work_item_count']}\n")
-                handle.write("- Workforce activation: **not performed**\n")
+                dispatch = result.get("dispatch", {})
+                handle.write(f"- Executive dispatch: {dispatch.get('status', 'unknown')}\n")
+                if dispatch.get("goal_id"):
+                    handle.write("- Planner goal: `" + dispatch["goal_id"] + "`\n")
+                    handle.write(f"- Enqueued specialist steps: {dispatch.get('step_count', 0)}\n")
+                handle.write("- Worker activation: **not performed by supervisor**\n")
                 if result["workforce_proposals"]:
                     handle.write("\n### Workforce review inbox\n")
                     for item in result["workforce_proposals"]:
