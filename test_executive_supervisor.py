@@ -1,7 +1,7 @@
 import pytest
 
 from executive_management import ExecutiveManagementKernel
-from executive_supervisor import gaps_from_diagnostics, supervise_snapshot
+from executive_supervisor import dispatch_cycle_work_items, gaps_from_diagnostics, supervise_snapshot
 
 
 class FakeStore:
@@ -149,3 +149,97 @@ def test_telemetry_gaps_route_to_operations_director():
     cycle = ExecutiveManagementKernel().plan_cycle("Repair telemetry", gaps)
     assert cycle.work_items[0].director == "operations_director"
     assert cycle.work_items[0].specialist == "operations_worker"
+
+
+def test_executive_work_items_are_enqueued_through_existing_planner_without_model_calls():
+    class FakeQueue:
+        def __init__(self):
+            self.closed = False
+        def close(self):
+            self.closed = True
+
+    class FakePlanner:
+        def __init__(self):
+            self.closed = False
+            self.calls = []
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            import json
+            self.calls.append((goal_id, json.loads(encoded), team_id, builder))
+            return {"status": "created"}
+        def close(self):
+            self.closed = True
+
+    queue = FakeQueue()
+    planner = FakePlanner()
+    result = dispatch_cycle_work_items(
+        "stable-cycle-001",
+        {
+            "directive": "Restore the institution's operational readiness",
+            "work_items": ({
+                "objective": "Diagnose stale PostgreSQL worker leases",
+                "acceptance_criteria": (
+                    "identify the root cause",
+                    "add a regression test",
+                    "persist evidence",
+                ),
+            },),
+        },
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=lambda _url: (queue, planner),
+    )
+    assert result["submitted"] is True
+    assert result["provider_calls_performed"] is False
+    assert result["worker_processes_started"] is False
+    assert result["step_count"] == 1
+    assert queue.closed is True
+    assert planner.closed is True
+    goal_id, payload, team_id, builder = planner.calls[0]
+    assert goal_id.startswith("geolink-institution-exec-")
+    assert payload["steps"][0]["id"] == "work_01"
+    assert "identify the root cause" in payload["steps"][0]["objective"]
+    assert team_id == "geolink-cloud-team"
+    assert callable(builder)
+
+
+def test_executive_dispatch_is_idempotently_named_from_cycle_id():
+    cycle = {
+        "directive": "Resolve operational gaps",
+        "work_items": [{
+            "objective": "Inspect worker queue",
+            "acceptance_criteria": ["record evidence"],
+        }],
+    }
+    ids = []
+    class Queue:
+        def close(self):
+            pass
+    class Planner:
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            ids.append(goal_id)
+            return {"status": "existing"}
+        def close(self):
+            pass
+    factory = lambda _url: (Queue(), Planner())
+    first = dispatch_cycle_work_items(
+        "same-cycle", cycle,
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=factory,
+    )
+    second = dispatch_cycle_work_items(
+        "same-cycle", cycle,
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=factory,
+    )
+    assert ids[0] == ids[1]
+    assert first["goal_id"] == second["goal_id"]
+
+
+def test_executive_dispatch_does_not_open_runtime_when_there_are_no_work_items():
+    def fail_factory(_url):
+        raise AssertionError("runtime must not be opened for an empty plan")
+    result = dispatch_cycle_work_items(
+        "empty-cycle", {"work_items": []},
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=fail_factory,
+    )
+    assert result == {"status": "no_work_items", "submitted": False}
