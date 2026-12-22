@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from institutional_audit_runner import build_report
@@ -9,8 +7,10 @@ def observed_snapshot():
     return {
         "queue": {"observed": True, "failed_tasks": 0, "expired_leases": 0, "stale_owner_writes": 0},
         "workers": {"observed": True, "expired_presence_leases": 0, "fencing_rejections": 0},
-        "approvals": {"observed": True},
-        "budgets": {"observed": True},
+        "approvals": {"observed": True, "expired_approvals": 0, "revoked_task_routes": 0,
+                      "unapproved_claims": 0},
+        "budgets": {"observed": True, "exhausted_budgets": 0, "over_budget_tasks": 0,
+                    "unknown_cost_tasks": 0},
         "workflows": {"observed": True, "failed_runs": 0},
     }
 
@@ -34,16 +34,18 @@ def test_missing_telemetry_is_a_finding_not_a_healthy_result():
     assert report["status"] == "attention_required"
 
 
-def test_nonzero_risk_metrics_are_classified_with_evidence():
+def test_approval_and_budget_risks_are_classified_with_evidence():
     snapshot = observed_snapshot()
-    snapshot["queue"]["stale_owner_writes"] = 1
-    snapshot["workers"]["expired_presence_leases"] = 2
-    snapshot["workflows"]["failed_runs"] = 3
+    snapshot["approvals"]["expired_approvals"] = 2
+    snapshot["approvals"]["unapproved_claims"] = 1
+    snapshot["budgets"]["over_budget_tasks"] = 3
+    snapshot["budgets"]["unknown_cost_tasks"] = 4
     report = build_report(snapshot)
     by_code = {item["code"]: item for item in report["findings"]}
-    assert by_code["queue_stale_owner_writes"]["severity"] == "critical"
-    assert by_code["workers_expired_presence_leases"]["confidence"] == "high"
-    assert by_code["workflow_failures"]["evidence"] == "workflows.failed_runs=3"
+    assert by_code["approvals_expired_approvals"]["severity"] == "high"
+    assert by_code["approvals_unapproved_claims"]["severity"] == "critical"
+    assert by_code["budgets_over_budget_tasks"]["evidence"] == "budgets.over_budget_tasks=3"
+    assert by_code["budgets_unknown_cost_tasks"]["severity"] == "medium"
     assert all(item["mutation"] == "none" for item in report["findings"])
 
 
@@ -53,6 +55,22 @@ def test_invalid_metrics_fail_closed(bad):
     snapshot["queue"]["failed_tasks"] = bad
     report = build_report(snapshot)
     assert any(item["code"] == "invalid_queue_metric_failed_tasks"
+               for item in report["findings"])
+
+
+@pytest.mark.parametrize("section,key", [
+    ("approvals", "expired_approvals"),
+    ("approvals", "revoked_task_routes"),
+    ("approvals", "unapproved_claims"),
+    ("budgets", "exhausted_budgets"),
+    ("budgets", "over_budget_tasks"),
+    ("budgets", "unknown_cost_tasks"),
+])
+def test_missing_approval_and_budget_counters_are_not_healthy(section, key):
+    snapshot = observed_snapshot()
+    del snapshot[section][key]
+    report = build_report(snapshot)
+    assert any(item["code"] == f"invalid_{section}_metric_{key}"
                for item in report["findings"])
 
 
