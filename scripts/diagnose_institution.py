@@ -142,6 +142,8 @@ def collect_snapshot(
             ))
         )
         snapshot["queue_jobs_observed"] = len(jobs)
+        # Compatibility queues do not expose a durable worker-presence source.
+        snapshot["worker_presence_observed"] = False
     else:
         snapshot.update(_collect_postgres_queue_snapshot(queue))
     return snapshot
