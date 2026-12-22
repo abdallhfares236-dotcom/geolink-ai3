@@ -347,7 +347,7 @@ def test_explicit_postgres_migration_supports_executive_and_lifecycle_stores():
             approval_receipt={"signature": "valid-test-signature"},
             details={"reason": "CI migration integration"},
         )
-        assert result["resulting_status"] == "changes_requested"
+        assert result["status"] == "changes_requested"
         assert result["sequence"] == 1
     finally:
         with engine.begin() as connection:
