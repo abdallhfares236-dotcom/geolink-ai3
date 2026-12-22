@@ -7,12 +7,14 @@ for a worker running on the same host as its loopback Ollama service.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import socket
 import threading
 import time
 from typing import Any, Callable, Mapping
+from uuid import uuid4
 
 from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
@@ -47,6 +49,10 @@ class WorkerService:
         initial_error_backoff_seconds: float = 1.0,
         max_error_backoff_seconds: float = 30.0,
         resources_to_close: tuple[Any, ...] = (),
+        presence_store: Any | None = None,
+        presence_identity: Mapping[str, Any] | None = None,
+        presence_interval_seconds: float = 30.0,
+        presence_lease_seconds: int = 90,
     ) -> None:
         if not isinstance(dispatcher, WorkerDispatcher):
             raise TypeError("dispatcher must be a WorkerDispatcher")
@@ -71,14 +77,95 @@ class WorkerService:
         if any(resource is None for resource in resources_to_close):
             raise ValueError("resources_to_close cannot contain None")
         self._resources_to_close = resources_to_close
+        if presence_store is None:
+            if presence_identity is not None:
+                raise ValueError("presence_identity requires a presence_store")
+        else:
+            if not callable(getattr(presence_store, "heartbeat", None)) or not callable(
+                getattr(presence_store, "mark_offline", None)
+            ):
+                raise TypeError("presence_store must implement heartbeat and mark_offline")
+            if not isinstance(presence_identity, Mapping):
+                raise TypeError("presence_identity must be a mapping when presence is enabled")
+            required_presence_fields = {
+                "worker_id", "hostname", "role", "model_provider", "task_types", "capabilities"
+            }
+            if not required_presence_fields.issubset(presence_identity):
+                raise ValueError("presence_identity is missing required worker metadata")
+            if (isinstance(presence_interval_seconds, bool)
+                    or not isinstance(presence_interval_seconds, (int, float))
+                    or not math.isfinite(float(presence_interval_seconds))
+                    or presence_interval_seconds <= 0):
+                raise ValueError("presence_interval_seconds must be positive")
+            if (isinstance(presence_lease_seconds, bool)
+                    or not isinstance(presence_lease_seconds, int)
+                    or not 15 <= presence_lease_seconds <= 300):
+                raise ValueError("presence_lease_seconds must be between 15 and 300")
+            if float(presence_interval_seconds) >= presence_lease_seconds / 2:
+                raise ValueError("presence interval must be less than half the lease duration")
+        self._presence_store = presence_store
+        self._presence_identity = dict(presence_identity or {})
+        self._presence_interval_seconds = float(presence_interval_seconds)
+        self._presence_lease_seconds = presence_lease_seconds
+        self._presence_instance_id = str(uuid4())
+        self._presence_stop_event = threading.Event()
+        self._presence_thread: threading.Thread | None = None
+        self._presence_started = False
+        self._presence_error_type: str | None = None
         self._stop_event = threading.Event()
 
     def request_stop(self) -> None:
         """Ask the service to stop after its current dispatch attempt."""
         self._stop_event.set()
 
+    def _heartbeat_presence(self) -> None:
+        if self._presence_store is None:
+            return
+        self._presence_store.heartbeat(
+            instance_id=self._presence_instance_id,
+            lease_seconds=self._presence_lease_seconds,
+            **self._presence_identity,
+        )
+
+    def _presence_loop(self) -> None:
+        while not self._presence_stop_event.wait(self._presence_interval_seconds):
+            try:
+                self._heartbeat_presence()
+            except Exception as exc:
+                self._presence_error_type = type(exc).__name__
+                self._stop_event.set()
+                return
+
+    def _start_presence(self) -> None:
+        if self._presence_store is None or self._presence_started:
+            return
+        self._presence_stop_event.clear()
+        # The first heartbeat is synchronous: an absent migration or unavailable
+        # database prevents this worker from claiming tasks when presence is enabled.
+        self._heartbeat_presence()
+        self._presence_started = True
+        self._presence_thread = threading.Thread(
+            target=self._presence_loop,
+            name=f"geolink-presence-{self.worker_id}",
+            daemon=True,
+        )
+        self._presence_thread.start()
+
+    def _stop_presence(self) -> None:
+        if self._presence_store is None or not self._presence_started:
+            return
+        self._presence_stop_event.set()
+        if self._presence_thread is not None:
+            self._presence_thread.join()
+        try:
+            self._presence_store.mark_offline(self._presence_instance_id)
+        except Exception as exc:
+            self._presence_error_type = type(exc).__name__
+        self._presence_started = False
+
     def close(self) -> None:
         """Release backend resources after the polling loop has stopped."""
+        self._stop_presence()
         resources = (self.dispatcher.queue, *self._resources_to_close)
         seen: set[int] = set()
         for resource in resources:
@@ -160,6 +247,7 @@ class WorkerService:
             or not 1 <= float(max_runtime_seconds) <= 21600
         ):
             raise ValueError("max_runtime_seconds must be between 1 and 21600")
+        self._start_presence()
         started = time.time()
         deadline = time.monotonic() + float(max_runtime_seconds) if max_runtime_seconds is not None else None
         processed = 0
@@ -217,7 +305,11 @@ class WorkerService:
                 stop_reason = "max_tasks"
                 break
 
-        if self._stop_event.is_set():
+        self._stop_presence()
+        if self._presence_error_type is not None:
+            stop_reason = "presence_error"
+            stats["presence_error_type"] = self._presence_error_type
+        elif self._stop_event.is_set():
             stop_reason = "requested"
         stats["status"] = "stopped"
         stats["stop_reason"] = stop_reason
@@ -339,6 +431,11 @@ def build_default_service(
         raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    presence_enabled = os.getenv("GEOLINK_WORKER_PRESENCE_ENABLED", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if presence_enabled and queue_backend != "postgresql":
+        raise ValueError("durable worker presence requires the shared PostgreSQL queue")
     allow_mock_cloud_tasks = os.getenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "").strip().lower() in {
         "1", "true", "yes",
     }
@@ -498,25 +595,50 @@ def build_default_service(
             quote_resolver=quote_resolver,
             settlement_resolver=settlement_resolver,
         )
-    registry.register(
-        WorkerDefinition(
-            worker_id=worker_id,
-            name="GeoLink model task worker",
-            role="general",
-            task_types=worker_task_types,
-            capabilities=("provider-neutral-model-task", "durable-queue"),
-            model_provider=provider,
-        ),
-        handler,
+    main_definition = WorkerDefinition(
+        worker_id=worker_id,
+        name="GeoLink model task worker",
+        role="general",
+        task_types=worker_task_types,
+        capabilities=("provider-neutral-model-task", "durable-queue"),
+        model_provider=provider,
     )
+    registry.register(main_definition, handler)
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
+
+    presence_store = None
+    presence_identity = None
+    presence_interval_seconds = 30.0
+    presence_lease_seconds = 90
+    if presence_enabled:
+        presence_interval_seconds = float(os.getenv("GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS", "30"))
+        presence_lease_seconds = int(os.getenv("GEOLINK_WORKER_PRESENCE_LEASE_SECONDS", "90"))
+        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+        if not database_url:
+            raise ValueError("GEOLINK_DATABASE_URL is required for durable worker presence")
+        from postgres_worker_presence import PostgreSQLWorkerPresenceStore
+        presence_store = PostgreSQLWorkerPresenceStore(database_url)
+        definitions = [main_definition, *(item[0] for item in additional_workers)]
+        presence_identity = {
+            "worker_id": worker_id,
+            "hostname": socket.gethostname(),
+            "role": main_definition.role,
+            "model_provider": provider,
+            "task_types": tuple(sorted({task for item in definitions for task in item.task_types})),
+            "capabilities": tuple(sorted({cap for item in definitions for cap in item.capabilities})),
+        }
+
     closable_resources = tuple(
-        resource for resource in (budget_ledger, approval_store) if resource is not None
+        resource for resource in (budget_ledger, approval_store, presence_store) if resource is not None
     )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
+        presence_store=presence_store,
+        presence_identity=presence_identity,
+        presence_interval_seconds=presence_interval_seconds,
+        presence_lease_seconds=presence_lease_seconds,
     )
 
 

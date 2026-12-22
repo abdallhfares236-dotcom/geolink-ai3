@@ -25,6 +25,9 @@ def full_schema():
                 {"name": "limit_minor"}, {"name": "reserved_minor"}, {"name": "spent_minor"}
             ],
             "geolink_budget_reservations": [{"name": "state"}],
+            "geolink_worker_presence": [
+                {"name": "instance_id"}, {"name": "status"}, {"name": "lease_expires_at"}
+            ],
         },
     }
 
@@ -48,6 +51,8 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
             return {"ok": True, "rows": [{"exhausted_budgets": 4}]}
         if "over_budget_tasks" in sql:
             return {"ok": True, "rows": [{"over_budget_tasks": 5}]}
+        if "expired_presence_leases" in sql:
+            return {"ok": True, "rows": [{"expired_presence_leases": 6}]}
         raise AssertionError("unexpected query")
 
     snapshot = collect_snapshot(
@@ -57,7 +62,7 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
         query_fn=query_fn,
     )
 
-    assert len(queries) == 4
+    assert len(queries) == 5
     assert snapshot["queue"] == {
         "observed": True, "failed_tasks": 2, "expired_leases": 1,
         "stale_owner_writes": None,
@@ -70,7 +75,7 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
         "observed": True, "exhausted_budgets": 4,
         "over_budget_tasks": 5, "unknown_cost_tasks": None,
     }
-    assert snapshot["workers"] == {"observed": False}
+    assert snapshot["workers"] == {"observed": True, "expired_presence_leases": 6, "fencing_rejections": None}
     assert snapshot["workflows"] == {"observed": False}
     assert snapshot["source"]["task_identifiers_included"] is False
     assert snapshot["source"]["credentials_included"] is False
@@ -158,8 +163,12 @@ def test_partial_live_snapshot_never_claims_full_institution_health():
             row = {"expired_approvals": 0}
         elif "exhausted_budgets" in sql:
             row = {"exhausted_budgets": 0}
-        else:
+        elif "over_budget_tasks" in sql:
             row = {"over_budget_tasks": 0}
+        elif "expired_presence_leases" in sql:
+            row = {"expired_presence_leases": 0}
+        else:
+            raise AssertionError("unexpected telemetry query")
         return {"ok": True, "rows": [row]}
 
     snapshot = collect_snapshot(
@@ -171,7 +180,7 @@ def test_partial_live_snapshot_never_claims_full_institution_health():
     report = build_report(snapshot)
     codes = {item["code"] for item in report["findings"]}
     assert report["status"] == "attention_required"
-    assert "telemetry_missing_workers" in codes
+    assert "invalid_workers_metric_fencing_rejections" in codes
     assert "telemetry_missing_workflows" in codes
     assert "invalid_queue_metric_stale_owner_writes" in codes
     assert "invalid_approvals_metric_unapproved_claims" in codes
