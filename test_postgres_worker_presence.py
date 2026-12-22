@@ -121,13 +121,14 @@ def test_presence_store_uses_server_time_and_fenced_instance_upsert():
         lease_seconds=90,
     )
     assert result == {"last_seen_at": 100.0, "lease_expires_at": 190.0}
-    sql, params = engine.connection.statements[0]
+    sql, params = engine.connection.statements[1]
     assert "ON CONFLICT (instance_id) DO UPDATE" in sql
+    assert "SET LOCAL statement_timeout" in engine.connection.statements[0][0]
     assert "clock_timestamp()" in sql
     assert params["instance_id"] == instance_id
     assert params["lease_seconds"] == 90
     assert store.mark_offline(instance_id) is True
-    assert "status='offline'" in engine.connection.statements[1][0]
+    assert "status='offline'" in engine.connection.statements[3][0]
 
 
 def test_presence_store_rejects_invalid_lease_and_identity_before_database_use():
