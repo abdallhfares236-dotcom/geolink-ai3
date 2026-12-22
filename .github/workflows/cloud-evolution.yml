@@ -24,7 +24,7 @@ on:
           - "6"
         default: "2"
   schedule:
-    - cron: "23 */12 * * *"
+    - cron: "23 */6 * * *"
 
 permissions:
   contents: read
