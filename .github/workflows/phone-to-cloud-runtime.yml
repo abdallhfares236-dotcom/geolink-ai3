@@ -1,6 +1,10 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
+  # Exercise the same bounded PostgreSQL + mock acceptance path after every main update.
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       goal_id:
@@ -57,7 +61,7 @@ jobs:
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: phone-cloud-worker
       GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
-      GOAL_ID: ${{ github.event.inputs.goal_id || 'geolink-smoke-20261220' }}
+      GOAL_ID: ${{ github.event.inputs.goal_id || format('geolink-smoke-{0}', github.run_id) }}
       GOAL_OBJECTIVE: ${{ github.event.inputs.objective || 'Validate one bounded GeoLink cloud goal using PostgreSQL and a mock worker.' }}
       GOAL_STEP_1: ${{ github.event.inputs.step_1 || 'Persist the goal and its first task in PostgreSQL.' }}
       GOAL_STEP_2: ${{ github.event.inputs.step_2 || 'Execute the queued task with the mock worker and advance the planner.' }}
@@ -163,7 +167,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: geolink-goal-${{ github.event.inputs.goal_id || 'geolink-smoke-20261220' }}
+          name: geolink-goal-${{ github.event.inputs.goal_id || format('geolink-smoke-{0}', github.run_id) }}
           path: ${{ runner.temp }}/geolink-result/
           if-no-files-found: ignore
           retention-days: 7
