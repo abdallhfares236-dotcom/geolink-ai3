@@ -193,6 +193,11 @@ def dispatch_cycle_work_items(
     )
     # Stable across workflow reruns: identical work plans reuse the same planner goal.
     goal_id = "geolink-institution-exec-" + sha256(dispatch_material.encode("utf-8")).hexdigest()[:16]
+    from agent_capability_framework import SkillRegistry
+    skill_id_by_worker = {
+        item["worker_id"]: item["skill_id"]
+        for item in SkillRegistry().list_skills()
+    }
     steps = []
     for index, item in enumerate(work_items, start=1):
         if not isinstance(item, dict):
@@ -209,11 +214,17 @@ def dispatch_cycle_work_items(
             work_objective.strip() + " Acceptance criteria: "
             + "; ".join(value.strip() for value in acceptance)
         )[:1000]
-        steps.append({
+        step = {
             "id": f"work_{index:02d}",
             "objective": task_objective,
             "depends_on": [],
-        })
+        }
+        assigned_worker = item.get("specialist")
+        if assigned_worker is not None:
+            if not isinstance(assigned_worker, str) or assigned_worker not in skill_id_by_worker:
+                raise ValueError("executive specialist must map to a trusted registered worker")
+            step["skill_id"] = skill_id_by_worker[assigned_worker]
+        steps.append(step)
 
     queue, planner = factory(database_url)
     try:
