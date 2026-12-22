@@ -146,7 +146,11 @@ def create_research_task_handler(
             ensure_lease()
         request = validate_task_payload(payload)
         query = request.objective.strip()[:500]
-        if request.task_type == "ai.task.model_intelligence" and knowledge_store is None:
+        is_model_intelligence = (
+            request.task_type == "ai.task.model_intelligence"
+            or request.task_type.endswith(".model_intelligence")
+        )
+        if is_model_intelligence and knowledge_store is None:
             raise ResearchUnavailableError("model_intelligence.requires_persistent_knowledge_store")
         sources = search_provider.search(query)
         if not sources:
@@ -160,7 +164,7 @@ def create_research_task_handler(
         prior_studies: list[dict[str, Any]] = []
         if callable(ensure_lease):
             ensure_lease()
-        if knowledge_store is not None and request.task_type == "ai.task.model_intelligence":
+        if knowledge_store is not None and is_model_intelligence:
             list_studies = getattr(knowledge_store, "list_studies", None)
             if callable(list_studies):
                 prior_studies = list_studies(limit=5)
@@ -208,7 +212,7 @@ def create_research_task_handler(
                         study_candidate = parsed_summary.get("model_study")
                 except (TypeError, ValueError):
                     study_candidate = None
-        if knowledge_store is not None and isinstance(study_candidate, dict):
+        if knowledge_store is not None and is_model_intelligence and isinstance(study_candidate, dict):
             try:
                 if callable(ensure_lease):
                     ensure_lease()
