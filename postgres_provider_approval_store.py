@@ -16,6 +16,7 @@ from sqlalchemy.engine import Engine
 from provider_approval import TrustedProviderApproval
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
+_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _MAX_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -41,7 +42,7 @@ class PostgreSQLProviderApprovalStore:
         with self.engine.begin() as connection:
             connection.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_provider_approvals (
-                    task_id VARCHAR(120) PRIMARY KEY,
+                    task_id VARCHAR(128) PRIMARY KEY,
                     approval_id VARCHAR(120) NOT NULL UNIQUE,
                     approved_by VARCHAR(120) NOT NULL,
                     allowed_providers_json TEXT NOT NULL,
@@ -61,6 +62,18 @@ class PostgreSQLProviderApprovalStore:
                 ALTER TABLE geolink_provider_approvals
                 ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
             """))
+            task_id_length = connection.execute(text("""
+                SELECT character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'geolink_provider_approvals'
+                  AND column_name = 'task_id'
+            """)).scalar_one_or_none()
+            if task_id_length is not None and task_id_length < 128:
+                connection.execute(text("""
+                    ALTER TABLE geolink_provider_approvals
+                    ALTER COLUMN task_id TYPE VARCHAR(128)
+                """))
             connection.execute(text("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
                 ON geolink_provider_approvals(status, expires_at)
@@ -99,7 +112,8 @@ class PostgreSQLProviderApprovalStore:
     ) -> dict[str, Any]:
         """Create an approval after the caller has authenticated an administrator."""
         approval_id = self._identifier(approval_id, "approval_id")
-        task_id = self._identifier(task_id, "task_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a valid identifier of at most 128 characters")
         approved_by = self._identifier(approved_by, "approved_by")
         providers = self._allowlist(allowed_providers, _PROVIDER, "allowed_providers")
         models = self._allowlist(allowed_models, _MODEL, "allowed_models")
@@ -157,7 +171,7 @@ class PostgreSQLProviderApprovalStore:
     def resolve_for_task(self, request: Any) -> TrustedProviderApproval | None:
         """Return only an unexpired approval bound to the request's exact task ID."""
         task_id = getattr(request, "task_id", None)
-        if not isinstance(task_id, str) or not _ID.fullmatch(task_id):
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
             return None
         with self.engine.begin() as connection:
             now = float(connection.execute(
@@ -203,8 +217,34 @@ class PostgreSQLProviderApprovalStore:
                    "approval": approval_id})
             return result.rowcount == 1
 
+    def list_unusable_task_ids(self, *, limit: int = 500) -> list[str]:
+        """Return task IDs whose approvals are revoked or expired for queue cleanup."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit must be an integer between 1 and 5000")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT task_id FROM geolink_provider_approvals
+                WHERE status IN ('revoked','expired')
+                   OR (status = 'approved' AND expires_at <= EXTRACT(EPOCH FROM clock_timestamp()))
+                ORDER BY expires_at ASC
+                LIMIT :limit
+            """), {"limit": limit}).mappings().all()
+        return [str(row["task_id"]) for row in rows]
+
+    def get_by_approval_id(self, approval_id: str) -> dict[str, Any] | None:
+        """Look up an approval record by its immutable audit identifier."""
+        approval_id = self._identifier(approval_id, "approval_id")
+        with self.engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_provider_approvals
+                WHERE approval_id = :approval_id
+                LIMIT 1
+            """), {"approval_id": approval_id}).mappings().first()
+        return self._public_record(row) if row is not None else None
+
     def get_for_task(self, task_id: str) -> dict[str, Any] | None:
-        task_id = self._identifier(task_id, "task_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a valid identifier of at most 128 characters")
         with self.engine.begin() as connection:
             row = connection.execute(text("""
                 SELECT * FROM geolink_provider_approvals WHERE task_id=:task
