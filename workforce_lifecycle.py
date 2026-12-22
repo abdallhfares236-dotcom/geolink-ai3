@@ -198,7 +198,7 @@ class WorkforceLifecycleStore:
                 "action": action, "resulting_status": resulting_status,
                 "actor_id": actor_id, "receipt_id": receipt_id, "receipt_hash": receipt_hash,
                 "previous_hash": head["last_hash"], "details_json": details_json,
-                "created_at": created_at.isoformat(),
+                "created_at": created_at,
             }
             event_hash = sha256(self._canonical(body).encode("utf-8")).hexdigest()
             conn.execute(text("""
