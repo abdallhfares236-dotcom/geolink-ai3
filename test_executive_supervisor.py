@@ -1,7 +1,7 @@
 import pytest
 
 from executive_management import ExecutiveManagementKernel
-from executive_supervisor import dispatch_cycle_work_items, gaps_from_diagnostics, supervise_snapshot
+from executive_supervisor import dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics, supervise_snapshot
 
 
 class FakeStore:
@@ -245,3 +245,15 @@ def test_executive_dispatch_does_not_open_runtime_when_there_are_no_work_items()
         runtime_factory=fail_factory,
     )
     assert result == {"status": "no_work_items", "submitted": False}
+
+
+def test_executive_dispatch_requires_cloud_planner_and_worker_presence():
+    assert executive_dispatch_block_reason(
+        {"worker_presence_observed": True}, planner_enabled=False,
+    ) == "cloud_planner_disabled"
+    assert executive_dispatch_block_reason(
+        {"worker_presence_observed": False}, planner_enabled=True,
+    ) == "worker_presence_unavailable"
+    assert executive_dispatch_block_reason(
+        {"worker_presence_observed": True}, planner_enabled=True,
+    ) is None
