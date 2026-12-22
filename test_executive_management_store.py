@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 
 from executive_management_store import ExecutiveManagementStore
 
@@ -114,3 +114,14 @@ def test_get_workforce_proposal_uses_exact_id_not_bounded_inbox(store):
     assert store.get_workforce_proposal("staff-missing-02") is None
     with pytest.raises(ValueError):
         store.get_workforce_proposal("")
+
+
+def test_store_constructor_does_not_create_production_schema_implicitly():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        ExecutiveManagementStore(engine)
+        inspector = inspect(engine)
+        assert not inspector.has_table("geolink_executive_cycles")
+        assert not inspector.has_table("geolink_workforce_proposals")
+    finally:
+        engine.dispose()
