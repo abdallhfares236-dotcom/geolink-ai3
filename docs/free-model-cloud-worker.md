@@ -1,7 +1,7 @@
 # Scheduled free-model cloud worker
 
 This workflow provides bounded, periodic worker sessions on GitHub-hosted runners. It is
-not a continuously running service: scheduled sessions start every 15 minutes and stop
+not a continuously running service: scheduled sessions poll every 5 minutes (offset by two minutes after the planner cycle) and stop
 after the configured task or runtime limit. Use the Docker worker service for a genuinely
 long-lived process on an independently hosted machine.
 
@@ -37,9 +37,7 @@ remain queued on the generic `ai.task` route and are not consumed or failed. Rev
 or expired approvals are demoted before claims on worker startup. Do not opt in until
 the approvals for the tasks you intend to run have been granted.
 
-The default session processes at most five tasks or runs for at most 300 seconds.
-Manual dispatch can select smaller or larger bounded limits. A task without a valid
-task-scoped approval is rejected by the worker's provider policy.
+Scheduled polls process at most one approved task and stop after 120 seconds. A cheap read-only PostgreSQL probe checks for queued, ready OpenRouter-approved work before installing the full runtime. Manual dispatch retains operator-selected limits (default: five tasks or 300 seconds; selectable up to ten tasks or 600 seconds). A task without a valid task-scoped approval is rejected by the worker's provider policy.
 
 ## Operational limits
 
