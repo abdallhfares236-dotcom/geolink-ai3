@@ -207,6 +207,19 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
     return encoded
 
 
+def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] | None = None) -> str:
+    """Keep planner routes aligned with the worker's task-scoped approval namespace."""
+    if not isinstance(task_type, str) or not task_type.startswith("ai.task."):
+        raise ValueError("specialist task type must use the ai.task namespace")
+    env = os.environ if environ is None else environ
+    backend = str(env.get("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")).strip().lower()
+    if backend == "none":
+        return task_type
+    if backend == "postgresql":
+        return "ai.task.approved.openrouter" + task_type[len("ai.task"):]
+    raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
+
+
 def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[TeamPlanStep, ...]:
     """Build a bounded sequential DAG; the planner never trusts model-generated routes."""
     try:
@@ -282,7 +295,7 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
             raise ValueError("persisted goal step ID or objective is invalid")
         task_id = f"{goal_id}-step-{index:02d}" if isinstance(item, str) else f"{goal_id}-step-{step_id}"
         specialist = route_specialist(objective) if str(goal_id).startswith("geolink-institution-") else None
-        selected_task_type = specialist.task_type if specialist is not None else "ai.task"
+        selected_task_type = resolve_specialist_task_type(specialist.task_type) if specialist is not None else "ai.task"
         selected_worker_id = specialist.worker_id if specialist is not None else PLANNER_WORKER_ID
         request = TaskRequest(
             task_id=task_id,
@@ -415,9 +428,10 @@ def build_runtime(database_url: str | None = None):
                 "integrator": "integrator", "diagnostician": "diagnostician"}
     for skill in skill_registry.list_skills():
         worker_id = skill["worker_id"]
+        resolved_task_type = resolve_specialist_task_type(skill["task_type"])
         workers.register(
             WorkerDefinition(worker_id, skill["name"], role_map.get(skill["role"], "general"),
-                             (skill["task_type"],), capabilities=("specialist-skill", skill["skill_id"]),
+                             (resolved_task_type,), capabilities=("specialist-skill", skill["skill_id"]),
                              model_provider="mock"),
             lambda payload, context: {"scheduled": True, "specialist": context.definition.worker_id},
         )
