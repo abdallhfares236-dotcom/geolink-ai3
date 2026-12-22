@@ -12,6 +12,7 @@ on:
       - feature/distributed-agent-coordination-phase-3
       - feature/trusted-task-provider-approval
       - feature/postgres-project-memory-store-v1
+      - feature/institutional-audit-runner-v1
   pull_request:
     branches:
       - main
