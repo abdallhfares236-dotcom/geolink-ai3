@@ -20,6 +20,28 @@ def _finding(code: str, severity: str, confidence: str, evidence: str, action: s
             "evidence": evidence, "recommended_action": action, "mutation": "none"}
 
 
+def _classify_count_metrics(
+    section: str,
+    values: dict[str, Any],
+    metrics: tuple[tuple[str, str, str], ...],
+) -> list[dict[str, str]]:
+    """Require explicit, valid counters before treating a telemetry section as healthy."""
+    findings: list[dict[str, str]] = []
+    for key, severity, action in metrics:
+        value = values.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            findings.append(_finding(
+                f"invalid_{section}_metric_{key}", "high", "high",
+                f"{section}.{key} is missing or is not a non-negative integer",
+                "Repair the read-only telemetry contract; keep the section unhealthy.",
+            ))
+        elif value:
+            findings.append(_finding(
+                f"{section}_{key}", severity, "high", f"{section}.{key}={value}", action,
+            ))
+    return findings
+
+
 def build_report(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Classify observable gaps. Missing or malformed telemetry is never healthy."""
     if not isinstance(snapshot, dict):
@@ -34,44 +56,44 @@ def build_report(snapshot: dict[str, Any]) -> dict[str, Any]:
                 f"{section} telemetry absent, malformed, or not explicitly observed",
                 f"Restore read-only {section} telemetry; do not infer a healthy state.",
             ))
+
     queue = snapshot.get("queue")
     if isinstance(queue, dict) and queue.get("observed") is True:
-        for key, severity, action in (
+        findings.extend(_classify_count_metrics("queue", queue, (
             ("failed_tasks", "high", "Inspect failure evidence and add a regression test."),
             ("expired_leases", "high", "Reconcile expired ownership using fenced recovery."),
             ("stale_owner_writes", "critical", "Block stale-owner writes inside the transaction."),
-        ):
-            value = queue.get(key)
-            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                findings.append(_finding(f"invalid_queue_metric_{key}", "high", "high",
-                                         f"queue.{key} is not a non-negative integer",
-                                         "Repair telemetry contract; retain fail-closed status."))
-            elif value:
-                findings.append(_finding(f"queue_{key}", severity, "high",
-                                         f"queue.{key}={value}", action))
+        )))
+
     workers = snapshot.get("workers")
     if isinstance(workers, dict) and workers.get("observed") is True:
-        for key in ("expired_presence_leases", "fencing_rejections"):
-            value = workers.get(key)
-            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                findings.append(_finding(f"invalid_worker_metric_{key}", "high", "high",
-                                         f"workers.{key} is invalid",
-                                         "Fix the worker telemetry contract."))
-            elif value:
-                findings.append(_finding(f"workers_{key}", "high", "high",
-                                         f"workers.{key}={value}",
-                                         "Review lease renewal and fencing behavior."))
+        findings.extend(_classify_count_metrics("workers", workers, (
+            ("expired_presence_leases", "high", "Review worker heartbeat and lease renewal."),
+            ("fencing_rejections", "medium", "Review stale-worker attempts and fencing telemetry."),
+        )))
+
+    approvals = snapshot.get("approvals")
+    if isinstance(approvals, dict) and approvals.get("observed") is True:
+        findings.extend(_classify_count_metrics("approvals", approvals, (
+            ("expired_approvals", "high", "Reconcile expired approvals before allowing task claims."),
+            ("revoked_task_routes", "high", "Verify revoked tasks are demoted before worker claims."),
+            ("unapproved_claims", "critical", "Stop the affected worker route and inspect approval enforcement."),
+        )))
+
+    budgets = snapshot.get("budgets")
+    if isinstance(budgets, dict) and budgets.get("observed") is True:
+        findings.extend(_classify_count_metrics("budgets", budgets, (
+            ("exhausted_budgets", "medium", "Keep exhausted tasks blocked until an authorized budget decision."),
+            ("over_budget_tasks", "critical", "Block execution and investigate the budget enforcement boundary."),
+            ("unknown_cost_tasks", "medium", "Keep cost unknown; do not infer free execution or grant paid access."),
+        )))
+
     workflows = snapshot.get("workflows")
     if isinstance(workflows, dict) and workflows.get("observed") is True:
-        failed = workflows.get("failed_runs")
-        if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
-            findings.append(_finding("invalid_workflow_failed_runs", "high", "high",
-                                     "workflows.failed_runs is invalid",
-                                     "Repair workflow telemetry; do not treat absent jobs as success."))
-        elif failed:
-            findings.append(_finding("workflow_failures", "high", "high",
-                                     f"workflows.failed_runs={failed}",
-                                     "Inspect run and job logs before changing code."))
+        findings.extend(_classify_count_metrics("workflows", workflows, (
+            ("failed_runs", "high", "Inspect workflow and job logs before changing code."),
+        )))
+
     findings.sort(key=lambda item: (-SEVERITIES[item["severity"]], item["code"]))
     return {
         "schema_version": 1,
