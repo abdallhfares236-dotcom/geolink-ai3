@@ -91,3 +91,139 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
         assert "queue_telemetry_error" not in snapshot
     finally:
         engine.dispose()
+
+
+
+def test_postgres_snapshot_includes_durable_worker_presence_counts():
+    from scripts.diagnose_institution import _collect_postgres_queue_snapshot
+
+    class Result:
+        def __init__(self, value=None, row=None):
+            self.value = value
+            self.row = row
+        def scalar_one(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one(self):
+            return self.row
+
+    class Connection:
+        def __init__(self):
+            self.statements = []
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return self
+        def execute(self, statement):
+            sql = str(statement)
+            self.statements.append(sql)
+            if "SET TRANSACTION READ ONLY" in sql or "SET LOCAL statement_timeout" in sql:
+                return Result()
+            if "FROM geolink_jobs" in sql:
+                return Result(row={
+                    "failed_queue_tasks": 1, "queued_tasks": 2,
+                    "running_tasks": 1, "expired_leases": 0,
+                    "queue_jobs_observed": 4,
+                })
+            if "to_regclass" in sql:
+                return Result(value=True)
+            if "FROM geolink_worker_presence" in sql:
+                return Result(row={"online_workers": 0, "expired_worker_presence_leases": 1})
+            raise AssertionError("unexpected SQL")
+    class Engine:
+        def __init__(self):
+            self.connection = Connection()
+        def connect(self):
+            return self.connection
+
+    engine = Engine()
+    snapshot = _collect_postgres_queue_snapshot(engine)
+    assert snapshot["worker_presence_observed"] is True
+    assert snapshot["online_workers"] == 0
+    assert snapshot["expired_worker_presence_leases"] == 1
+    assert any("SET TRANSACTION READ ONLY" in sql for sql in engine.connection.statements)
+    assert not any(any(word in sql.upper() for word in ("INSERT ", "UPDATE ", "DELETE ", "CREATE ", "ALTER "))
+                   for sql in engine.connection.statements)
+
+
+def test_postgres_snapshot_marks_missing_worker_presence_as_unobserved():
+    from scripts.diagnose_institution import _collect_postgres_queue_snapshot
+
+    class Result:
+        def __init__(self, value=None, row=None):
+            self.value = value
+            self.row = row
+        def scalar_one(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one(self):
+            return self.row
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return self
+        def execute(self, statement):
+            sql = str(statement)
+            if "SET TRANSACTION READ ONLY" in sql or "SET LOCAL statement_timeout" in sql:
+                return Result()
+            if "FROM geolink_jobs" in sql:
+                return Result(row={
+                    "failed_queue_tasks": 0, "queued_tasks": 0,
+                    "running_tasks": 0, "expired_leases": 0,
+                    "queue_jobs_observed": 0,
+                })
+            if "to_regclass" in sql:
+                return Result(value=False)
+            raise AssertionError("presence table must not be queried when absent")
+    class Engine:
+        def connect(self):
+            return Connection()
+
+    snapshot = _collect_postgres_queue_snapshot(Engine())
+    assert snapshot["worker_presence_observed"] is False
+    assert "online_workers" not in snapshot
+
+
+def test_runtime_diagnostics_escalate_queued_work_without_live_workers():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "queued_tasks": 3,
+        "worker_presence_observed": True,
+        "online_workers": 0,
+        "expired_worker_presence_leases": 0,
+    })
+    finding = next(item for item in findings if item["code"] == "workers.idle")
+    assert finding["severity"] == "high"
+    assert "no worker has a live presence lease" in finding["cause"]
+
+
+def test_runtime_diagnostics_report_expired_worker_presence_lease():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "worker_presence_observed": True,
+        "online_workers": 1,
+        "expired_worker_presence_leases": 2,
+    })
+    finding = next(item for item in findings if item["code"] == "queue.expired_leases")
+    assert finding["severity"] == "high"
+    assert "worker-presence lease" in finding["cause"]
