@@ -834,6 +834,28 @@ def test_postgres_provider_approval_backend_requires_openrouter_credential(monke
         worker_service.build_default_service()
 
 
+def test_default_worker_service_registers_specialists_with_isolated_task_routes(tmp_path, monkeypatch):
+    from worker_service import build_default_service
+
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "specialists.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "specialists-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", raising=False)
+    monkeypatch.delenv("GEOLINK_ALLOW_PAID_CALLS", raising=False)
+    monkeypatch.delenv("GEOLINK_ALLOW_FREE_CALLS", raising=False)
+    service = build_default_service()
+    try:
+        registry = service.dispatcher.registry
+        assert registry.for_task_type("ai.task.research").definition.worker_id == "research_worker"
+        assert registry.for_task_type("ai.task.coding").definition.worker_id == "coding_worker"
+        assert registry.for_task_type("ai.task.security").definition.worker_id == "security_worker"
+        assert registry.for_task_type("ai.task.operations").definition.worker_id == "operations_worker"
+        assert registry.for_task_type("ai.task").definition.worker_id == "geolink-model-worker"
+    finally:
+        service.close()
+
+
 def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypatch, tmp_path):
     database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
     if not database_url:
