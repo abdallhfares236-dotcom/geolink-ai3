@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS geolink_workforce_lifecycle_events (
     previous_hash VARCHAR(64) NOT NULL,
     event_hash VARCHAR(64) NOT NULL,
     details_json TEXT NOT NULL,
-    created_at TIMESTAMP NOT NULL,
+    created_at TEXT NOT NULL,
     UNIQUE(proposal_id, sequence)
 );
 CREATE INDEX IF NOT EXISTS idx_geolink_workforce_lifecycle_events_proposal
