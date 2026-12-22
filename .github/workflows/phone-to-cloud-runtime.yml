@@ -1,6 +1,11 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
+  # A push event is used only as a lightweight, explicit no-op on feature branches;
+  # the bounded PostgreSQL smoke executes on main pushes and manual dispatches.
+  push:
+    branches:
+      - "**"
   workflow_dispatch:
     inputs:
       goal_id:
@@ -35,7 +40,7 @@ jobs:
   bounded-cloud-goal:
     # This workflow is operator-dispatched. Ignore synthetic/unexpected push events
     # rather than producing failed zero-job runs; manual goal launches remain active.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
