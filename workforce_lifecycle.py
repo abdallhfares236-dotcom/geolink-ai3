@@ -48,6 +48,8 @@ class WorkforceLifecycleStore:
         engine: Engine,
         approval_verifier: ApprovalVerifier | None = None,
         staging_evidence_verifier: Callable[[dict[str, Any]], bool] | None = None,
+        *,
+        initialize_schema: bool = False,
     ) -> None:
         if not isinstance(engine, Engine):
             raise TypeError("engine must be a SQLAlchemy Engine")
@@ -55,9 +57,16 @@ class WorkforceLifecycleStore:
             raise TypeError("approval_verifier must be callable")
         if staging_evidence_verifier is not None and not callable(staging_evidence_verifier):
             raise TypeError("staging_evidence_verifier must be callable")
+        if not isinstance(initialize_schema, bool):
+            raise TypeError("initialize_schema must be boolean")
         self.engine = engine
         self.approval_verifier = approval_verifier
         self.staging_evidence_verifier = staging_evidence_verifier
+        if initialize_schema:
+            self.create_schema()
+
+    def create_schema(self) -> None:
+        """Explicitly create the test schema; production uses the reviewed SQL migration."""
         with self.engine.begin() as conn:
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_workforce_lifecycle_heads (
@@ -80,7 +89,7 @@ class WorkforceLifecycleStore:
                     previous_hash VARCHAR(64) NOT NULL,
                     event_hash VARCHAR(64) NOT NULL,
                     details_json TEXT NOT NULL,
-                    created_at TIMESTAMP NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL,
                     UNIQUE(proposal_id, sequence)
                 )
             """))
