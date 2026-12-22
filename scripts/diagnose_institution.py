@@ -56,10 +56,14 @@ def collect_snapshot(
     api_base = os.getenv("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     if repository and token:
         parsed_api = urlsplit(api_base)
+        try:
+            api_port = parsed_api.port
+        except ValueError:
+            api_port = -1
         safe_api = (
             parsed_api.scheme == "https"
             and parsed_api.hostname == "api.github.com"
-            and parsed_api.port in (None, 443)
+            and api_port in (None, 443)
             and not parsed_api.username and not parsed_api.password
             and not parsed_api.query and not parsed_api.fragment
         )
