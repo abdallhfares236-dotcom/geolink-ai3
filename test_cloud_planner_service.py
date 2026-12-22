@@ -618,6 +618,8 @@ def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(mon
     from agent_capability_framework import SkillRegistry
 
     class FakeQueue:
+        def enqueue(self, task_type, payload, *, idempotency_key, max_attempts=3):
+            return {"created": True, "job": {"task_type": task_type, "payload": payload}}
         def close(self):
             pass
 
