@@ -153,7 +153,7 @@ def main() -> int:
                     handle.write(f"- **{finding['severity']} / {finding['code']}** — {finding['cause']}\n")
                     handle.write(f"  - Action: {finding['action']}\n")
                 handle.write("\n")
-        return 0
+        return 1 if "queue_telemetry_error" in snapshot else 0
     finally:
         engine.dispose()
 
