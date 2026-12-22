@@ -171,7 +171,7 @@ def dispatch_cycle_work_items(
     if not isinstance(cycle, dict):
         raise TypeError("cycle must be an object")
     work_items = cycle.get("work_items", [])
-    if not isinstance(work_items, list):
+    if not isinstance(work_items, (list, tuple)):
         raise ValueError("cycle work_items must be a list")
     if not work_items:
         return {"status": "no_work_items", "submitted": False}
