@@ -224,6 +224,7 @@ def dispatch_cycle_work_items(
         return {
             "status": result.get("status", "accepted"),
             "goal_id": goal_id,
+            "source_cycle_id": cycle_id,
             "step_count": len(steps),
             "submitted": True,
             "execution_mode": "durable_queue_only",
