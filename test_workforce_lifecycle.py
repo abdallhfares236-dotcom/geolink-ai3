@@ -1,5 +1,9 @@
+import os
+from pathlib import Path
+from uuid import uuid4
+
 import pytest
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 from executive_management_store import ExecutiveManagementStore
 from workforce_lifecycle import WorkforceLifecycleError, WorkforceLifecycleStore
@@ -303,3 +307,64 @@ def test_lifecycle_constructor_does_not_create_audit_schema_implicitly():
         assert not inspector.has_table("geolink_workforce_lifecycle_events")
     finally:
         value.dispose()
+
+
+@pytest.mark.skipif(
+    not os.getenv("GEOLINK_TEST_POSTGRES_URL"),
+    reason="PostgreSQL integration URL is not configured",
+)
+def test_explicit_postgres_migration_supports_executive_and_lifecycle_stores():
+    database_url = os.environ["GEOLINK_TEST_POSTGRES_URL"]
+    engine = create_engine(database_url, future=True)
+    suffix = uuid4().hex[:12]
+    proposal_id = "ci-workforce-" + suffix
+    cycle_id = "ci-cycle-" + suffix
+    try:
+        migration = Path("migrations/20261223_executive_management.sql").read_text(
+            encoding="utf-8"
+        )
+        statements = [
+            item.strip() for item in migration.split(";")
+            if item.strip() and item.strip().upper() not in {"BEGIN", "COMMIT"}
+        ]
+        with engine.begin() as connection:
+            for statement in statements:
+                connection.exec_driver_sql(statement)
+
+        executive = ExecutiveManagementStore(engine)
+        executive.record_cycle(cycle_id, {"directive": "migration integration"})
+        executive.record_workforce_proposal(proposal_id, {
+            "proposal_id": proposal_id,
+            "status": "proposed",
+            "requires_human_approval": True,
+            "activation_performed": False,
+        })
+        lifecycle = WorkforceLifecycleStore(engine, trusted_verifier)
+        result = lifecycle.record_decision(
+            proposal_id=proposal_id,
+            event_id="event-" + suffix,
+            action="request_changes",
+            approval_receipt={"signature": "valid-test-signature"},
+            details={"reason": "CI migration integration"},
+        )
+        assert result["resulting_status"] == "changes_requested"
+        assert result["sequence"] == 1
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM geolink_workforce_lifecycle_events WHERE proposal_id=:id"),
+                {"id": proposal_id},
+            )
+            connection.execute(
+                text("DELETE FROM geolink_workforce_lifecycle_heads WHERE proposal_id=:id"),
+                {"id": proposal_id},
+            )
+            connection.execute(
+                text("DELETE FROM geolink_workforce_proposals WHERE proposal_id=:id"),
+                {"id": proposal_id},
+            )
+            connection.execute(
+                text("DELETE FROM geolink_executive_cycles WHERE cycle_id=:id"),
+                {"id": cycle_id},
+            )
+        engine.dispose()
