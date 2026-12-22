@@ -280,10 +280,22 @@ def main() -> int:
             cycle_id = f"github-actions-{os.getenv('GITHUB_RUN_ID', 'manual')}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}"
         store = ExecutiveManagementStore(engine)
         result = supervise_snapshot(snapshot, cycle_id=cycle_id, store=store)
-        if os.getenv("GEOLINK_ENABLE_EXECUTIVE_DISPATCH", "").strip().lower() in {"1", "true", "yes"}:
+        dispatch_enabled = os.getenv(
+            "GEOLINK_ENABLE_EXECUTIVE_DISPATCH", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        planner_enabled = os.getenv(
+            "GEOLINK_ENABLE_CLOUD_PLANNER", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        if dispatch_enabled and planner_enabled:
             result["dispatch"] = dispatch_cycle_work_items(
                 cycle_id, result["cycle"], database_url=database_url,
             )
+        elif dispatch_enabled:
+            result["dispatch"] = {
+                "status": "blocked",
+                "reason": "GEOLINK_ENABLE_CLOUD_PLANNER must be true before executive dispatch",
+                "submitted": False,
+            }
         else:
             result["dispatch"] = {
                 "status": "disabled",
