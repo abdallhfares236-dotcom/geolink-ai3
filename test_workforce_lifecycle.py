@@ -8,7 +8,8 @@ from workforce_lifecycle import WorkforceLifecycleError, WorkforceLifecycleStore
 @pytest.fixture
 def engine():
     value = create_engine("sqlite+pysqlite:///:memory:", future=True)
-    ExecutiveManagementStore(value)
+    ExecutiveManagementStore(value, initialize_schema=True)
+    WorkforceLifecycleStore(value, initialize_schema=True)
     yield value
     value.dispose()
 
