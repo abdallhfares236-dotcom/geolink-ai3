@@ -12,7 +12,7 @@ import os
 import re
 import signal
 import socket
-from typing import Any
+from typing import Any, Mapping
 
 from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
 from ai_task_protocol import TaskRequest
