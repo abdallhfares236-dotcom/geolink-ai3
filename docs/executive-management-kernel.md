@@ -51,3 +51,8 @@ Storage growth means approved schema/object-store capacity planning, retention, 
 ## Runtime reality
 
 The kernel is a deterministic coordination and policy layer. The PostgreSQL cloud planner now writes an executive-cycle record during durable goal intake, before acknowledging the queue lease. ExecutiveManagementStore uses the same PostgreSQL engine as the task queue, is idempotent by goal/cycle ID, and rejects reuse of an ID with different content. Workforce proposals have a separate durable record API; proposal generation and activation remain distinct. A durable scheduler and PostgreSQL-backed runtime must invoke it for recurring cycles and persist cycle/decision records. A GitHub Actions schedule is periodic bounded execution, not a continuously running daemon. A successful plan submission does not prove a worker executed it; verify persisted task, worker, and result records independently.
+
+
+## Controlled dispatch
+
+`GEOLINK_ENABLE_EXECUTIVE_DISPATCH` is a separate opt-in, disabled by default. When enabled, the supervisor submits its bounded work items as an idempotent goal to the existing PostgreSQL continuous planner, routing each step through the trusted specialist registry. This stage only enqueues durable tasks: it does not make model calls, start worker processes, approve provider access, or authorize spending. Actual execution still depends on a separately running worker service and its task-scoped provider/budget approvals.
