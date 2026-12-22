@@ -39,8 +39,10 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
         assert sql.lstrip().upper().startswith("SELECT")
         assert not any(word in sql.upper() for word in ("UPDATE ", "INSERT ", "DELETE ", "DROP "))
         if "failed_tasks" in sql:
+            assert "lease_until IS NULL" in sql
             return {"ok": True, "rows": [{"failed_tasks": 2, "expired_leases": 1}]}
         if "expired_approvals" in sql:
+            assert "status='expired'" in sql
             return {"ok": True, "rows": [{"expired_approvals": 3}]}
         if "exhausted_budgets" in sql:
             return {"ok": True, "rows": [{"exhausted_budgets": 4}]}
