@@ -634,6 +634,9 @@ def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(mon
         "postgresql+psycopg://user:pass@localhost/geolink"
     )
     try:
+        generic = engine.manager.workers.get(cloud_planner_service.PLANNER_WORKER_ID)
+        assert generic is not None
+        assert generic.definition.task_types == ("ai.task.approved.openrouter",)
         for skill in SkillRegistry().list_skills():
             worker = engine.manager.workers.get(skill["worker_id"])
             assert worker is not None
@@ -645,3 +648,11 @@ def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(mon
     finally:
         engine.close()
         queue.close()
+
+
+def test_generic_planner_tasks_use_approved_namespace_when_enabled(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal("goal_generic_approved", "Run a general task", ["Run a general task"])
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].task_type == "ai.task.approved.openrouter"
+    assert plan[0].payload["task_request"]["task_type"] == "ai.task.approved.openrouter"
