@@ -162,3 +162,18 @@ def test_diagnose_runtime_escalates_queued_work_when_no_worker_is_online():
     finding = next(item for item in findings if item["code"] == "workers.idle")
     assert finding["severity"] == "high"
     assert "no worker has a live presence lease" in finding["cause"]
+
+
+def test_diagnose_runtime_escalates_explicitly_unobserved_worker_presence():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "worker_presence_observed": False,
+    })
+    assert any(item["code"] == "workers.telemetry_unavailable" for item in findings)
+    assert any(item["code"] == "runtime.telemetry_gaps" for item in findings)
