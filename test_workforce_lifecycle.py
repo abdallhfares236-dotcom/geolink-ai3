@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 
 from executive_management_store import ExecutiveManagementStore
 from workforce_lifecycle import WorkforceLifecycleError, WorkforceLifecycleStore
@@ -292,3 +292,14 @@ def test_hash_chain_verification_never_accepts_a_truncated_prefix(engine):
     assert result["complete"] is False
     assert result["reason"] == "verification_limit_exceeded"
     assert result["total_events"] == 501
+
+
+def test_lifecycle_constructor_does_not_create_audit_schema_implicitly():
+    value = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        WorkforceLifecycleStore(value)
+        inspector = inspect(value)
+        assert not inspector.has_table("geolink_workforce_lifecycle_heads")
+        assert not inspector.has_table("geolink_workforce_lifecycle_events")
+    finally:
+        value.dispose()
