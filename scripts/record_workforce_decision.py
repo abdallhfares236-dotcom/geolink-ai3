@@ -56,6 +56,7 @@ def record_dispatch_decision(
         proposal = proposal_record["proposal"]
         if (
             not isinstance(proposal, dict)
+            or proposal.get("proposal_id") != proposal_id
             or proposal.get("requires_human_approval") is not True
             or proposal.get("activation_performed") is not False
         ):
