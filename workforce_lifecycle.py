@@ -89,7 +89,7 @@ class WorkforceLifecycleStore:
                     previous_hash VARCHAR(64) NOT NULL,
                     event_hash VARCHAR(64) NOT NULL,
                     details_json TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL,
+                    created_at TIMESTAMP NOT NULL,
                     UNIQUE(proposal_id, sequence)
                 )
             """))
