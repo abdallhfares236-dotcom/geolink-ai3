@@ -153,11 +153,6 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "workers.idle", "severity": "high",
                          "cause": "Durable tasks are queued but no worker has a live presence lease.",
                          "action": "Check worker deployment, database connectivity, presence migration, and approved task routing before replaying work."})
-    elif (isinstance(observed_workers, int) and observed_workers > 0
-            and isinstance(online_workers, int) and online_workers == 0):
-        findings.append({"code": "workers.offline", "severity": "high",
-                         "cause": "Worker instances are registered but none has a live presence lease.",
-                         "action": "Check worker deployment, database connectivity, and lease renewal before queueing more tasks."})
     failed_tasks = snapshot.get("failed_queue_tasks", 0)
     if isinstance(failed_tasks, int) and failed_tasks > 0:
         findings.append({"code": "queue.failed_tasks", "severity": "high",
