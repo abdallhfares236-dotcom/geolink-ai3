@@ -36,7 +36,7 @@ def main() -> int:
     output = os.getenv("GITHUB_OUTPUT", "").strip()
     if output:
         with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"has_work={'true' if ready else 'false'}\\n")
+            handle.write(f"has_work={'true' if ready else 'false'}\n")
     print("Approved OpenRouter work is ready." if ready else "No approved OpenRouter work; skipping the worker session.")
     return 0
 
