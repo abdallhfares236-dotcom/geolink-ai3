@@ -3,7 +3,7 @@ from pathlib import Path
 
 def test_scheduled_free_model_worker_is_explicitly_opt_in_and_fail_closed():
     workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
-    assert 'cron: "*/15 * * * *"' in workflow
+    assert 'cron: "2-59/5 * * * *"' in workflow
     assert "if: github.ref == 'refs/heads/main'" in workflow
     assert 'vars.GEOLINK_ENABLE_FREE_MODEL_WORKER' in workflow
     assert 'secrets.GEOLINK_DATABASE_URL' in workflow
@@ -22,3 +22,11 @@ def test_scheduled_free_model_worker_uses_bounded_sessions():
     assert '--max-runtime-seconds "$MAX_RUNTIME_SECONDS"' in workflow
     assert 'default: "5"' in workflow
     assert 'default: "300"' in workflow
+
+def test_scheduled_worker_skips_idle_sessions_before_full_runtime_install():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert "python -m scripts.check_approved_queue_work" in workflow
+    assert "steps.queue.outputs.has_work == 'true'" in workflow
+    assert workflow.index("Skip idle sessions when no approved task is ready") < workflow.index("Install runtime dependencies")
+    assert "github.event_name == 'schedule' && '1' || inputs.max_tasks || '5'" in workflow
+    assert "github.event_name == 'schedule' && '120' || inputs.max_runtime_seconds || '300'" in workflow
