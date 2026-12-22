@@ -29,8 +29,12 @@ class _RejectExternalRedirects(HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urlparse(newurl)
+        try:
+            port = parsed.port
+        except ValueError:
+            return None
         if (parsed.scheme != "https" or parsed.hostname not in self._ALLOWED_HOSTS
-                or parsed.username or parsed.password or parsed.port not in (None, 443)):
+                or parsed.username or parsed.password or port not in (None, 443)):
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -54,8 +58,12 @@ class _DuckDuckGoParser(HTMLParser):
                     return
                 href = redirect_targets[0]
             target = urlparse(href)
+            try:
+                target_port = target.port
+            except ValueError:
+                return
             if (target.scheme == "https" and target.hostname and not target.username
-                    and not target.password and target.port in (None, 443)):
+                    and not target.password and target_port in (None, 443)):
                 self.items.append({"url": href, "title": "", "snippet": ""})
                 self._capture = "title"
         elif tag in {"div", "a"} and "result__snippet" in classes and self.items:
