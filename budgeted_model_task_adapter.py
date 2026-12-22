@@ -20,9 +20,17 @@ from model_task_adapter import (
 )
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderPolicyError, ProviderRegistry
+from task_queue import LeaseError
 
 QuoteResolver = Callable[[Any, str], Mapping[str, Any]]
 SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
+
+
+def _ensure_worker_lease(context: Any) -> None:
+    """Stop before paid side effects when the dispatcher has detected lease loss."""
+    ensure_lease = getattr(context, "ensure_lease", None)
+    if callable(ensure_lease):
+        ensure_lease()
 
 
 def create_budgeted_model_task_handler(
@@ -115,6 +123,8 @@ def create_budgeted_model_task_handler(
             # The legacy float field is not a trusted quote or currency amount.
             raise ModelTaskExecutionError("budget.use_trusted_quote_policy")
 
+        # The worker lease is a prerequisite for beginning any billable operation.
+        _ensure_worker_lease(context)
         try:
             quote = quote_resolver(effective_request, selected.provider_id)
         except Exception:
@@ -145,6 +155,22 @@ def create_budgeted_model_task_handler(
         except Exception:
             # No provider request has been sent yet; fail closed before execution.
             raise ModelTaskExecutionError("budget.reservation_denied") from None
+
+        # Recheck after reservation and immediately before handing control to the
+        # provider adapter. If the lease was lost, no provider request was sent, so
+        # release the reservation instead of leaving phantom reserved budget.
+        try:
+            _ensure_worker_lease(context)
+        except LeaseError:
+            try:
+                ledger.release(
+                    reservation_id, reason_code="worker_lease_lost_before_provider_call"
+                )
+            except Exception:
+                raise ModelTaskExecutionError(
+                    "budget.reservation_release_pending", retryable=False
+                ) from None
+            raise
 
         # Once the request is sent, any unexpected exception is ambiguous: keep the
         # reservation and make the queue outcome non-retryable to avoid duplicate billing.
