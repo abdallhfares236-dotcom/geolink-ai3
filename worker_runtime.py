@@ -6,12 +6,19 @@ never imports, evaluates, or executes code stored in a task payload or generated
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import math
 import re
 import threading
 from typing import Any, Callable, Protocol
 
 from task_queue import LeaseError
+
+
+class WorkerResultValidationError(ValueError):
+    """A worker returned a result that cannot be safely persisted as a JSON object."""
+
+    retryable = False
 
 
 class WorkerTaskQueue(Protocol):
@@ -236,6 +243,16 @@ class WorkerDispatcher:
         try:
             try:
                 result = registered.handler(job["payload"], context)
+                if not isinstance(result, dict):
+                    raise WorkerResultValidationError(
+                        "worker result must be a JSON object"
+                    )
+                try:
+                    json.dumps(result, ensure_ascii=False, allow_nan=False)
+                except (TypeError, ValueError):
+                    raise WorkerResultValidationError(
+                        "worker result must contain only finite JSON-compatible values"
+                    ) from None
             except Exception as exc:
                 if lease_lost.is_set():
                     return {
