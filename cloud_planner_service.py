@@ -447,9 +447,12 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
 
 
 def process_goal_intake_or_raise(queue: Any, engine: ContinuousPlanningEngine, *,
-                                builder=build_goal_steps, limit: int = 1) -> dict[str, int]:
+                                builder=build_goal_steps, limit: int = 1,
+                                executive_store: Any | None = None) -> dict[str, int]:
     """Surface failed intake leases to the planner health result and process exit code."""
-    result = process_goal_requests(queue, engine, builder=builder, limit=limit)
+    result = process_goal_requests(
+        queue, engine, builder=builder, limit=limit, executive_store=executive_store,
+    )
     if result.get("failed", 0):
         raise RuntimeError(f"{result['failed']} durable goal request(s) failed intake")
     return result
