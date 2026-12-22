@@ -7,6 +7,7 @@ for a worker running on the same host as its loopback Ollama service.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import socket
@@ -93,6 +94,7 @@ class WorkerService:
                 raise ValueError("presence_identity is missing required worker metadata")
             if (isinstance(presence_interval_seconds, bool)
                     or not isinstance(presence_interval_seconds, (int, float))
+                    or not math.isfinite(float(presence_interval_seconds))
                     or presence_interval_seconds <= 0):
                 raise ValueError("presence_interval_seconds must be positive")
             if (isinstance(presence_lease_seconds, bool)
@@ -154,7 +156,7 @@ class WorkerService:
             return
         self._presence_stop_event.set()
         if self._presence_thread is not None:
-            self._presence_thread.join(timeout=max(1.0, self._presence_interval_seconds))
+            self._presence_thread.join()
         try:
             self._presence_store.mark_offline(self._presence_instance_id)
         except Exception as exc:
