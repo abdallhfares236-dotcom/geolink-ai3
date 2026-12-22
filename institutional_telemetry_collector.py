@@ -153,8 +153,25 @@ def collect_snapshot(
         budgets["over_budget_tasks"] = None
     budgets["unknown_cost_tasks"] = None
 
-    # No durable worker-presence or GitHub Actions telemetry adapter exists yet.
-    # Explicitly report these as unobserved instead of manufacturing zero counts.
+    presence_columns = _columns(schema, "geolink_worker_presence")
+    workers: dict[str, Any] = {
+        "observed": {"status", "lease_expires_at", "instance_id"}.issubset(presence_columns)
+    }
+    if workers["observed"]:
+        workers.update(_query_count(
+            connection_id,
+            """SELECT COUNT(*) FILTER (
+                WHERE status='online'
+                  AND lease_expires_at <= EXTRACT(EPOCH FROM clock_timestamp())
+            ) AS expired_presence_leases
+            FROM geolink_worker_presence""",
+            query_fn,
+            ("expired_presence_leases",),
+        ))
+    # Fencing-rejection events are not persisted by the worker runtime yet.
+    workers["fencing_rejections"] = None
+
+    # GitHub Actions workflow telemetry still has no authenticated read-only adapter.
     return {
         "schema_version": 1,
         "source": {
@@ -164,7 +181,7 @@ def collect_snapshot(
             "credentials_included": False,
         },
         "queue": queue,
-        "workers": {"observed": False},
+        "workers": workers,
         "approvals": approvals,
         "budgets": budgets,
         "workflows": {"observed": False},
