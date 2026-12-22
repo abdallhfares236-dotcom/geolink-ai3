@@ -578,3 +578,36 @@ def test_specialist_task_type_resolver_fails_closed_for_unknown_approval_backend
             "ai.task.research",
             environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "custom"},
         )
+
+def test_specialist_task_type_uses_plain_namespace_without_postgres_approval_backend():
+    from cloud_planner_service import resolve_specialist_task_type
+
+    assert resolve_specialist_task_type(
+        "ai.task.model_intelligence", environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "none"}
+    ) == "ai.task.model_intelligence"
+
+
+def test_specialist_task_type_matches_openrouter_task_scoped_approval_namespace():
+    from cloud_planner_service import resolve_specialist_task_type
+
+    assert resolve_specialist_task_type(
+        "ai.task.model_intelligence",
+        environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+    ) == "ai.task.approved.openrouter.model_intelligence"
+
+
+def test_specialist_task_type_fails_closed_for_unknown_approval_backend():
+    from cloud_planner_service import resolve_specialist_task_type
+
+    with pytest.raises(ValueError, match="must be none or postgresql"):
+        resolve_specialist_task_type(
+            "ai.task.research", environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "sqlite"}
+        )
+
+
+@pytest.mark.parametrize("task_type", ["", "model_intelligence", "AI.TASK.research", "ai.task."])
+def test_specialist_task_type_rejects_invalid_task_namespace(task_type):
+    from cloud_planner_service import resolve_specialist_task_type
+
+    with pytest.raises(ValueError, match="ai.task namespace"):
+        resolve_specialist_task_type(task_type, environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "none"})
