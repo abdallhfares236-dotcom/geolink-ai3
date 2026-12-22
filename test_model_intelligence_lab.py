@@ -92,3 +92,19 @@ def test_commercial_artifact_requires_explicit_license_status_for_reproduction()
         "limitations": ["license scope must be reviewed"],
     })
     assert study["reproduction_authorized"] is False
+
+
+
+def test_reproduction_evidence_never_grants_execution_without_trusted_review():
+    decision = evaluate_reproduction_plan({
+        "artifact_license_verified": True, "data_rights_verified": True,
+        "security_reviewed": True, "benchmark_defined": True,
+        "baseline_recorded": True, "budget_approved": True,
+        "reproduction_method": "adapter_finetuning",
+    })
+    assert decision["decision"] == "eligible_for_review"
+    assert decision["requires_human_review"] is True
+    assert decision["execution_authorized"] is False
+    assert decision["can_download_weights"] is False
+    assert decision["can_train"] is False
+    assert decision["can_deploy"] is False
