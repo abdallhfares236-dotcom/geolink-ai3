@@ -15,6 +15,10 @@ from sqlalchemy.engine import Engine
 from model_intelligence_lab import validate_model_study
 
 
+class ModelKnowledgeStoreUnavailableError(RuntimeError):
+    retryable = True
+
+
 class ModelKnowledgeStore:
     """Append-only model research records; proposals are never treated as verified truth."""
 
@@ -45,7 +49,7 @@ class ModelKnowledgeStore:
 
     def _require_schema(self) -> None:
         if not self.schema_ready:
-            raise RuntimeError(
+            raise ModelKnowledgeStoreUnavailableError(
                 "model knowledge schema is unavailable; apply "
                 "migrations/20261222_model_knowledge_store.sql before model-intelligence work"
             )
