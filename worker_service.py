@@ -377,7 +377,6 @@ def create_model_worker_handler(
     if gateway is None:
         gateway = OllamaGateway() if provider == "ollama" else ModelGateway()
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
-    usage_ledger = UsageLedger(usage_path)
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
@@ -558,6 +557,7 @@ def build_default_service(
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = create_queue_from_environment(database_path=database_path)
+    usage_ledger = UsageLedger(usage_path)
     if approval_store is not None:
         # Expired/revoked approvals must not leave jobs on the claimable provider route.
         for expired_task_id in approval_store.list_unusable_task_ids(limit=1000):
