@@ -30,6 +30,7 @@ DOMAIN_BY_FINDING = {
     "runtime.telemetry_gaps": "runtime",
     "workers.offline": "runtime",
     "workers.stale": "runtime",
+    "workers.telemetry_unavailable": "runtime",
 }
 
 
