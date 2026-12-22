@@ -607,9 +607,11 @@ def build_default_service(
 
     presence_store = None
     presence_identity = None
-    presence_interval_seconds = float(os.getenv("GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS", "30"))
-    presence_lease_seconds = int(os.getenv("GEOLINK_WORKER_PRESENCE_LEASE_SECONDS", "90"))
+    presence_interval_seconds = 30.0
+    presence_lease_seconds = 90
     if presence_enabled:
+        presence_interval_seconds = float(os.getenv("GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS", "30"))
+        presence_lease_seconds = int(os.getenv("GEOLINK_WORKER_PRESENCE_LEASE_SECONDS", "90"))
         database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
         if not database_url:
             raise ValueError("GEOLINK_DATABASE_URL is required for durable worker presence")
