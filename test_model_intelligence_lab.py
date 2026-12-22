@@ -26,7 +26,7 @@ def test_model_study_requires_sources_license_and_benchmark_protocol():
         "limitations": ["limited context", "domain shift"],
     })
     assert study["claims_verified"] is False
-    assert study["reproduction_authorized"] is True
+    assert study["reproduction_authorized"] is False
     assert study["requires_human_review"] is True
 
 
@@ -56,6 +56,9 @@ def test_reproduction_gate_blocks_unlicensed_or_unreviewed_work():
     assert decision["decision"] == "blocked"
     assert "artifact_license_verified" in decision["blockers"]
     assert decision["can_deploy"] is False
+    assert decision["execution_authorized"] is False
+    assert decision["can_download_weights"] is False
+    assert decision["can_train"] is False
 
 
 def test_reproduction_gate_rejects_private_weight_extraction_even_with_other_gates():
@@ -88,4 +91,4 @@ def test_commercial_artifact_requires_explicit_license_status_for_reproduction()
         "benchmark_protocol": {"dataset": "held-out VQA", "metrics": ["accuracy"]},
         "limitations": ["license scope must be reviewed"],
     })
-    assert study["reproduction_authorized"] is True
+    assert study["reproduction_authorized"] is False
