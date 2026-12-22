@@ -30,3 +30,12 @@ def test_scheduled_worker_skips_idle_sessions_before_full_runtime_install():
     assert workflow.index("Skip idle sessions when no approved task is ready") < workflow.index("Install runtime dependencies")
     assert "github.event_name == 'schedule' && '1' || inputs.max_tasks || '5'" in workflow
     assert "github.event_name == 'schedule' && '120' || inputs.max_runtime_seconds || '300'" in workflow
+
+
+def test_scheduled_free_model_worker_requires_and_reports_durable_presence():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert "Verify durable worker presence schema" in workflow
+    assert "migrations/20261222_worker_presence.sql" in workflow
+    assert 'GEOLINK_WORKER_PRESENCE_ENABLED: "true"' in workflow
+    assert 'GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS: "30"' in workflow
+    assert 'GEOLINK_WORKER_PRESENCE_LEASE_SECONDS: "90"' in workflow
