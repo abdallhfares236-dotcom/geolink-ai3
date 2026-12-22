@@ -27,7 +27,7 @@ class PostgreSQLWorkerPresenceStore:
         normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1).replace(
             "postgresql://", "postgresql+psycopg://", 1
         )
-        self.engine = engine or create_engine(normalized, pool_pre_ping=True, future=True)
+        self.engine = engine or create_engine(normalized, pool_pre_ping=True, future=True, pool_timeout=5, connect_args={"connect_timeout": 5})
         self._owns_engine = engine is None
 
     @staticmethod
@@ -81,6 +81,7 @@ class PostgreSQLWorkerPresenceStore:
             instance_id, worker_id, hostname, role, model_provider, task_types, capabilities
         )
         with self.engine.begin() as connection:
+            connection.execute(text("SET LOCAL statement_timeout = '5s'"))
             row = connection.execute(text("""
                 INSERT INTO geolink_worker_presence
                     (instance_id,worker_id,hostname,role,model_provider,task_types_json,
@@ -121,6 +122,7 @@ class PostgreSQLWorkerPresenceStore:
         if not isinstance(instance_id, str) or not _INSTANCE_ID.fullmatch(instance_id):
             raise ValueError("instance_id must be a UUID string")
         with self.engine.begin() as connection:
+            connection.execute(text("SET LOCAL statement_timeout = '5s'"))
             result = connection.execute(text("""
                 UPDATE geolink_worker_presence
                 SET status='offline',
