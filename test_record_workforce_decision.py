@@ -18,6 +18,8 @@ def test_dispatch_rejects_activation_or_unknown_actions(action):
     "api_key=secret-value",
     "Bearer abcdefghijklmnopqrstuvwxyz123456",
     "password: hunter2",
+    "token=secret-value",
+    "secret=hidden-value",
 ])
 def test_dispatch_rejects_credentials_in_audit_reason(reason):
     with pytest.raises(ValueError, match="credentials"):
