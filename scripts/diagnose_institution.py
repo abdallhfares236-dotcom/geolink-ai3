@@ -41,10 +41,36 @@ def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
                         COUNT(*) AS queue_jobs_observed
                     FROM geolink_jobs
                 """)).mappings().one()
-        return {key: int(row[key]) for key in (
-            "failed_queue_tasks", "queued_tasks", "running_tasks",
-            "expired_leases", "queue_jobs_observed",
-        )}
+                snapshot = {key: int(row[key]) for key in (
+                    "failed_queue_tasks", "queued_tasks", "running_tasks",
+                    "expired_leases", "queue_jobs_observed",
+                )}
+                # Worker presence was added by an explicit migration. Detect it
+                # without attempting DDL and keep missing telemetry explicit.
+                presence_exists = connection.execute(text(
+                    "SELECT to_regclass('public.geolink_worker_presence') IS NOT NULL"
+                )).scalar_one()
+                if presence_exists:
+                    presence = connection.execute(text("""
+                        SELECT
+                            COUNT(*) FILTER (
+                                WHERE status='online'
+                                  AND lease_expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+                            ) AS online_workers,
+                            COUNT(*) FILTER (
+                                WHERE status='online'
+                                  AND lease_expires_at <= EXTRACT(EPOCH FROM clock_timestamp())
+                            ) AS expired_worker_presence_leases
+                        FROM geolink_worker_presence
+                    """)).mappings().one()
+                    snapshot.update({
+                        "worker_presence_observed": True,
+                        "online_workers": int(presence["online_workers"]),
+                        "expired_worker_presence_leases": int(presence["expired_worker_presence_leases"]),
+                    })
+                else:
+                    snapshot["worker_presence_observed"] = False
+        return snapshot
     except Exception as exc:
         return {"queue_telemetry_error": type(exc).__name__}
 
@@ -111,6 +137,8 @@ def collect_snapshot(
             ))
         )
         snapshot["queue_jobs_observed"] = len(jobs)
+        # The in-memory compatibility queue has no durable worker-presence source.
+        snapshot["worker_presence_observed"] = False
     else:
         snapshot.update(_collect_postgres_queue_snapshot(queue))
     return snapshot
