@@ -7,6 +7,7 @@ allowed OpenRouter free model; paid planning inference is never enabled here.
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
 import os
 import re
@@ -352,12 +353,18 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
 def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                           builder=build_goal_steps, limit: int = 10,
                           worker_id: str | None = None, environ: Mapping[str, str] | None = None,
-                          gateway_factory: Any | None = None) -> dict[str, int]:
+                          gateway_factory: Any | None = None,
+                          executive_store: Any | None = None) -> dict[str, int]:
     """Consume durable chat goal requests and persist idempotent multi-step plans."""
     if not callable(getattr(queue, "claim_next", None)) or not callable(getattr(queue, "complete", None)) or not callable(getattr(queue, "fail", None)):
         raise TypeError("goal intake requires a lease-based durable queue")
     if not callable(builder) or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("builder and bounded request limit are required")
+    if executive_store is not None and (
+        not callable(getattr(executive_store, "get_cycle", None))
+        or not callable(getattr(executive_store, "record_cycle", None))
+    ):
+        raise TypeError("executive_store must implement get_cycle and record_cycle")
     owner = worker_id or ("cloud-planner-intake-" + socket.gethostname())
     claimed = created = failed = 0
     for _ in range(limit):
@@ -405,6 +412,21 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                 steps, strategy = select_goal_plan(objective, environ=environ, gateway_factory=gateway_factory)
                 encoded = encode_goal(goal_id, objective, steps, planner_strategy=strategy)
                 result = engine.create_goal(goal_id, encoded, PLANNER_TEAM_ID, builder)
+            if executive_store is not None:
+                from executive_management import ExecutiveManagementKernel
+                cycle_id = "goal-intake-" + goal_id
+                existing_cycle = executive_store.get_cycle(cycle_id)
+                if existing_cycle is not None:
+                    persisted_cycle = existing_cycle.get("cycle")
+                    if (
+                        not isinstance(persisted_cycle, dict)
+                        or persisted_cycle.get("directive") != objective.strip()
+                    ):
+                        raise ValueError("executive cycle ID already belongs to a different directive")
+                else:
+                    cycle = ExecutiveManagementKernel().plan_cycle(objective.strip())
+                    executive_store.record_cycle(cycle_id, asdict(cycle))
+
             queue.complete(job["id"], owner, {
                 "goal_id": goal_id, "status": result.get("status", "accepted"),
                 "plan_revision": result.get("revision"), "step_count": len(result.get("steps", [])),
