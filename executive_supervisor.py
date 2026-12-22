@@ -17,7 +17,7 @@ from typing import Any
 from agent_capability_framework import diagnose_runtime
 from executive_management import CapabilityGap, ExecutiveManagementKernel
 from executive_management_store import ExecutiveManagementStore
-from postgres_task_queue import PostgreSQLTaskQueue
+from sqlalchemy import create_engine
 from scripts.diagnose_institution import collect_snapshot
 
 
@@ -161,18 +161,30 @@ def main() -> int:
     if not database_url:
         print(json.dumps({"status": "skipped", "reason": "database_not_configured"}))
         return 0
-    queue = PostgreSQLTaskQueue(database_url)
+    if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+        print(json.dumps({"status": "error", "reason": "postgresql_required"}))
+        return 1
+    normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1).replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+    # Do not instantiate PostgreSQLTaskQueue here: its constructor performs DDL and
+    # list_jobs may materialize task payloads. Executive observation uses a bounded,
+    # read-only aggregate snapshot through a plain SQLAlchemy engine.
+    engine = create_engine(
+        normalized, pool_pre_ping=True, pool_timeout=5,
+        connect_args={"connect_timeout": 5}, future=True,
+    )
     try:
         snapshot = collect_snapshot(
             repository=os.getenv("GITHUB_REPOSITORY", "").strip(),
             token=os.getenv("ACTIONS_READ_TOKEN", "").strip(),
-            queue=queue,
+            queue=engine,
         )
         snapshot["generated_at"] = int(time.time())
         cycle_id = os.getenv("GEOLINK_SUPERVISION_CYCLE_ID", "").strip()
         if not cycle_id:
             cycle_id = f"github-actions-{os.getenv('GITHUB_RUN_ID', 'manual')}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}"
-        store = ExecutiveManagementStore(queue.engine)
+        store = ExecutiveManagementStore(engine)
         result = supervise_snapshot(snapshot, cycle_id=cycle_id, store=store)
         result["snapshot"] = snapshot
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -186,7 +198,7 @@ def main() -> int:
                 handle.write("- Workforce activation: **not performed**\n")
         return 0
     finally:
-        queue.close()
+        engine.dispose()
 
 
 if __name__ == "__main__":
