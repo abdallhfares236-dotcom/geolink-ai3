@@ -5,32 +5,48 @@ import json
 import os
 import time
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from agent_capability_framework import diagnose_runtime
 from postgres_task_queue import PostgreSQLTaskQueue
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    """Do not forward the read-only GitHub token to a redirected host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def collect_snapshot(*, repository: str, token: str, queue: Any, now: float | None = None) -> dict[str, Any]:
     snapshot: dict[str, Any] = {}
     api_base = os.getenv("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     if repository and token:
-        request = Request(
-            f"{api_base}/repos/{repository}/actions/runs?per_page=30",
-            headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-                     "X-GitHub-Api-Version": "2022-11-28"},
-        )
-        try:
-            with urlopen(request, timeout=12) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
-            snapshot["failed_workflows"] = sum(
-                1 for run in runs if isinstance(run, dict)
-                and run.get("status") == "completed" and run.get("conclusion") == "failure"
+        parsed_api = urlsplit(api_base)
+        if (parsed_api.scheme != "https" or not parsed_api.netloc
+                or parsed_api.username or parsed_api.password or parsed_api.query or parsed_api.fragment):
+            snapshot["workflow_telemetry_error"] = "invalid_api_url"
+        else:
+            request = Request(
+                f"{api_base}/repos/{repository}/actions/runs?per_page=30",
+                headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+                         "X-GitHub-Api-Version": "2022-11-28"},
             )
-            snapshot["workflow_runs_observed"] = len(runs)
-        except Exception as exc:
-            snapshot["workflow_telemetry_error"] = type(exc).__name__
+            try:
+                # A redirect could otherwise carry the read-only bearer token to another host.
+                opener = build_opener(_RejectRedirects())
+                with opener.open(request, timeout=12) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+                snapshot["failed_workflows"] = sum(
+                    1 for run in runs if isinstance(run, dict)
+                    and run.get("status") == "completed" and run.get("conclusion") == "failure"
+                )
+                snapshot["workflow_runs_observed"] = len(runs)
+            except Exception as exc:
+                snapshot["workflow_telemetry_error"] = type(exc).__name__
     jobs = queue.list_jobs(limit=500)
     current = time.time() if now is None else float(now)
     snapshot["failed_queue_tasks"] = sum(1 for job in jobs if job.get("status") == "failed")
