@@ -2,7 +2,7 @@
 
 ## Database migration
 
-The runtime does not create executive or workforce audit tables. Before enabling the supervisor or review workflow, apply `migrations/20261223_executive_management.sql` with a schema-owner role. The application runtime should use a least-privilege role limited to the required SELECT/INSERT operations; the migration is a separate operator action.
+The runtime does not create executive or workforce audit tables. Before enabling the supervisor or review workflow, apply `migrations/20261222_worker_presence.sql` and `migrations/20261223_executive_management.sql` with a schema-owner role. The application runtime should use a least-privilege role limited to the required SELECT/INSERT operations; the migration is a separate operator action.
 
 ## Purpose
 
