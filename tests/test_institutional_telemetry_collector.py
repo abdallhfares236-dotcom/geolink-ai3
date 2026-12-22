@@ -25,6 +25,9 @@ def full_schema():
                 {"name": "limit_minor"}, {"name": "reserved_minor"}, {"name": "spent_minor"}
             ],
             "geolink_budget_reservations": [{"name": "state"}],
+            "geolink_worker_presence": [
+                {"name": "instance_id"}, {"name": "status"}, {"name": "lease_expires_at"}
+            ],
         },
     }
 
@@ -48,6 +51,8 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
             return {"ok": True, "rows": [{"exhausted_budgets": 4}]}
         if "over_budget_tasks" in sql:
             return {"ok": True, "rows": [{"over_budget_tasks": 5}]}
+        if "expired_presence_leases" in sql:
+            return {"ok": True, "rows": [{"expired_presence_leases": 6}]}
         raise AssertionError("unexpected query")
 
     snapshot = collect_snapshot(
@@ -57,7 +62,7 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
         query_fn=query_fn,
     )
 
-    assert len(queries) == 4
+    assert len(queries) == 5
     assert snapshot["queue"] == {
         "observed": True, "failed_tasks": 2, "expired_leases": 1,
         "stale_owner_writes": None,
@@ -70,7 +75,7 @@ def test_collects_aggregate_postgres_metrics_without_identifiers():
         "observed": True, "exhausted_budgets": 4,
         "over_budget_tasks": 5, "unknown_cost_tasks": None,
     }
-    assert snapshot["workers"] == {"observed": False}
+    assert snapshot["workers"] == {"observed": True, "expired_presence_leases": 6, "fencing_rejections": None}
     assert snapshot["workflows"] == {"observed": False}
     assert snapshot["source"]["task_identifiers_included"] is False
     assert snapshot["source"]["credentials_included"] is False
