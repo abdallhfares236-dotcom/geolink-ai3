@@ -1,0 +1,28 @@
+name: GeoLink Planner Intake Lease Regression
+
+on:
+  push:
+    branches:
+      - fix/cloud-planner-intake-lease-renewal-v1
+  pull_request:
+    branches:
+      - fix/cloud-planner-intake-lease-renewal-v1
+
+permissions:
+  contents: read
+
+jobs:
+  planner-intake-lease:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify planner intake lease renewal and fencing
+        run: python -m pytest -q test_cloud_planner_service.py -k goal_request_processor
