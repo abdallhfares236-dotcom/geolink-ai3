@@ -5,6 +5,7 @@ from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from model_task_adapter import ModelTaskExecutionError, create_model_task_handler
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderRegistry
+from task_queue import LeaseError
 
 
 class FakeGateway:
@@ -328,3 +329,41 @@ def test_budget_gate_rejects_unapproved_model_before_quote_or_gateway(tmp_path):
     assert exc.value.error_code == "model.model_not_approved"
     assert quote_calls == []
     assert gateway.calls == []
+
+
+class LostLeaseContext:
+    def __init__(self, *, lose_on_call=1):
+        self.calls = 0
+        self.lose_on_call = lose_on_call
+
+    def ensure_lease(self):
+        self.calls += 1
+        if self.calls >= self.lose_on_call:
+            raise LeaseError("worker lease was lost")
+
+
+def test_lost_worker_lease_blocks_paid_quote_and_provider_call(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    context = LostLeaseContext(lose_on_call=1)
+
+    with pytest.raises(LeaseError):
+        handler(payload(), context=context)
+
+    assert context.calls == 1
+    assert gateway.calls == []
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 0
+
+
+def test_lease_lost_after_reservation_releases_budget_before_provider_call(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    context = LostLeaseContext(lose_on_call=2)
+
+    with pytest.raises(LeaseError):
+        handler(payload(), context=context)
+
+    assert context.calls == 2
+    assert gateway.calls == []
+    project = ledger.summary(scope_type="project", scope_id="project-budget-1")
+    run = ledger.summary(scope_type="run", scope_id="task-budget-1")
+    assert project["reserved_minor"] == 0 and project["spent_minor"] == 0
+    assert run["reserved_minor"] == 0 and run["spent_minor"] == 0
