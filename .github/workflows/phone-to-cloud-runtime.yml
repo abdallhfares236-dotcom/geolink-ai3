@@ -33,6 +33,9 @@ concurrency:
 
 jobs:
   bounded-cloud-goal:
+    # This workflow is operator-dispatched. Ignore synthetic/unexpected push events
+    # rather than producing failed zero-job runs; manual goal launches remain active.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
