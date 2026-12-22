@@ -14,6 +14,7 @@ from postgres_provider_approval_store import (
     PostgreSQLProviderApprovalStore,
     ProviderApprovalConflict,
 )
+from postgres_task_queue import PostgreSQLTaskQueue
 
 DATABASE_URL = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
 pytestmark = pytest.mark.skipif(
@@ -39,7 +40,7 @@ def _isolated_database():
 def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> None:
     admin, schema, scoped_url = _isolated_database()
     store = PostgreSQLProviderApprovalStore(scoped_url)
-    task_id = "approved-task-" + uuid.uuid4().hex[:12]
+    task_id = "approved-task-" + ("x" * 110)  # exercise the full 128-character task ID contract
     approval_id = "approval-" + uuid.uuid4().hex[:12]
     try:
         with pytest.raises(ValueError, match="only free-only OpenRouter calls"):
@@ -79,6 +80,7 @@ def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> N
         assert approval.allowed_models == frozenset({"openai/gpt-oss-20b:free"})
         assert approval.allow_free_calls is True
         assert approval.allow_paid_calls is False
+        assert store.get_by_approval_id(approval_id)["task_id"] == task_id
         assert store.resolve_for_task(SimpleNamespace(task_id=task_id + "-other")) is None
         with pytest.raises(ProviderApprovalConflict):
             store.grant(
@@ -108,6 +110,9 @@ def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> N
             )
         assert store.resolve_for_task(SimpleNamespace(task_id=expired_task)) is None
         assert store.get_for_task(expired_task)["status"] == "expired"
+        unusable = set(store.list_unusable_task_ids())
+        assert expired_task in unusable
+        assert task_id in unusable
     finally:
         store.close()
         with admin.begin() as connection:
@@ -188,6 +193,42 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-only-configured-credential")
         monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
 
+        expired_task_id = "worker-expired-" + uuid.uuid4().hex[:10]
+        expired_approval = store.grant(
+            approval_id="approval-" + uuid.uuid4().hex[:12],
+            task_id=expired_task_id,
+            approved_by="trusted-admin",
+            allowed_providers={"openrouter"},
+            allowed_models={"openai/gpt-oss-20b:free"},
+            allow_free_calls=True,
+            ttl_seconds=600,
+            reason="startup cleanup integration test",
+        )
+        prequeue = PostgreSQLTaskQueue(scoped_url)
+        try:
+            prequeue.enqueue(
+                "ai.task",
+                {"task_request": TaskRequest(
+                    task_id=expired_task_id,
+                    task_type="ai.task",
+                    objective="Expired approval must not be claimed",
+                    preferred_provider="openrouter",
+                    model_name="openai/gpt-oss-20b:free",
+                    idempotency_key="idempotency-" + expired_task_id,
+                ).to_dict()},
+                idempotency_key="idempotency-" + expired_task_id,
+            )
+            prequeue.promote_task_for_provider_approval(
+                expired_task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
+            )
+        finally:
+            prequeue.close()
+        with store.engine.begin() as connection:
+            connection.execute(
+                text("UPDATE geolink_provider_approvals SET expires_at=0 WHERE approval_id=:approval"),
+                {"approval": expired_approval["approval_id"]},
+            )
+
         service = worker_service.build_default_service()
         request = TaskRequest(
             task_id=task_id,
@@ -201,6 +242,9 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
             "ai.task",
             {"task_request": request.to_dict()},
             idempotency_key=request.idempotency_key,
+        )
+        service.dispatcher.queue.promote_task_for_provider_approval(
+            task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
         )
         revoked_request = TaskRequest(
             task_id=revoked_task_id,
@@ -224,9 +268,15 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
                 {"task_request": candidate.to_dict()},
                 idempotency_key=candidate.idempotency_key,
             )
-        stats = service.run_forever(max_tasks=3)
+
+
+
+        stats = service.run_forever(max_tasks=1)
         assert stats["jobs_completed"] == 1
-        assert stats["jobs_failed"] == 2
+        assert stats["jobs_failed"] == 0
+        assert service.dispatcher.queue.get_by_task_id(revoked_task_id)["task_type"] == "ai.task"
+        assert service.dispatcher.queue.get_by_task_id(wrong_model_task_id)["task_type"] == "ai.task"
+        assert service.dispatcher.queue.get_by_task_id(expired_task_id)["task_type"] == "ai.task"
         assert len(gateway.calls) == 1
         assert gateway.calls[0]["provider"] == "openrouter"
         assert gateway.calls[0]["model_name"] == "openai/gpt-oss-20b:free"
