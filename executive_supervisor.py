@@ -186,8 +186,13 @@ def dispatch_cycle_work_items(
         PLANNER_TEAM_ID, build_goal_steps, build_runtime, encode_goal,
     )
     factory = runtime_factory or build_runtime
-    goal_id = "geolink-institution-exec-" + sha256(cycle_id.encode("utf-8")).hexdigest()[:16]
     objective = str(cycle.get("directive", "Evidence-backed executive work"))[:2000]
+    dispatch_material = json.dumps(
+        {"directive": objective, "work_items": work_items},
+        ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"),
+    )
+    # Stable across workflow reruns: identical work plans reuse the same planner goal.
+    goal_id = "geolink-institution-exec-" + sha256(dispatch_material.encode("utf-8")).hexdigest()[:16]
     steps = []
     for index, item in enumerate(work_items, start=1):
         if not isinstance(item, dict):
