@@ -8,7 +8,7 @@ from executive_management_store import ExecutiveManagementStore
 def store():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     try:
-        yield ExecutiveManagementStore(engine)
+        yield ExecutiveManagementStore(engine, initialize_schema=True)
     finally:
         engine.dispose()
 
