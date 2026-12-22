@@ -176,7 +176,8 @@ def test_executive_work_items_are_enqueued_through_existing_planner_without_mode
         {
             "directive": "Restore the institution's operational readiness",
             "work_items": ({
-                "objective": "Diagnose stale PostgreSQL worker leases",
+                "specialist": "operations_worker",
+                "objective": "A neutral operational review task",
                 "acceptance_criteria": (
                     "identify the root cause",
                     "add a regression test",
@@ -196,6 +197,7 @@ def test_executive_work_items_are_enqueued_through_existing_planner_without_mode
     goal_id, payload, team_id, builder = planner.calls[0]
     assert goal_id.startswith("geolink-institution-exec-")
     assert payload["steps"][0]["id"] == "work_01"
+    assert payload["steps"][0]["skill_id"] == "operations"
     assert "identify the root cause" in payload["steps"][0]["objective"]
     assert team_id == "cloud_team"
     assert callable(builder)
