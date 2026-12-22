@@ -161,3 +161,23 @@ def test_research_provider_rejects_oversized_response(monkeypatch):
     monkeypatch.setattr("research_worker.build_opener", lambda *_args: Opener())
     with pytest.raises(ResearchUnavailableError, match="response_too_large"):
         DuckDuckGoResearchProvider().search("safe bounded query")
+
+def test_model_intelligence_requires_persistent_store_before_search_or_model_calls():
+    request = TaskRequest(
+        task_id="model-intelligence-no-store", task_type="ai.task.model_intelligence",
+        objective="Study a public model architecture",
+        idempotency_key="model-intelligence-no-store",
+    )
+    called = []
+    class Provider:
+        def search(self, query):
+            called.append("search")
+            return []
+    handler = create_research_task_handler(
+        lambda payload, context: called.append("model"),
+        provider=Provider(),
+        knowledge_store=None,
+    )
+    with pytest.raises(ResearchUnavailableError, match="persistent_knowledge_store"):
+        handler({"task_request": request.to_dict()}, SimpleNamespace())
+    assert called == []
