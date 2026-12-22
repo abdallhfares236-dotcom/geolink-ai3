@@ -368,3 +368,30 @@ def test_explicit_postgres_migration_supports_executive_and_lifecycle_stores():
                 {"id": cycle_id},
             )
         engine.dispose()
+
+
+def test_lifecycle_hash_chain_detects_event_timestamp_tampering(engine):
+    from sqlalchemy import text
+
+    pid = proposal(engine, "staff-timestamp-01")
+    store = WorkforceLifecycleStore(engine, trusted_verifier)
+    store.record_decision(
+        proposal_id=pid,
+        event_id="event-timestamp-01",
+        action="request_changes",
+        approval_receipt={"signature": "valid-test-signature"},
+        details={"reason": "initial review"},
+    )
+    assert store.verify_chain(pid)["valid"] is True
+    with engine.begin() as connection:
+        connection.execute(
+            text("""
+                UPDATE geolink_workforce_lifecycle_events
+                SET created_at='2000-01-01 00:00:00'
+                WHERE proposal_id=:proposal_id
+            """),
+            {"proposal_id": pid},
+        )
+    result = store.verify_chain(pid)
+    assert result["valid"] is False
+    assert result["reason"] == "event_hash_mismatch"
