@@ -89,7 +89,7 @@ class WorkforceLifecycleStore:
                     previous_hash VARCHAR(64) NOT NULL,
                     event_hash VARCHAR(64) NOT NULL,
                     details_json TEXT NOT NULL,
-                    created_at TIMESTAMP NOT NULL,
+                    created_at TEXT NOT NULL,
                     UNIQUE(proposal_id, sequence)
                 )
             """))
@@ -192,7 +192,7 @@ class WorkforceLifecycleStore:
                     )
             sequence = int(head["last_sequence"]) + 1
             resulting_status = _ALLOWED_ACTIONS[action]
-            created_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            created_at = datetime.now(timezone.utc).isoformat()
             body = {
                 "event_id": event_id, "proposal_id": proposal_id, "sequence": sequence,
                 "action": action, "resulting_status": resulting_status,
