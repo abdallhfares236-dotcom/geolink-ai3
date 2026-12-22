@@ -171,7 +171,7 @@ class PostgreSQLProviderApprovalStore:
     def resolve_for_task(self, request: Any) -> TrustedProviderApproval | None:
         """Return only an unexpired approval bound to the request's exact task ID."""
         task_id = getattr(request, "task_id", None)
-        if not isinstance(task_id, str) or not _ID.fullmatch(task_id):
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
             return None
         with self.engine.begin() as connection:
             now = float(connection.execute(
