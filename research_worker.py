@@ -146,6 +146,8 @@ def create_research_task_handler(
             ensure_lease()
         request = validate_task_payload(payload)
         query = request.objective.strip()[:500]
+        if request.task_type == "ai.task.model_intelligence" and knowledge_store is None:
+            raise ResearchUnavailableError("model_intelligence.requires_persistent_knowledge_store")
         sources = search_provider.search(query)
         if not sources:
             raise ResearchUnavailableError("research.search_returned_no_sources")
