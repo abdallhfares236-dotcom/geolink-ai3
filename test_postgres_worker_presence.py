@@ -177,6 +177,8 @@ def test_worker_service_fails_closed_when_initial_presence_heartbeat_fails(tmp_p
 def test_presence_cannot_be_enabled_with_sqlite_queue(monkeypatch):
     monkeypatch.setenv("GEOLINK_WORKER_PRESENCE_ENABLED", "true")
     monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
     with pytest.raises(ValueError, match="PostgreSQL queue"):
         build_default_service()
 
@@ -231,3 +233,21 @@ def test_invalid_presence_tuning_is_ignored_when_presence_is_disabled(monkeypatc
     monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
     service = build_default_service()
     service.close()
+
+
+def test_lost_heartbeat_stops_new_worker_polls_and_marks_offline(tmp_path):
+    class FailingAfterFirstHeartbeat(FakePresenceStore):
+        def heartbeat(self, **kwargs):
+            if self.heartbeats:
+                raise RuntimeError("heartbeat renewal failed")
+            self.heartbeats.append(kwargs)
+
+    store = FailingAfterFirstHeartbeat()
+    service = make_service(tmp_path, store)
+    try:
+        stats = service.run_forever(max_runtime_seconds=2)
+        assert stats["stop_reason"] == "presence_error"
+        assert stats["presence_error_type"] == "RuntimeError"
+        assert store.offline == [store.heartbeats[0]["instance_id"]]
+    finally:
+        service.close()
