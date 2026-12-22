@@ -1,0 +1,31 @@
+{
+  "name": "institutional-postgres-telemetry-collector",
+  "version": "1.0.0",
+  "status": "experimental",
+  "beneficiary_roles": ["operations-auditor", "database-observer", "security-reviewer"],
+  "provenance": {
+    "kind": "repository-implementation",
+    "source": "institutional_telemetry_collector.py",
+    "source_revision_policy": "record the exact evaluated Git commit SHA in the independent evaluation receipt",
+    "external_sources_used": []
+  },
+  "permissions": {
+    "read_repository": true,
+    "read_registered_postgresql_telemetry": true,
+    "registered_connection_ids_only": true,
+    "arbitrary_network_access": false,
+    "write_repository": false,
+    "execute_repairs": false,
+    "read_secrets": false,
+    "paid_calls": false,
+    "production_mutation": false
+  },
+  "exercise": "Collect only aggregate counters through the registered read-only PostgreSQL gateway; prove missing telemetry stays unknown; classify failures without exposing task identifiers or credentials.",
+  "evaluation": {
+    "required_tests": "tests/test_institutional_telemetry_collector.py",
+    "independent_reviewer_required": true,
+    "self_attestation_sufficient": false,
+    "promotion_gate": "verify exact commit, exact-head CI, read-only database role, and query allowlist before trusted status"
+  },
+  "rollback": "Remove this experimental skill and revert its isolated feature commit; no runtime state is changed."
+}
