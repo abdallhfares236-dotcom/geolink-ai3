@@ -134,13 +134,32 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "planning.blocked", "severity": "medium",
                          "cause": "Tasks remain blocked by dependencies or policy.",
                          "action": "Reconcile dependency states and approval expiry, then replan only unfinished steps."})
+    if snapshot.get("workers_telemetry_error"):
+        findings.append({"code": "workers.telemetry_unavailable", "severity": "high",
+                         "cause": "PostgreSQL worker presence telemetry could not be collected.",
+                         "action": "Check the worker presence migration and read-only permissions; do not infer that workers are online."})
+    expired_worker_leases = snapshot.get("expired_worker_leases")
+    if isinstance(expired_worker_leases, int) and expired_worker_leases > 0:
+        findings.append({"code": "workers.stale", "severity": "high",
+                         "cause": "One or more worker process presence leases have expired.",
+                         "action": "Inspect process heartbeat failures and shutdown/restart state before dispatching new work."})
+    observed_workers = snapshot.get("worker_instances_observed")
+    online_workers = snapshot.get("workers_online")
+    if (isinstance(observed_workers, int) and observed_workers > 0
+            and isinstance(online_workers, int) and online_workers == 0):
+        findings.append({"code": "workers.offline", "severity": "high",
+                         "cause": "Worker instances are registered but none has a live presence lease.",
+                         "action": "Check worker deployment, database connectivity, and lease renewal before queueing more tasks."})
     failed_tasks = snapshot.get("failed_queue_tasks", 0)
     if isinstance(failed_tasks, int) and failed_tasks > 0:
         findings.append({"code": "queue.failed_tasks", "severity": "high",
                          "cause": "One or more durable queue tasks are in failed state.",
                          "action": "Inspect each task's sanitized failure reason and attempt history; fix the cause before replaying idempotent work."})
-    missing_metrics = [name for name in ("failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks", "failed_queue_tasks")
-                       if name not in snapshot]
+    missing_metrics = [name for name in (
+        "failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks",
+        "failed_queue_tasks", "worker_instances_observed", "workers_online",
+        "expired_worker_leases",
+    ) if name not in snapshot]
     if missing_metrics or snapshot.get("workflow_telemetry_error"):
         findings.append({"code": "runtime.telemetry_gaps", "severity": "low",
                          "cause": "Some operational signals were unavailable: " + ", ".join(missing_metrics or ["workflow_api"]),
