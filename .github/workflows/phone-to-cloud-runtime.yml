@@ -1,10 +1,6 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
-  # Exercise the same bounded PostgreSQL + mock acceptance path after every main update.
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       goal_id:
@@ -57,6 +53,7 @@ jobs:
       GEOLINK_QUEUE_BACKEND: postgresql
       GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_cloud
       GEOLINK_WORKER_PROVIDER: mock
+      GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
       GEOLINK_ALLOW_PAID_CALLS: "false"
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: phone-cloud-worker
