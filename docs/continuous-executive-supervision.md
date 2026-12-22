@@ -2,6 +2,10 @@
 
 This layer adds a bounded, recurring observe-diagnose-plan-persist cycle to the executive kernel.
 
+## Database prerequisite
+
+Apply `migrations/20261223_executive_management.sql` before enabling the scheduled supervisor. The supervisor itself does not create or alter the executive tables. Keep `GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR` disabled until the migration and read-only telemetry permissions are verified.
+
 ## Execution
 
 - GitHub Actions invokes the supervisor every six hours (and supports manual dispatch).
