@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - ops/phone-cloud-acceptance-workflow-v2
       - recovery/phase-0-1-baseline
       - feature/economic-intelligence-engine
       - feature/institutional-continuity-system

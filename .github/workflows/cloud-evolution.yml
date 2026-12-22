@@ -1,6 +1,9 @@
 name: GeoLink Cloud Evolution
 
 on:
+  push:
+    branches:
+      - ops/phone-cloud-acceptance-workflow-v2
   pull_request:
     branches:
       - main
