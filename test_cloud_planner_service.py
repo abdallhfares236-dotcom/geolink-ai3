@@ -611,3 +611,37 @@ def test_specialist_task_type_rejects_invalid_task_namespace(task_type):
 
     with pytest.raises(ValueError, match="ai.task namespace"):
         resolve_specialist_task_type(task_type, environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "none"})
+
+
+def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(monkeypatch):
+    import cloud_planner_service
+    from agent_capability_framework import SkillRegistry
+
+    class FakeQueue:
+        def close(self):
+            pass
+
+    class FakeEngine:
+        def __init__(self, manager, **kwargs):
+            self.manager = manager
+        def close(self):
+            pass
+
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setattr(cloud_planner_service, "PostgreSQLTaskQueue", lambda _url: FakeQueue())
+    monkeypatch.setattr(cloud_planner_service, "ContinuousPlanningEngine", FakeEngine)
+    queue, engine = cloud_planner_service.build_runtime(
+        "postgresql+psycopg://user:pass@localhost/geolink"
+    )
+    try:
+        for skill in SkillRegistry().list_skills():
+            worker = engine.manager.workers.get(skill["worker_id"])
+            assert worker is not None
+            assert worker.definition.task_types == (
+                resolve_specialist_task_type(skill["task_type"], environ={
+                    "GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql",
+                }),
+            )
+    finally:
+        engine.close()
+        queue.close()
