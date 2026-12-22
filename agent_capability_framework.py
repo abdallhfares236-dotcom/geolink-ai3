@@ -134,7 +134,11 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "planning.blocked", "severity": "medium",
                          "cause": "Tasks remain blocked by dependencies or policy.",
                          "action": "Reconcile dependency states and approval expiry, then replan only unfinished steps."})
-    if snapshot.get("workers_telemetry_error") or snapshot.get("worker_presence_observed") is False:
+    worker_presence_missing = (
+        bool(snapshot.get("workers_telemetry_error"))
+        or snapshot.get("worker_presence_observed") is False
+    )
+    if worker_presence_missing:
         reason = snapshot.get("workers_telemetry_error") or "presence_table_unavailable"
         findings.append({"code": "workers.telemetry_unavailable", "severity": "high",
                          "cause": "PostgreSQL worker presence telemetry is unavailable: " + str(reason)[:120],
@@ -158,14 +162,19 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
                          "cause": "One or more durable queue tasks are in failed state.",
                          "action": "Inspect each task's sanitized failure reason and attempt history; fix the cause before replaying idempotent work."})
     missing_metrics = [name for name in (
-        "failed_workflows", "idle_worker_cycles", "expired_leases", "blocked_tasks",
-        "failed_queue_tasks", "worker_instances_observed", "workers_online",
-        "expired_worker_leases",
+        "failed_workflows", "idle_worker_cycles", "expired_leases",
+        "blocked_tasks", "failed_queue_tasks",
     ) if name not in snapshot]
-    if missing_metrics or snapshot.get("workflow_telemetry_error"):
+    if missing_metrics or snapshot.get("workflow_telemetry_error") or worker_presence_missing:
+        missing_signals = list(missing_metrics)
+        if snapshot.get("workflow_telemetry_error"):
+            missing_signals.append("workflow_api")
+        if worker_presence_missing:
+            missing_signals.append("worker_presence")
         findings.append({"code": "runtime.telemetry_gaps", "severity": "low",
-                         "cause": "Some operational signals were unavailable: " + ", ".join(missing_metrics or ["workflow_api"]),
-                         "action": "Restore read-only telemetry access and add worker heartbeat/idle metrics before declaring the platform healthy."})
+                         "cause": "Some operational signals were unavailable: " + ", ".join(missing_signals),
+                         "missing_signals": missing_signals,
+                         "action": "Restore read-only telemetry access and worker heartbeat/idle metrics before declaring the platform healthy."})
     if not findings:
         findings.append({"code": "runtime.no_observed_incident", "severity": "info",
                          "cause": "No supported incident signal was present in this snapshot.",
