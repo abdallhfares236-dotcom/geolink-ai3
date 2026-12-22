@@ -49,3 +49,14 @@ The separate free-model worker remains disabled unless
 `OPENROUTER_API_KEY` are configured. Do not enable it while the queue contains
 tasks that have not yet received matching approvals. Unapproved tasks remain on the generic queue route and are not claimed by the free worker.
 
+
+## Database schema migration
+
+Existing deployments may have `task_id VARCHAR(120)` from the earlier approval-store schema.
+The store does not widen this column automatically at worker startup or during approval
+administration. Before approving task IDs up to 128 characters, an operator with an
+authorized schema-owner role must apply
+`migrations/20261222_provider_approval_task_id_128.sql` during a controlled maintenance
+window. The approval-admin workflow checks the column width and fails closed with the
+migration path when an existing schema has not been upgraded. A missing table is created
+by the existing store initialization path using the new width.
