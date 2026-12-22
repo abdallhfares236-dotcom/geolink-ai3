@@ -35,9 +35,11 @@ class _DuckDuckGoParser(HTMLParser):
             href = values.get("href") or ""
             parsed = urlparse(href)
             host = (parsed.hostname or "").lower()
-            if host == "duckduckgo.com" or host.endswith(".duckduckgo.com"):
-                target = parse_qs(parsed.query).get("uddg", [""])[0]
-                href = unquote(target)
+            redirect_targets = parse_qs(parsed.query).get("uddg")
+            if redirect_targets is not None:
+                if not (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")):
+                    return
+                href = unquote(redirect_targets[0])
             if urlparse(href).scheme == "https":
                 self.items.append({"url": href, "title": "", "snippet": ""})
                 self._capture = "title"
