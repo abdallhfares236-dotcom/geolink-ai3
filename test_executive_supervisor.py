@@ -43,7 +43,7 @@ def test_diagnostics_become_evidence_backed_gaps_and_route_to_directors():
     ("finding_code", "expected_domain"),
     [
         ("queue.telemetry_unavailable", "runtime"),
-        ("workflow.telemetry_unavailable", "software"),
+        ("workflow.telemetry_unavailable", "runtime"),
     ],
 )
 def test_telemetry_collection_failures_become_executive_capability_gaps(
