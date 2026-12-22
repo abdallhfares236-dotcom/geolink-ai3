@@ -156,6 +156,8 @@ def create_research_task_handler(
         )
         updated_request = dict(payload["task_request"])
         prior_studies: list[dict[str, Any]] = []
+        if callable(ensure_lease):
+            ensure_lease()
         if knowledge_store is not None and request.task_type == "ai.task.model_intelligence":
             list_studies = getattr(knowledge_store, "list_studies", None)
             if callable(list_studies):
@@ -206,6 +208,8 @@ def create_research_task_handler(
                     study_candidate = None
         if knowledge_store is not None and isinstance(study_candidate, dict):
             try:
+                if callable(ensure_lease):
+                    ensure_lease()
                 knowledge_record = knowledge_store.record_study(study_candidate)
             except (TypeError, ValueError):
                 # Model output is a proposal, not trusted metadata; invalid records are not persisted.
