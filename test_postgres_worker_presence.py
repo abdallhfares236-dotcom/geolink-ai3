@@ -188,6 +188,7 @@ def test_postgres_presence_migration_heartbeat_and_offline_transition():
     database_url = os.environ["GEOLINK_TEST_POSTGRES_URL"]
     engine = create_engine(database_url, future=True)
     migration = Path("migrations/20261222_worker_presence.sql").read_text(encoding="utf-8")
+    migration = migration.replace("BEGIN;", "").replace("COMMIT;", "")
     statements = [
         item.strip() for item in migration.split(";")
         if item.strip() and item.strip().upper() not in {"BEGIN", "COMMIT"}
