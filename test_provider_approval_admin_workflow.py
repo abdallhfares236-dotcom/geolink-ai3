@@ -22,3 +22,10 @@ def test_authenticated_github_actor_is_passed_to_the_admin_cli():
     assert "GITHUB_ACTOR: ${{ github.actor }}" in cli_step_env
     assert 'actor = os.getenv("GITHUB_ACTOR", "").strip()' in cli
 
+
+def test_provider_approval_runtime_does_not_expand_schema_implicitly():
+    store = Path("postgres_provider_approval_store.py").read_text(encoding="utf-8")
+    assert "ALTER COLUMN task_id TYPE VARCHAR(128)" not in store
+    workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
+    assert "Verify approval schema migration is applied" in workflow
+    assert "20261222_provider_approval_task_id_128.sql" in workflow
