@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 10
     env:
       GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
+      GEOLINK_ENABLE_EXECUTIVE_DISPATCH: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_DISPATCH }}
       GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
       ACTIONS_READ_TOKEN: ${{ github.token }}
       GITHUB_REPOSITORY: ${{ github.repository }}
