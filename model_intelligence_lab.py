@@ -151,7 +151,9 @@ def validate_model_study(study: dict[str, Any]) -> dict[str, Any]:
         "benchmark_protocol": protocol,
         "limitations": [str(x)[:240] for x in study["limitations"]],
         "claims_verified": False,
-        "reproduction_authorized": study["license_status"] in {"open_permissive", "open_restrictive", "commercial_licensed"},
+        # A license label is only a submitted claim; it is not proof of artifact
+        # identity, license scope, data rights, or permission to reproduce.
+        "reproduction_authorized": False,
         "requires_human_review": True,
     }
 
@@ -177,8 +179,12 @@ def evaluate_reproduction_plan(plan: dict[str, Any]) -> dict[str, Any]:
     return {
         "decision": "eligible_for_review" if allowed else "blocked",
         "blockers": blockers,
-        "can_download_weights": allowed,
-        "can_train": allowed,
+        # This evaluator is a pre-review evidence check, never an execution grant.
+        # Downloading, training, and deployment require a separate trusted approval
+        # workflow that verifies the artifact, license scope, and approved budget.
+        "execution_authorized": False,
+        "can_download_weights": False,
+        "can_train": False,
         "can_deploy": False,
         "requires_human_review": True,
     }
