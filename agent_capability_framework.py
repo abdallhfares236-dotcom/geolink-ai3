@@ -106,6 +106,14 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
     if not isinstance(snapshot, dict):
         raise TypeError("snapshot must be an object")
     findings: list[dict[str, str]] = []
+    if snapshot.get("queue_telemetry_error"):
+        findings.append({"code": "queue.telemetry_unavailable", "severity": "high",
+                         "cause": "The read-only PostgreSQL queue snapshot could not be collected.",
+                         "action": "Check the registered PostgreSQL read-only connection, schema version, and query timeout; do not interpret missing counts as zero."})
+    if snapshot.get("workflow_telemetry_error"):
+        findings.append({"code": "workflow.telemetry_unavailable", "severity": "high",
+                         "cause": "GitHub Actions telemetry could not be collected safely.",
+                         "action": "Check the actions:read token, fixed GitHub API host, and workflow-run endpoint; do not infer that workflows are healthy."})
     failed_runs = snapshot.get("failed_workflows", 0)
     idle_workers = snapshot.get("idle_worker_cycles", 0)
     expired = snapshot.get("expired_leases", 0)
