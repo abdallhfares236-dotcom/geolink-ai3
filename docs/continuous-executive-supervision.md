@@ -27,3 +27,8 @@ The workflow is intentionally disabled until the variable is enabled. It does no
 ## Authority and limitations
 
 The supervisor is a bounded scheduled process, not a permanently resident daemon. It does not automatically activate staff, create credentials, alter provider approvals, spend money, install packages, deploy, merge, or write to `main`. It records proposed work and escalations. Real worker execution still requires a separate approved worker runtime and task-level authorization. Missing telemetry is recorded as a gap, not interpreted as a healthy system.
+
+
+## Controlled dispatch
+
+`GEOLINK_ENABLE_EXECUTIVE_DISPATCH` is a separate opt-in, disabled by default. When enabled, the supervisor submits its bounded work items as an idempotent goal to the existing PostgreSQL continuous planner, routing each step through the trusted specialist registry. This stage only enqueues durable tasks: it does not make model calls, start worker processes, approve provider access, or authorize spending. Actual execution still depends on a separately running worker service and its task-scoped provider/budget approvals.
