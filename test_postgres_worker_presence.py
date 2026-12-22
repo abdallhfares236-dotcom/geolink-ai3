@@ -213,9 +213,20 @@ def test_postgres_presence_migration_heartbeat_and_offline_transition():
                 {"id": instance_id},
             ).one()
             assert row.status == "offline"
+        with engine.begin() as connection:
             connection.execute(
                 text("DELETE FROM geolink_worker_presence WHERE instance_id=:id"),
                 {"id": instance_id},
             )
     finally:
         engine.dispose()
+
+
+def test_invalid_presence_tuning_is_ignored_when_presence_is_disabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEOLINK_WORKER_PRESENCE_ENABLED", "false")
+    monkeypatch.setenv("GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS", "not-a-number")
+    monkeypatch.setenv("GEOLINK_WORKER_PRESENCE_LEASE_SECONDS", "not-an-integer")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
+    service = build_default_service()
+    service.close()
