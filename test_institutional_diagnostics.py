@@ -86,8 +86,29 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
         # The collector itself receives only an Engine and must perform read-only SQL.
         from postgres_task_queue import PostgreSQLTaskQueue
         PostgreSQLTaskQueue(database_url, engine=engine)
+        from sqlalchemy import text
+        with engine.begin() as connection:
+            connection.execute(text("""
+                CREATE TABLE IF NOT EXISTS geolink_worker_presence (
+                    instance_id VARCHAR(36) PRIMARY KEY,
+                    worker_id VARCHAR(120) NOT NULL,
+                    hostname VARCHAR(255) NOT NULL,
+                    role VARCHAR(80) NOT NULL,
+                    model_provider VARCHAR(64) NOT NULL,
+                    task_types_json TEXT NOT NULL,
+                    capabilities_json TEXT NOT NULL,
+                    status VARCHAR(16) NOT NULL CHECK (status IN ('online','offline')),
+                    started_at DOUBLE PRECISION NOT NULL,
+                    last_seen_at DOUBLE PRECISION NOT NULL,
+                    lease_expires_at DOUBLE PRECISION NOT NULL
+                )
+            """))
         snapshot = collect_snapshot(repository="", token="", queue=engine)
         assert isinstance(snapshot.get("queue_jobs_observed"), int)
+        assert isinstance(snapshot.get("worker_instances_observed"), int)
+        assert isinstance(snapshot.get("workers_online"), int)
+        assert isinstance(snapshot.get("expired_worker_leases"), int)
         assert "queue_telemetry_error" not in snapshot
+        assert "workers_telemetry_error" not in snapshot
     finally:
         engine.dispose()
