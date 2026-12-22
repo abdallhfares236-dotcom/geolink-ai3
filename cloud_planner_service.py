@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover - exercised by deterministic deployments
 from planning_service import PlanningService
 from postgres_task_queue import PostgreSQLTaskQueue
 from worker_runtime import WorkerDefinition, WorkerRegistry
+from agent_capability_framework import SkillRegistry, route_specialist
 
 
 PLANNER_WORKER_ID = "cloud_model_worker"
@@ -280,9 +281,12 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                 or step_id in seen_step_ids or not isinstance(objective, str) or not objective.strip()):
             raise ValueError("persisted goal step ID or objective is invalid")
         task_id = f"{goal_id}-step-{index:02d}" if isinstance(item, str) else f"{goal_id}-step-{step_id}"
+        specialist = route_specialist(objective) if str(goal_id).startswith("geolink-institution-") else None
+        selected_task_type = specialist.task_type if specialist is not None else "ai.task"
+        selected_worker_id = specialist.worker_id if specialist is not None else PLANNER_WORKER_ID
         request = TaskRequest(
             task_id=task_id,
-            task_type="ai.task",
+            task_type=selected_task_type,
             objective=objective,
             preferred_provider=None,
             idempotency_key=task_id,
@@ -292,12 +296,13 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                 "step_id": step_id,
                 "step_index": index,
                 "planner_strategy": planner_strategy,
+                "skill_id": specialist.skill_id if specialist is not None else "general",
             },
         )
         result.append(TeamPlanStep(
             step_id=step_id,
-            worker_id=PLANNER_WORKER_ID,
-            task_type="ai.task",
+            worker_id=selected_worker_id,
+            task_type=selected_task_type,
             payload={"task_request": request.to_dict()},
             depends_on=dependencies,
         ))
@@ -403,10 +408,24 @@ def build_runtime(database_url: str | None = None):
         ),
         lambda payload, context: {"scheduled": True},
     )
+    skill_registry = SkillRegistry()
+    team_worker_ids = [PLANNER_WORKER_ID]
+    role_map = {"planner": "planner", "researcher": "researcher", "coder": "coder",
+                "tester": "tester", "reviewer": "reviewer", "architect": "architect",
+                "integrator": "integrator", "diagnostician": "diagnostician"}
+    for skill in skill_registry.list_skills():
+        worker_id = skill["worker_id"]
+        workers.register(
+            WorkerDefinition(worker_id, skill["name"], role_map.get(skill["role"], "general"),
+                             (skill["task_type"],), capabilities=("specialist-skill", skill["skill_id"]),
+                             model_provider="mock"),
+            lambda payload, context: {"scheduled": True, "specialist": context.definition.worker_id},
+        )
+        team_worker_ids.append(worker_id)
     manager = AgentTeamManager(workers, queue)
     manager.register_team(TeamDefinition(
-        PLANNER_TEAM_ID, "GeoLink cloud task team", (PLANNER_WORKER_ID,),
-        "Validated sequential task plans dispatched to the shared PostgreSQL queue.",
+        PLANNER_TEAM_ID, "GeoLink specialist cloud team", tuple(team_worker_ids),
+        "Dependency-aware specialist tasks dispatched to the shared PostgreSQL queue.",
     ))
     owner = "planner-" + socket.gethostname()
     engine = ContinuousPlanningEngine(

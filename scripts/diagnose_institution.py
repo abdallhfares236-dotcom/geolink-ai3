@@ -1,0 +1,162 @@
+"""Collect bounded read-only cloud telemetry and deterministic institutional diagnostics."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from sqlalchemy import create_engine, text
+
+from agent_capability_framework import diagnose_runtime
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    """Never forward the GitHub read-only bearer token to a redirected host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
+    """Read only aggregate queue counts; never instantiate a mutating queue backend."""
+    try:
+        with engine.connect() as connection:
+            with connection.begin():
+                connection.execute(text("SET TRANSACTION READ ONLY"))
+                connection.execute(text("SET LOCAL statement_timeout = '5s'"))
+                row = connection.execute(text("""
+                    SELECT
+                        COUNT(*) FILTER (WHERE status='failed') AS failed_queue_tasks,
+                        COUNT(*) FILTER (WHERE status='queued') AS queued_tasks,
+                        COUNT(*) FILTER (WHERE status='running') AS running_tasks,
+                        COUNT(*) FILTER (
+                            WHERE status='running'
+                              AND (lease_until IS NULL
+                                   OR lease_until <= EXTRACT(EPOCH FROM clock_timestamp()))
+                        ) AS expired_leases,
+                        COUNT(*) AS queue_jobs_observed
+                    FROM geolink_jobs
+                """)).mappings().one()
+        return {key: int(row[key]) for key in (
+            "failed_queue_tasks", "queued_tasks", "running_tasks",
+            "expired_leases", "queue_jobs_observed",
+        )}
+    except Exception as exc:
+        return {"queue_telemetry_error": type(exc).__name__}
+
+
+def collect_snapshot(
+    *, repository: str, token: str, queue: Any, now: float | None = None
+) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {}
+    api_base = os.getenv("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    if repository and token:
+        parsed_api = urlsplit(api_base)
+        try:
+            api_port = parsed_api.port
+        except ValueError:
+            api_port = -1
+        safe_api = (
+            parsed_api.scheme == "https"
+            and parsed_api.hostname == "api.github.com"
+            and api_port in (None, 443)
+            and not parsed_api.username and not parsed_api.password
+            and not parsed_api.query and not parsed_api.fragment
+        )
+        safe_repository = bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository))
+        if not safe_api:
+            snapshot["workflow_telemetry_error"] = "invalid_api_url"
+        elif not safe_repository:
+            snapshot["workflow_telemetry_error"] = "invalid_repository"
+        else:
+            request = Request(
+                f"{api_base}/repos/{repository}/actions/runs?per_page=30",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {token}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                },
+            )
+            try:
+                opener = build_opener(_RejectRedirects())
+                with opener.open(request, timeout=12) as response:
+                    raw = response.read(1_000_001)
+                if len(raw) > 1_000_000:
+                    raise ValueError("workflow response exceeded size limit")
+                payload = json.loads(raw.decode("utf-8"))
+                runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+                snapshot["failed_workflows"] = sum(
+                    1 for run in runs if isinstance(run, dict)
+                    and run.get("status") == "completed" and run.get("conclusion") == "failure"
+                )
+                snapshot["workflow_runs_observed"] = len(runs)
+            except Exception as exc:
+                snapshot["workflow_telemetry_error"] = type(exc).__name__
+
+    if callable(getattr(queue, "list_jobs", None)):
+        # Compatibility path for deterministic unit tests and in-memory diagnostics.
+        jobs = queue.list_jobs(limit=500)
+        current = time.time() if now is None else float(now)
+        snapshot["failed_queue_tasks"] = sum(1 for job in jobs if job.get("status") == "failed")
+        snapshot["queued_tasks"] = sum(1 for job in jobs if job.get("status") == "queued")
+        snapshot["running_tasks"] = sum(1 for job in jobs if job.get("status") == "running")
+        snapshot["expired_leases"] = sum(
+            1 for job in jobs if job.get("status") == "running"
+            and (job.get("lease_until") is None or (
+                isinstance(job.get("lease_until"), (int, float)) and job["lease_until"] <= current
+            ))
+        )
+        snapshot["queue_jobs_observed"] = len(jobs)
+    else:
+        snapshot.update(_collect_postgres_queue_snapshot(queue))
+    return snapshot
+
+
+def main() -> int:
+    database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    if not database_url:
+        print(json.dumps({"status": "skipped", "reason": "database_not_configured"}))
+        return 0
+    if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+        print(json.dumps({"status": "error", "reason": "postgresql_required"}))
+        return 1
+    normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1).replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+    engine = create_engine(
+        normalized, pool_pre_ping=True, pool_timeout=5,
+        connect_args={"connect_timeout": 5}, future=True,
+    )
+    try:
+        snapshot = collect_snapshot(
+            repository=os.getenv("GITHUB_REPOSITORY", "").strip(),
+            token=os.getenv("ACTIONS_READ_TOKEN", "").strip(),
+            queue=engine,
+        )
+        findings = diagnose_runtime(snapshot)
+        report = {
+            "status": "observed" if "queue_jobs_observed" in snapshot else "partial",
+            "snapshot": snapshot,
+            "findings": findings,
+            "generated_at": int(time.time()),
+        }
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as handle:
+                handle.write("## GeoLink read-only institutional diagnostics\n\n")
+                for finding in findings:
+                    handle.write(f"- **{finding['severity']} / {finding['code']}** — {finding['cause']}\n")
+                    handle.write(f"  - Action: {finding['action']}\n")
+                handle.write("\n")
+        return 1 if "queue_telemetry_error" in snapshot else 0
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -30,6 +30,9 @@ from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from queue_backend_factory import create_queue_from_environment
 from usage_ledger import UsageLedger
+from agent_capability_framework import SkillRegistry
+from research_worker import create_research_task_handler
+from model_knowledge_store import ModelKnowledgeStore
 from worker_runtime import (
     WorkerDefinition,
     WorkerDispatcher,
@@ -547,28 +550,14 @@ def build_default_service(
         raise ValueError(
             "shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals"
         )
-    approved_specialist_routes = (
-        "ai.task.approved.openrouter",
-        "ai.task.approved.openrouter.reasoning",
-        "ai.task.approved.openrouter.research",
-        "ai.task.approved.openrouter.architecture",
-        "ai.task.approved.openrouter.coding",
-        "ai.task.approved.openrouter.testing",
-        "ai.task.approved.openrouter.security",
-        "ai.task.approved.openrouter.integration",
-        "ai.task.approved.openrouter.innovation",
-        "ai.task.approved.openrouter.operations",
-        "ai.task.approved.openrouter.coordination",
-        "ai.task.approved.openrouter.model_intelligence",
+    provider_approval_active = (
+        queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
     )
-    worker_task_types = (
-        approved_specialist_routes
-        if queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
-        else ("ai.task",)
-    )
+    generic_task_type = "ai.task.approved.openrouter" if provider_approval_active else "ai.task"
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = create_queue_from_environment(database_path=database_path)
+    usage_ledger = UsageLedger(usage_path)
     if approval_store is not None:
         # Expired/revoked approvals must not leave jobs on the claimable provider route.
         for expired_task_id in approval_store.list_unusable_task_ids(limit=1000):
@@ -583,7 +572,7 @@ def build_default_service(
         trusted_approval_resolver=trusted_approval_resolver,
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
-        usage_ledger=UsageLedger(usage_path),
+        usage_ledger=usage_ledger,
     )
     if budget_ledger is not None:
         handler = create_budgeted_model_task_handler(
@@ -599,13 +588,73 @@ def build_default_service(
         worker_id=worker_id,
         name="GeoLink model task worker",
         role="general",
-        task_types=worker_task_types,
+        task_types=(generic_task_type,),
         capabilities=("provider-neutral-model-task", "durable-queue"),
         model_provider=provider,
     )
     registry.register(main_definition, handler)
+    registered_definitions = [main_definition]
+
+    # Skill definitions are trusted application metadata; model and web outputs cannot
+    # register handlers or alter provider permissions.
+    skill_registry = SkillRegistry()
+    skill_roles = {
+        "planner": "planner", "researcher": "researcher", "coder": "coder",
+        "tester": "tester", "reviewer": "reviewer", "architect": "architect",
+        "integrator": "integrator", "diagnostician": "diagnostician",
+    }
+    for skill_metadata in skill_registry.list_skills():
+        skill = skill_registry.get(skill_metadata["skill_id"])
+        if skill is None:
+            continue
+        specialist_task_type = (
+            "ai.task.approved.openrouter" + skill.task_type[len("ai.task"):]
+            if provider_approval_active else skill.task_type
+        )
+        definition = WorkerDefinition(
+            worker_id=skill.worker_id,
+            name=skill.name,
+            role=skill_roles.get(skill.role, "general"),
+            task_types=(specialist_task_type,),
+            capabilities=("specialist-skill", skill.skill_id, "task-scoped-provider-policy"),
+            model_provider=provider,
+        )
+        specialist_handler = create_model_task_handler(
+            gateway,
+            default_provider=provider,
+            system_prompt=skill.system_guidance,
+            allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
+            trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
+            provider_registry=provider_registry,
+            provider_gateways=provider_gateways,
+            usage_ledger=usage_ledger,
+        )
+        if budget_ledger is not None:
+            specialist_handler = create_budgeted_model_task_handler(
+                specialist_handler,
+                ledger=budget_ledger,
+                provider_registry=provider_registry,
+                trusted_approval=trusted_approval,
+                trusted_approval_resolver=trusted_approval_resolver,
+                quote_resolver=quote_resolver,
+                settlement_resolver=settlement_resolver,
+            )
+        if skill.skill_id in {"research", "model_intelligence"}:
+            knowledge_store = (
+                ModelKnowledgeStore(queue.engine)
+                if skill.skill_id == "model_intelligence" and hasattr(queue, "engine")
+                else None
+            )
+            specialist_handler = create_research_task_handler(
+                specialist_handler, knowledge_store=knowledge_store,
+            )
+        registry.register(definition, specialist_handler)
+        registered_definitions.append(definition)
+
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
+        registered_definitions.append(definition)
 
     presence_store = None
     presence_identity = None
@@ -619,7 +668,7 @@ def build_default_service(
             raise ValueError("GEOLINK_DATABASE_URL is required for durable worker presence")
         from postgres_worker_presence import PostgreSQLWorkerPresenceStore
         presence_store = PostgreSQLWorkerPresenceStore(database_url)
-        definitions = [main_definition, *(item[0] for item in additional_workers)]
+        definitions = registered_definitions
         presence_identity = {
             "worker_id": worker_id,
             "hostname": socket.gethostname(),
