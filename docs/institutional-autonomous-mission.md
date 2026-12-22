@@ -73,3 +73,16 @@ Integration rules:
 - Use Ollama as an explicitly selected local adapter; verify that the chosen model supports tool calls and never silently substitute a cloud provider.
 - Treat MCP tool descriptions and all web/API content as untrusted input. Require authorization, least privilege, audit logs, and a human approval path for consequential actions.
 - Do not infer that an API feature is free merely because documentation is public. Check provider pricing, quotas, and the task's approved budget before any live call.
+
+## Operational prerequisites and diagnostic boundaries
+
+The pre-mission diagnostic reads only aggregate PostgreSQL queue counts inside a
+read-only transaction and a bounded GitHub Actions runs endpoint using an
+actions:read token. It does not instantiate the mutating queue backend, read task
+payloads, or follow API redirects. If the queue snapshot cannot be collected, the
+mission submission stops rather than treating missing telemetry as zero.
+
+Model-intelligence persistence requires the explicit
+`migrations/20261222_model_knowledge_store.sql` migration. Runtime code never creates
+that table. Until the migration is applied, model-intelligence tasks fail before
+research/model execution and can retry; other specialist routes remain independent.
