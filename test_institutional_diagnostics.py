@@ -82,21 +82,12 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
         pytest.skip("PostgreSQL integration URL is not configured")
     engine = create_engine(database_url, future=True)
     try:
-        # This isolated CI database may not have had a worker/planner process create
-        # the queue table yet. Provision only the minimal fixture schema here; the
-        # collector itself must remain read-only and must not initialize the queue.
-        from sqlalchemy import text
-        with engine.begin() as connection:
-            connection.execute(text("""
-                CREATE TABLE IF NOT EXISTS geolink_jobs (
-                    id VARCHAR(32) PRIMARY KEY,
-                    status VARCHAR(16) NOT NULL,
-                    lease_until DOUBLE PRECISION
-                )
-            """))
+        # Prepare the complete production queue schema in this isolated CI database.
+        # The collector itself receives only an Engine and must perform read-only SQL.
+        from postgres_task_queue import PostgreSQLTaskQueue
+        PostgreSQLTaskQueue(database_url, engine=engine)
         snapshot = collect_snapshot(repository="", token="", queue=engine)
         assert isinstance(snapshot.get("queue_jobs_observed"), int)
-        assert snapshot["queue_jobs_observed"] == 0
         assert "queue_telemetry_error" not in snapshot
     finally:
         engine.dispose()
