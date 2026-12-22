@@ -13,6 +13,7 @@ import os
 import re
 import signal
 import socket
+import threading
 from typing import Any, Mapping
 
 from sqlalchemy import create_engine
@@ -25,6 +26,8 @@ from agent_protocol import AgentMessage
 # The deterministic planner has no gateway dependency. A free-model gateway can be
 # injected when the provider-neutral agent gateway package is installed.
 OPENROUTER_FREE_PREFIX = "openrouter/"
+GOAL_REQUEST_LEASE_SECONDS = 90
+GOAL_REQUEST_HEARTBEAT_INTERVAL_SECONDS = 30.0
 try:
     from agent_gateway_factory import create_agent_gateway
 except ImportError:  # pragma: no cover - exercised by deterministic deployments
@@ -376,6 +379,30 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
             break
         claimed += 1
         token = job.get("lease_token")
+        lease_lost = threading.Event()
+        stop_heartbeat = threading.Event()
+        heartbeat_thread = None
+        heartbeat = getattr(queue, "heartbeat", None)
+        if callable(heartbeat) and token:
+            def renew_goal_request_lease() -> None:
+                while not stop_heartbeat.wait(GOAL_REQUEST_HEARTBEAT_INTERVAL_SECONDS):
+                    try:
+                        renewed = heartbeat(
+                            job["id"], owner, lease_seconds=GOAL_REQUEST_LEASE_SECONDS,
+                            lease_token=token,
+                        )
+                    except Exception:
+                        renewed = False
+                    if not renewed:
+                        lease_lost.set()
+                        return
+
+            heartbeat_thread = threading.Thread(
+                target=renew_goal_request_lease,
+                name=f"geolink-goal-intake-lease-{str(job.get('id', 'job'))[:8]}",
+                daemon=True,
+            )
+            heartbeat_thread.start()
         try:
             payload = job.get("payload")
             if not isinstance(payload, dict):
@@ -430,6 +457,8 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                     cycle = ExecutiveManagementKernel().plan_cycle(objective.strip())
                     executive_store.record_cycle(cycle_id, asdict(cycle))
 
+            if lease_lost.is_set():
+                raise RuntimeError("goal request lease was lost before acknowledgement")
             queue.complete(job["id"], owner, {
                 "goal_id": goal_id, "status": result.get("status", "accepted"),
                 "plan_revision": result.get("revision"), "step_count": len(result.get("steps", [])),
@@ -437,14 +466,21 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
             created += 1
         except Exception as exc:
             failed += 1
-            try:
-                queue.fail(
-                    job["id"], owner, f"goal request failed: {type(exc).__name__}",
-                    retry_delay_seconds=5, retryable=not isinstance(exc, (ValueError, TypeError)),
-                    lease_token=token,
-                )
-            except Exception:
-                pass
+            # A stale intake owner must never fail/requeue a job after another
+            # planner has reclaimed it. The durable goal is safe to replay by ID.
+            if not lease_lost.is_set():
+                try:
+                    queue.fail(
+                        job["id"], owner, f"goal request failed: {type(exc).__name__}",
+                        retry_delay_seconds=5, retryable=not isinstance(exc, (ValueError, TypeError)),
+                        lease_token=token,
+                    )
+                except Exception:
+                    pass
+        finally:
+            stop_heartbeat.set()
+            if heartbeat_thread is not None:
+                heartbeat_thread.join(timeout=max(1.0, GOAL_REQUEST_HEARTBEAT_INTERVAL_SECONDS * 2))
     return {"claimed": claimed, "created": created, "failed": failed}
 
 
