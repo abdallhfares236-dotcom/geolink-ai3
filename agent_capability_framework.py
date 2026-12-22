@@ -145,7 +145,14 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
                          "action": "Inspect process heartbeat failures and shutdown/restart state before dispatching new work."})
     observed_workers = snapshot.get("worker_instances_observed")
     online_workers = snapshot.get("workers_online")
-    if (isinstance(observed_workers, int) and observed_workers > 0
+    queued_tasks = snapshot.get("queued_tasks", 0)
+    if (isinstance(online_workers, int) and online_workers == 0
+            and isinstance(queued_tasks, int) and queued_tasks > 0
+            and snapshot.get("worker_presence_observed") is True):
+        findings.append({"code": "workers.idle", "severity": "high",
+                         "cause": "Durable tasks are queued but no worker has a live presence lease.",
+                         "action": "Check worker deployment, database connectivity, presence migration, and approved task routing before replaying work."})
+    elif (isinstance(observed_workers, int) and observed_workers > 0
             and isinstance(online_workers, int) and online_workers == 0):
         findings.append({"code": "workers.offline", "severity": "high",
                          "cause": "Worker instances are registered but none has a live presence lease.",
