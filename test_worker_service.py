@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import os
 
 import pytest
 
@@ -11,7 +12,7 @@ from model_gateway import ModelGateway
 from task_queue import SQLiteTaskQueue
 from usage_ledger import UsageLedger
 from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
-from worker_service import WorkerService
+from worker_service import WorkerService, build_default_service
 
 
 def make_service(tmp_path, handler, *, idle_poll_seconds=0.01):
@@ -831,3 +832,27 @@ def test_postgres_provider_approval_backend_requires_openrouter_credential(monke
 
     with pytest.raises(ValueError, match="OPENROUTER_API_KEY is required"):
         worker_service.build_default_service()
+
+
+def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypatch, tmp_path):
+    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not database_url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", database_url)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "openrouter")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
+
+    service = build_default_service()
+    try:
+        assert "ai.task.approved.openrouter" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.openrouter.research" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.openrouter.security" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.openrouter.model_intelligence" in service.dispatcher.registry.task_types
+        assert "ai.task" not in service.dispatcher.registry.task_types
+    finally:
+        service.close()
