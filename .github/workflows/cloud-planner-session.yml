@@ -31,6 +31,7 @@ jobs:
           DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           PLANNER_MODEL: ${{ vars.GEOLINK_PLANNER_MODEL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ENABLE_FREE_WORKER: ${{ vars.GEOLINK_ENABLE_FREE_MODEL_WORKER }}
         shell: bash
         run: |
           set -euo pipefail
@@ -38,6 +39,11 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Cloud planner is disabled or PostgreSQL is not configured; safely skipping."
             exit 0
+          fi
+
+          if [[ "${ENABLE_FREE_WORKER,,}" == "true" && -z "$OPENROUTER_API_KEY" ]]; then
+            echo "::error::Free-model worker is enabled but OPENROUTER_API_KEY is missing; refusing to queue unclaimable approved tasks."
+            exit 2
           fi
 
           model="${PLANNER_MODEL//[[:space:]]/}"
@@ -99,6 +105,30 @@ jobs:
                       "Apply migrations/20261223_executive_management.sql; missing: "
                       + ", ".join(missing)
                   )
+          finally:
+              engine.dispose()
+          PY
+
+      - name: Verify worker presence schema for enabled free worker
+        if: steps.config.outputs.configured == 'true' && vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+          engine = create_engine(os.environ["GEOLINK_DATABASE_URL"], pool_pre_ping=True)
+          try:
+              with engine.connect() as connection:
+                  exists = connection.execute(text("""
+                      SELECT EXISTS (
+                          SELECT 1 FROM information_schema.tables
+                          WHERE table_schema=current_schema()
+                            AND table_name='geolink_worker_presence'
+                      )
+                  """)).scalar_one()
+              if not exists:
+                  raise SystemExit("Apply migrations/20261222_worker_presence.sql before enabling the free worker.")
           finally:
               engine.dispose()
           PY
