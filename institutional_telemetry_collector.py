@@ -103,7 +103,7 @@ def collect_snapshot(
                       AND lease_until IS NOT NULL
                       AND lease_until <= EXTRACT(EPOCH FROM clock_timestamp())
                 ) AS expired_leases
-            FROM public.geolink_jobs""",
+            FROM geolink_jobs""",
             query_fn,
             ("failed_tasks", "expired_leases"),
         ))
@@ -118,7 +118,7 @@ def collect_snapshot(
                 WHERE status='approved'
                   AND expires_at <= EXTRACT(EPOCH FROM clock_timestamp())
             ) AS expired_approvals
-            FROM public.geolink_provider_approvals""",
+            FROM geolink_provider_approvals""",
             query_fn,
             ("expired_approvals",),
         ))
@@ -135,7 +135,7 @@ def collect_snapshot(
             """SELECT COUNT(*) FILTER (
                 WHERE spent_minor + reserved_minor >= limit_minor
             ) AS exhausted_budgets
-            FROM public.geolink_budget_accounts""",
+            FROM geolink_budget_accounts""",
             query_fn,
             ("exhausted_budgets",),
         ))
@@ -144,7 +144,7 @@ def collect_snapshot(
         budgets.update(_query_count(
             connection_id,
             """SELECT COUNT(*) FILTER (WHERE state='settled_overrun') AS over_budget_tasks
-            FROM public.geolink_budget_reservations""",
+            FROM geolink_budget_reservations""",
             query_fn,
             ("over_budget_tasks",),
         ))
