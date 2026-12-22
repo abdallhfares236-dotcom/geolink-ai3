@@ -66,6 +66,7 @@ def test_model_knowledge_store_does_not_create_schema_implicitly():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     store = ModelKnowledgeStore(engine)
     assert store.schema_ready is False
-    with pytest.raises(RuntimeError, match="apply migrations"):
+    with pytest.raises(RuntimeError, match="apply migrations") as error:
         store.list_studies()
+    assert getattr(error.value, "retryable", False) is True
     engine.dispose()
