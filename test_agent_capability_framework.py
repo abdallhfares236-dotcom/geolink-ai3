@@ -177,3 +177,21 @@ def test_diagnose_runtime_escalates_explicitly_unobserved_worker_presence():
     })
     assert any(item["code"] == "workers.telemetry_unavailable" for item in findings)
     assert any(item["code"] == "runtime.telemetry_gaps" for item in findings)
+
+
+def test_diagnose_runtime_does_not_flag_intentionally_idle_scheduled_workers():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "queued_tasks": 0,
+        "worker_presence_observed": True,
+        "worker_instances_observed": 1,
+        "workers_online": 0,
+        "expired_worker_leases": 0,
+    })
+    assert not any(item["code"] in {"workers.offline", "workers.idle", "workers.stale"} for item in findings)
