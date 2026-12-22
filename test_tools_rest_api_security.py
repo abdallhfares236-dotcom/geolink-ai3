@@ -35,7 +35,7 @@ def test_rest_api_rejects_private_dns_answers_before_network(monkeypatch):
     )
     monkeypatch.setattr(
         tools,
-        "build_opener",
+        "_PinnedHTTPSConnection",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("network must not be opened for private DNS answers")
         ),
@@ -59,4 +59,4 @@ def test_rest_api_rejects_reserved_transport_headers(monkeypatch):
         headers={"Host": "127.0.0.1"},
     )
     assert result["ok"] is False
-    assert "محجوز" in result["error"]
+    assert "غير مسموحة" in result["error"]
