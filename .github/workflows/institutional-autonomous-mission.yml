@@ -1,0 +1,76 @@
+name: GeoLink Institutional Autonomous Mission
+
+on:
+  schedule:
+    - cron: "7 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: geolink-institutional-mission
+  cancel-in-progress: false
+
+jobs:
+  submit-six-hour-mission:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the existing cloud planner and PostgreSQL configuration
+        id: config
+        env:
+          ENABLE_PLANNER: ${{ vars.GEOLINK_ENABLE_CLOUD_PLANNER }}
+          DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${ENABLE_PLANNER,,}" != "true" || -z "$DATABASE_URL" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Institutional mission safely skipped: cloud planner or PostgreSQL is not configured."
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out main
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install queue runtime
+        if: steps.config.outputs.configured == 'true'
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Diagnose recent workflows and PostgreSQL queue before planning
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: python -m scripts.diagnose_institution
+
+      - name: Submit one idempotent six-hour institutional goal
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: python -m scripts.submit_institutional_mission
+
+      - name: Report mission submission
+        if: always()
+        run: |
+          {
+            echo "## GeoLink institutional mission"
+            echo "- Trigger: ${{ github.event_name }}"
+            echo "- Submission is idempotent per six-hour UTC slot."
+            echo "- The PostgreSQL planner and separately governed workers execute the durable goal."
+            echo "- A successful submission is not proof that a worker or live model completed a task."
+          } >> "$GITHUB_STEP_SUMMARY"
