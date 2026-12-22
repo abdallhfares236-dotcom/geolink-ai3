@@ -49,6 +49,44 @@ def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
         return {"queue_telemetry_error": type(exc).__name__}
 
 
+def _collect_postgres_worker_snapshot(engine: Any) -> dict[str, Any]:
+    """Read aggregate process liveness from the existing server-timed presence table."""
+    try:
+        with engine.connect() as connection:
+            with connection.begin():
+                connection.execute(text("SET TRANSACTION READ ONLY"))
+                connection.execute(text("SET LOCAL statement_timeout = '5s'"))
+                exists = connection.execute(text("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM information_schema.tables
+                        WHERE table_schema=current_schema()
+                          AND table_name='geolink_worker_presence'
+                    )
+                """)).scalar_one()
+                if not exists:
+                    return {"workers_telemetry_error": "schema_unavailable"}
+                row = connection.execute(text("""
+                    SELECT
+                        COUNT(*) AS worker_instances_observed,
+                        COUNT(*) FILTER (
+                            WHERE status='online'
+                              AND lease_expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+                        ) AS workers_online,
+                        COUNT(*) FILTER (
+                            WHERE status='online'
+                              AND lease_expires_at <= EXTRACT(EPOCH FROM clock_timestamp())
+                        ) AS expired_worker_leases,
+                        COUNT(*) FILTER (WHERE status='offline') AS workers_offline
+                    FROM geolink_worker_presence
+                """)).mappings().one()
+        return {key: int(row[key]) for key in (
+            "worker_instances_observed", "workers_online",
+            "expired_worker_leases", "workers_offline",
+        )}
+    except Exception as exc:
+        return {"workers_telemetry_error": type(exc).__name__}
+
+
 def collect_snapshot(
     *, repository: str, token: str, queue: Any, now: float | None = None
 ) -> dict[str, Any]:
@@ -113,6 +151,7 @@ def collect_snapshot(
         snapshot["queue_jobs_observed"] = len(jobs)
     else:
         snapshot.update(_collect_postgres_queue_snapshot(queue))
+        snapshot.update(_collect_postgres_worker_snapshot(queue))
     return snapshot
 
 
