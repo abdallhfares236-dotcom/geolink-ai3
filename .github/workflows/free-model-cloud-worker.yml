@@ -73,6 +73,30 @@ jobs:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: python -m scripts.check_approved_queue_work
 
+      - name: Verify durable worker presence schema
+        if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+          engine = create_engine(os.environ["GEOLINK_DATABASE_URL"], pool_pre_ping=True)
+          try:
+              with engine.connect() as connection:
+                  exists = connection.execute(text("""
+                      SELECT EXISTS (
+                          SELECT 1 FROM information_schema.tables
+                          WHERE table_schema=current_schema()
+                            AND table_name='geolink_worker_presence'
+                      )
+                  """)).scalar_one()
+              if not exists:
+                  raise SystemExit("Apply migrations/20261222_worker_presence.sql before enabling worker presence.")
+          finally:
+              engine.dispose()
+          PY
+
       - name: Install runtime dependencies
         if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true'
         run: python -m pip install -r requirements.txt
@@ -86,6 +110,9 @@ jobs:
           GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
           GEOLINK_WORKER_PROVIDER: openrouter
           GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql
+          GEOLINK_WORKER_PRESENCE_ENABLED: "true"
+          GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS: "30"
+          GEOLINK_WORKER_PRESENCE_LEASE_SECONDS: "90"
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GEOLINK_ALLOW_FREE_CALLS: "false"
           GEOLINK_ALLOW_PAID_CALLS: "false"
