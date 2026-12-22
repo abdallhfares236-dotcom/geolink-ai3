@@ -248,3 +248,40 @@ def test_dispatcher_signals_lost_lease_and_fences_stale_handler(tmp_path):
     )
     assert completed["status"] == "completed"
     assert completed["result"] == {"second_attempt": True}
+
+
+@pytest.mark.parametrize(
+    "invalid_result",
+    [None, [], "not-an-object", {"non_finite": float("nan")}, {"not_json": object()}],
+)
+def test_dispatcher_rejects_non_json_object_results_without_retry(tmp_path, invalid_result):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition("invalid-result-worker", "Invalid result worker", "general", ("result.task",)),
+        lambda payload, context: invalid_result,
+    )
+    created = queue.enqueue("result.task", {"goal": "persist only valid result objects"})
+    result = WorkerDispatcher(queue, registry).dispatch_once("result-runtime")
+
+    assert result["status"] == "failed"
+    assert result["error"].startswith("WorkerResultValidationError:")
+    persisted = queue.get(created["job"]["id"])
+    assert persisted["status"] == "failed"
+    assert persisted["result"] is None
+    assert persisted["attempts"] == 1
+
+
+def test_dispatcher_persists_valid_json_object_results(tmp_path):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    expected = {"status": "completed", "evidence": {"tests_passed": 4}}
+    registry.register(
+        WorkerDefinition("valid-result-worker", "Valid result worker", "general", ("result.task",)),
+        lambda payload, context: expected,
+    )
+    created = queue.enqueue("result.task", {"goal": "persist a structured result"})
+    result = WorkerDispatcher(queue, registry).dispatch_once("valid-result-runtime")
+
+    assert result["status"] == "completed"
+    assert queue.get(created["job"]["id"])["result"] == expected
