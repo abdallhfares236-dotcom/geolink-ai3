@@ -100,8 +100,8 @@ def collect_snapshot(
                 COUNT(*) FILTER (WHERE status='failed') AS failed_tasks,
                 COUNT(*) FILTER (
                     WHERE status='running'
-                      AND lease_until IS NOT NULL
-                      AND lease_until <= EXTRACT(EPOCH FROM clock_timestamp())
+                      AND (lease_until IS NULL
+                           OR lease_until <= EXTRACT(EPOCH FROM clock_timestamp()))
                 ) AS expired_leases
             FROM geolink_jobs""",
             query_fn,
@@ -115,8 +115,9 @@ def collect_snapshot(
         approvals.update(_query_count(
             connection_id,
             """SELECT COUNT(*) FILTER (
-                WHERE status='approved'
-                  AND expires_at <= EXTRACT(EPOCH FROM clock_timestamp())
+                WHERE status='expired'
+                   OR (status='approved'
+                       AND expires_at <= EXTRACT(EPOCH FROM clock_timestamp()))
             ) AS expired_approvals
             FROM geolink_provider_approvals""",
             query_fn,
