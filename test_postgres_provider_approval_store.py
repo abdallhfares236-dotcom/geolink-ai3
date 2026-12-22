@@ -40,7 +40,7 @@ def _isolated_database():
 def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> None:
     admin, schema, scoped_url = _isolated_database()
     store = PostgreSQLProviderApprovalStore(scoped_url)
-    task_id = "approved-task-" + uuid.uuid4().hex[:12]
+    task_id = "approved-task-" + ("x" * 110)  # exercise the full 128-character task ID contract
     approval_id = "approval-" + uuid.uuid4().hex[:12]
     try:
         with pytest.raises(ValueError, match="only free-only OpenRouter calls"):
