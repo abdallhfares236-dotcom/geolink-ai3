@@ -192,11 +192,13 @@ class WorkforceLifecycleStore:
                     )
             sequence = int(head["last_sequence"]) + 1
             resulting_status = _ALLOWED_ACTIONS[action]
+            created_at = datetime.now(timezone.utc).replace(tzinfo=None)
             body = {
                 "event_id": event_id, "proposal_id": proposal_id, "sequence": sequence,
                 "action": action, "resulting_status": resulting_status,
                 "actor_id": actor_id, "receipt_id": receipt_id, "receipt_hash": receipt_hash,
                 "previous_hash": head["last_hash"], "details_json": details_json,
+                "created_at": created_at.isoformat(),
             }
             event_hash = sha256(self._canonical(body).encode("utf-8")).hexdigest()
             conn.execute(text("""
@@ -206,7 +208,7 @@ class WorkforceLifecycleStore:
                 VALUES (:event_id,:proposal_id,:sequence,:action,:resulting_status,:actor_id,
                  :receipt_id,:receipt_hash,:previous_hash,:event_hash,:details_json,:created_at)
             """), {**body, "details_json": details_json, "event_hash": event_hash,
-                   "created_at": datetime.now(timezone.utc).replace(tzinfo=None)})
+                   "created_at": created_at})
             conn.execute(text("""
                 UPDATE geolink_workforce_lifecycle_heads
                 SET status=:status,last_sequence=:sequence,last_hash=:event_hash
@@ -268,6 +270,7 @@ class WorkforceLifecycleStore:
                 "receipt_id": event["receipt_id"], "receipt_hash": event["receipt_hash"],
                 "previous_hash": event["previous_hash"],
                 "details_json": self._canonical(event["details"]),
+                "created_at": event["created_at"],
             }
             digest = sha256(self._canonical(body).encode("utf-8")).hexdigest()
             if digest != event["event_hash"]:
