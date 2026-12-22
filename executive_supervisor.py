@@ -197,6 +197,13 @@ def main() -> int:
                 handle.write(f"- Capability gaps: {result['gap_count']}\n")
                 handle.write(f"- Assigned work items: {result['work_item_count']}\n")
                 handle.write("- Workforce activation: **not performed**\n")
+                if result["workforce_proposals"]:
+                    handle.write("\n### Workforce review inbox\n")
+                    for item in result["workforce_proposals"]:
+                        proposal_id = item.get("record_id")
+                        if isinstance(proposal_id, str):
+                            state = "existing" if item.get("existing") else "new"
+                            handle.write("- `" + proposal_id + "` (" + state + ")\n")
         return 0
     finally:
         engine.dispose()
