@@ -1,6 +1,6 @@
 import pytest
 
-from cloud_planner_service import build_goal_steps, encode_goal
+from cloud_planner_service import build_goal_steps, encode_goal, resolve_specialist_task_type
 
 
 def test_cloud_planner_builds_stable_sequential_task_dag():
@@ -539,3 +539,42 @@ def test_institutional_mission_routes_workstreams_to_distinct_specialist_workers
     assert any(step.worker_id == "security_worker" and step.task_type == "ai.task.security" for step in plan)
     registered = {skill["worker_id"] for skill in SkillRegistry().list_skills()}
     assert {step.worker_id for step in plan if step.worker_id != "cloud_model_worker"}.issubset(registered)
+
+
+def test_institutional_planner_uses_task_scoped_approval_namespace(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal(
+        "geolink-institution-protocol-research",
+        "Research current agent protocol standards",
+        [{
+            "id": "step_01",
+            "objective": "Research current agent protocol standards",
+            "depends_on": [],
+        }],
+    )
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].task_type.startswith("ai.task.approved.openrouter.")
+    assert plan[0].payload["task_request"]["task_type"] == plan[0].task_type
+
+
+def test_cloud_planner_uses_unprefixed_routes_without_provider_approval(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
+    encoded = encode_goal(
+        "geolink-institution-protocol-research",
+        "Research current agent protocol standards",
+        [{
+            "id": "step_01",
+            "objective": "Research current agent protocol standards",
+            "depends_on": [],
+        }],
+    )
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].task_type == "ai.task.research"
+
+
+def test_specialist_task_type_resolver_fails_closed_for_unknown_approval_backend():
+    with pytest.raises(ValueError, match="must be none or postgresql"):
+        resolve_specialist_task_type(
+            "ai.task.research",
+            environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "custom"},
+        )
