@@ -62,12 +62,23 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Install runtime dependencies
+      - name: Install lightweight PostgreSQL probe dependencies
         if: steps.config.outputs.configured == 'true'
+        run: python -m pip install 'SQLAlchemy>=2,<3' 'psycopg[binary]>=3,<4'
+
+      - name: Skip idle sessions when no approved task is ready
+        id: queue
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: python -m scripts.check_approved_queue_work
+
+      - name: Install runtime dependencies
+        if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true'
         run: python -m pip install -r requirements.txt
 
       - name: Process only task-approved free-model work
-        if: steps.config.outputs.configured == 'true'
+        if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true'
         env:
           GEOLINK_QUEUE_BACKEND: postgresql
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
