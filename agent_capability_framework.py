@@ -144,7 +144,6 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "workers.stale", "severity": "high",
                          "cause": "One or more worker process presence leases have expired.",
                          "action": "Inspect process heartbeat failures and shutdown/restart state before dispatching new work."})
-    observed_workers = snapshot.get("worker_instances_observed")
     online_workers = snapshot.get("workers_online")
     queued_tasks = snapshot.get("queued_tasks", 0)
     if (isinstance(online_workers, int) and online_workers == 0
