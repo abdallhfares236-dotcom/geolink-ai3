@@ -97,3 +97,17 @@ def test_model_intelligence_objectives_route_to_dedicated_specialist():
     skill = route_specialist("Study model architectures, MoE, distillation and reproduce capabilities")
     assert skill.skill_id == "model_intelligence"
     assert skill.task_type == "ai.task.model_intelligence"
+
+def test_missing_queue_and_workflow_telemetry_are_not_reported_as_healthy():
+    findings = diagnose_runtime({
+        "queue_telemetry_error": "OperationalError",
+        "workflow_telemetry_error": "HTTPError",
+    })
+    codes = {finding["code"] for finding in findings}
+    assert "queue.telemetry_unavailable" in codes
+    assert "workflow.telemetry_unavailable" in codes
+    assert all(
+        finding["severity"] == "high"
+        for finding in findings
+        if finding["code"].endswith("telemetry_unavailable")
+    )
