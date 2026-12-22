@@ -1,12 +1,12 @@
 {
   "name": "institutional-read-only-audit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "status": "experimental",
   "beneficiary_roles": ["operations-auditor", "security-reviewer"],
   "provenance": {
     "kind": "repository-implementation",
     "source": "institutional_audit_runner.py",
-    "source_commit": "pending-commit",
+    "source_revision_policy": "record the exact evaluated Git commit SHA in the independent evaluation receipt",
     "external_sources_used": []
   },
   "permissions": {
@@ -19,7 +19,7 @@
     "paid_calls": false,
     "production_mutation": false
   },
-  "exercise": "Classify missing telemetry, stale queue ownership, expired worker presence, and failed workflow evidence.",
+  "exercise": "Classify missing telemetry, stale queue ownership, expired worker presence, failed workflow evidence, expired or bypassed approvals, and budget enforcement risks.",
   "evaluation": {
     "required_tests": "tests/test_institutional_audit_runner.py",
     "independent_reviewer_required": true,
