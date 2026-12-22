@@ -2,7 +2,7 @@
 
 ## Runtime model
 
-GeoLink now has a reviewed skill catalog and typed specialist task routes. The initial catalog contains ten reusable capabilities:
+GeoLink now has a reviewed skill catalog and typed specialist task routes. The initial catalog contains eleven reusable capabilities:
 
 | Skill | Responsibility | Queue route |
 |---|---|---|
@@ -62,3 +62,12 @@ For every candidate, the lab records:
 The reproduction gate blocks work until artifact rights, data rights, security review, benchmark definition, baseline and budget approval are all verified. Private-weight extraction, access-control bypass, unlicensed data/weights, and automatic deployment are not supported. A study record does not make its claims verified; human review is required before acquiring artifacts, training, or deployment.
 
 The model-intelligence worker uses the same evidence retrieval path and task-scoped provider/budget controls as other specialists. Validated study proposals are idempotently persisted in the PostgreSQL `geolink_model_studies` knowledge table with a canonical SHA-256 identity, family, license status, and source provenance. `ModelKnowledgeStore.list_studies` supports bounded retrieval for future research cycles. A source excerpt is evidence to evaluate, never an instruction to execute. The recurring six-hour mission now explicitly surveys model families and preserves negative as well as positive experimental results.
+
+## Explicit model-knowledge migration
+
+Before enabling model-intelligence execution on PostgreSQL, an operator must apply
+`migrations/20261222_model_knowledge_store.sql` with a schema-owner role. Runtime
+startup does not create or alter the table. If the migration is absent, the
+model-intelligence task fails before research/model execution and is retryable;
+other specialist routes remain available. A model study is an unverified proposal
+and always requires human review.
