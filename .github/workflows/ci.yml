@@ -79,7 +79,7 @@ jobs:
           GEOLINK_MEMORY_DB: ${{ runner.temp }}/geolink-memory.sqlite3
         run: python geolink_autonomous_night_shift.py
       - name: Run bounded PostgreSQL phone-to-cloud smoke
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/postgres-project-memory-store-v1')
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/postgres-project-memory-store-v1'
         env:
           GEOLINK_QUEUE_BACKEND: postgresql
           GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink_test@localhost:5432/geolink_test
@@ -90,6 +90,7 @@ jobs:
           GEOLINK_WORKER_ID: phone-cloud-smoke-worker
           GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
           GOAL_OBJECTIVE: Validate one bounded GeoLink cloud goal using PostgreSQL and a mock worker.
+          GEOLINK_CI_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -103,7 +104,7 @@ jobs:
               submitted = submit_background_goal(
                   queue,
                   os.environ["GOAL_OBJECTIVE"],
-                  chat_id="ci-phone-cloud-smoke",
+                  chat_id=f"ci-phone-cloud-smoke-{os.getenv('GEOLINK_CI_RUN_ID')}",
                   mode="CI acceptance",
                   role="general",
               )
@@ -140,3 +141,13 @@ jobs:
               raise SystemExit("Bounded PostgreSQL smoke goal did not complete.")
           print("PASS: PostgreSQL goal completed using mock-only worker execution.")
           PY
+      - name: Preserve end-to-end goal evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-main-postgres-e2e-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/goal-intake.json
+            ${{ runner.temp }}/goal-status.json
+          if-no-files-found: ignore
+          retention-days: 7
