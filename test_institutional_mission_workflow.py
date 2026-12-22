@@ -17,3 +17,11 @@ def test_mission_intake_is_durable_and_not_an_agent_execution_bypass():
     assert "PostgreSQLTaskQueue" in source
     assert "OPENAI_API_KEY" not in source
     assert "GEMINI_API_KEY" not in source
+
+def test_mission_workflow_uses_runtime_only_dependencies_and_no_model_calls():
+    workflow = Path(".github/workflows/institutional-autonomous-mission.yml").read_text(encoding="utf-8")
+    assert "requirements.txt" in workflow
+    assert "requirements-dev.txt" not in workflow
+    assert "actions: read" in workflow
+    assert "OPENROUTER_API_KEY" not in workflow
+    assert "python -m worker_service" not in workflow
