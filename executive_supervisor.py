@@ -154,6 +154,82 @@ def supervise_snapshot(
     }
 
 
+def dispatch_cycle_work_items(
+    cycle_id: str,
+    cycle: dict[str, Any],
+    *,
+    database_url: str,
+    runtime_factory: Any | None = None,
+) -> dict[str, Any]:
+    """Submit executive work items through the existing governed PostgreSQL planner.
+
+    This only enqueues durable specialist tasks. It does not execute model calls,
+    authorize providers, approve spending, or start worker processes.
+    """
+    if not isinstance(cycle_id, str) or not cycle_id.strip() or len(cycle_id) > 160:
+        raise ValueError("cycle_id must be a non-empty stable identifier")
+    if not isinstance(cycle, dict):
+        raise TypeError("cycle must be an object")
+    work_items = cycle.get("work_items", [])
+    if not isinstance(work_items, list):
+        raise ValueError("cycle work_items must be a list")
+    if not work_items:
+        return {"status": "no_work_items", "submitted": False}
+    if len(work_items) > 20:
+        raise ValueError("executive work item count exceeds the planner bound")
+    if not isinstance(database_url, str) or not database_url.startswith(
+        ("postgresql://", "postgresql+psycopg://", "postgres://")
+    ):
+        raise ValueError("a shared PostgreSQL database URL is required")
+
+    from cloud_planner_service import (
+        PLANNER_TEAM_ID, build_goal_steps, build_runtime, encode_goal,
+    )
+    factory = runtime_factory or build_runtime
+    goal_id = "geolink-institution-exec-" + sha256(cycle_id.encode("utf-8")).hexdigest()[:16]
+    objective = str(cycle.get("directive", "Evidence-backed executive work"))[:2000]
+    steps = []
+    for index, item in enumerate(work_items, start=1):
+        if not isinstance(item, dict):
+            raise ValueError("executive work item must be an object")
+        work_objective = item.get("objective")
+        acceptance = item.get("acceptance_criteria", [])
+        if not isinstance(work_objective, str) or not work_objective.strip():
+            raise ValueError("executive work item objective is required")
+        if not isinstance(acceptance, (list, tuple)) or any(
+            not isinstance(value, str) or not value.strip() for value in acceptance
+        ):
+            raise ValueError("executive work item acceptance criteria are invalid")
+        task_objective = (
+            work_objective.strip() + " Acceptance criteria: "
+            + "; ".join(value.strip() for value in acceptance)
+        )[:1000]
+        steps.append({
+            "id": f"work_{index:02d}",
+            "objective": task_objective,
+            "depends_on": [],
+        })
+
+    queue, planner = factory(database_url)
+    try:
+        encoded = encode_goal(
+            goal_id, objective, steps, planner_strategy="deterministic",
+        )
+        result = planner.create_goal(goal_id, encoded, PLANNER_TEAM_ID, build_goal_steps)
+        return {
+            "status": result.get("status", "accepted"),
+            "goal_id": goal_id,
+            "step_count": len(steps),
+            "submitted": True,
+            "execution_mode": "durable_queue_only",
+            "provider_calls_performed": False,
+            "worker_processes_started": False,
+        }
+    finally:
+        planner.close()
+        queue.close()
+
+
 def main() -> int:
     if os.getenv("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() != "true":
         print(json.dumps({"status": "skipped", "reason": "supervisor_feature_flag_disabled"}))
@@ -187,6 +263,16 @@ def main() -> int:
             cycle_id = f"github-actions-{os.getenv('GITHUB_RUN_ID', 'manual')}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}"
         store = ExecutiveManagementStore(engine)
         result = supervise_snapshot(snapshot, cycle_id=cycle_id, store=store)
+        if os.getenv("GEOLINK_ENABLE_EXECUTIVE_DISPATCH", "").strip().lower() in {"1", "true", "yes"}:
+            result["dispatch"] = dispatch_cycle_work_items(
+                cycle_id, result["cycle"], database_url=database_url,
+            )
+        else:
+            result["dispatch"] = {
+                "status": "disabled",
+                "reason": "set GEOLINK_ENABLE_EXECUTIVE_DISPATCH=true after worker/provider readiness review",
+                "submitted": False,
+            }
         result["snapshot"] = snapshot
         print(json.dumps(result, ensure_ascii=False, indent=2))
         summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
