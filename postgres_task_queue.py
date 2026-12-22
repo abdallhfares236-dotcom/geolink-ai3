@@ -295,7 +295,6 @@ class PostgreSQLTaskQueue:
                 WHERE id = :job_id AND status = 'queued'
             """), {
                 "task_type": approved_route,
-                "task_type": original_route,
                 "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
                 "job_id": job["id"],
             })
@@ -337,6 +336,7 @@ class PostgreSQLTaskQueue:
                 SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
                 WHERE id = :job_id AND status = 'queued'
             """), {
+                "task_type": original_route,
                 "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
                 "job_id": job["id"],
             })
