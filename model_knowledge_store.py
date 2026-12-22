@@ -56,8 +56,8 @@ class ModelKnowledgeStore:
 
     def record_study(self, study: dict[str, Any]) -> dict[str, Any]:
         """Validate then idempotently persist a model study proposal."""
-        self._require_schema()
         validated = validate_model_study(study)
+        self._require_schema()
         canonical = json.dumps(validated, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         study_id = sha256(canonical.encode("utf-8")).hexdigest()
         with self.engine.begin() as connection:
