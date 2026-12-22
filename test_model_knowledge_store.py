@@ -50,12 +50,13 @@ def test_model_knowledge_store_persists_and_deduplicates_validated_studies():
 
 
 def test_model_knowledge_store_rejects_unverifiable_studies():
-    engine = create_engine("sqlite+pysqlite:///:memory:")
-    store = ModelKnowledgeStore(engine)
+    # Apply the test schema first so this test isolates source validation rather than
+    # accidentally passing because persistence is unavailable.
+    engine, store = _store()
     study = _study()
     study["source_urls"] = ["http://invalid.example"]
     import pytest
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="HTTPS"):
         store.record_study(study)
     assert store.list_studies() == []
     engine.dispose()
