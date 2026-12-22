@@ -22,7 +22,7 @@ from scripts.diagnose_institution import collect_snapshot
 
 
 DOMAIN_BY_FINDING = {
-    "workflow.telemetry_unavailable": "software",
+    "workflow.telemetry_unavailable": "runtime",
     "workflow.failures": "software",
     "queue.telemetry_unavailable": "runtime",
     "workers.idle": "runtime",
