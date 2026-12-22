@@ -44,11 +44,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: requirements.txt
 
       - name: Install queue runtime
         if: steps.config.outputs.configured == 'true'
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install -r requirements.txt
 
       - name: Diagnose recent workflows and PostgreSQL queue before planning
         if: steps.config.outputs.configured == 'true'
