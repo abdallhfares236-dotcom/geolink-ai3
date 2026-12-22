@@ -226,7 +226,7 @@ def test_executive_dispatch_is_idempotently_named_from_cycle_id():
         runtime_factory=factory,
     )
     second = dispatch_cycle_work_items(
-        "same-cycle", cycle,
+        "same-cycle-rerun", cycle,
         database_url="postgresql+psycopg://user:pass@localhost/geolink",
         runtime_factory=factory,
     )
