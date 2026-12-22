@@ -227,6 +227,9 @@ def test_postgres_presence_migration_heartbeat_and_offline_transition():
 
 def test_invalid_presence_tuning_is_ignored_when_presence_is_disabled(monkeypatch, tmp_path):
     monkeypatch.setenv("GEOLINK_WORKER_PRESENCE_ENABLED", "false")
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
     monkeypatch.setenv("GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS", "not-a-number")
     monkeypatch.setenv("GEOLINK_WORKER_PRESENCE_LEASE_SECONDS", "not-an-integer")
     monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "jobs.sqlite3"))
