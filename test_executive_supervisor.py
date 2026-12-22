@@ -197,7 +197,7 @@ def test_executive_work_items_are_enqueued_through_existing_planner_without_mode
     assert goal_id.startswith("geolink-institution-exec-")
     assert payload["steps"][0]["id"] == "work_01"
     assert "identify the root cause" in payload["steps"][0]["objective"]
-    assert team_id == "geolink-cloud-team"
+    assert team_id == "cloud_team"
     assert callable(builder)
 
 
