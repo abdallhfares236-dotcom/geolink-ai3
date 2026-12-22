@@ -181,9 +181,16 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
     elif all(isinstance(step, dict) for step in steps):
         seen: set[str] = set()
         for step in steps:
-            if set(step) != {"id", "objective", "depends_on"}:
+            if set(step) not in (
+                {"id", "objective", "depends_on"},
+                {"id", "objective", "depends_on", "skill_id"},
+            ):
                 raise ValueError("DAG step schema is invalid")
             step_id, step_objective, dependencies = step["id"], step["objective"], step["depends_on"]
+            skill_id = step.get("skill_id")
+            if skill_id is not None:
+                if not isinstance(skill_id, str) or SkillRegistry().get(skill_id) is None:
+                    raise ValueError("DAG specialist skill_id is not in the trusted skill registry")
             if (not isinstance(step_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", step_id)
                     or step_id in seen):
                 raise ValueError("DAG step ID is invalid or duplicated")
@@ -192,8 +199,11 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
             if (not isinstance(dependencies, list) or any(not isinstance(dep, str) or dep not in seen for dep in dependencies)
                     or len(set(dependencies)) != len(dependencies)):
                 raise ValueError("DAG dependencies must reference earlier steps")
-            normalized.append({"id": step_id, "objective": step_objective.strip(),
-                               "depends_on": list(dependencies)})
+            normalized_step = {"id": step_id, "objective": step_objective.strip(),
+                               "depends_on": list(dependencies)}
+            if skill_id is not None:
+                normalized_step["skill_id"] = skill_id
+            normalized.append(normalized_step)
             seen.add(step_id)
     else:
         raise ValueError("steps must be uniformly strings or DAG step objects")
@@ -284,7 +294,10 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
             step_id = f"step_{index:02d}"
             objective = item
             dependencies = (previous_step_id,) if previous_step_id else ()
-        elif isinstance(item, dict) and set(item) == {"id", "objective", "depends_on"}:
+        elif isinstance(item, dict) and set(item) in (
+            {"id", "objective", "depends_on"},
+            {"id", "objective", "depends_on", "skill_id"},
+        ):
             step_id = item["id"]
             objective = item["objective"]
             dependencies = tuple(item["depends_on"])
@@ -296,7 +309,17 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                 or step_id in seen_step_ids or not isinstance(objective, str) or not objective.strip()):
             raise ValueError("persisted goal step ID or objective is invalid")
         task_id = f"{goal_id}-step-{index:02d}" if isinstance(item, str) else f"{goal_id}-step-{step_id}"
-        specialist = route_specialist(objective) if str(goal_id).startswith("geolink-institution-") else None
+        specialist = None
+        if str(goal_id).startswith("geolink-institution-"):
+            explicit_skill_id = item.get("skill_id") if isinstance(item, dict) else None
+            if explicit_skill_id is not None:
+                specialist = SkillRegistry().get(explicit_skill_id)
+                if specialist is None:
+                    raise ValueError("persisted specialist skill_id is not in the trusted skill registry")
+            else:
+                specialist = route_specialist(objective)
+        elif isinstance(item, dict) and "skill_id" in item:
+            raise ValueError("explicit specialist routing is reserved for institutional goals")
         selected_task_type = resolve_specialist_task_type(specialist.task_type if specialist is not None else "ai.task")
         selected_worker_id = specialist.worker_id if specialist is not None else PLANNER_WORKER_ID
         request = TaskRequest(
