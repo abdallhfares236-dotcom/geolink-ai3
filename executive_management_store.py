@@ -13,10 +13,17 @@ from sqlalchemy.engine import Engine
 class ExecutiveManagementStore:
     """Idempotent executive decision log; stores proposals, never activates workers."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, *, initialize_schema: bool = False) -> None:
         if not isinstance(engine, Engine):
             raise TypeError("engine must be a SQLAlchemy Engine")
+        if not isinstance(initialize_schema, bool):
+            raise TypeError("initialize_schema must be boolean")
         self.engine = engine
+        if initialize_schema:
+            self.create_schema()
+
+    def create_schema(self) -> None:
+        """Explicitly create the test schema; production uses the reviewed SQL migration."""
         with self.engine.begin() as connection:
             connection.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_executive_cycles (
