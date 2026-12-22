@@ -20,3 +20,10 @@ def test_automatic_phone_to_cloud_acceptance_is_separate_bounded_and_unique():
     assert 'GEOLINK_ALLOW_FREE_CALLS: "false"' in workflow
     assert "timeout-minutes: 12" in workflow
     assert "Require the persisted goal to be completed" in workflow
+
+def test_acceptance_branch_runs_both_baseline_and_cloud_evolution_on_push():
+    baseline = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    evolution = Path(".github/workflows/cloud-evolution.yml").read_text(encoding="utf-8")
+    branch = "ops/phone-cloud-acceptance-workflow-v2"
+    assert branch in baseline
+    assert branch in evolution
