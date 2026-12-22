@@ -59,3 +59,6 @@ The kernel is a deterministic coordination and policy layer. The PostgreSQL clou
 
 
 The scheduled planner and executive dispatch share `GEOLINK_PROVIDER_APPROVAL_BACKEND` with the worker deployment. When `GEOLINK_ENABLE_FREE_MODEL_WORKER=true`, the default backend becomes `postgresql`, mapping tasks into the `ai.task.approved.openrouter.*` namespace used by that worker and its task-scoped approval gate. With that worker disabled, the default remains `none` and routes stay unprefixed. An explicit repository variable overrides this default; keep it aligned across planner, supervisor, and worker workflows or tasks may remain queued and unclaimed.
+
+
+The scheduled free-model worker now verifies the worker-presence migration before claiming approved work and enables `GEOLINK_WORKER_PRESENCE_ENABLED=true` with a 30-second heartbeat and 90-second lease. A worker process reports online only while its session is alive; graceful exit marks it offline, and a crash is detected by lease expiry. An idle scheduled worker with an empty queue is not treated as an outage.
