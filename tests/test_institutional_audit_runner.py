@@ -86,3 +86,12 @@ def test_no_auto_repair_or_secret_capability_is_exposed():
         "paid_calls": False, "production_mutation": False,
         "missing_telemetry_is_healthy": False,
     }
+
+def test_missing_worker_fencing_counter_remains_an_explicit_finding():
+    snapshot = observed_snapshot()
+    del snapshot["workers"]["fencing_rejections"]
+    report = build_report(snapshot)
+    assert any(
+        item["code"] == "invalid_workers_metric_fencing_rejections"
+        for item in report["findings"]
+    )
