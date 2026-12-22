@@ -46,3 +46,10 @@ These fields are left null or their section is marked unobserved. The audit clas
 - The database connector enforces registered connection IDs, exact hostname allowlists, TLS verification, DNS/IP policy, read-only transactions, statement timeouts, SELECT-only queries, and row caps.
 - Queries return one aggregate row each. No task IDs, payloads, model names, or user content are collected.
 - A successful collection proves only that the listed database counters were readable at collection time. It does not prove worker liveness, workflow health, or continuous institutional operation.
+
+## Worker presence extension
+
+When the explicit worker-presence migration is installed, the collector checks
+`geolink_worker_presence` for aggregate expired-lease counts. It does not
+read worker identifiers or metadata. Fencing-rejection counts remain explicitly
+unknown because the worker runtime does not persist those events yet.
