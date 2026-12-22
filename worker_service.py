@@ -429,6 +429,11 @@ def build_default_service(
         raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    presence_enabled = os.getenv("GEOLINK_WORKER_PRESENCE_ENABLED", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if presence_enabled and queue_backend != "postgresql":
+        raise ValueError("durable worker presence requires the shared PostgreSQL queue")
     allow_mock_cloud_tasks = os.getenv("GEOLINK_ALLOW_MOCK_CLOUD_TASKS", "").strip().lower() in {
         "1", "true", "yes",
     }
@@ -588,25 +593,48 @@ def build_default_service(
             quote_resolver=quote_resolver,
             settlement_resolver=settlement_resolver,
         )
-    registry.register(
-        WorkerDefinition(
-            worker_id=worker_id,
-            name="GeoLink model task worker",
-            role="general",
-            task_types=worker_task_types,
-            capabilities=("provider-neutral-model-task", "durable-queue"),
-            model_provider=provider,
-        ),
-        handler,
+    main_definition = WorkerDefinition(
+        worker_id=worker_id,
+        name="GeoLink model task worker",
+        role="general",
+        task_types=worker_task_types,
+        capabilities=("provider-neutral-model-task", "durable-queue"),
+        model_provider=provider,
     )
+    registry.register(main_definition, handler)
     for definition, trusted_handler in additional_workers:
         registry.register(definition, trusted_handler)
+
+    presence_store = None
+    presence_identity = None
+    presence_interval_seconds = float(os.getenv("GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS", "30"))
+    presence_lease_seconds = int(os.getenv("GEOLINK_WORKER_PRESENCE_LEASE_SECONDS", "90"))
+    if presence_enabled:
+        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+        if not database_url:
+            raise ValueError("GEOLINK_DATABASE_URL is required for durable worker presence")
+        from postgres_worker_presence import PostgreSQLWorkerPresenceStore
+        presence_store = PostgreSQLWorkerPresenceStore(database_url)
+        definitions = [main_definition, *(item[0] for item in additional_workers)]
+        presence_identity = {
+            "worker_id": worker_id,
+            "hostname": socket.gethostname(),
+            "role": main_definition.role,
+            "model_provider": provider,
+            "task_types": tuple(sorted({task for item in definitions for task in item.task_types})),
+            "capabilities": tuple(sorted({cap for item in definitions for cap in item.capabilities})),
+        }
+
     closable_resources = tuple(
-        resource for resource in (budget_ledger, approval_store) if resource is not None
+        resource for resource in (budget_ledger, approval_store, presence_store) if resource is not None
     )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
+        presence_store=presence_store,
+        presence_identity=presence_identity,
+        presence_interval_seconds=presence_interval_seconds,
+        presence_lease_seconds=presence_lease_seconds,
     )
 
 
