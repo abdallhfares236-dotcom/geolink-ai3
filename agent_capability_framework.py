@@ -134,10 +134,11 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
         findings.append({"code": "planning.blocked", "severity": "medium",
                          "cause": "Tasks remain blocked by dependencies or policy.",
                          "action": "Reconcile dependency states and approval expiry, then replan only unfinished steps."})
-    if snapshot.get("workers_telemetry_error"):
+    if snapshot.get("workers_telemetry_error") or snapshot.get("worker_presence_observed") is False:
+        reason = snapshot.get("workers_telemetry_error") or "presence_table_unavailable"
         findings.append({"code": "workers.telemetry_unavailable", "severity": "high",
-                         "cause": "PostgreSQL worker presence telemetry could not be collected.",
-                         "action": "Check the worker presence migration and read-only permissions; do not infer that workers are online."})
+                         "cause": "PostgreSQL worker presence telemetry is unavailable: " + str(reason)[:120],
+                         "action": "Apply the worker presence migration and verify read-only permissions; do not infer that workers are online."})
     expired_worker_leases = snapshot.get("expired_worker_leases")
     if isinstance(expired_worker_leases, int) and expired_worker_leases > 0:
         findings.append({"code": "workers.stale", "severity": "high",
