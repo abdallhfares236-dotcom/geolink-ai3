@@ -1,0 +1,30 @@
+{
+  "name": "institutional-read-only-audit",
+  "version": "1.0.0",
+  "status": "experimental",
+  "beneficiary_roles": ["operations-auditor", "security-reviewer"],
+  "provenance": {
+    "kind": "repository-implementation",
+    "source": "institutional_audit_runner.py",
+    "source_commit": "pending-commit",
+    "external_sources_used": []
+  },
+  "permissions": {
+    "read_repository": true,
+    "read_precollected_telemetry": true,
+    "write_repository": false,
+    "execute_repairs": false,
+    "read_secrets": false,
+    "network_access": false,
+    "paid_calls": false,
+    "production_mutation": false
+  },
+  "exercise": "Classify missing telemetry, stale queue ownership, expired worker presence, and failed workflow evidence.",
+  "evaluation": {
+    "required_tests": "tests/test_institutional_audit_runner.py",
+    "independent_reviewer_required": true,
+    "self_attestation_sufficient": false,
+    "promotion_gate": "separate reviewer verifies exact commit and passing independent CI before trusted status"
+  },
+  "rollback": "Remove the skill manifest and revert the isolated feature commit; no runtime state is changed."
+}
