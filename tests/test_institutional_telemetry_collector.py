@@ -144,3 +144,33 @@ def test_query_failure_does_not_fabricate_healthy_zeroes():
         pass
     else:
         raise AssertionError("failed telemetry query must abort collection")
+
+
+def test_partial_live_snapshot_never_claims_full_institution_health():
+    from institutional_audit_runner import build_report
+
+    def query_fn(connection_id, sql, max_rows):
+        if "failed_tasks" in sql:
+            row = {"failed_tasks": 0, "expired_leases": 0}
+        elif "expired_approvals" in sql:
+            row = {"expired_approvals": 0}
+        elif "exhausted_budgets" in sql:
+            row = {"exhausted_budgets": 0}
+        else:
+            row = {"over_budget_tasks": 0}
+        return {"ok": True, "rows": [row]}
+
+    snapshot = collect_snapshot(
+        "geolink-primary",
+        list_fn=registered_connection,
+        inspect_fn=lambda _: full_schema(),
+        query_fn=query_fn,
+    )
+    report = build_report(snapshot)
+    codes = {item["code"] for item in report["findings"]}
+    assert report["status"] == "attention_required"
+    assert "telemetry_missing_workers" in codes
+    assert "telemetry_missing_workflows" in codes
+    assert "invalid_queue_metric_stale_owner_writes" in codes
+    assert "invalid_approvals_metric_unapproved_claims" in codes
+    assert "invalid_budgets_metric_unknown_cost_tasks" in codes
