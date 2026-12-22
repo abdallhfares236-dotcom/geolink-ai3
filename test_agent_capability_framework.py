@@ -30,6 +30,7 @@ def test_runtime_diagnostics_produce_bounded_recovery_actions():
     findings = diagnose_runtime({
         "failed_workflows": 1, "idle_worker_cycles": 4,
         "expired_leases": 2, "blocked_tasks": 1, "failed_queue_tasks": 0,
+        "worker_presence_observed": True,
     })
     assert {item["code"] for item in findings} == {
         "workflow.failures", "workers.idle", "queue.expired_leases", "planning.blocked",
@@ -47,6 +48,7 @@ def test_complete_clean_telemetry_can_report_no_observed_incident():
     finding = diagnose_runtime({
         "failed_workflows": 0, "idle_worker_cycles": 0,
         "expired_leases": 0, "blocked_tasks": 0, "failed_queue_tasks": 0,
+        "worker_presence_observed": True,
     })[0]
     assert finding["code"] == "runtime.no_observed_incident"
 
