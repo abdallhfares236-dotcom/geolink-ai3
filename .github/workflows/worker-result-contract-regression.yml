@@ -1,0 +1,29 @@
+name: GeoLink Worker Result Contract Regression
+
+on:
+  push:
+    branches:
+      - fix/worker-result-contract-validation-v1
+    paths:
+      - "worker_runtime.py"
+      - "test_worker_runtime.py"
+      - ".github/workflows/worker-result-contract-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-result-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run worker result contract regressions
+        run: python -m pytest -q test_worker_runtime.py -k "result"
