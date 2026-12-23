@@ -15,7 +15,6 @@ def test_sqlite_remains_the_default_and_uses_registry_path(tmp_path):
     assert isinstance(service, AuthenticatedApprovalService)
     assert isinstance(service.store, ApprovalStore)
     assert path.exists()
-    service.store.close()
 
 
 def test_postgresql_backend_requires_database_url():
