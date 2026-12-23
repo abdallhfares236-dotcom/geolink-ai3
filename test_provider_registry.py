@@ -114,16 +114,16 @@ def test_gemini_hydrogen_is_free_only_under_explicit_task_approval(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     registry = ProviderRegistry()
     with pytest.raises(ProviderPolicyError, match="free provider calls are not authorized"):
-        registry.select("gemini", model_name="gemini-4-hydrogen")
+        registry.select("gemini", model_name="gemini-helium")
     with pytest.raises(ProviderPolicyError, match="explicitly allowlisted"):
         registry.select(
             "gemini", allow_free_calls=True,
-            allowed_providers={"openrouter"}, model_name="gemini-4-hydrogen",
+            allowed_providers={"openrouter"}, model_name="gemini-helium",
         )
 
     selected = registry.select(
         "gemini", allow_free_calls=True,
-        allowed_providers={"gemini"}, model_name="gemini-4-hydrogen",
+        allowed_providers={"gemini"}, model_name="gemini-helium",
     )
     assert selected.billing_mode == "free_only"
     assert selected.requires_budget is False
