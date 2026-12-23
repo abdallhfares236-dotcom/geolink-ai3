@@ -878,3 +878,32 @@ def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypa
         assert "ai.task" not in service.dispatcher.registry.task_types
     finally:
         service.close()
+
+
+def test_default_worker_requires_postgresql_for_portable_skill_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "portable-context.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "portable-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", "true")
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.delenv("GEOLINK_DATABASE_URL", raising=False)
+    from worker_service import build_default_service
+
+    with pytest.raises(ValueError, match="requires PostgreSQL queue"):
+        build_default_service()
+
+
+def test_default_worker_keeps_portable_skill_context_disabled_by_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "portable-disabled.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "portable-disabled-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_ID", "portable-disabled-worker")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+    monkeypatch.delenv("GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", raising=False)
+    monkeypatch.delenv("GEOLINK_QUEUE_BACKEND", raising=False)
+    monkeypatch.delenv("GEOLINK_APPROVAL_BACKEND", raising=False)
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", raising=False)
+
+    service = build_default_service()
+    assert service.dispatcher.registry is not None
+    assert service.dispatcher.queue is not None
+    service.close()
