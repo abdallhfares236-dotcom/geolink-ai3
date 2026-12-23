@@ -66,6 +66,11 @@ class FakeApprovalStore:
         return approval_id in self.records
 
 
+@pytest.fixture(autouse=True)
+def _provider_approver_allowlist(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "repo-maintainer")
+
+
 def _job(task_id="goal-1-step-01", status="queued", provider=None, model=None):
     return {
         "status": status,
@@ -222,3 +227,42 @@ def test_pending_approval_inbox_enforces_bounded_limit():
         list_pending_approvals(FakeQueue([]), limit=0)
     with pytest.raises(ValueError, match="between 1 and 100"):
         list_pending_approvals(FakeQueue([]), limit=101)
+
+
+def test_grant_rejects_non_allowlisted_actor_before_queue_or_store_mutation():
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    with pytest.raises(PermissionError, match="not an approved provider approver"):
+        grant_task_approval(
+            queue, store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="unlisted-user",
+        )
+    assert queue.job["task_type"] == "ai.task"
+    assert store.grants == []
+
+
+def test_revoke_rejects_non_allowlisted_actor_before_store_or_queue_mutation():
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    approval_id = "gh-approval-untrusted"
+    store.records[approval_id] = {"approval_id": approval_id, "task_id": "goal-1-step-01"}
+    with pytest.raises(PermissionError, match="not an approved provider approver"):
+        revoke_task_approval(
+            queue, store, approval_id=approval_id, task_id="goal-1-step-01",
+            revoked_by="unlisted-user",
+        )
+    assert store.revokes == []
+    assert queue.job["task_type"] == "ai.task"
+
+
+def test_grant_fails_closed_when_approver_allowlist_is_missing(monkeypatch):
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST")
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    with pytest.raises(PermissionError, match="allowlist is not configured"):
+        grant_task_approval(
+            queue, store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="repo-maintainer",
+        )
+    assert queue.job["task_type"] == "ai.task"
+    assert store.grants == []
