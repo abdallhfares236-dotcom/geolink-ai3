@@ -1,0 +1,53 @@
+name: GeoLink Worker Approval Budget and Routing E2E
+
+on:
+  push:
+    branches:
+      - integration/worker-approval-budget-routing-train-v1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-worker-approval-budget-routing-e2e
+  cancel-in-progress: false
+
+jobs:
+  postgres-worker-governance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: geolink
+          POSTGRES_PASSWORD: geolink
+          POSTGRES_DB: geolink_governance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geolink -d geolink_governance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_governance
+      GEOLINK_PROVIDER_APPROVAL_BACKEND: none
+      GEOLINK_ALLOW_PAID_CALLS: "false"
+      GEOLINK_ALLOW_FREE_CALLS: "false"
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify PostgreSQL worker approval, budget reservation, settlement, and fail-closed routing
+        run: python -m pytest -q test_postgres_worker_paid_budget_dispatch.py test_cloud_planner_workflow.py
