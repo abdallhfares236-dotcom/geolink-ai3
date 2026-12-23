@@ -77,15 +77,16 @@ def _resolve_skill_paths(skill_dir: str | Path, root_dir: str | Path | None) -> 
     return resolved_dir, resolved_manifest
 
 
-def parse_agent_skill(
-    skill_dir: str | Path,
+def parse_agent_skill_content(
+    content: str,
     *,
-    root_dir: str | Path | None = None,
+    expected_name: str,
     include_instructions: bool = True,
+    skill_dir: str = "",
 ) -> AgentSkillManifest:
-    """Parse one portable skill directory; fail closed on malformed metadata."""
-    resolved_dir, manifest_path = _resolve_skill_paths(skill_dir, root_dir)
-    content = manifest_path.read_text(encoding="utf-8")
+    """Parse a bounded SKILL.md string without requiring a local filesystem path."""
+    if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_SKILL_FILE_BYTES:
+        raise ValueError("SKILL.md content is invalid or exceeds the 128 KiB safety limit")
     lines = content.splitlines()
     if not lines or lines[0].strip() != "---":
         raise ValueError("SKILL.md must start with YAML frontmatter delimited by ---")
@@ -105,8 +106,8 @@ def parse_agent_skill(
         raise ValueError(f"unsupported frontmatter keys: {', '.join(sorted(map(str, unknown)))}")
 
     name = _validate_name(metadata.get("name"))
-    if name != resolved_dir.name:
-        raise ValueError("skill name must match its parent directory name")
+    if name != expected_name:
+        raise ValueError("skill name must match its expected identity")
     description = metadata.get("description")
     if not isinstance(description, str) or not 1 <= len(description.strip()) <= 1024:
         raise ValueError("description must contain 1-1024 non-empty characters")
@@ -140,8 +141,25 @@ def parse_agent_skill(
         compatibility=compatibility.strip() if isinstance(compatibility, str) else None,
         metadata=dict(extra),
         allowed_tools=allowed_tools,
-        skill_dir=str(resolved_dir),
+        skill_dir=skill_dir,
         instructions=instructions,
+    )
+
+
+def parse_agent_skill(
+    skill_dir: str | Path,
+    *,
+    root_dir: str | Path | None = None,
+    include_instructions: bool = True,
+) -> AgentSkillManifest:
+    """Parse one portable skill directory; fail closed on malformed metadata."""
+    resolved_dir, manifest_path = _resolve_skill_paths(skill_dir, root_dir)
+    content = manifest_path.read_text(encoding="utf-8")
+    return parse_agent_skill_content(
+        content,
+        expected_name=resolved_dir.name,
+        include_instructions=include_instructions,
+        skill_dir=str(resolved_dir),
     )
 
 
