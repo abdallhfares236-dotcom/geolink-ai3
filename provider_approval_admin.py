@@ -17,11 +17,17 @@ from postgres_task_queue import PostgreSQLTaskQueue
 
 
 def _trusted_actor(value: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("GitHub actor identity is required")
-    slug = re.sub(r"[^a-z0-9_.-]+", "-", value.strip().lower()).strip("-")
-    if not slug:
-        raise ValueError("GitHub actor identity is invalid")
+    """Accept only an authenticated GitHub actor named in the admin allowlist."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", value.strip()):
+        raise ValueError("authenticated GitHub actor identity is required")
+    actor = value.strip()
+    allowlist = os.getenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "")
+    approved = {item.strip().casefold() for item in allowlist.split(",") if item.strip()}
+    if not approved:
+        raise PermissionError("provider approval approver allowlist is not configured")
+    if actor.casefold() not in approved:
+        raise PermissionError("authenticated GitHub actor is not an approved provider approver")
+    slug = re.sub(r"[^a-z0-9_.-]+", "-", actor.lower()).strip("-")
     return ("github-" + slug)[:120]
 
 
@@ -36,6 +42,7 @@ def grant_task_approval(
     reason: str = "",
 ) -> dict[str, Any]:
     """Approve and promote exactly one queued task onto the free OpenRouter route."""
+    actor = _trusted_actor(approved_by)
     job = queue.get_by_task_id(task_id)
     if job is None:
         raise ValueError("task_id does not match a queued task")
@@ -56,7 +63,6 @@ def grant_task_approval(
     requested_model = request.get("model_name")
     if requested_model not in (None, model_name):
         raise ValueError("approved model does not match the task's explicit model")
-    actor = _trusted_actor(approved_by)
     approval_id = "gh-" + uuid4().hex
     record = store.grant(
         approval_id=approval_id,
@@ -98,12 +104,13 @@ def revoke_task_approval(
     reason: str = "",
 ) -> dict[str, Any]:
     """Revoke an approval and demote the task if it has not been claimed."""
+    actor = _trusted_actor(revoked_by)
     record = store.get_by_approval_id(approval_id)
     if record is None or record.get("task_id") != task_id:
         raise ValueError("approval ID does not belong to the supplied task ID")
     revoked = store.revoke(
         approval_id,
-        revoked_by=_trusted_actor(revoked_by),
+        revoked_by=actor,
         reason=reason,
     )
     if not revoked:
