@@ -15,6 +15,7 @@ on:
       - feature/institutional-autonomous-mission-v1
       - feature/approved-task-queue-routing-v2
       - feature/postgres-project-memory-store-v1
+      - fix/planner-approved-free-worker-routing-v1
   pull_request:
     branches:
       - main
