@@ -117,12 +117,12 @@ def _safe_objective_preview(value: Any, *, max_length: int = 180) -> str:
     """Return a short queue-inbox preview with common credential forms redacted."""
     if not isinstance(value, str):
         return ""
+    safe = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", value)
     safe = re.sub(
-        r"(?i)\\b(api[_-]?key|token|password|secret|authorization)\\b\\s*[:=]\\s*[^\\s,;]+",
-        r"\\1=[REDACTED]",
-        value,
+        r"(?i)\b(api[_-]?key|token|password|secret|authorization)\b\s*[:=]\s*[^\s,;]+",
+        r"\1=[REDACTED]",
+        safe,
     )
-    safe = re.sub(r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", safe)
     return " ".join(safe.split())[:max_length]
 
 
@@ -146,7 +146,7 @@ def list_pending_approvals(queue: Any, *, limit: int = 10) -> dict[str, Any]:
             continue
         route = job.get("task_type")
         if (not isinstance(route, str)
-                or not re.fullmatch(r"ai\\.task(?:\\.[a-z0-9_-]+)*", route)
+                or not re.fullmatch(r"ai\.task(?:\.[a-z0-9_-]+)*", route)
                 or route.startswith("ai.task.approved.")):
             continue
         payload = job.get("payload")
@@ -181,7 +181,6 @@ def list_pending_approvals(queue: Any, *, limit: int = 10) -> dict[str, Any]:
         "has_more_candidates": len(candidates) > limit,
         "tasks": candidates[:limit],
     }
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Administer task-scoped free-model approvals")
