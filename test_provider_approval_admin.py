@@ -68,7 +68,7 @@ class FakeApprovalStore:
 
 @pytest.fixture(autouse=True)
 def _provider_approver_allowlist(monkeypatch):
-    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "repo-maintainer")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "repo-maintainer,maintainer")
 
 
 def _job(task_id="goal-1-step-01", status="queued", provider=None, model=None):
