@@ -24,10 +24,10 @@ on:
           - openrouter
         default: gemini
       model_name:
-        description: Gemini defaults to gemini-4-hydrogen; for OpenRouter use a concrete model ID ending in :free
+        description: Gemini defaults to gemini-helium; for OpenRouter use a concrete model ID ending in :free
         required: false
         type: string
-        default: gemini-4-hydrogen
+        default: gemini-helium
       approval_id:
         description: Existing approval ID (required for revoke)
         required: false
