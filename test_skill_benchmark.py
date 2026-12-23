@@ -144,3 +144,25 @@ def test_paired_benchmark_rejects_different_suite_versions_between_revisions():
         evaluate_paired_benchmark(
             baseline, candidate, baseline_revision="rev-a", candidate_revision="rev-b"
         )
+
+
+
+def test_benchmark_normalization_ignores_unrecognized_runner_metadata():
+    baseline = rows("rev-a", quality=0.7)
+    candidate = rows("rev-b", quality=0.9)
+    baseline[0]["untrusted_extra"] = object()
+    candidate[0]["untrusted_extra"] = object()
+    result = evaluate_paired_benchmark(
+        baseline, candidate, baseline_revision="rev-a", candidate_revision="rev-b"
+    )
+    assert result["eligible_for_human_review"] is True
+
+
+def test_benchmark_identity_fields_must_be_strings():
+    baseline = rows("rev-a", quality=0.7)
+    candidate = rows("rev-b", quality=0.9)
+    candidate[0]["task_id"] = 123
+    with pytest.raises(ValueError, match="task_id must be a string"):
+        evaluate_paired_benchmark(
+            baseline, candidate, baseline_revision="rev-a", candidate_revision="rev-b"
+        )
