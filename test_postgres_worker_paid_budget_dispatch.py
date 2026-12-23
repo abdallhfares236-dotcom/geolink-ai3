@@ -55,16 +55,24 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
     gateway = FakeGateway()
     approved_task_id = "approved-" + uuid.uuid4().hex[:12]
     denied_task_id = "denied-" + uuid.uuid4().hex[:12]
+    over_budget_task_id = "over-budget-" + uuid.uuid4().hex[:12]
     project_id = "project-" + uuid.uuid4().hex[:10]
-    approval = TrustedProviderApproval(
-        approval_id="approval-" + uuid.uuid4().hex[:12],
-        task_id=approved_task_id,
-        approved_by="integration-admin",
-        allowed_providers=frozenset({"gemini"}),
-        allow_paid_calls=True,
-        allowed_models=frozenset({"gemini-2.5-flash"}),
-        allow_free_calls=False,
-    )
+
+    def make_approval(task_id):
+        return TrustedProviderApproval(
+            approval_id="approval-" + uuid.uuid4().hex[:12],
+            task_id=task_id,
+            approved_by="integration-admin",
+            allowed_providers=frozenset({"gemini"}),
+            allow_paid_calls=True,
+            allowed_models=frozenset({"gemini-2.5-flash"}),
+            allow_free_calls=False,
+        )
+
+    approvals = {
+        approved_task_id: make_approval(approved_task_id),
+        over_budget_task_id: make_approval(over_budget_task_id),
+    }
 
     try:
         ledger.configure_budget(
@@ -76,6 +84,10 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
                 scope_type="run", scope_id=task_id,
                 limit_minor=250, currency="USD", policy_ref="integration-policy",
             )
+        ledger.configure_budget(
+            scope_type="run", scope_id=over_budget_task_id,
+            limit_minor=1000, currency="USD", policy_ref="integration-policy",
+        )
 
         import worker_service
         monkeypatch.setattr(worker_service, "ModelGateway", lambda: gateway)
@@ -89,13 +101,15 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
         monkeypatch.delenv("GEOLINK_ALLOW_FREE_CALLS", raising=False)
 
         def resolve_approval(request):
-            return approval if request.task_id == approved_task_id else None
+            return approvals.get(request.task_id)
 
         service = build_default_service(
             budget_ledger=ledger,
             trusted_approval_resolver=resolve_approval,
             quote_resolver=lambda request, provider: {
-                "amount_minor": 120,
+                # The first approved task fits. The final approved task deliberately
+                # exceeds the remaining project budget, but not its run-level budget.
+                "amount_minor": 450 if request.task_id == over_budget_task_id else 120,
                 "currency": "USD",
                 "quote_ref": "quote-" + request.task_id,
             },
@@ -149,6 +163,31 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
         assert len(gateway.calls) == 1, "denied task must not reach the model gateway"
         assert ledger.summary(scope_type="project", scope_id=project_id)["spent_minor"] == 95
         assert ledger.summary(scope_type="run", scope_id=denied_task_id)["reserved_minor"] == 0
+
+        over_budget_request = TaskRequest(
+            task_id=over_budget_task_id,
+            task_type="ai.task",
+            objective="Must not execute when the project budget cannot reserve the trusted quote",
+            preferred_provider="gemini",
+            model_name="gemini-2.5-flash",
+            project_id=project_id,
+            idempotency_key=over_budget_task_id,
+        )
+        queue.enqueue(
+            "ai.task", {"task_request": over_budget_request.to_dict()},
+            idempotency_key=over_budget_task_id,
+        )
+        budget_rejected = service.run_forever(max_tasks=1)
+        over_budget_job = queue.get_by_task_id(over_budget_task_id)
+        assert budget_rejected["jobs_failed"] == 1
+        assert over_budget_job["status"] == "failed"
+        assert len(gateway.calls) == 1, "budget-denied task must not reach the model gateway"
+        project_summary = ledger.summary(scope_type="project", scope_id=project_id)
+        run_summary = ledger.summary(scope_type="run", scope_id=over_budget_task_id)
+        assert project_summary["spent_minor"] == 95
+        assert project_summary["reserved_minor"] == 0
+        assert run_summary["spent_minor"] == 0
+        assert run_summary["reserved_minor"] == 0
     finally:
         if service is not None:
             service.close()
