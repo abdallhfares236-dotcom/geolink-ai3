@@ -357,7 +357,8 @@ def test_postgres_crash_recovery_reclaims_and_fences_old_owner(pg_queue):
     assert recovered["attempts"] == 2
     assert recovered["lease_token"] != first["lease_token"]
 
-    with pytest.raises(LeaseError):        pg_queue.fail(
+    with pytest.raises(LeaseError):
+        pg_queue.fail(
             job["id"], "crashed-host", "late stale failure",
             retryable=True, lease_token=first["lease_token"],
         )
@@ -822,6 +823,80 @@ def test_postgres_worker_service_reconnects_after_backend_connection_termination
     assert persisted["attempts"] == 1
     assert persisted["result"] == {
         "resumed_goal": "resume after terminated PostgreSQL backend"
+    }
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
+    service.close()
+
+
+
+def test_postgres_worker_service_recovers_after_repeated_database_outage_errors(
+    pg_queue, monkeypatch
+):
+    created = pg_queue.enqueue(
+        "integration.research",
+        {"goal": "preserve queued work across repeated database outages"},
+    )
+    original_claim_next = pg_queue.claim_next
+    failures_remaining = {"count": 3}
+    claim_attempts = {"count": 0}
+
+    def fail_during_outage(*args, **kwargs):
+        claim_attempts["count"] += 1
+        if failures_remaining["count"]:
+            failures_remaining["count"] -= 1
+            # Discard every pooled connection as a real reconnect path would.
+            pg_queue.engine.dispose()
+            raise OperationalError(
+                "SELECT claim_next", {},
+                OSError("simulated PostgreSQL server unavailable"),
+            )
+        return original_claim_next(*args, **kwargs)
+
+    monkeypatch.setattr(pg_queue, "claim_next", fail_during_outage)
+    handler_calls = []
+    registry = WorkerRegistry()
+
+    def handler(payload, context):
+        handler_calls.append(payload["goal"])
+        return {"recovered_goal": payload["goal"]}
+
+    registry.register(
+        WorkerDefinition(
+            "postgres-repeated-outage-worker",
+            "PostgreSQL repeated outage recovery worker",
+            "researcher",
+            ("integration.research",),
+            ("repeated-outage-recovery",),
+            "mock",
+        ),
+        handler,
+    )
+    service = WorkerService(
+        WorkerDispatcher(pg_queue, registry),
+        "postgres-repeated-outage-runtime",
+        idle_poll_seconds=0.01,
+        initial_error_backoff_seconds=0.01,
+        max_error_backoff_seconds=0.04,
+    )
+
+    stats = service.run_forever(max_tasks=1, max_runtime_seconds=5)
+
+    assert claim_attempts["count"] == 4
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_tasks"
+    assert stats["dispatch_errors"] == 3
+    assert stats["last_error_type"] == "OperationalError"
+    assert stats["jobs_completed"] == 1
+    assert stats["processed_tasks"] == 1
+    assert handler_calls == [
+        "preserve queued work across repeated database outages"
+    ]
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["attempts"] == 1
+    assert persisted["result"] == {
+        "recovered_goal": "preserve queued work across repeated database outages"
     }
     assert persisted["lease_owner"] is None
     assert persisted["lease_until"] is None
