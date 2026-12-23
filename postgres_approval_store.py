@@ -124,7 +124,7 @@ class PostgreSQLApprovalStore:
     ) -> dict[str, Any]:
         if not isinstance(request_id, str) or not _ID.fullmatch(request_id):
             return {"ok": False, "status": "invalid"}
-        if decision not in {"approve", "reject"}:
+        if not isinstance(decision, str) or decision not in {"approve", "reject"}:
             return {"ok": False, "status": "invalid"}
         if not isinstance(decided_by, str) or not _ID.fullmatch(decided_by):
             return {"ok": False, "status": "invalid"}
