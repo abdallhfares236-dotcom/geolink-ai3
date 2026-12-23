@@ -560,6 +560,54 @@ def test_postgres_dispatchers_execute_distinct_jobs_concurrently(pg_queue):
         assert persisted["lease_until"] is None
 
 
+def test_postgres_worker_service_recovers_expired_job_after_restart(pg_queue):
+    created = pg_queue.enqueue(
+        "integration.research", {"goal": "recover work after worker process restart"}
+    )
+    interrupted_claim = pg_queue.claim_next(
+        "postgres-runtime-before-restart", lease_seconds=30
+    )
+    assert interrupted_claim is not None
+    assert interrupted_claim["id"] == created["job"]["id"]
+
+    # Simulate the previous process disappearing after claim and its lease expiring.
+    with pg_queue.engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id = :job_id
+        """), {"job_id": created["job"]["id"]})
+
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "postgres-restart-worker", "PostgreSQL restart recovery worker",
+            "researcher", ("integration.research",), ("restart-recovery",), "mock",
+        ),
+        lambda payload, context: {"recovered_goal": payload["goal"]},
+    )
+    restarted_service = WorkerService(
+        WorkerDispatcher(pg_queue, registry),
+        "postgres-runtime-after-restart",
+        idle_poll_seconds=0.05,
+    )
+
+    stats = restarted_service.run_forever(max_tasks=1, max_runtime_seconds=5)
+
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_tasks"
+    assert stats["processed_tasks"] == 1
+    assert stats["jobs_completed"] == 1
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["attempts"] == 2
+    assert persisted["result"] == {
+        "recovered_goal": "recover work after worker process restart"
+    }
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
+
+
 def test_postgres_worker_service_polls_executes_and_stops_after_one_task(pg_queue):
     created = pg_queue.enqueue(
         "integration.research", {"goal": "verify durable service polling"}
