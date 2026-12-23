@@ -1,0 +1,32 @@
+name: GeoLink SQLite Heartbeat Ordering Regression
+
+on:
+  push:
+    branches:
+      - fix/sqlite-heartbeat-lock-time-order-v1
+  pull_request:
+    branches:
+      - fix/sqlite-heartbeat-lock-time-order-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-sqlite-heartbeat-ordering-regression
+  cancel-in-progress: false
+
+jobs:
+  sqlite-heartbeat-ordering:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run SQLite queue regressions
+        run: python -m pytest -q test_task_queue.py
