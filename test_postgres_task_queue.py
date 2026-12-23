@@ -179,7 +179,6 @@ def test_provider_approval_preserves_specialist_route_and_revoke_restores_it(pg_
     assert restored["payload"]["task_request"]["task_type"] == "ai.task.research"
 
 
-
 def test_postgres_expired_lease_reclaim_fences_stale_worker(pg_queue):
     job = pg_queue.enqueue("work.task", {"recovery": "lease-expiry"})["job"]
     first = pg_queue.claim_next("host-a", lease_seconds=30)
@@ -357,8 +356,7 @@ def test_postgres_crash_recovery_reclaims_and_fences_old_owner(pg_queue):
     assert recovered["attempts"] == 2
     assert recovered["lease_token"] != first["lease_token"]
 
-    with pytest.raises(LeaseError):
-        pg_queue.fail(
+    with pytest.raises(LeaseError):        pg_queue.fail(
             job["id"], "crashed-host", "late stale failure",
             retryable=True, lease_token=first["lease_token"],
         )
@@ -537,8 +535,7 @@ def test_postgres_dispatchers_execute_distinct_jobs_concurrently(pg_queue):
     )
 
     def dispatch(worker_index):
-        dispatcher = WorkerDispatcher(pg_queue, registry)
-        return dispatcher.dispatch_once(
+        dispatcher = WorkerDispatcher(pg_queue, registry)        return dispatcher.dispatch_once(
             f"postgres-concurrent-runtime-{worker_index}", lease_seconds=30
         )
 
@@ -635,3 +632,65 @@ def test_postgres_worker_service_polls_executes_and_stops_after_one_task(pg_queu
     persisted = pg_queue.get(created["job"]["id"])
     assert persisted["status"] == "completed"
     assert persisted["result"] == {"processed_goal": "verify durable service polling"}
+
+
+
+@pytest.mark.parametrize("worker_count", [4, 8])
+def test_postgres_worker_fleet_processes_distinct_jobs_without_duplicate_execution(
+    pg_queue, worker_count
+):
+    jobs = [
+        pg_queue.enqueue(
+            "integration.research", {"index": index, "batch": worker_count}
+        )["job"]
+        for index in range(worker_count)
+    ]
+    barrier = threading.Barrier(worker_count)
+    executions = []
+    execution_lock = threading.Lock()
+    registry = WorkerRegistry()
+
+    def handler(payload, context):
+        # Force the full worker fleet to overlap after each worker has claimed a job.
+        barrier.wait(timeout=15)
+        with execution_lock:
+            executions.append((payload["index"], context.runtime_worker_id))
+        return {"processed_index": payload["index"], "batch": payload["batch"]}
+
+    registry.register(
+        WorkerDefinition(
+            "postgres-worker-fleet", "PostgreSQL worker fleet",
+            "researcher", ("integration.research",), ("fleet-stress",), "mock",
+        ),
+        handler,
+    )
+
+    def dispatch(worker_index):
+        return WorkerDispatcher(pg_queue, registry).dispatch_once(
+            f"postgres-fleet-runtime-{worker_index}", lease_seconds=60
+        )
+
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        results = list(executor.map(dispatch, range(worker_count)))
+
+    assert len(results) == worker_count
+    assert all(result["status"] == "completed" for result in results)
+    completed_ids = [result["job"]["id"] for result in results]
+    assert len(set(completed_ids)) == worker_count
+    assert set(completed_ids) == {job["id"] for job in jobs}
+
+    executed_indexes = [index for index, _ in executions]
+    executed_workers = [worker_id for _, worker_id in executions]
+    assert sorted(executed_indexes) == list(range(worker_count))
+    assert len(executed_indexes) == worker_count
+    assert len(set(executed_workers)) == worker_count
+
+    for job in jobs:
+        persisted = pg_queue.get(job["id"])
+        assert persisted["status"] == "completed"
+        assert persisted["result"] == {
+            "processed_index": job["payload"]["index"],
+            "batch": worker_count,
+        }
+        assert persisted["lease_owner"] is None
+        assert persisted["lease_until"] is None
