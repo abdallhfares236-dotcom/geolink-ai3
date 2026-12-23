@@ -220,15 +220,22 @@ def test_postgres_activation_does_not_consume_approval_when_catalog_binding_chan
         request = lifecycle.request_activation("safe-research")
         assert lifecycle.decide_activation(request["request_id"], decision="approve")["status"] == "approved"
 
-        # Simulate a concurrent catalog revision clearing the approval binding.
+        # Simulate a concurrent catalog revision after the approval was granted.
+        entry = catalog.get("safe-research")
+        arguments, definition = lifecycle._binding(entry)
         with engine.begin() as connection:
             connection.execute(text("""
                 UPDATE geolink_portable_skills
                 SET approval_request_id=NULL, approval_actor_role=NULL
                 WHERE skill_name='safe-research'
             """))
-        result = lifecycle.activate("safe-research")
-        assert result["status"] == "approval_catalog_changed"
+        result = approvals.consume_and_activate_portable_skill(
+            request["request_id"], tool_name=lifecycle.TOOL_NAME,
+            actor_role="admin", actor_id=lifecycle.REQUESTED_BY,
+            arguments=arguments, definition=definition,
+            skill_name="safe-research", content_sha256=entry["content_sha256"],
+        )
+        assert result["status"] == "catalog_changed"
         assert approvals.get_request(request["request_id"])["status"] == "approved"
         assert catalog.get("safe-research")["status"] == "quarantined"
     finally:
