@@ -8,6 +8,7 @@ on:
         required: true
         type: choice
         options:
+          - list
           - grant
           - revoke
       task_id:
@@ -23,6 +24,15 @@ on:
         description: Existing approval ID (required for revoke)
         required: false
         type: string
+      limit:
+        description: Maximum pending tasks to show in the approval inbox
+        required: false
+        type: choice
+        options:
+          - "5"
+          - "10"
+          - "20"
+        default: "10"
       ttl_seconds:
         description: Approval lifetime for grant
         required: true
@@ -114,10 +124,13 @@ jobs:
           APPROVAL_ID: ${{ inputs.approval_id }}
           TTL_SECONDS: ${{ inputs.ttl_seconds }}
           REASON: ${{ inputs.reason }}
+          LIMIT: ${{ inputs.limit || '10' }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == "grant" ]]; then
+          if [[ "$OPERATION" == "list" ]]; then
+            python -m provider_approval_admin list --limit "$LIMIT" | tee "$RUNNER_TEMP/provider-approval-result.json"
+          elif [[ "$OPERATION" == "grant" ]]; then
             if [[ -z "$TASK_ID" || -z "$MODEL_NAME" ]]; then
               echo "::error::grant requires task_id and model_name."
               exit 2
@@ -151,19 +164,33 @@ jobs:
           from pathlib import Path
 
           result = json.loads(Path(os.environ["RESULT_FILE"]).read_text(encoding="utf-8"))
-          lines = [
-              "## GeoLink provider approval administration",
-              "",
-              f"- Operation: {result.get('status', 'unknown')}",
-              f"- Approval ID: {result.get('approval_id', 'n/a')}",
-              f"- Task ID: {result.get('task_id', 'n/a')}",
-              f"- Providers: {', '.join(result.get('allowed_providers', [])) or 'n/a'}",
-              f"- Models: {', '.join(result.get('allowed_models', [])) or 'n/a'}",
-              f"- Expires at (epoch): {result.get('expires_at', 'n/a')}",
-              f"- Queue demoted on revoke: {result.get('queue_demoted', 'n/a')}",
-              f"- Queue route: {result.get('queue_task_type', 'n/a')}",
-          ]
+          lines = ["## GeoLink provider approval administration", ""]
+          if isinstance(result.get("tasks"), list):
+              lines.append(f"- Pending candidates: {result.get('count', 0)}")
+              lines.append(f"- Recent queue records scanned: {result.get('scanned_records', 0)} / {result.get('scan_limit', 500)}")
+              if result["tasks"]:
+                  lines.extend(["", "| Task ID | Route | Model | Objective preview |", "|---|---|---|---|"])
+                  for task in result["tasks"]:
+                      preview = str(task.get("objective_preview", "")).replace("|", "\\|")
+                      lines.append(
+                          f"| `{task.get('task_id', '')}` | {task.get('task_type', '')} "
+                          f"| {task.get('model_name') or 'not specified'} | {preview} |"
+                      )
+                  lines.extend(["", "To approve a task, rerun this workflow with operation=grant, its task_id, and an explicit free model ID. Listing is read-only."])
+              else:
+                  lines.append("- No queued, unapproved tasks are currently eligible for free-only OpenRouter review.")
+          else:
+              lines.extend([
+                  f"- Operation: {result.get('status', 'unknown')}",
+                  f"- Approval ID: {result.get('approval_id', 'n/a')}",
+                  f"- Task ID: {result.get('task_id', 'n/a')}",
+                  f"- Providers: {', '.join(result.get('allowed_providers', [])) or 'n/a'}",
+                  f"- Models: {', '.join(result.get('allowed_models', [])) or 'n/a'}",
+                  f"- Expires at (epoch): {result.get('expires_at', 'n/a')}",
+                  f"- Queue demoted on revoke: {result.get('queue_demoted', 'n/a')}",
+                  f"- Queue route: {result.get('queue_task_type', 'n/a')}",
+              ])
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
-              handle.write("\n".join(lines) + "\n")
+              handle.write("\\n".join(lines) + "\\n")
           PY
 
