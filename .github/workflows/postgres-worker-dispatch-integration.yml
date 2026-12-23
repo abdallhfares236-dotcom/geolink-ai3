@@ -1,0 +1,145 @@
+name: GeoLink PostgreSQL Task Lifecycle Recovery Regression
+
+on:
+  push:
+    branches:
+      - test/postgres-task-lifecycle-recovery-parity-v1
+      - test/postgres-worker-dispatch-integration-v1
+  pull_request:
+    branches:
+      - fix/worker-dispatch-preflight-lease-v1
+      - test/postgres-task-lifecycle-recovery-parity-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-postgres-task-lifecycle-recovery
+  cancel-in-progress: false
+
+jobs:
+  postgres-task-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geolink_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d geolink_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/geolink_test
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run PostgreSQL task lifecycle regressions
+        run: python -m pytest -q test_postgres_task_queue.py
+
+  bounded-cloud-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: geolink
+          POSTGRES_PASSWORD: geolink
+          POSTGRES_DB: geolink_cloud
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geolink -d geolink_cloud"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GEOLINK_QUEUE_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_cloud
+      GEOLINK_WORKER_PROVIDER: mock
+      GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
+      GEOLINK_ALLOW_PAID_CALLS: "false"
+      GEOLINK_ALLOW_FREE_CALLS: "false"
+      GEOLINK_WORKER_ID: cloud-e2e-worker
+      GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
+      GOAL_ID: geolink-e2e-${{ github.run_id }}
+      GOAL_OBJECTIVE: "Verify PostgreSQL durable goal intake, task scheduling, worker execution, and planner completion."
+      GOAL_STEP_1: "Persist a durable goal and schedule its first specialist task."
+      GOAL_STEP_2: "Execute the first task with the bounded mock worker and advance the planner."
+      GOAL_STEP_3: "Execute the final dependent task and verify the completed goal is persisted."
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime and test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify PostgreSQL connectivity
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+          engine = create_engine(os.environ["GEOLINK_DATABASE_URL"])
+          with engine.connect() as connection:
+              assert connection.execute(text("SELECT 1")).scalar_one() == 1
+          engine.dispose()
+          PY
+      - name: Persist the goal and its dependency plan
+        run: |
+          python -m cloud_planner_service create-goal \
+            --goal-id "$GOAL_ID" \
+            --objective "$GOAL_OBJECTIVE" \
+            --step "$GOAL_STEP_1" \
+            --step "$GOAL_STEP_2" \
+            --step "$GOAL_STEP_3"
+      - name: Execute workers and advance the planner
+        run: |
+          set -euo pipefail
+          for cycle in 1 2 3; do
+            echo "Cloud worker cycle $cycle"
+            python -m worker_service --max-tasks 1 --max-runtime-seconds 10
+            python -m cloud_planner_service run --max-cycles 1
+          done
+      - name: Require a durable completed goal
+        run: |
+          set -euo pipefail
+          python -m cloud_planner_service status --include-completed | tee "$RUNNER_TEMP/geolink-cloud-status.json"
+          python - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "geolink-cloud-status.json"), encoding="utf-8") as handle:
+              payload = json.load(handle)
+          goals = payload if isinstance(payload, list) else payload.get("goals", [])
+          goal = next((item for item in goals if item.get("goal_id") == os.environ["GOAL_ID"]), None)
+          if goal is None:
+              raise SystemExit("Goal was not found in the PostgreSQL planning store.")
+          if goal.get("status") != "completed":
+              raise SystemExit(f"Goal was not completed: {goal.get('status')}")
+          print("PASS: durable goal -> plan -> worker -> result -> completed goal.")
+          PY
+      - name: Publish bounded execution summary
+        if: always()
+        run: |
+          {
+            echo "## GeoLink PostgreSQL cloud acceptance"
+            echo "- Goal: `$GOAL_ID`"
+            echo "- Queue: PostgreSQL 16"
+            echo "- Worker: mock-only bounded execution"
+            echo "- Paid and free provider calls: disabled"
+          } >> "$GITHUB_STEP_SUMMARY"
