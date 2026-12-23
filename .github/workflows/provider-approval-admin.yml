@@ -65,12 +65,25 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           ACTOR: ${{ github.actor }}
+          OPERATION: ${{ inputs.operation }}
+          APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "$DATABASE_URL" || -z "$ACTOR" ]]; then
             echo "::error::GEOLINK_DATABASE_URL and authenticated GitHub actor are required."
             exit 2
+          fi
+          if [[ "$OPERATION" != "list" ]]; then
+            python - <<'PY'
+          import os
+          allowed = {item.strip().casefold() for item in os.environ.get("APPROVER_ALLOWLIST", "").split(",") if item.strip()}
+          actor = os.environ["ACTOR"].strip().casefold()
+          if not allowed:
+              raise SystemExit("Provider approver allowlist is not configured; grant/revoke is disabled.")
+          if actor not in allowed:
+              raise SystemExit("Authenticated GitHub actor is not authorized to grant/revoke provider approvals.")
+          PY
           fi
           echo "Approval administration is restricted to a manually dispatched main-branch run."
 
@@ -118,6 +131,7 @@ jobs:
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           GITHUB_ACTOR: ${{ github.actor }}
+          GEOLINK_PROVIDER_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}
           OPERATION: ${{ inputs.operation }}
           TASK_ID: ${{ inputs.task_id }}
           MODEL_NAME: ${{ inputs.model_name }}
