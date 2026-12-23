@@ -29,3 +29,28 @@ def test_provider_approval_runtime_does_not_expand_schema_implicitly():
     workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
     assert "Verify approval schema migration is applied" in workflow
     assert "20261222_provider_approval_task_id_128.sql" in workflow
+
+
+def test_provider_approval_admin_exposes_read_only_pending_task_inbox():
+    workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
+    cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
+    assert "- list" in workflow
+    assert "provider_approval_admin list --limit" in workflow
+    assert "LIMIT: ${{ inputs.limit || '10' }}" in workflow
+    assert "def list_pending_approvals(" in cli
+    assert "queue.list_jobs(limit=500)" in cli
+    assert "Listing is read-only." in workflow
+
+    assert "reason (required for grant)" in workflow
+    assert "grant requires task_id, model_name, and reason." in workflow
+
+
+def test_provider_approval_mutations_require_admin_allowlist_but_listing_is_read_only():
+    workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
+    cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
+    assert "APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}" in workflow
+    assert 'if [[ "$OPERATION" != "list" ]]' in workflow
+    assert "Provider approver allowlist is not configured" in workflow
+    assert "GEOLINK_PROVIDER_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}" in workflow
+    assert 'os.getenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "")' in cli
+    assert "not an approved provider approver" in cli
