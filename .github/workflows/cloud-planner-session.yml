@@ -31,6 +31,8 @@ jobs:
           DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           PLANNER_MODEL: ${{ vars.GEOLINK_PLANNER_MODEL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FREE_WORKER_PROVIDER: ${{ vars.GEOLINK_FREE_WORKER_PROVIDER }}
           ENABLE_FREE_WORKER: ${{ vars.GEOLINK_ENABLE_FREE_MODEL_WORKER }}
         shell: bash
         run: |
@@ -41,9 +43,30 @@ jobs:
             exit 0
           fi
 
-          if [[ "${ENABLE_FREE_WORKER,,}" == "true" && -z "$OPENROUTER_API_KEY" ]]; then
-            echo "::error::Free-model worker is enabled but OPENROUTER_API_KEY is missing; refusing to queue unclaimable approved tasks."
-            exit 2
+          if [[ "${ENABLE_FREE_WORKER,,}" == "true" ]]; then
+            worker_provider="${FREE_WORKER_PROVIDER,,}"
+            if [[ -z "$worker_provider" ]]; then worker_provider="gemini"; fi
+            case "$worker_provider" in
+              gemini)
+                if [[ -z "$GEMINI_API_KEY" ]]; then
+                  echo "::error::Free-only Gemini worker is enabled but GEMINI_API_KEY is missing; refusing to queue unclaimable tasks."
+                  exit 2
+                fi
+                ;;
+              openrouter)
+                if [[ -z "$OPENROUTER_API_KEY" ]]; then
+                  echo "::error::Free-only OpenRouter worker is enabled but OPENROUTER_API_KEY is missing; refusing to queue unclaimable tasks."
+                  exit 2
+                fi
+                ;;
+              *)
+                echo "::error::GEOLINK_FREE_WORKER_PROVIDER must be gemini or openrouter."
+                exit 2
+                ;;
+            esac
+            echo "worker_provider=$worker_provider" >> "$GITHUB_OUTPUT"
+          else
+            echo "worker_provider=gemini" >> "$GITHUB_OUTPUT"
           fi
 
           model="${PLANNER_MODEL//[[:space:]]/}"
@@ -138,6 +161,7 @@ jobs:
         env:
           GEOLINK_QUEUE_BACKEND: postgresql
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_WORKER_PROVIDER: ${{ steps.config.outputs.worker_provider }}
           GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
           GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || (vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}
           GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
@@ -145,6 +169,7 @@ jobs:
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_FREE_CALLS: ${{ steps.config.outputs.free_enabled }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
           python -m cloud_planner_service run --max-cycles 1 \
