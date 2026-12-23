@@ -283,7 +283,7 @@ def test_postgres_terminal_mutation_rejects_lease_expired_during_row_lock_wait(
 
     def observe_statement(_conn, _cursor, statement, _parameters, _context, _executemany):
         normalized = " ".join(statement.upper().split())
-        if "WITH LOCKED AS MATERIALIZED" in normalized and "UPDATE GEO_LINK_JOBS AS JOB" in normalized:
+        if "WITH LOCKED AS MATERIALIZED" in normalized and "UPDATE GEOLINK_JOBS AS JOB" in normalized:
             statement_started.set()
 
     def mutate():
