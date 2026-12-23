@@ -57,7 +57,7 @@ jobs:
       GEOLINK_ALLOW_PAID_CALLS: "false"
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: phone-cloud-worker
-      GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
+      GEOLINK_USAGE_DB_PATH: ${{ github.workspace }}/geolink-usage.sqlite3
       GOAL_ID: ${{ github.event.inputs.goal_id || format('geolink-smoke-{0}', github.run_id) }}
       GOAL_OBJECTIVE: ${{ github.event.inputs.objective || 'Validate one bounded GeoLink cloud goal using PostgreSQL and a mock worker.' }}
       GOAL_STEP_1: ${{ github.event.inputs.step_1 || 'Persist the goal and its first task in PostgreSQL.' }}
