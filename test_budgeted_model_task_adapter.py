@@ -5,6 +5,18 @@ from budgeted_model_task_adapter import create_budgeted_model_task_handler
 from model_task_adapter import ModelTaskExecutionError, create_model_task_handler
 from provider_approval import TrustedProviderApproval
 from provider_registry import ProviderRegistry
+from task_queue import LeaseError
+
+
+class ActiveLeaseContext:
+    def __init__(self, *, lose_on_call=None):
+        self.calls = 0
+        self.lose_on_call = lose_on_call
+
+    def ensure_lease(self):
+        self.calls += 1
+        if self.lose_on_call is not None and self.calls >= self.lose_on_call:
+            raise LeaseError("worker lease was lost")
 
 
 class FakeGateway:
@@ -68,7 +80,7 @@ def dependencies(tmp_path, *, gateway=None, quote=None, settlement=None, ledger_
 
 def test_paid_call_reserves_then_settles_project_and_run_budgets(tmp_path):
     handler, ledger, gateway = dependencies(tmp_path)
-    result = handler(payload(), context=None)
+    result = handler(payload(), context=ActiveLeaseContext())
     assert result["status"] == "completed"
     assert len(gateway.calls) == 1
     project = ledger.summary(scope_type="project", scope_id="project-budget-1")
@@ -80,7 +92,7 @@ def test_paid_call_reserves_then_settles_project_and_run_budgets(tmp_path):
 def test_missing_project_budget_fails_before_provider_call(tmp_path):
     handler, ledger, gateway = dependencies(tmp_path)
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(project_id=None), context=None)
+        handler(payload(project_id=None), context=ActiveLeaseContext())
     assert exc.value.error_code == "budget.project_scope_required"
     assert gateway.calls == []
 
@@ -88,7 +100,7 @@ def test_missing_project_budget_fails_before_provider_call(tmp_path):
 def test_untrusted_legacy_budget_field_is_not_treated_as_a_quote(tmp_path):
     handler, ledger, gateway = dependencies(tmp_path)
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(budget=0.01), context=None)
+        handler(payload(budget=0.01), context=ActiveLeaseContext())
     assert exc.value.error_code == "budget.use_trusted_quote_policy"
     assert gateway.calls == []
 
@@ -98,7 +110,7 @@ def test_missing_or_invalid_quote_blocks_paid_call(tmp_path):
         tmp_path, quote=lambda req, provider: {"amount_minor": 10, "currency": "USD"}
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(), context=None)
+        handler(payload(), context=ActiveLeaseContext())
     assert exc.value.error_code == "budget.invalid_trusted_quote"
     assert gateway.calls == []
 
@@ -110,7 +122,7 @@ def test_insufficient_budget_blocks_paid_call(tmp_path):
         }
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(), context=None)
+        handler(payload(), context=ActiveLeaseContext())
     assert exc.value.error_code == "budget.reservation_denied"
     assert gateway.calls == []
 
@@ -118,7 +130,7 @@ def test_insufficient_budget_blocks_paid_call(tmp_path):
 def test_ambiguous_provider_exception_keeps_reservation_and_disables_retry(tmp_path):
     handler, ledger, gateway = dependencies(tmp_path, gateway=FakeGateway(error=TimeoutError()))
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(), context=None)
+        handler(payload(), context=ActiveLeaseContext())
     assert exc.value.error_code == "model.provider_outcome_ambiguous"
     assert exc.value.retryable is False
     summary = ledger.summary(scope_type="project", scope_id="project-budget-1")
@@ -131,7 +143,7 @@ def test_settlement_failure_keeps_reservation_and_disables_retry(tmp_path):
         tmp_path, settlement=lambda req, provider, result: (_ for _ in ()).throw(RuntimeError())
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(), context=None)
+        handler(payload(), context=ActiveLeaseContext())
     assert exc.value.error_code == "budget.settlement_pending"
     assert exc.value.retryable is False
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 100
@@ -140,7 +152,7 @@ def test_settlement_failure_keeps_reservation_and_disables_retry(tmp_path):
 def test_task_payload_cannot_select_unapproved_provider(tmp_path):
     handler, ledger, gateway = dependencies(tmp_path)
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(preferred_provider="openai"), context=None)
+        handler(payload(preferred_provider="openai"), context=ActiveLeaseContext())
     assert exc.value.error_code == "model.provider_policy_denied"
     assert gateway.calls == []
 
@@ -150,7 +162,7 @@ def test_local_mock_task_bypasses_money_reservation(tmp_path):
         "ok": True, "text": "Local result", "provider": "mock", "is_mock": True,
     })
     handler, ledger, gateway = dependencies(tmp_path, gateway=gateway)
-    result = handler(payload(preferred_provider="mock"), context=None)
+    result = handler(payload(preferred_provider="mock"), context=ActiveLeaseContext())
     assert result["status"] == "completed"
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 0
 
@@ -166,7 +178,7 @@ def test_trusted_resolvers_are_required():
 def test_missing_explicit_provider_is_blocked_before_wrapped_default_can_run(tmp_path):
     handler, ledger, gateway = dependencies(tmp_path)
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(preferred_provider=None), context=None)
+        handler(payload(preferred_provider=None), context=ActiveLeaseContext())
     assert exc.value.error_code == "task.explicit_provider_required"
     assert gateway.calls == []
 
@@ -178,7 +190,7 @@ def test_database_failure_during_post_call_settlement_is_non_retryable(tmp_path)
 
     handler, ledger, gateway = dependencies(tmp_path, ledger_class=BrokenSettleLedger)
     with pytest.raises(ModelTaskExecutionError) as exc:
-        handler(payload(), context=None)
+        handler(payload(), context=ActiveLeaseContext())
     assert exc.value.error_code == "budget.settlement_pending"
     assert exc.value.retryable is False
     assert len(gateway.calls) == 1
@@ -224,10 +236,10 @@ def test_task_scoped_approval_resolver_reserves_and_settles_each_task(tmp_path):
             "actual_minor": 80, "settlement_ref": "settle-" + req.task_id,
         },
     )
-    first = wrapped(payload(), context=None)
+    first = wrapped(payload(), context=ActiveLeaseContext())
     second_payload = payload()
     second_payload["task_request"]["task_id"] = "task-budget-2"
-    second = wrapped(second_payload, context=None)
+    second = wrapped(second_payload, context=ActiveLeaseContext())
     assert first["status"] == second["status"] == "completed"
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["spent_minor"] == 160
     assert approvals == ["task-budget-1", "task-budget-2"]
@@ -250,7 +262,7 @@ def test_dynamic_approval_resolver_allows_local_mock_without_reservation(tmp_pat
         quote_resolver=lambda request, provider: {},
         settlement_resolver=lambda request, provider, result: {},
     )
-    result = wrapped(payload(preferred_provider="mock"), context=None)
+    result = wrapped(payload(preferred_provider="mock"), context=ActiveLeaseContext())
     assert result["status"] == "completed"
     assert gateway.calls[0]["provider"] == "mock"
 
@@ -293,7 +305,7 @@ def test_budget_quote_and_gateway_use_exactly_approved_model(tmp_path):
     )
     # The task does not choose a model; the single-model approval does.
     task = payload(preferred_provider="gemini")
-    result = wrapped(task, context=None)
+    result = wrapped(task, context=ActiveLeaseContext())
     assert result["status"] == "completed"
     assert quoted_models == [("gemini-2.5-flash", "gemini")]
     assert gateway.calls[0]["model_name"] == "gemini-2.5-flash"
@@ -324,7 +336,88 @@ def test_budget_gate_rejects_unapproved_model_before_quote_or_gateway(tmp_path):
     task = payload(preferred_provider="gemini")
     task["task_request"]["model_name"] = "gemini-2.5-flash"
     with pytest.raises(ModelTaskExecutionError) as exc:
-        wrapped(task, context=None)
+        wrapped(task, context=ActiveLeaseContext())
     assert exc.value.error_code == "model.model_not_approved"
     assert quote_calls == []
     assert gateway.calls == []
+
+
+
+class LostLeaseContext(ActiveLeaseContext):
+    pass
+
+
+def test_lost_lease_blocks_paid_quote_before_reservation_or_provider_call(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    context = LostLeaseContext(lose_on_call=1)
+
+    with pytest.raises(LeaseError):
+        handler(payload(), context=context)
+
+    assert context.calls == 1
+    assert gateway.calls == []
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 0
+
+
+def test_lost_lease_after_reservation_releases_budget_before_provider_call(tmp_path):
+    handler, ledger, gateway = dependencies(tmp_path)
+    context = LostLeaseContext(lose_on_call=2)
+
+    with pytest.raises(LeaseError):
+        handler(payload(), context=context)
+
+    assert context.calls == 2
+    assert gateway.calls == []
+    project = ledger.summary(scope_type="project", scope_id="project-budget-1")
+    run = ledger.summary(scope_type="run", scope_id="task-budget-1")
+    assert project["reserved_minor"] == 0 and project["spent_minor"] == 0
+    assert run["reserved_minor"] == 0 and run["spent_minor"] == 0
+
+
+def test_free_remote_provider_requires_lease_without_monetary_reservation(tmp_path):
+    model = "openai/gpt-oss-20b:free"
+    gateway = FakeGateway({
+        "ok": True, "text": "Approved free-model result",
+        "provider": "openrouter", "model": model, "is_mock": False,
+    })
+    approval = TrustedProviderApproval(
+        "approval-free-lease", "task-budget-1", "operator-1",
+        frozenset({"openrouter"}), False,
+        allowed_models=frozenset({model}), allow_free_calls=True,
+    )
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", trusted_approval=approval,
+        provider_registry=registry,
+    )
+    ledger = BudgetLedger(str(tmp_path / "free-provider-lease.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-budget-1",
+        limit_minor=1000, currency="USD", policy_ref="policy-free-lease",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-1",
+        limit_minor=500, currency="USD", policy_ref="policy-free-lease",
+    )
+    handler = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval=approval,
+        quote_resolver=lambda req, provider: (_ for _ in ()).throw(
+            AssertionError("free-only route must not request a monetary quote")
+        ),
+        settlement_resolver=lambda req, provider, result: (_ for _ in ()).throw(
+            AssertionError("free-only route must not settle a monetary reservation")
+        ),
+    )
+
+    with pytest.raises(LeaseError, match="active worker lease context"):
+        handler(payload(preferred_provider="openrouter", model_name=model), context=None)
+    assert gateway.calls == []
+
+    result = handler(
+        payload(preferred_provider="openrouter", model_name=model),
+        context=ActiveLeaseContext(),
+    )
+    assert result["status"] == "completed"
+    assert len(gateway.calls) == 1
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 0

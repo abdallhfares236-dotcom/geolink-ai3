@@ -1,0 +1,34 @@
+name: GeoLink Worker Lease and Provider Side-Effect Guards
+
+on:
+  push:
+    branches:
+      - integration/worker-lease-provider-guard-train-v1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-worker-lease-provider-guard-train
+  cancel-in-progress: false
+
+jobs:
+  worker-provider-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run worker lease and provider side-effect regressions
+        run: python -m pytest -q test_worker_runtime.py test_budgeted_model_task_adapter.py

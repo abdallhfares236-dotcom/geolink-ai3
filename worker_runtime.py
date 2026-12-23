@@ -58,11 +58,20 @@ class WorkerContext:
     lease_token: str
     lease_lost: threading.Event
     heartbeat: Callable[[float], bool]
+    lease_seconds: float = 60.0
 
     def ensure_lease(self) -> None:
-        """Raise when the dispatcher has detected loss of this task's lease."""
+        """Synchronously renew the fenced lease before external side effects."""
         if self.lease_lost.is_set():
             raise LeaseError("worker lease was lost; stop task side effects")
+        try:
+            renewed = self.heartbeat(self.lease_seconds)
+        except Exception:
+            self.lease_lost.set()
+            raise LeaseError("worker lease could not be confirmed; stop task side effects") from None
+        if renewed is not True:
+            self.lease_lost.set()
+            raise LeaseError("worker lease is no longer valid; stop task side effects")
 
 
 WorkerHandler = Callable[[dict[str, Any], WorkerContext], Any]
@@ -213,6 +222,7 @@ class WorkerDispatcher:
                 job["id"], runtime_worker_id, lease_seconds=seconds,
                 lease_token=lease_token,
             ),
+            lease_seconds=effective_lease,
         )
         # Keep the lease alive while a trusted handler is working. If this process
         # dies, the daemon thread dies with it and the queue can reclaim the job
@@ -242,6 +252,9 @@ class WorkerDispatcher:
         heartbeat_thread.start()
         try:
             try:
+                # A claim can expire or be fenced before user code begins.
+                # Confirm current ownership synchronously before invoking a handler.
+                context.ensure_lease()
                 result = registered.handler(job["payload"], context)
                 if not isinstance(result, dict):
                     raise WorkerResultValidationError("worker result must be a JSON object")
