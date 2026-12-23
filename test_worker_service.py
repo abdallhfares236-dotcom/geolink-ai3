@@ -830,7 +830,7 @@ def test_postgres_provider_approval_backend_requires_openrouter_credential(monke
     monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
-    with pytest.raises(ValueError, match="OPENROUTER_API_KEY is required"):
+    with pytest.raises(ValueError, match="selected free-only provider API credential"):
         worker_service.build_default_service()
 
 
