@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Grant or revoke a free-only provider approval
+        description: List, grant or revoke a free-only provider approval
         required: true
         type: choice
         options:
@@ -35,7 +35,7 @@ on:
         default: "10"
       ttl_seconds:
         description: Approval lifetime for grant
-        required: true
+        required: false
         type: choice
         options:
           - "900"
@@ -44,8 +44,8 @@ on:
           - "86400"
         default: "3600"
       reason:
-        description: Short audit reason
-        required: true
+        description: Short audit reason (required for grant)
+        required: false
         type: string
 
 permissions:
@@ -131,8 +131,8 @@ jobs:
           if [[ "$OPERATION" == "list" ]]; then
             python -m provider_approval_admin list --limit "$LIMIT" | tee "$RUNNER_TEMP/provider-approval-result.json"
           elif [[ "$OPERATION" == "grant" ]]; then
-            if [[ -z "$TASK_ID" || -z "$MODEL_NAME" ]]; then
-              echo "::error::grant requires task_id and model_name."
+            if [[ -z "$TASK_ID" || -z "$MODEL_NAME" || -z "$REASON" ]]; then
+              echo "::error::grant requires task_id, model_name, and reason."
               exit 2
             fi
             python -m provider_approval_admin grant \
