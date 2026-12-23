@@ -55,6 +55,7 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
     gateway = FakeGateway()
     approved_task_id = "approved-" + uuid.uuid4().hex[:12]
     denied_task_id = "denied-" + uuid.uuid4().hex[:12]
+    mismatched_task_id = "mismatched-" + uuid.uuid4().hex[:12]
     over_budget_task_id = "over-budget-" + uuid.uuid4().hex[:12]
     project_id = "project-" + uuid.uuid4().hex[:10]
 
@@ -79,7 +80,7 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
             scope_type="project", scope_id=project_id,
             limit_minor=500, currency="USD", policy_ref="integration-policy",
         )
-        for task_id in (approved_task_id, denied_task_id):
+        for task_id in (approved_task_id, denied_task_id, mismatched_task_id):
             ledger.configure_budget(
                 scope_type="run", scope_id=task_id,
                 limit_minor=250, currency="USD", policy_ref="integration-policy",
@@ -101,6 +102,8 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
         monkeypatch.delenv("GEOLINK_ALLOW_FREE_CALLS", raising=False)
 
         def resolve_approval(request):
+            if request.task_id == mismatched_task_id:
+                return approvals[approved_task_id]
             return approvals.get(request.task_id)
 
         service = build_default_service(
@@ -163,6 +166,26 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
         assert len(gateway.calls) == 1, "denied task must not reach the model gateway"
         assert ledger.summary(scope_type="project", scope_id=project_id)["spent_minor"] == 95
         assert ledger.summary(scope_type="run", scope_id=denied_task_id)["reserved_minor"] == 0
+
+        mismatched_request = TaskRequest(
+            task_id=mismatched_task_id,
+            task_type="ai.task",
+            objective="Must reject an approval bound to a different task identity",
+            preferred_provider="gemini",
+            model_name="gemini-2.5-flash",
+            project_id=project_id,
+            idempotency_key=mismatched_task_id,
+        )
+        queue.enqueue(
+            "ai.task", {"task_request": mismatched_request.to_dict()},
+            idempotency_key=mismatched_task_id,
+        )
+        mismatch_rejected = service.run_forever(max_tasks=1)
+        mismatched_job = queue.get_by_task_id(mismatched_task_id)
+        assert mismatch_rejected["jobs_failed"] == 1
+        assert mismatched_job["status"] == "failed"
+        assert len(gateway.calls) == 1, "task-mismatched approval must not reach the model gateway"
+        assert ledger.summary(scope_type="run", scope_id=mismatched_task_id)["reserved_minor"] == 0
 
         over_budget_request = TaskRequest(
             task_id=over_budget_task_id,
