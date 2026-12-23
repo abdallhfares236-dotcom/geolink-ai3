@@ -177,7 +177,7 @@ def test_postgres_catalog_uses_row_locked_idempotent_staging_across_connections(
             return catalog.stage(
                 skill_name="safe-research", content_sha256=digest,
                 manifest=manifest,
-                skill_content=(registry.skills_dir / "safe-research" / "SKILL.md").read_text(encoding="utf-8"),
+                skill_content=(registry.skills_dir / "safe-research" / "SKILL.md").read_bytes().decode("utf-8"),
                 actor_role="researcher",
             )
 
