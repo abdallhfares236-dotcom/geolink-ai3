@@ -9,7 +9,7 @@ def test_provider_approval_admin_is_manual_main_only_and_free_only():
     assert "contents: read" in workflow
     assert "GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}" in workflow
     assert "OPENROUTER_API_KEY" not in workflow
-    assert 'allowed_providers=("openrouter",)' in cli
+    assert 'allowed_providers=(provider,)' in cli
     assert "allow_paid_calls=False" in cli
     assert "allow_free_calls=True" in cli
 
@@ -54,3 +54,15 @@ def test_provider_approval_mutations_require_admin_allowlist_but_listing_is_read
     assert "GEOLINK_PROVIDER_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}" in workflow
     assert 'os.getenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "")' in cli
     assert "not an approved provider approver" in cli
+
+
+def test_provider_approval_admin_exposes_pinned_gemini_free_route():
+    workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
+    cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
+    registry = Path("provider_registry.py").read_text(encoding="utf-8")
+    assert "          - gemini" in workflow
+    assert "default: gemini-4-hydrogen" in workflow
+    assert '--provider "$PROVIDER"' in workflow
+    assert 'provider in {"openrouter", "gemini"}' in cli
+    assert 'FREE_MODEL_ALLOWLIST["gemini"]' in cli
+    assert '"gemini-4-hydrogen"' in registry
