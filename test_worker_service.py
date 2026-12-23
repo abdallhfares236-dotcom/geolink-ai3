@@ -878,3 +878,128 @@ def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypa
         assert "ai.task" not in service.dispatcher.registry.task_types
     finally:
         service.close()
+
+
+def test_default_worker_routes_to_approved_gemini_free_model_without_budget(tmp_path, monkeypatch):
+    import worker_service
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True, "text": "free-only Gemini result",
+                "provider": "gemini", "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "gemini-free-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "gemini-free-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-gemini-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-gemini-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "gemini-free-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+    monkeypatch.setenv("GEOLINK_APPROVED_MODELS", "gemini-4-hydrogen")
+
+    service = worker_service.build_default_service()
+    request = TaskRequest(
+        task_id="gemini-free-task", task_type="ai.task",
+        objective="Use only the pinned free-tier Gemini model",
+        preferred_provider="gemini", model_name="gemini-4-hydrogen",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    job = service.dispatcher.queue.list_jobs()[0]
+
+    assert stats["jobs_completed"] == 1
+    assert job["result"]["provider"] == "gemini"
+    assert fake.calls[0]["model_name"] == "gemini-4-hydrogen"
+    assert not (tmp_path / "gemini-free-budget.sqlite3").exists()
+    service.close()
+
+
+def test_default_worker_rejects_gemini_paid_model_under_free_only_approval(tmp_path, monkeypatch):
+    import worker_service
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "must not execute", "provider": "gemini",
+                    "model": kwargs.get("model_name"), "is_mock": False}
+
+    fake = FakeGateway()
+    monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "gemini-paid-denied-jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "gemini-paid-denied-usage.sqlite3"))
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-test-value")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "true")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_ID", "approval-gemini-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-gemini-free")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "gemini-paid-task")
+    monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
+    monkeypatch.setenv("GEOLINK_APPROVED_MODELS", "gemini-4-carbon")
+
+    service = worker_service.build_default_service()
+    request = TaskRequest(
+        task_id="gemini-paid-task", task_type="ai.task",
+        objective="A paid model must be denied by a free-only approval",
+        preferred_provider="gemini", model_name="gemini-4-carbon",
+    )
+    service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
+    stats = service.run_forever(max_tasks=1)
+    assert stats["jobs_failed"] == 1
+    assert fake.calls == []
+    service.close()
+
+
+def test_postgres_provider_approval_backend_requires_gemini_credential(monkeypatch):
+    import worker_service
+
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", "postgresql+psycopg://user:pass@localhost/geolink")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="selected free-only provider API credential"):
+        worker_service.build_default_service()
+
+
+def test_postgres_gemini_worker_claims_only_provider_approved_tasks(monkeypatch, tmp_path):
+    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not database_url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", database_url)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "gemini-usage.sqlite3"))
+
+    service = worker_service.build_default_service()
+    try:
+        assert "ai.task.approved.gemini" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.gemini.research" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.gemini.security" in service.dispatcher.registry.task_types
+        assert "ai.task.approved.gemini.model_intelligence" in service.dispatcher.registry.task_types
+        assert "ai.task" not in service.dispatcher.registry.task_types
+    finally:
+        service.close()
