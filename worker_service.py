@@ -20,6 +20,7 @@ from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from portable_skill_context import ApprovedPortableSkillContext
 
 # Capture supported provider IDs before tests or runtime adapters replace the gateway factory.
 SUPPORTED_MODEL_PROVIDERS = frozenset(ModelGateway.PROVIDER_DEFAULTS)
@@ -573,6 +574,7 @@ def build_default_service(
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
         usage_ledger=usage_ledger,
+        system_prompt_resolver=portable_skill_context_resolver,
     )
     if budget_ledger is not None:
         handler = create_budgeted_model_task_handler(
@@ -596,8 +598,40 @@ def build_default_service(
     registered_definitions = [main_definition]
 
     # Skill definitions are trusted application metadata; model and web outputs cannot
-    # register handlers or alter provider permissions.
-    skill_registry = SkillRegistry()
+    # register handlers or alter provider permissions. Portable skill context is an
+    # explicit PostgreSQL-only opt-in and never grants tools or executes skill code.
+    portable_skill_context_resolver = None
+    portable_skill_catalog = None
+    portable_approval_store = None
+    portable_context_enabled = os.getenv(
+        "GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", ""
+    ).strip().lower() in {"1", "true", "yes"}
+    if portable_context_enabled:
+        approval_backend = os.getenv("GEOLINK_APPROVAL_BACKEND", "sqlite").strip().lower()
+        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+        if queue_backend != "postgresql" or approval_backend != "postgresql" or not database_url:
+            raise ValueError(
+                "portable skill context requires PostgreSQL queue, "
+                "GEOLINK_APPROVAL_BACKEND=postgresql, and GEOLINK_DATABASE_URL"
+            )
+        if not hasattr(queue, "engine"):
+            raise ValueError("portable skill context requires a PostgreSQL queue engine")
+        from postgres_portable_skill_catalog import (
+            PostgreSQLPortableSkillCatalog,
+            PostgreSQLPortableSkillLifecycle,
+        )
+        skill_registry = SkillRegistry()
+        portable_skill_catalog = PostgreSQLPortableSkillCatalog(database_url, engine=queue.engine)
+        portable_skill_catalog.list(status="approved_for_context", limit=1)
+        portable_skill_lifecycle = PostgreSQLPortableSkillLifecycle(
+            skill_registry, portable_skill_catalog,
+        )
+        portable_skill_context_resolver = ApprovedPortableSkillContext(
+            portable_skill_lifecycle,
+        )
+        portable_approval_store = skill_registry.approval_service.store
+    else:
+        skill_registry = SkillRegistry()
     skill_roles = {
         "planner": "planner", "researcher": "researcher", "coder": "coder",
         "tester": "tester", "reviewer": "reviewer", "architect": "architect",
@@ -629,6 +663,7 @@ def build_default_service(
             provider_registry=provider_registry,
             provider_gateways=provider_gateways,
             usage_ledger=usage_ledger,
+            system_prompt_resolver=portable_skill_context_resolver,
         )
         if budget_ledger is not None:
             specialist_handler = create_budgeted_model_task_handler(
@@ -679,7 +714,9 @@ def build_default_service(
         }
 
     closable_resources = tuple(
-        resource for resource in (budget_ledger, approval_store, presence_store) if resource is not None
+        resource for resource in (
+            budget_ledger, approval_store, presence_store, portable_approval_store,
+        ) if resource is not None
     )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
