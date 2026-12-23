@@ -1,0 +1,54 @@
+name: GeoLink Executive Supervisor
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: geolink-executive-supervisor
+  cancel-in-progress: false
+
+jobs:
+  supervise:
+    name: Observe, diagnose, and persist executive cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
+      GEOLINK_ENABLE_EXECUTIVE_DISPATCH: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_DISPATCH }}
+      GEOLINK_ENABLE_CLOUD_PLANNER: ${{ vars.GEOLINK_ENABLE_CLOUD_PLANNER }}
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || (vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}
+      ACTIONS_READ_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      GEOLINK_SUPERVISION_CYCLE_ID: github-actions-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Validate supervisor configuration
+        run: |
+          if [ "${GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR}" != "true" ]; then
+            echo "Executive supervisor is safely disabled; set the repository variable to true after review."
+            exit 0
+          fi
+          if [ -z "${GEOLINK_DATABASE_URL}" ]; then
+            echo "Executive supervisor is enabled but GEOLINK_DATABASE_URL is missing." >&2
+            exit 1
+          fi
+      - name: Run bounded executive supervision
+        if: env.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
+        run: python -m executive_supervisor

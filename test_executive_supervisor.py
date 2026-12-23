@@ -1,0 +1,284 @@
+import pytest
+
+from executive_management import ExecutiveManagementKernel
+from executive_supervisor import dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics, supervise_snapshot
+
+
+class FakeStore:
+    def __init__(self):
+        self.cycles = {}
+        self.proposals = {}
+
+    def record_cycle(self, key, value):
+        if key in self.cycles and self.cycles[key] != value:
+            raise ValueError("record_id already exists with different content")
+        self.cycles[key] = value
+        return {"record_id": key, "stored": True}
+
+    def get_workforce_proposal(self, key):
+        value = self.proposals.get(key)
+        return {"proposal_id": key, "proposal": value} if value is not None else None
+
+    def record_workforce_proposal(self, key, value):
+        if key in self.proposals and self.proposals[key] != value:
+            raise ValueError("record_id already exists with different content")
+        self.proposals[key] = value
+        return {"record_id": key, "stored": True}
+
+
+def test_diagnostics_become_evidence_backed_gaps_and_route_to_directors():
+    snapshot = {"failed_workflows": 2, "workflow_runs_observed": 10}
+    findings = [{
+        "code": "workflow.failures", "severity": "high",
+        "cause": "CI failed", "action": "Inspect failing job logs",
+    }]
+    gaps = gaps_from_diagnostics(snapshot, findings)
+    assert len(gaps) == 1
+    assert gaps[0].domain == "software"
+    assert gaps[0].impact == "high"
+    assert "observed:failed_workflows=2" in gaps[0].evidence
+
+
+@pytest.mark.parametrize(
+    ("finding_code", "expected_domain"),
+    [
+        ("queue.telemetry_unavailable", "runtime"),
+        ("workflow.telemetry_unavailable", "runtime"),
+    ],
+)
+def test_telemetry_collection_failures_become_executive_capability_gaps(
+    finding_code, expected_domain,
+):
+    from agent_capability_framework import diagnose_runtime
+
+    snapshot = {
+        "queue_telemetry_error": "OperationalError",
+        "workflow_telemetry_error": "HTTPError",
+    }
+    findings = diagnose_runtime(snapshot)
+    matching = [finding for finding in findings if finding["code"] == finding_code]
+    assert len(matching) == 1
+    gaps = gaps_from_diagnostics(snapshot, matching)
+    assert len(gaps) == 1
+    assert gaps[0].domain == expected_domain
+    assert f"diagnostic:{finding_code}" in gaps[0].evidence
+
+
+def test_no_incident_finding_does_not_invent_workforce_or_gaps():
+    gaps = gaps_from_diagnostics({}, [{
+        "code": "runtime.no_observed_incident", "severity": "info",
+        "cause": "No incident", "action": "Continue monitoring",
+    }])
+    assert gaps == []
+
+
+def complete_snapshot(**overrides):
+    values = {
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "generated_at": 123,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_supervision_persists_cycle_and_reviewable_staff_proposals():
+    store = FakeStore()
+    result = supervise_snapshot(
+        complete_snapshot(failed_queue_tasks=1),
+        cycle_id="run-123-attempt-1",
+        store=store,
+    )
+    assert result["status"] == "recorded"
+    assert result["gap_count"] == 1
+    assert result["work_item_count"] == 1
+    assert result["activation_performed"] is False
+    proposal = next(iter(store.proposals.values()))
+    assert proposal["status"] == "proposed"
+    assert proposal["requires_human_approval"] is True
+    assert proposal["activation_performed"] is False
+
+
+def test_supervision_is_idempotent_for_same_cycle_and_snapshot():
+    store = FakeStore()
+    snapshot = complete_snapshot(expired_leases=2, generated_at=456)
+    first = supervise_snapshot(snapshot, cycle_id="same-run", store=store)
+    second = supervise_snapshot(snapshot, cycle_id="same-run", store=store)
+    assert first["cycle"] == second["cycle"]
+    assert len(store.cycles) == 1
+    assert len(store.proposals) == 1
+
+
+def test_repeated_evidence_does_not_duplicate_workforce_proposals_across_cycles():
+    store = FakeStore()
+    snapshot = complete_snapshot(failed_queue_tasks=2, generated_at=789)
+    first = supervise_snapshot(snapshot, cycle_id="cycle-first", store=store)
+    second = supervise_snapshot(snapshot, cycle_id="cycle-second", store=store)
+    assert first["gap_count"] == second["gap_count"] == 1
+    assert len(store.proposals) == 1
+    assert second["workforce_proposals"][0]["existing"] is True
+
+
+def test_supervision_rejects_unstable_or_invalid_cycle_identifier():
+    with pytest.raises(ValueError):
+        supervise_snapshot({}, cycle_id="", store=FakeStore())
+
+
+
+def test_worker_offline_findings_become_evidence_backed_capability_gaps():
+    snapshot = {
+        "worker_presence_observed": True,
+        "worker_handlers_registered": 6,
+        "worker_handlers_online": 0,
+        "worker_handlers_stale": 6,
+        "worker_runtime_processes_online": 0,
+    }
+    findings = [{
+        "code": "workers.offline", "severity": "high",
+        "cause": "Worker handlers are registered, but no runtime process has a fresh heartbeat.",
+        "action": "Inspect the worker service and recover the stale runtime.",
+    }]
+    gaps = gaps_from_diagnostics(snapshot, findings)
+    assert len(gaps) == 1
+    assert gaps[0].domain == "runtime"
+    assert "observed:worker_handlers_registered=6" in gaps[0].evidence
+    assert "observed:worker_runtime_processes_online=0" in gaps[0].evidence
+
+
+def test_telemetry_gap_evidence_ignores_unrelated_changing_counters():
+    finding = [{
+        "code": "runtime.telemetry_gaps", "severity": "low",
+        "cause": "Some operational signals were unavailable: idle_worker_cycles, blocked_tasks",
+        "action": "Restore worker telemetry",
+    }]
+    first = gaps_from_diagnostics(
+        {"failed_queue_tasks": 1, "workflow_runs_observed": 10}, finding,
+    )
+    second = gaps_from_diagnostics(
+        {"failed_queue_tasks": 8, "workflow_runs_observed": 30}, finding,
+    )
+    assert first[0].evidence == second[0].evidence
+
+
+def test_telemetry_gaps_route_to_operations_director():
+    gaps = gaps_from_diagnostics({}, [{
+        "code": "runtime.telemetry_gaps", "severity": "high",
+        "cause": "Queue telemetry is unavailable",
+        "action": "Restore read-only queue telemetry",
+    }])
+    assert len(gaps) == 1
+    assert gaps[0].domain == "runtime"
+    cycle = ExecutiveManagementKernel().plan_cycle("Repair telemetry", gaps)
+    assert cycle.work_items[0].director == "operations_director"
+    assert cycle.work_items[0].specialist == "operations_worker"
+
+
+def test_executive_work_items_are_enqueued_through_existing_planner_without_model_calls():
+    class FakeQueue:
+        def __init__(self):
+            self.closed = False
+        def close(self):
+            self.closed = True
+
+    class FakePlanner:
+        def __init__(self):
+            self.closed = False
+            self.calls = []
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            import json
+            self.calls.append((goal_id, json.loads(encoded), team_id, builder))
+            return {"status": "created"}
+        def close(self):
+            self.closed = True
+
+    queue = FakeQueue()
+    planner = FakePlanner()
+    result = dispatch_cycle_work_items(
+        "stable-cycle-001",
+        {
+            "directive": "Restore the institution's operational readiness",
+            "work_items": ({
+                "specialist": "operations_worker",
+                "objective": "A neutral operational review task",
+                "acceptance_criteria": (
+                    "identify the root cause",
+                    "add a regression test",
+                    "persist evidence",
+                ),
+            },),
+        },
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=lambda _url: (queue, planner),
+    )
+    assert result["submitted"] is True
+    assert result["provider_calls_performed"] is False
+    assert result["worker_processes_started"] is False
+    assert result["step_count"] == 1
+    assert queue.closed is True
+    assert planner.closed is True
+    goal_id, payload, team_id, builder = planner.calls[0]
+    assert goal_id.startswith("geolink-institution-exec-")
+    assert payload["steps"][0]["id"] == "work_01"
+    assert payload["steps"][0]["skill_id"] == "operations"
+    assert "identify the root cause" in payload["steps"][0]["objective"]
+    assert team_id == "cloud_team"
+    assert callable(builder)
+
+
+def test_executive_dispatch_is_idempotently_named_from_cycle_id():
+    cycle = {
+        "directive": "Resolve operational gaps",
+        "work_items": [{
+            "objective": "Inspect worker queue",
+            "acceptance_criteria": ["record evidence"],
+        }],
+    }
+    ids = []
+    class Queue:
+        def close(self):
+            pass
+    class Planner:
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            ids.append(goal_id)
+            return {"status": "existing"}
+        def close(self):
+            pass
+    factory = lambda _url: (Queue(), Planner())
+    first = dispatch_cycle_work_items(
+        "same-cycle", cycle,
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=factory,
+    )
+    second = dispatch_cycle_work_items(
+        "same-cycle-rerun", cycle,
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=factory,
+    )
+    assert ids[0] == ids[1]
+    assert first["goal_id"] == second["goal_id"]
+
+
+def test_executive_dispatch_does_not_open_runtime_when_there_are_no_work_items():
+    def fail_factory(_url):
+        raise AssertionError("runtime must not be opened for an empty plan")
+    result = dispatch_cycle_work_items(
+        "empty-cycle", {"work_items": []},
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=fail_factory,
+    )
+    assert result == {"status": "no_work_items", "submitted": False}
+
+
+def test_executive_dispatch_requires_cloud_planner_and_worker_presence():
+    assert executive_dispatch_block_reason(
+        {"worker_presence_observed": True}, planner_enabled=False,
+    ) == "cloud_planner_disabled"
+    assert executive_dispatch_block_reason(
+        {"worker_presence_observed": False}, planner_enabled=True,
+    ) == "worker_presence_unavailable"
+    assert executive_dispatch_block_reason(
+        {"worker_presence_observed": True}, planner_enabled=True,
+    ) is None

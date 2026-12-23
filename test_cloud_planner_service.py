@@ -1,6 +1,6 @@
 import pytest
 
-from cloud_planner_service import build_goal_steps, encode_goal
+from cloud_planner_service import build_goal_steps, encode_goal, resolve_specialist_task_type
 
 
 def test_cloud_planner_builds_stable_sequential_task_dag():
@@ -539,3 +539,154 @@ def test_institutional_mission_routes_workstreams_to_distinct_specialist_workers
     assert any(step.worker_id == "security_worker" and step.task_type == "ai.task.security" for step in plan)
     registered = {skill["worker_id"] for skill in SkillRegistry().list_skills()}
     assert {step.worker_id for step in plan if step.worker_id != "cloud_model_worker"}.issubset(registered)
+
+
+def test_institutional_planner_uses_task_scoped_approval_namespace(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal(
+        "geolink-institution-protocol-research",
+        "Research current agent protocol standards",
+        [{
+            "id": "step_01",
+            "objective": "Research current agent protocol standards",
+            "depends_on": [],
+        }],
+    )
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].task_type.startswith("ai.task.approved.openrouter.")
+    assert plan[0].payload["task_request"]["task_type"] == plan[0].task_type
+
+
+def test_cloud_planner_uses_unprefixed_routes_without_provider_approval(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
+    encoded = encode_goal(
+        "geolink-institution-protocol-research",
+        "Research current agent protocol standards",
+        [{
+            "id": "step_01",
+            "objective": "Research current agent protocol standards",
+            "depends_on": [],
+        }],
+    )
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].task_type == "ai.task.research"
+
+
+def test_specialist_task_type_resolver_fails_closed_for_unknown_approval_backend():
+    with pytest.raises(ValueError, match="must be none or postgresql"):
+        resolve_specialist_task_type(
+            "ai.task.research",
+            environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "custom"},
+        )
+
+def test_specialist_task_type_uses_plain_namespace_without_postgres_approval_backend():
+    from cloud_planner_service import resolve_specialist_task_type
+
+    assert resolve_specialist_task_type(
+        "ai.task.model_intelligence", environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "none"}
+    ) == "ai.task.model_intelligence"
+
+
+def test_specialist_task_type_matches_openrouter_task_scoped_approval_namespace():
+    from cloud_planner_service import resolve_specialist_task_type
+
+    assert resolve_specialist_task_type(
+        "ai.task.model_intelligence",
+        environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+    ) == "ai.task.approved.openrouter.model_intelligence"
+
+
+def test_specialist_task_type_fails_closed_for_unknown_approval_backend():
+    from cloud_planner_service import resolve_specialist_task_type
+
+    with pytest.raises(ValueError, match="must be none or postgresql"):
+        resolve_specialist_task_type(
+            "ai.task.research", environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "sqlite"}
+        )
+
+
+@pytest.mark.parametrize("task_type", ["", "model_intelligence", "AI.TASK.research", "ai.task."])
+def test_specialist_task_type_rejects_invalid_task_namespace(task_type):
+    from cloud_planner_service import resolve_specialist_task_type
+
+    with pytest.raises(ValueError, match="ai.task namespace"):
+        resolve_specialist_task_type(task_type, environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "none"})
+
+
+def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(monkeypatch):
+    import cloud_planner_service
+    from agent_capability_framework import SkillRegistry
+
+    class FakeQueue:
+        def enqueue(self, task_type, payload, *, idempotency_key, max_attempts=3):
+            return {"created": True, "job": {"task_type": task_type, "payload": payload}}
+        def close(self):
+            pass
+
+    class FakeEngine:
+        def __init__(self, manager, **kwargs):
+            self.manager = manager
+        def close(self):
+            pass
+
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    monkeypatch.setattr(cloud_planner_service, "PostgreSQLTaskQueue", lambda _url: FakeQueue())
+    monkeypatch.setattr(cloud_planner_service, "ContinuousPlanningEngine", FakeEngine)
+    queue, engine = cloud_planner_service.build_runtime(
+        "postgresql+psycopg://user:pass@localhost/geolink"
+    )
+    try:
+        generic = engine.manager.workers.get(cloud_planner_service.PLANNER_WORKER_ID)
+        assert generic is not None
+        assert generic.definition.task_types == ("ai.task.approved.openrouter",)
+        for skill in SkillRegistry().list_skills():
+            worker = engine.manager.workers.get(skill["worker_id"])
+            assert worker is not None
+            assert worker.definition.task_types == (
+                resolve_specialist_task_type(skill["task_type"], environ={
+                    "GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql",
+                }),
+            )
+    finally:
+        engine.close()
+        queue.close()
+
+
+def test_institutional_goal_honors_explicit_allowlisted_skill_assignment(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal(
+        "geolink-institution-executive-routing",
+        "A neutral task objective with no routing keywords",
+        [{
+            "id": "operations_check",
+            "objective": "A neutral task objective with no routing keywords",
+            "depends_on": [],
+            "skill_id": "operations",
+        }],
+    )
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].worker_id == "operations_worker"
+    assert plan[0].task_type == "ai.task.approved.openrouter.operations"
+    assert plan[0].payload["task_request"]["metadata"]["skill_id"] == "operations"
+
+
+def test_institutional_goal_rejects_unregistered_explicit_skill_assignment():
+    with pytest.raises(ValueError, match="trusted skill registry"):
+        encode_goal(
+            "geolink-institution-executive-invalid-routing",
+            "A neutral task objective",
+            [{
+                "id": "bad_route",
+                "objective": "A neutral task objective",
+                "depends_on": [],
+                "skill_id": "untrusted_worker",
+            }],
+        )
+
+
+def test_generic_planner_tasks_use_approved_namespace_when_enabled(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal("goal_generic_approved", "Run a general task", ["Run a general task"])
+    plan = build_goal_steps(encoded, {"revision": 1})
+    assert plan[0].task_type == "ai.task.approved.openrouter"
+    assert plan[0].payload["task_request"]["task_type"] == "ai.task.approved.openrouter"

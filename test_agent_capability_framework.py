@@ -111,3 +111,87 @@ def test_missing_queue_and_workflow_telemetry_are_not_reported_as_healthy():
         for finding in findings
         if finding["code"].endswith("telemetry_unavailable")
     )
+
+
+def test_diagnose_runtime_flags_expired_worker_presence_leases():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "worker_instances_observed": 3,
+        "workers_online": 1,
+        "expired_worker_leases": 2,
+    })
+    assert any(item["code"] == "workers.stale" for item in findings)
+
+
+def test_diagnose_runtime_does_not_treat_missing_worker_telemetry_as_healthy():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "workers_telemetry_error": "schema_unavailable",
+    })
+    assert any(item["code"] == "workers.telemetry_unavailable" for item in findings)
+    assert any(item["code"] == "runtime.telemetry_gaps" for item in findings)
+
+
+def test_diagnose_runtime_escalates_queued_work_when_no_worker_is_online():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "queued_tasks": 3,
+        "worker_presence_observed": True,
+        "worker_instances_observed": 0,
+        "workers_online": 0,
+        "expired_worker_leases": 0,
+    })
+    finding = next(item for item in findings if item["code"] == "workers.idle")
+    assert finding["severity"] == "high"
+    assert "no worker has a live presence lease" in finding["cause"]
+
+
+def test_diagnose_runtime_escalates_explicitly_unobserved_worker_presence():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "worker_presence_observed": False,
+    })
+    assert any(item["code"] == "workers.telemetry_unavailable" for item in findings)
+    assert any(item["code"] == "runtime.telemetry_gaps" for item in findings)
+
+
+def test_diagnose_runtime_does_not_flag_intentionally_idle_scheduled_workers():
+    from agent_capability_framework import diagnose_runtime
+
+    findings = diagnose_runtime({
+        "failed_workflows": 0,
+        "idle_worker_cycles": 0,
+        "expired_leases": 0,
+        "blocked_tasks": 0,
+        "failed_queue_tasks": 0,
+        "queued_tasks": 0,
+        "worker_presence_observed": True,
+        "worker_instances_observed": 1,
+        "workers_online": 0,
+        "expired_worker_leases": 0,
+    })
+    assert not any(item["code"] in {"workers.offline", "workers.idle", "workers.stale"} for item in findings)

@@ -1,0 +1,351 @@
+"""Evidence-driven recurring executive supervision for GeoLink AI3.
+
+This supervisor converts read-only runtime telemetry into a durable executive
+cycle and reviewable workforce proposals. It never activates workers or changes
+provider permissions.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from hashlib import sha256
+import json
+import os
+import re
+import time
+from typing import Any
+
+from agent_capability_framework import diagnose_runtime
+from executive_management import CapabilityGap, ExecutiveManagementKernel
+from executive_management_store import ExecutiveManagementStore
+from sqlalchemy import create_engine
+from scripts.diagnose_institution import collect_snapshot
+
+
+DOMAIN_BY_FINDING = {
+    "workflow.telemetry_unavailable": "runtime",
+    "workflow.failures": "software",
+    "queue.telemetry_unavailable": "runtime",
+    "workers.idle": "runtime",
+    "queue.expired_leases": "runtime",
+    "planning.blocked": "architecture",
+    "queue.failed_tasks": "runtime",
+    "runtime.telemetry_gaps": "runtime",
+    "workers.offline": "runtime",
+    "workers.stale": "runtime",
+    "workers.telemetry_unavailable": "runtime",
+}
+
+
+def gaps_from_diagnostics(
+    snapshot: dict[str, Any], findings: list[dict[str, str]]
+) -> list[CapabilityGap]:
+    """Build gaps only from explicit diagnostic findings and observed evidence."""
+    if not isinstance(snapshot, dict) or not isinstance(findings, list):
+        raise TypeError("snapshot and findings have invalid types")
+    gaps: list[CapabilityGap] = []
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        code = finding.get("code")
+        if code == "runtime.no_observed_incident":
+            continue
+        if not isinstance(code, str) or code not in DOMAIN_BY_FINDING:
+            continue
+        severity = finding.get("severity", "medium")
+        impact = severity if severity in {"low", "medium", "high", "critical"} else "medium"
+        evidence = [f"diagnostic:{code}"]
+        cause = str(finding.get("cause", "Unclassified operational gap"))[:500]
+        if code == "runtime.telemetry_gaps":
+            # Counts naturally change between cycles; they are not new evidence
+            # that a missing signal has been restored. Fingerprint this gap by
+            # the unavailable signal description, not unrelated queue counters.
+            evidence.append(f"missing_signals:{cause}")
+            if snapshot.get("workflow_telemetry_error"):
+                evidence.append("observed:workflow_telemetry_error")
+        else:
+            for key in (
+                "failed_workflows", "workflow_runs_observed", "failed_queue_tasks",
+                "queued_tasks", "running_tasks", "expired_leases", "queue_jobs_observed",
+                "worker_handlers_registered", "worker_handlers_online",
+                "worker_handlers_stale", "worker_runtime_processes_online",
+            ):
+                value = snapshot.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    evidence.append(f"observed:{key}={value}")
+            if snapshot.get("workflow_telemetry_error"):
+                evidence.append("observed:workflow_telemetry_error")
+        action = str(finding.get("action", "Investigate with read-only evidence"))[:500]
+        slug = re.sub(r"[^a-z0-9_-]+", "-", code.casefold()).strip("-")[:40]
+        gaps.append(CapabilityGap(
+            gap_id=f"observed-{slug}",
+            domain=DOMAIN_BY_FINDING[code],
+            symptom=f"{cause} Recommended next action: {action}",
+            evidence=tuple(dict.fromkeys(evidence)),
+            impact=impact,
+        ))
+    return gaps
+
+
+def supervise_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    cycle_id: str,
+    store: ExecutiveManagementStore,
+) -> dict[str, Any]:
+    """Persist one idempotent executive cycle and its reviewable workforce proposals."""
+    if not isinstance(cycle_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", cycle_id):
+        raise ValueError("cycle_id must be a stable 1-160 character identifier")
+    findings = diagnose_runtime(snapshot)
+    gaps = gaps_from_diagnostics(snapshot, findings)
+    kernel = ExecutiveManagementKernel()
+    directive = (
+        "Recurring executive supervision: inspect the supplied read-only telemetry, "
+        "prioritize evidence-backed incidents, assign bounded specialist work, and "
+        "carry unresolved capability gaps into the next review. Do not spend money, "
+        "change permissions, activate workers, or deploy."
+    )
+    cycle = kernel.plan_cycle(directive, gaps)
+    record = kernel.as_record(cycle)
+    # Stable timestamp makes replay of the same scheduled run byte-for-byte idempotent.
+    record["generated_at"] = str(snapshot.get("generated_at", cycle.generated_at))
+    cycle_result = store.record_cycle(cycle_id, record)
+    proposals = []
+    for gap in gaps:
+        proposal = kernel.propose_workforce(gap)
+        fingerprint_payload = {
+            "domain": gap.domain,
+            "symptom": gap.symptom,
+            "evidence": list(gap.evidence),
+            "impact": gap.impact,
+        }
+        fingerprint = sha256(json.dumps(
+            fingerprint_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()[:12]
+        proposal_id = f"staff-{gap.gap_id}-{fingerprint}"[:160]
+        proposal = replace(proposal, proposal_id=proposal_id)
+        payload = {
+            "proposal_id": proposal.proposal_id,
+            "role": proposal.role,
+            "mission": proposal.mission,
+            "required_skills": list(proposal.required_skills),
+            "acceptance_tests": list(proposal.acceptance_tests),
+            "evidence": list(proposal.evidence),
+            "status": "proposed",
+            "requires_human_approval": True,
+            "activation_performed": False,
+        }
+        # The same observed gap can appear in many six-hour cycles. Reuse its
+        # evidence fingerprint so identical unresolved work is not spammed into
+        # the human inbox; changed evidence creates a distinct review proposal.
+        existing = store.get_workforce_proposal(proposal_id)
+        if existing is None:
+            proposals.append(store.record_workforce_proposal(proposal_id, payload))
+        else:
+            proposals.append({"record_id": proposal_id, "stored": False, "existing": True})
+    return {
+        "status": "recorded",
+        "cycle_id": cycle_id,
+        "finding_count": len(findings),
+        "gap_count": len(gaps),
+        "work_item_count": len(cycle.work_items),
+        "escalations": list(cycle.escalations),
+        "cycle": cycle_result,
+        "workforce_proposals": proposals,
+        "activation_performed": False,
+    }
+
+
+def executive_dispatch_block_reason(
+    snapshot: dict[str, Any],
+    *,
+    planner_enabled: bool,
+) -> str | None:
+    """Require planner availability and observable worker presence before enqueue."""
+    if planner_enabled is not True:
+        return "cloud_planner_disabled"
+    if not isinstance(snapshot, dict) or snapshot.get("worker_presence_observed") is not True:
+        return "worker_presence_unavailable"
+    return None
+
+
+def dispatch_cycle_work_items(
+    cycle_id: str,
+    cycle: dict[str, Any],
+    *,
+    database_url: str,
+    runtime_factory: Any | None = None,
+) -> dict[str, Any]:
+    """Submit executive work items through the existing governed PostgreSQL planner.
+
+    This only enqueues durable specialist tasks. It does not execute model calls,
+    authorize providers, approve spending, or start worker processes.
+    """
+    if not isinstance(cycle_id, str) or not cycle_id.strip() or len(cycle_id) > 160:
+        raise ValueError("cycle_id must be a non-empty stable identifier")
+    if not isinstance(cycle, dict):
+        raise TypeError("cycle must be an object")
+    work_items = cycle.get("work_items", [])
+    if not isinstance(work_items, (list, tuple)):
+        raise ValueError("cycle work_items must be a list")
+    if not work_items:
+        return {"status": "no_work_items", "submitted": False}
+    if len(work_items) > 20:
+        raise ValueError("executive work item count exceeds the planner bound")
+    if not isinstance(database_url, str) or not database_url.startswith(
+        ("postgresql://", "postgresql+psycopg://", "postgres://")
+    ):
+        raise ValueError("a shared PostgreSQL database URL is required")
+
+    from cloud_planner_service import (
+        PLANNER_TEAM_ID, build_goal_steps, build_runtime, encode_goal,
+    )
+    factory = runtime_factory or build_runtime
+    objective = str(cycle.get("directive", "Evidence-backed executive work"))[:2000]
+    dispatch_material = json.dumps(
+        {"directive": objective, "work_items": work_items},
+        ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"),
+    )
+    # Stable across workflow reruns: identical work plans reuse the same planner goal.
+    goal_id = "geolink-institution-exec-" + sha256(dispatch_material.encode("utf-8")).hexdigest()[:16]
+    from agent_capability_framework import SkillRegistry
+    skill_id_by_worker = {
+        item["worker_id"]: item["skill_id"]
+        for item in SkillRegistry().list_skills()
+    }
+    steps = []
+    for index, item in enumerate(work_items, start=1):
+        if not isinstance(item, dict):
+            raise ValueError("executive work item must be an object")
+        work_objective = item.get("objective")
+        acceptance = item.get("acceptance_criteria", [])
+        if not isinstance(work_objective, str) or not work_objective.strip():
+            raise ValueError("executive work item objective is required")
+        if not isinstance(acceptance, (list, tuple)) or any(
+            not isinstance(value, str) or not value.strip() for value in acceptance
+        ):
+            raise ValueError("executive work item acceptance criteria are invalid")
+        task_objective = (
+            work_objective.strip() + " Acceptance criteria: "
+            + "; ".join(value.strip() for value in acceptance)
+        )[:1000]
+        step = {
+            "id": f"work_{index:02d}",
+            "objective": task_objective,
+            "depends_on": [],
+        }
+        assigned_worker = item.get("specialist")
+        if assigned_worker is not None:
+            if not isinstance(assigned_worker, str) or assigned_worker not in skill_id_by_worker:
+                raise ValueError("executive specialist must map to a trusted registered worker")
+            step["skill_id"] = skill_id_by_worker[assigned_worker]
+        steps.append(step)
+
+    queue, planner = factory(database_url)
+    try:
+        encoded = encode_goal(
+            goal_id, objective, steps, planner_strategy="deterministic",
+        )
+        result = planner.create_goal(goal_id, encoded, PLANNER_TEAM_ID, build_goal_steps)
+        return {
+            "status": result.get("status", "accepted"),
+            "goal_id": goal_id,
+            "source_cycle_id": cycle_id,
+            "step_count": len(steps),
+            "submitted": True,
+            "execution_mode": "durable_queue_only",
+            "provider_calls_performed": False,
+            "worker_processes_started": False,
+        }
+    finally:
+        planner.close()
+        queue.close()
+
+
+def main() -> int:
+    if os.getenv("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() != "true":
+        print(json.dumps({"status": "skipped", "reason": "supervisor_feature_flag_disabled"}))
+        return 0
+    database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    if not database_url:
+        print(json.dumps({"status": "skipped", "reason": "database_not_configured"}))
+        return 0
+    if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+        print(json.dumps({"status": "error", "reason": "postgresql_required"}))
+        return 1
+    normalized = database_url.replace("postgres://", "postgresql+psycopg://", 1).replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+    # Do not instantiate PostgreSQLTaskQueue here: its constructor performs DDL and
+    # list_jobs may materialize task payloads. Executive observation uses a bounded,
+    # read-only aggregate snapshot through a plain SQLAlchemy engine.
+    engine = create_engine(
+        normalized, pool_pre_ping=True, pool_timeout=5,
+        connect_args={"connect_timeout": 5}, future=True,
+    )
+    try:
+        snapshot = collect_snapshot(
+            repository=os.getenv("GITHUB_REPOSITORY", "").strip(),
+            token=os.getenv("ACTIONS_READ_TOKEN", "").strip(),
+            queue=engine,
+        )
+        snapshot["generated_at"] = int(time.time())
+        cycle_id = os.getenv("GEOLINK_SUPERVISION_CYCLE_ID", "").strip()
+        if not cycle_id:
+            cycle_id = f"github-actions-{os.getenv('GITHUB_RUN_ID', 'manual')}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}"
+        store = ExecutiveManagementStore(engine)
+        result = supervise_snapshot(snapshot, cycle_id=cycle_id, store=store)
+        dispatch_enabled = os.getenv(
+            "GEOLINK_ENABLE_EXECUTIVE_DISPATCH", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        planner_enabled = os.getenv(
+            "GEOLINK_ENABLE_CLOUD_PLANNER", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        block_reason = executive_dispatch_block_reason(
+            snapshot, planner_enabled=planner_enabled,
+        )
+        if dispatch_enabled and block_reason is None:
+            result["dispatch"] = dispatch_cycle_work_items(
+                cycle_id, result["cycle"], database_url=database_url,
+            )
+        elif dispatch_enabled:
+            result["dispatch"] = {
+                "status": "blocked",
+                "reason": block_reason,
+                "submitted": False,
+            }
+        else:
+            result["dispatch"] = {
+                "status": "disabled",
+                "reason": "set GEOLINK_ENABLE_EXECUTIVE_DISPATCH=true after worker/provider readiness review",
+                "submitted": False,
+            }
+        result["snapshot"] = snapshot
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as handle:
+                handle.write("## GeoLink executive supervision\n\n")
+                handle.write(f"- Findings: {result['finding_count']}\n")
+                handle.write(f"- Capability gaps: {result['gap_count']}\n")
+                handle.write(f"- Assigned work items: {result['work_item_count']}\n")
+                dispatch = result.get("dispatch", {})
+                handle.write(f"- Executive dispatch: {dispatch.get('status', 'unknown')}\n")
+                if dispatch.get("goal_id"):
+                    handle.write("- Planner goal: `" + dispatch["goal_id"] + "`\n")
+                    handle.write(f"- Enqueued specialist steps: {dispatch.get('step_count', 0)}\n")
+                handle.write("- Worker activation: **not performed by supervisor**\n")
+                if result["workforce_proposals"]:
+                    handle.write("\n### Workforce review inbox\n")
+                    for item in result["workforce_proposals"]:
+                        proposal_id = item.get("record_id")
+                        if isinstance(proposal_id, str):
+                            state = "existing" if item.get("existing") else "new"
+                            handle.write("- `" + proposal_id + "` (" + state + ")\n")
+        return 0
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

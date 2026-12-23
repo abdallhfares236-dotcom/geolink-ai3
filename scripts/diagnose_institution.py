@@ -41,10 +41,41 @@ def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
                         COUNT(*) AS queue_jobs_observed
                     FROM geolink_jobs
                 """)).mappings().one()
-        return {key: int(row[key]) for key in (
-            "failed_queue_tasks", "queued_tasks", "running_tasks",
-            "expired_leases", "queue_jobs_observed",
-        )}
+                snapshot = {key: int(row[key]) for key in (
+                    "failed_queue_tasks", "queued_tasks", "running_tasks",
+                    "expired_leases", "queue_jobs_observed",
+                )}
+                presence_exists = connection.execute(text("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM information_schema.tables
+                        WHERE table_schema=current_schema()
+                          AND table_name='geolink_worker_presence'
+                    )
+                """)).scalar_one()
+                if presence_exists:
+                    presence = connection.execute(text("""
+                        SELECT
+                            COUNT(*) AS worker_instances_observed,
+                            COUNT(*) FILTER (
+                                WHERE status='online'
+                                  AND lease_expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+                            ) AS workers_online,
+                            COUNT(*) FILTER (
+                                WHERE status='online'
+                                  AND lease_expires_at <= EXTRACT(EPOCH FROM clock_timestamp())
+                            ) AS expired_worker_leases,
+                            COUNT(*) FILTER (WHERE status='offline') AS workers_offline
+                        FROM geolink_worker_presence
+                    """)).mappings().one()
+                    snapshot.update({key: int(presence[key]) for key in (
+                        "worker_instances_observed", "workers_online",
+                        "expired_worker_leases", "workers_offline",
+                    )})
+                    snapshot["worker_presence_observed"] = True
+                else:
+                    snapshot["worker_presence_observed"] = False
+                    snapshot["workers_telemetry_error"] = "schema_unavailable"
+        return snapshot
     except Exception as exc:
         return {"queue_telemetry_error": type(exc).__name__}
 
@@ -111,6 +142,8 @@ def collect_snapshot(
             ))
         )
         snapshot["queue_jobs_observed"] = len(jobs)
+        # Compatibility queues do not expose a durable worker-presence source.
+        snapshot["worker_presence_observed"] = False
     else:
         snapshot.update(_collect_postgres_queue_snapshot(queue))
     return snapshot

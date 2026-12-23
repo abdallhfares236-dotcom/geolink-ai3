@@ -1,0 +1,82 @@
+name: GeoLink Workforce Approval
+
+on:
+  workflow_dispatch:
+    inputs:
+      proposal_id:
+        description: "Exact proposal ID from the executive review inbox"
+        required: true
+        type: string
+      action:
+        description: "Human review decision (activation is intentionally excluded)"
+        required: true
+        type: choice
+        options:
+          - request_changes
+          - reject
+          - start_retraining
+          - retire
+      reason:
+        description: "Short audit reason (maximum 500 characters)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-workforce-approval-${{ inputs.proposal_id }}
+  cancel-in-progress: false
+
+jobs:
+  record-review-decision:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_WORKFORCE_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_WORKFORCE_APPROVER_ALLOWLIST }}
+      GEOLINK_APPROVAL_REPOSITORY: ${{ github.repository }}
+      GEOLINK_GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      PROPOSAL_ID: ${{ inputs.proposal_id }}
+      DECISION_ACTION: ${{ inputs.action }}
+      DECISION_REASON: ${{ inputs.reason }}
+    steps:
+      - name: Check out reviewed main branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install database runtime
+        run: python -m pip install -r requirements-dev.txt
+      - name: Validate approval configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GEOLINK_DATABASE_URL" || { echo "GEOLINK_DATABASE_URL is required" >&2; exit 1; }
+          test -n "$GEOLINK_WORKFORCE_APPROVER_ALLOWLIST" || { echo "Approver allowlist is empty" >&2; exit 1; }
+          test -n "$PROPOSAL_ID" || { echo "proposal_id is required" >&2; exit 1; }
+      - name: Record authenticated workforce decision
+        run: |
+          set -euo pipefail
+          python -m scripts.record_workforce_decision \
+            --proposal-id "$PROPOSAL_ID" \
+            --action "$DECISION_ACTION" \
+            --reason "$DECISION_REASON"
+      - name: Publish safe audit summary
+        if: always()
+        run: |
+          {
+            echo "## GeoLink workforce review"
+            echo "- Proposal: `$PROPOSAL_ID`"
+            echo "- Decision: `$DECISION_ACTION`"
+            echo "- Actor: `$GITHUB_ACTOR` (verified by allowlist and GitHub Actions context)"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Worker activation: not performed"
+            echo "- Provider spend: none"
+          } >> "$GITHUB_STEP_SUMMARY"

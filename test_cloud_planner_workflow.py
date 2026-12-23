@@ -32,3 +32,19 @@ def test_scheduled_cloud_planner_publishes_bounded_cycle_metrics():
     assert "completed_goals" in workflow
     assert "blocked_goals" in workflow
     assert "result.get('errors', 0)" in workflow
+
+
+def test_cloud_planner_aligns_approved_worker_namespace_and_optional_executive_store():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert "GEOLINK_PROVIDER_APPROVAL_BACKEND" in workflow
+    assert "GEOLINK_ENABLE_FREE_MODEL_WORKER" in workflow
+    assert "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR" in workflow
+    assert "Verify executive management schema migration" in workflow
+    assert "migrations/20261223_executive_management.sql" in workflow
+
+
+def test_cloud_planner_fails_closed_when_enabled_free_worker_is_not_ready():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert "Free-model worker is enabled but OPENROUTER_API_KEY is missing" in workflow
+    assert "Verify worker presence schema for enabled free worker" in workflow
+    assert "migrations/20261222_worker_presence.sql" in workflow

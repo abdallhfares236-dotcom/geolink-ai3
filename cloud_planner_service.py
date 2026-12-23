@@ -7,12 +7,15 @@ allowed OpenRouter free model; paid planning inference is never enabled here.
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
 import os
 import re
 import signal
 import socket
-from typing import Any
+from typing import Any, Mapping
+
+from sqlalchemy import create_engine
 
 from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
 from ai_task_protocol import TaskRequest
@@ -181,9 +184,16 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
     elif all(isinstance(step, dict) for step in steps):
         seen: set[str] = set()
         for step in steps:
-            if set(step) != {"id", "objective", "depends_on"}:
+            if set(step) not in (
+                {"id", "objective", "depends_on"},
+                {"id", "objective", "depends_on", "skill_id"},
+            ):
                 raise ValueError("DAG step schema is invalid")
             step_id, step_objective, dependencies = step["id"], step["objective"], step["depends_on"]
+            skill_id = step.get("skill_id")
+            if skill_id is not None:
+                if not isinstance(skill_id, str) or SkillRegistry().get(skill_id) is None:
+                    raise ValueError("DAG specialist skill_id is not in the trusted skill registry")
             if (not isinstance(step_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", step_id)
                     or step_id in seen):
                 raise ValueError("DAG step ID is invalid or duplicated")
@@ -192,8 +202,11 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
             if (not isinstance(dependencies, list) or any(not isinstance(dep, str) or dep not in seen for dep in dependencies)
                     or len(set(dependencies)) != len(dependencies)):
                 raise ValueError("DAG dependencies must reference earlier steps")
-            normalized.append({"id": step_id, "objective": step_objective.strip(),
-                               "depends_on": list(dependencies)})
+            normalized_step = {"id": step_id, "objective": step_objective.strip(),
+                               "depends_on": list(dependencies)}
+            if skill_id is not None:
+                normalized_step["skill_id"] = skill_id
+            normalized.append(normalized_step)
             seen.add(step_id)
     else:
         raise ValueError("steps must be uniformly strings or DAG step objects")
@@ -205,6 +218,22 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
     if len(encoded) > 3900:
         raise ValueError("encoded goal exceeds the planning engine objective limit")
     return encoded
+
+
+def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] | None = None) -> str:
+    """Keep planner routes aligned with the worker's task-scoped approval namespace."""
+    if not isinstance(task_type, str) or not (
+        task_type == "ai.task"
+        or (task_type.startswith("ai.task.") and len(task_type) > len("ai.task."))
+    ):
+        raise ValueError("task type must use the ai.task namespace")
+    env = os.environ if environ is None else environ
+    backend = str(env.get("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")).strip().lower()
+    if backend == "none":
+        return task_type
+    if backend == "postgresql":
+        return "ai.task.approved.openrouter" + task_type[len("ai.task"):]
+    raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
 
 
 def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[TeamPlanStep, ...]:
@@ -269,7 +298,10 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
             step_id = f"step_{index:02d}"
             objective = item
             dependencies = (previous_step_id,) if previous_step_id else ()
-        elif isinstance(item, dict) and set(item) == {"id", "objective", "depends_on"}:
+        elif isinstance(item, dict) and set(item) in (
+            {"id", "objective", "depends_on"},
+            {"id", "objective", "depends_on", "skill_id"},
+        ):
             step_id = item["id"]
             objective = item["objective"]
             dependencies = tuple(item["depends_on"])
@@ -281,8 +313,18 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                 or step_id in seen_step_ids or not isinstance(objective, str) or not objective.strip()):
             raise ValueError("persisted goal step ID or objective is invalid")
         task_id = f"{goal_id}-step-{index:02d}" if isinstance(item, str) else f"{goal_id}-step-{step_id}"
-        specialist = route_specialist(objective) if str(goal_id).startswith("geolink-institution-") else None
-        selected_task_type = specialist.task_type if specialist is not None else "ai.task"
+        specialist = None
+        if str(goal_id).startswith("geolink-institution-"):
+            explicit_skill_id = item.get("skill_id") if isinstance(item, dict) else None
+            if explicit_skill_id is not None:
+                specialist = SkillRegistry().get(explicit_skill_id)
+                if specialist is None:
+                    raise ValueError("persisted specialist skill_id is not in the trusted skill registry")
+            else:
+                specialist = route_specialist(objective)
+        elif isinstance(item, dict) and "skill_id" in item:
+            raise ValueError("explicit specialist routing is reserved for institutional goals")
+        selected_task_type = resolve_specialist_task_type(specialist.task_type if specialist is not None else "ai.task")
         selected_worker_id = specialist.worker_id if specialist is not None else PLANNER_WORKER_ID
         request = TaskRequest(
             task_id=task_id,
@@ -314,12 +356,18 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
 def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                           builder=build_goal_steps, limit: int = 10,
                           worker_id: str | None = None, environ: Mapping[str, str] | None = None,
-                          gateway_factory: Any | None = None) -> dict[str, int]:
+                          gateway_factory: Any | None = None,
+                          executive_store: Any | None = None) -> dict[str, int]:
     """Consume durable chat goal requests and persist idempotent multi-step plans."""
     if not callable(getattr(queue, "claim_next", None)) or not callable(getattr(queue, "complete", None)) or not callable(getattr(queue, "fail", None)):
         raise TypeError("goal intake requires a lease-based durable queue")
     if not callable(builder) or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("builder and bounded request limit are required")
+    if executive_store is not None and (
+        not callable(getattr(executive_store, "get_cycle", None))
+        or not callable(getattr(executive_store, "record_cycle", None))
+    ):
+        raise TypeError("executive_store must implement get_cycle and record_cycle")
     owner = worker_id or ("cloud-planner-intake-" + socket.gethostname())
     claimed = created = failed = 0
     for _ in range(limit):
@@ -367,6 +415,21 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
                 steps, strategy = select_goal_plan(objective, environ=environ, gateway_factory=gateway_factory)
                 encoded = encode_goal(goal_id, objective, steps, planner_strategy=strategy)
                 result = engine.create_goal(goal_id, encoded, PLANNER_TEAM_ID, builder)
+            if executive_store is not None:
+                from executive_management import ExecutiveManagementKernel
+                cycle_id = "goal-intake-" + goal_id
+                existing_cycle = executive_store.get_cycle(cycle_id)
+                if existing_cycle is not None:
+                    persisted_cycle = existing_cycle.get("cycle")
+                    if (
+                        not isinstance(persisted_cycle, dict)
+                        or persisted_cycle.get("directive") != objective.strip()
+                    ):
+                        raise ValueError("executive cycle ID already belongs to a different directive")
+                else:
+                    cycle = ExecutiveManagementKernel().plan_cycle(objective.strip())
+                    executive_store.record_cycle(cycle_id, asdict(cycle))
+
             queue.complete(job["id"], owner, {
                 "goal_id": goal_id, "status": result.get("status", "accepted"),
                 "plan_revision": result.get("revision"), "step_count": len(result.get("steps", [])),
@@ -386,9 +449,12 @@ def process_goal_requests(queue: Any, engine: ContinuousPlanningEngine, *,
 
 
 def process_goal_intake_or_raise(queue: Any, engine: ContinuousPlanningEngine, *,
-                                builder=build_goal_steps, limit: int = 1) -> dict[str, int]:
+                                builder=build_goal_steps, limit: int = 1,
+                                executive_store: Any | None = None) -> dict[str, int]:
     """Surface failed intake leases to the planner health result and process exit code."""
-    result = process_goal_requests(queue, engine, builder=builder, limit=limit)
+    result = process_goal_requests(
+        queue, engine, builder=builder, limit=limit, executive_store=executive_store,
+    )
     if result.get("failed", 0):
         raise RuntimeError(f"{result['failed']} durable goal request(s) failed intake")
     return result
@@ -404,7 +470,8 @@ def build_runtime(database_url: str | None = None):
     workers.register(
         WorkerDefinition(
             PLANNER_WORKER_ID, "GeoLink cloud model worker", "general",
-            ("ai.task",), capabilities=("durable-background-task",), model_provider="mock",
+            (resolve_specialist_task_type("ai.task"),),
+            capabilities=("durable-background-task",), model_provider="mock",
         ),
         lambda payload, context: {"scheduled": True},
     )
@@ -415,9 +482,10 @@ def build_runtime(database_url: str | None = None):
                 "integrator": "integrator", "diagnostician": "diagnostician"}
     for skill in skill_registry.list_skills():
         worker_id = skill["worker_id"]
+        resolved_task_type = resolve_specialist_task_type(skill["task_type"])
         workers.register(
             WorkerDefinition(worker_id, skill["name"], role_map.get(skill["role"], "general"),
-                             (skill["task_type"],), capabilities=("specialist-skill", skill["skill_id"]),
+                             (resolved_task_type,), capabilities=("specialist-skill", skill["skill_id"]),
                              model_provider="mock"),
             lambda payload, context: {"scheduled": True, "specialist": context.definition.worker_id},
         )
@@ -467,10 +535,20 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         interval = float(os.getenv("GEOLINK_PLANNER_INTERVAL_SECONDS", "5"))
+        executive_engine = None
+        executive_store = None
+        if os.getenv("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() in {"1", "true", "yes"}:
+            database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+            if not database_url:
+                raise ValueError("GEOLINK_DATABASE_URL is required for executive goal intake")
+            from executive_management_store import ExecutiveManagementStore
+            executive_engine = create_engine(database_url, pool_pre_ping=True, future=True)
+            executive_store = ExecutiveManagementStore(executive_engine)
         service = PlanningService(
             engine, build_goal_steps, interval_seconds=interval,
             before_cycle=lambda: process_goal_intake_or_raise(
                 queue, engine, builder=build_goal_steps, limit=1,
+                executive_store=executive_store,
             ),
         )
         def stop_service(_signum: int, _frame: Any) -> None:
@@ -482,6 +560,8 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(outcome)
         finally:
             service.close()
+            if executive_engine is not None:
+                executive_engine.dispose()
         return 1 if int(outcome.get("errors", 0)) > 0 else 0
     finally:
         queue.close()
