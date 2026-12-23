@@ -9,6 +9,7 @@ from sqlalchemy.engine import make_url
 
 from postgres_task_queue import PostgreSQLTaskQueue
 from task_queue import LeaseError, TaskQueueError
+from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
 
 
 @pytest.fixture
@@ -407,3 +408,48 @@ def test_postgres_retry_limit_terminalizes_expired_job(pg_queue):
     assert persisted["lease_owner"] is None
     assert persisted["lease_until"] is None
     assert persisted["last_error"] == "worker lease expired; retry limit reached"
+
+
+def test_postgres_worker_dispatch_preflights_lease_and_persists_result(pg_queue, monkeypatch):
+    created = pg_queue.enqueue(
+        "integration.research", {"goal": "verify PostgreSQL worker execution"}
+    )
+    heartbeat_calls = []
+    original_heartbeat = pg_queue.heartbeat
+
+    def tracked_heartbeat(*args, **kwargs):
+        heartbeat_calls.append((args, kwargs))
+        return original_heartbeat(*args, **kwargs)
+
+    monkeypatch.setattr(pg_queue, "heartbeat", tracked_heartbeat)
+    handler_calls = []
+    registry = WorkerRegistry()
+
+    def handler(payload, context):
+        assert heartbeat_calls, "trusted handler started before PostgreSQL lease preflight"
+        handler_calls.append(payload)
+        return {"summary": "completed", "goal": payload["goal"]}
+
+    registry.register(
+        WorkerDefinition(
+            "postgres-integration-worker", "PostgreSQL integration worker",
+            "researcher", ("integration.research",), ("durable-queue",), "mock",
+        ),
+        handler,
+    )
+
+    result = WorkerDispatcher(pg_queue, registry).dispatch_once(
+        "postgres-integration-runtime", lease_seconds=30
+    )
+
+    assert result["status"] == "completed"
+    assert result["job"]["id"] == created["job"]["id"]
+    assert result["job"]["result"] == {
+        "summary": "completed", "goal": "verify PostgreSQL worker execution"
+    }
+    assert handler_calls == [{"goal": "verify PostgreSQL worker execution"}]
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["result"] == result["job"]["result"]
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
