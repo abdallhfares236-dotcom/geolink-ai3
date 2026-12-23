@@ -5,7 +5,6 @@ deployment configuration (GEOLINK_DATABASE_URL), never by a task payload.
 """
 from __future__ import annotations
 
-from provider_registry import FREE_MODEL_ALLOWLIST
 import json
 import math
 import re
@@ -16,6 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from task_queue import LeaseError, TaskQueueError
+from provider_registry import FREE_MODEL_ALLOWLIST
 
 
 class PostgreSQLTaskQueue:
