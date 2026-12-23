@@ -51,3 +51,11 @@ def test_portable_skill_context_requires_explicit_opt_in_and_durable_schema():
     assert "column_name='skill_content'" in workflow
     assert "Apply the reviewed PostgreSQL approval and portable-skill migrations first." in workflow
     assert "steps.queue.outputs.has_work == 'true'" in workflow
+
+
+
+def test_agent_evaluation_telemetry_is_explicitly_opt_in_for_scheduled_worker():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert "vars.GEOLINK_ENABLE_AGENT_EVALUATION == 'true'" in workflow
+    assert "GEOLINK_AGENT_EVALUATION_ENABLED:" in workflow
+    assert "GEOLINK_AGENT_EVALUATION_ENABLED" in Path("worker_service.py").read_text(encoding="utf-8")
