@@ -1,10 +1,10 @@
 # Free-only Gemini worker route
 
-GeoLink can use the pinned Gemini API free-tier model `gemini-4-hydrogen` for scheduled worker tasks. This route is opt-in and task-scoped.
+GeoLink can use the pinned Gemini API free-tier model `gemini-helium` for scheduled worker tasks. This route is opt-in and task-scoped.
 
 ## Safety contract
 
-- The worker accepts only task approvals whose provider is `gemini` and whose model is exactly `gemini-4-hydrogen`.
+- The worker accepts only task approvals whose provider is `gemini` and whose model is exactly `gemini-helium`.
 - The model is classified as `free_only`; a paid approval does not authorize it, and a free approval cannot authorize another Gemini model.
 - PostgreSQL provider approvals are required for shared workers.
 - No provider fallback is attempted. Missing credentials, unavailable free-tier access, or quota exhaustion fail the task rather than switching to a paid model.
@@ -26,7 +26,7 @@ GeoLink can use the pinned Gemini API free-tier model `gemini-4-hydrogen` for sc
 Use the **GeoLink Task-Scoped Provider Approval Admin** workflow on `main`:
 
 1. Run `list` to inspect the bounded pending-task inbox.
-2. For an eligible task, run `grant` with provider `gemini`, model `gemini-4-hydrogen`, the exact task ID, and an audit reason.
+2. For an eligible task, run `grant` with provider `gemini`, model `gemini-helium`, the exact task ID, and an audit reason.
 3. The approval is bound to that task and expires. Revocation demotes a still-queued task.
 4. The worker claims only `ai.task.approved.gemini` routes.
 
