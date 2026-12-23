@@ -1,0 +1,89 @@
+name: GeoLink PostgreSQL Portable Skill Schema Migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: Explicitly authorize the portable skill catalog migration on the configured shared database
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-postgres-portable-skill-schema-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_apply == 'YES'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST: ${{ vars.GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST }}
+      DISPATCH_ACTOR: ${{ github.actor }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Check out the selected main commit
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Verify trusted migration operator and database configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$REPOSITORY" = "abdallhfares236-dotcom/geolink-ai3"
+          test "$RUN_ATTEMPT" = "1"
+          test "$DISPATCH_ACTOR" = "$TRIGGERING_ACTOR"
+          test -n "$GEOLINK_DATABASE_URL" || { echo "::error::GEOLINK_DATABASE_URL secret is required"; exit 2; }
+          test -n "$GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST" || { echo "::error::Schema migrator allowlist is empty"; exit 2; }
+          actor="$(printf '%s' "$DISPATCH_ACTOR" | tr '[:upper:]' '[:lower:]')"
+          allowed=false
+          IFS=',' read -ra operators <<< "$GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST"
+          for operator in "${operators[@]}"; do
+            operator="$(printf '%s' "$operator" | xargs | tr '[:upper:]' '[:lower:]')"
+            if [[ -n "$operator" && "$actor" == "$operator" ]]; then allowed=true; fi
+          done
+          test "$allowed" = true || { echo "::error::Dispatch actor is not an approved schema migrator"; exit 2; }
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Apply portable skill catalog migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$GEOLINK_DATABASE_URL" \
+            --file migrations/20261223_portable_skill_catalog.sql
+      - name: Verify portable skill catalog schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$GEOLINK_DATABASE_URL" <<'SQL'
+          DO $geolink$
+          BEGIN
+            IF to_regclass('geolink_portable_skills') IS NULL THEN
+              RAISE EXCEPTION 'geolink_portable_skills table is missing from the active search_path';
+            END IF;
+            IF to_regclass('idx_geolink_portable_skills_status_updated') IS NULL THEN
+              RAISE EXCEPTION 'portable skill status index is missing from the active search_path';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema=current_schema()
+                AND table_name='geolink_portable_skills'
+                AND column_name='skill_content'
+            ) THEN
+              RAISE EXCEPTION 'digest-bound skill_content column is missing';
+            END IF;
+          END
+          $geolink$;
+          SQL
