@@ -42,7 +42,10 @@ def _connection_is_registered(connection_id: str, list_fn: Callable[[], dict[str
 
 
 def _columns(schema: dict[str, Any], table: str) -> set[str]:
-    raw = schema.get("tables", {}).get(table, [])
+    tables = schema.get("tables")
+    if not isinstance(tables, dict):
+        return set()
+    raw = tables.get(table, [])
     if not isinstance(raw, list):
         return set()
     return {
