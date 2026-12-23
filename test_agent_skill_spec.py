@@ -140,3 +140,23 @@ def test_skill_names_may_contain_lowercase_digits():
         )
         manifest = parse_agent_skill(folder, root_dir=root)
         assert manifest.name == "pdf2text-v2"
+
+
+def test_parse_agent_skill_content_without_local_directory():
+    from agent_skill_spec import parse_agent_skill_content
+
+    content = (
+        "---\\n"
+        "name: durable-research\\n"
+        "description: Research sources and preserve evidence.\\n"
+        "metadata:\\n  geolink.roles: researcher\\n"
+        "---\\n\\n"
+        "Prefer primary sources and identify uncertainty.\\n"
+    )
+    manifest = parse_agent_skill_content(
+        content, expected_name="durable-research", include_instructions=True,
+    )
+    assert manifest.name == "durable-research"
+    assert manifest.skill_dir == ""
+    assert manifest.metadata == {"geolink.roles": "researcher"}
+    assert manifest.instructions == "Prefer primary sources and identify uncertainty."
