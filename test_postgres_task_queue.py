@@ -462,10 +462,14 @@ def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queu
         "integration.research", {"goal": "simulate worker pause and lease expiry"}
     )
     registry = WorkerRegistry()
+    stale_lease_tokens = []
 
     def handler(payload, context):
-        # Model a process pause long enough for another owner to reclaim the job.
+        # Capture the original fencing token before simulating a paused worker.
         with pg_queue.engine.begin() as connection:
+            stale_lease_tokens.append(connection.execute(text(
+                "SELECT lease_token FROM geolink_jobs WHERE id = :job_id"
+            ), {"job_id": context.job_id}).scalar_one())
             connection.execute(text("""
                 UPDATE geolink_jobs
                 SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
@@ -495,7 +499,8 @@ def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queu
     recovered = pg_queue.claim_next("postgres-recovery-runtime", lease_seconds=30)
     assert recovered is not None
     assert recovered["id"] == created["job"]["id"]
-    assert recovered["lease_token"] != persisted["lease_token"]
+    assert len(stale_lease_tokens) == 1
+    assert recovered["lease_token"] != stale_lease_tokens[0]
     completed = pg_queue.complete(
         recovered["id"], "postgres-recovery-runtime",
         {"recovered": True}, lease_token=recovered["lease_token"],
