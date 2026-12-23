@@ -175,3 +175,7 @@ def test_gateway_clamps_valid_numeric_ranges(monkeypatch):
     assert result["ok"] is True
     assert result["text"] == "VALID"
     assert result["attempts"] == 1
+
+
+def test_gemini_worker_default_model_is_the_pinned_free_tier_model():
+    assert ModelGateway.PROVIDER_DEFAULTS["gemini"][0] == "gemini-4-hydrogen"
