@@ -907,13 +907,13 @@ def test_default_worker_routes_to_approved_gemini_free_model_without_budget(tmp_
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVED_BY", "operator-gemini-free")
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_TASK_ID", "gemini-free-task")
     monkeypatch.setenv("GEOLINK_APPROVED_PROVIDERS", "gemini")
-    monkeypatch.setenv("GEOLINK_APPROVED_MODELS", "gemini-4-hydrogen")
+    monkeypatch.setenv("GEOLINK_APPROVED_MODELS", "gemini-helium")
 
     service = worker_service.build_default_service()
     request = TaskRequest(
         task_id="gemini-free-task", task_type="ai.task",
         objective="Use only the pinned free-tier Gemini model",
-        preferred_provider="gemini", model_name="gemini-4-hydrogen",
+        preferred_provider="gemini", model_name="gemini-helium",
     )
     service.dispatcher.queue.enqueue("ai.task", {"task_request": request.to_dict()})
     stats = service.run_forever(max_tasks=1)
@@ -921,7 +921,7 @@ def test_default_worker_routes_to_approved_gemini_free_model_without_budget(tmp_
 
     assert stats["jobs_completed"] == 1
     assert job["result"]["provider"] == "gemini"
-    assert fake.calls[0]["model_name"] == "gemini-4-hydrogen"
+    assert fake.calls[0]["model_name"] == "gemini-helium"
     assert not (tmp_path / "gemini-free-budget.sqlite3").exists()
     service.close()
 
