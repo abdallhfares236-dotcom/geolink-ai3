@@ -54,8 +54,8 @@ def test_cloud_planner_fails_closed_when_enabled_free_worker_is_not_ready():
 def test_free_model_planner_inherits_task_scoped_approval_route_for_worker():
     workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
     assert (
-        "GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || "
-        "(vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}"
+        "GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && "
+        "'postgresql' || vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || 'none' }}"
     ) in workflow
 
 
