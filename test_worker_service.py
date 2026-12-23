@@ -897,6 +897,7 @@ def test_default_worker_routes_to_approved_gemini_free_model_without_budget(tmp_
 
     fake = FakeGateway()
     monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setattr(worker_service, "GeminiInteractionsGateway", lambda: fake)
     monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "gemini-free-jobs.sqlite3"))
     monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "gemini-free-usage.sqlite3"))
     monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
@@ -940,6 +941,7 @@ def test_default_worker_rejects_gemini_paid_model_under_free_only_approval(tmp_p
 
     fake = FakeGateway()
     monkeypatch.setattr(worker_service, "ModelGateway", lambda: fake)
+    monkeypatch.setattr(worker_service, "GeminiInteractionsGateway", lambda: fake)
     monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "gemini-paid-denied-jobs.sqlite3"))
     monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "gemini-paid-denied-usage.sqlite3"))
     monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
