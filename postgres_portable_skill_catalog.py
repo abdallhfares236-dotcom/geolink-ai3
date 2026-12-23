@@ -70,6 +70,12 @@ class PostgreSQLPortableSkillCatalog:
                 ON geolink_portable_skills(status, updated_at DESC)
             """))
 
+    _PUBLIC_COLUMNS = (
+        "skill_name,content_sha256,manifest_json,status,approval_request_id,"
+        "approval_actor_role,instruction_context_enabled,tool_permissions_json,"
+        "network_access,code_execution,version,staged_by,staged_at,approved_at,updated_at"
+    )
+
     @staticmethod
     def _validate_name(name: str) -> str:
         if not isinstance(name, str) or not _NAME.fullmatch(name) or "--" in name:
@@ -164,10 +170,11 @@ class PostgreSQLPortableSkillCatalog:
         self, skill_name: str, *, include_skill_content: bool = False
     ) -> dict[str, Any] | None:
         name = self._validate_name(skill_name)
+        columns = "*" if include_skill_content else self._PUBLIC_COLUMNS
         with self.engine.connect() as connection:
-            row = connection.execute(text("""
-                SELECT * FROM geolink_portable_skills WHERE skill_name=:name
-            """), {"name": name}).mappings().first()
+            row = connection.execute(text(
+                f"SELECT {columns} FROM geolink_portable_skills WHERE skill_name=:name"
+            ), {"name": name}).mappings().first()
         return self._record(row, include_skill_content=include_skill_content) if row is not None else None
 
     def list(self, *, status: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
