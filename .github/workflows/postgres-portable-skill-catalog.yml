@@ -1,0 +1,50 @@
+name: GeoLink PostgreSQL Portable Skill Catalog
+
+on:
+  push:
+    branches:
+      - integration/postgres-portable-skill-catalog-v1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-postgres-portable-skill-catalog
+  cancel-in-progress: false
+
+jobs:
+  postgres-portable-skill-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: geolink
+          POSTGRES_PASSWORD: geolink
+          POSTGRES_DB: geolink_skills
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geolink -d geolink_skills"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_skills
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify shared PostgreSQL catalog, concurrent staging, approval fencing, and revocation
+        run: python -m pytest -q test_agent_skill_spec.py test_portable_skill_lifecycle.py test_postgres_portable_skill_catalog.py
