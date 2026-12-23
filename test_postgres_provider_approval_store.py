@@ -300,18 +300,18 @@ def test_postgres_provider_approval_accepts_only_pinned_free_gemini_model() -> N
             task_id=task_id,
             approved_by="trusted-admin",
             allowed_providers={"gemini"},
-            allowed_models={"gemini-4-hydrogen"},
+            allowed_models={"gemini-helium"},
             allow_paid_calls=False,
             allow_free_calls=True,
             ttl_seconds=600,
             reason="explicit free-tier Gemini approval",
         )
         assert created["allowed_providers"] == ["gemini"]
-        assert created["allowed_models"] == ["gemini-4-hydrogen"]
+        assert created["allowed_models"] == ["gemini-helium"]
         approval = store.resolve_for_task(SimpleNamespace(task_id=task_id))
         assert approval is not None
         assert approval.allowed_providers == frozenset({"gemini"})
-        assert approval.allowed_models == frozenset({"gemini-4-hydrogen"})
+        assert approval.allowed_models == frozenset({"gemini-helium"})
         assert approval.allow_free_calls is True
         assert approval.allow_paid_calls is False
 
@@ -371,7 +371,7 @@ def test_postgres_gemini_free_approval_routes_worker_end_to_end(tmp_path, monkey
             task_id=task_id,
             approved_by="trusted-admin",
             allowed_providers={"gemini"},
-            allowed_models={"gemini-4-hydrogen"},
+            allowed_models={"gemini-helium"},
             allow_paid_calls=False,
             allow_free_calls=True,
             ttl_seconds=600,
@@ -383,7 +383,7 @@ def test_postgres_gemini_free_approval_routes_worker_end_to_end(tmp_path, monkey
             task_type="ai.task",
             objective="Execute through the pinned free-only Gemini route",
             preferred_provider="gemini",
-            model_name="gemini-4-hydrogen",
+            model_name="gemini-helium",
             idempotency_key="idempotency-" + task_id,
         )
         service.dispatcher.queue.enqueue(
@@ -392,7 +392,7 @@ def test_postgres_gemini_free_approval_routes_worker_end_to_end(tmp_path, monkey
             idempotency_key=request.idempotency_key,
         )
         promoted = service.dispatcher.queue.promote_task_for_provider_approval(
-            task_id, provider="gemini", model_name="gemini-4-hydrogen",
+            task_id, provider="gemini", model_name="gemini-helium",
         )
         assert promoted["task_type"] == "ai.task.approved.gemini"
 
@@ -402,7 +402,7 @@ def test_postgres_gemini_free_approval_routes_worker_end_to_end(tmp_path, monkey
         assert stats["jobs_failed"] == 0
         assert job["status"] == "completed"
         assert job["result"]["provider"] == "gemini"
-        assert gateway.calls[0]["model_name"] == "gemini-4-hydrogen"
+        assert gateway.calls[0]["model_name"] == "gemini-helium"
         assert not (tmp_path / "gemini-e2e-budget.sqlite3").exists()
     finally:
         if service is not None:
@@ -421,11 +421,11 @@ def test_postgres_queue_can_revoke_gemini_approved_route(tmp_path) -> None:
         request = TaskRequest(
             task_id=task_id, task_type="ai.task.research",
             objective="Route then revoke Gemini approval",
-            preferred_provider="gemini", model_name="gemini-4-hydrogen",
+            preferred_provider="gemini", model_name="gemini-helium",
         )
         queue.enqueue("ai.task.research", {"task_request": request.to_dict()})
         queue.promote_task_for_provider_approval(
-            task_id, provider="gemini", model_name="gemini-4-hydrogen",
+            task_id, provider="gemini", model_name="gemini-helium",
         )
         assert queue.get_by_task_id(task_id)["task_type"] == "ai.task.approved.gemini.research"
         assert queue.revoke_task_for_provider_approval(task_id, provider="gemini") is True
