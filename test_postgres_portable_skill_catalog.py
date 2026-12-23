@@ -175,7 +175,9 @@ def test_postgres_catalog_uses_row_locked_idempotent_staging_across_connections(
         def stage_once(_):
             return catalog.stage(
                 skill_name="safe-research", content_sha256=digest,
-                manifest=manifest, actor_role="researcher",
+                manifest=manifest,
+                skill_content=(registry.skills_dir / "safe-research" / "SKILL.md").read_bytes().decode("utf-8"),
+                actor_role="researcher",
             )
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -256,5 +258,61 @@ def test_postgres_skill_activation_is_single_winner_across_workers(tmp_path):
         assert sum(result["ok"] for result in outcomes) == 1
         assert approvals.get_request(request["request_id"])["status"] == "consumed"
         assert catalog.get("safe-research")["status"] == "approved_for_context"
+    finally:
+        cleanup(admin, schema, engine, catalog)
+
+
+def test_postgres_approved_skill_context_loads_on_a_remote_worker_without_local_files(tmp_path):
+    admin, schema, engine, catalog, registry, lifecycle, _ = make_postgres(tmp_path)
+    try:
+        write_skill(registry.skills_dir, body="Prefer primary sources and cite evidence.")
+        lifecycle.stage("safe-research")
+        request = lifecycle.request_activation("safe-research")
+        lifecycle.decide_activation(request["request_id"], decision="approve")
+        assert lifecycle.activate("safe-research")["status"] == "approved_for_context"
+
+        assert "skill_content" not in catalog.get("safe-research")
+        assert catalog.get("safe-research", include_skill_content=True)["skill_content"].startswith("---")
+
+        remote_registry = SkillRegistry(
+            skills_dir=str(tmp_path / "remote-worker-skills"),
+            registry_file=str(tmp_path / "remote-state" / "skills.json"),
+            sandbox_dir=str(tmp_path / "remote-sandbox"),
+            sandbox_registry_file=str(tmp_path / "remote-state" / "staged.json"),
+            governance=GovernanceManager(str(tmp_path / "remote-state" / "governance")),
+            sandbox_runner=FakeSandbox(),
+            approval_service=registry.approval_service,
+        )
+        remote_lifecycle = PostgreSQLPortableSkillLifecycle(remote_registry, catalog)
+        resolver = ApprovedPortableSkillContext(remote_lifecycle)
+        worker = type("Worker", (), {"definition": type("Definition", (), {"role": "researcher"})()})()
+        context = resolver(None, worker)
+        assert "Prefer primary sources and cite evidence." in context
+        assert catalog.get("safe-research")["tool_permissions"] == []
+        assert catalog.get("safe-research")["network_access"] is False
+        assert catalog.get("safe-research")["code_execution"] is False
+
+        lifecycle.deactivate("safe-research")
+        assert resolver(None, worker) is None
+    finally:
+        cleanup(admin, schema, engine, catalog)
+
+
+def test_postgres_worker_rejects_corrupted_persisted_skill_body(tmp_path):
+    admin, schema, engine, catalog, registry, lifecycle, _ = make_postgres(tmp_path)
+    try:
+        write_skill(registry.skills_dir)
+        lifecycle.stage("safe-research")
+        request = lifecycle.request_activation("safe-research")
+        lifecycle.decide_activation(request["request_id"], decision="approve")
+        lifecycle.activate("safe-research")
+        with engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE geolink_portable_skills
+                SET skill_content=:content
+                WHERE skill_name='safe-research'
+            """), {"content": "tampered content"})
+        with pytest.raises(ValueError, match="content digest mismatch"):
+            lifecycle.load_approved_for_context("safe-research")
     finally:
         cleanup(admin, schema, engine, catalog)
