@@ -191,6 +191,6 @@ jobs:
                   f"- Queue route: {result.get('queue_task_type', 'n/a')}",
               ])
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
-              handle.write("\\n".join(lines) + "\\n")
+              handle.write("\n".join(lines) + "\n")
           PY
 
