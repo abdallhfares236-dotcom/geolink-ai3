@@ -261,9 +261,11 @@ class SQLiteTaskQueue:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible") from exc
-        now = time.time()
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            # Read the clock only after acquiring SQLite's write lock. Otherwise
+            # a blocked completion can use a stale timestamp to revive an expired lease.
+            now = time.time()
             cur = conn.execute(
                 """
                 UPDATE geolink_jobs
@@ -294,9 +296,10 @@ class SQLiteTaskQueue:
         self._validate_lease_token(lease_token)
         if not isinstance(retryable, bool):
             raise ValueError("retryable must be a boolean")
-        now = time.time()
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            # Keep failure/retry fencing consistent with completion and heartbeat.
+            now = time.time()
             row = conn.execute(
                 """
                 SELECT * FROM geolink_jobs
