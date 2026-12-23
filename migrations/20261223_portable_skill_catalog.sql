@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS geolink_portable_skills (
 ALTER TABLE geolink_portable_skills
     ADD COLUMN IF NOT EXISTS skill_content TEXT;
 
-DO $
+DO $geolink$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -46,7 +46,7 @@ BEGIN
             ADD CONSTRAINT ck_geolink_portable_skill_content_size
             CHECK (skill_content IS NULL OR octet_length(skill_content) <= 131072);
     END IF;
-END $;
+END $geolink$;
 
 CREATE INDEX IF NOT EXISTS idx_geolink_portable_skills_status_updated
     ON geolink_portable_skills(status, updated_at DESC);
