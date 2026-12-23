@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Grant or revoke a free-only provider approval
+        description: List, grant or revoke a free-only provider approval
         required: true
         type: choice
         options:
+          - list
           - grant
           - revoke
       task_id:
@@ -23,9 +24,18 @@ on:
         description: Existing approval ID (required for revoke)
         required: false
         type: string
+      limit:
+        description: Maximum pending tasks to show in the approval inbox
+        required: false
+        type: choice
+        options:
+          - "5"
+          - "10"
+          - "20"
+        default: "10"
       ttl_seconds:
         description: Approval lifetime for grant
-        required: true
+        required: false
         type: choice
         options:
           - "900"
@@ -34,8 +44,8 @@ on:
           - "86400"
         default: "3600"
       reason:
-        description: Short audit reason
-        required: true
+        description: Short audit reason (required for grant)
+        required: false
         type: string
 
 permissions:
@@ -55,12 +65,25 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           ACTOR: ${{ github.actor }}
+          OPERATION: ${{ inputs.operation }}
+          APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "$DATABASE_URL" || -z "$ACTOR" ]]; then
             echo "::error::GEOLINK_DATABASE_URL and authenticated GitHub actor are required."
             exit 2
+          fi
+          if [[ "$OPERATION" != "list" ]]; then
+            python - <<'PY'
+          import os
+          allowed = {item.strip().casefold() for item in os.environ.get("APPROVER_ALLOWLIST", "").split(",") if item.strip()}
+          actor = os.environ["ACTOR"].strip().casefold()
+          if not allowed:
+              raise SystemExit("Provider approver allowlist is not configured; grant/revoke is disabled.")
+          if actor not in allowed:
+              raise SystemExit("Authenticated GitHub actor is not authorized to grant/revoke provider approvals.")
+          PY
           fi
           echo "Approval administration is restricted to a manually dispatched main-branch run."
 
@@ -108,18 +131,22 @@ jobs:
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           GITHUB_ACTOR: ${{ github.actor }}
+          GEOLINK_PROVIDER_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}
           OPERATION: ${{ inputs.operation }}
           TASK_ID: ${{ inputs.task_id }}
           MODEL_NAME: ${{ inputs.model_name }}
           APPROVAL_ID: ${{ inputs.approval_id }}
           TTL_SECONDS: ${{ inputs.ttl_seconds }}
           REASON: ${{ inputs.reason }}
+          LIMIT: ${{ inputs.limit || '10' }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == "grant" ]]; then
-            if [[ -z "$TASK_ID" || -z "$MODEL_NAME" ]]; then
-              echo "::error::grant requires task_id and model_name."
+          if [[ "$OPERATION" == "list" ]]; then
+            python -m provider_approval_admin list --limit "$LIMIT" | tee "$RUNNER_TEMP/provider-approval-result.json"
+          elif [[ "$OPERATION" == "grant" ]]; then
+            if [[ -z "$TASK_ID" || -z "$MODEL_NAME" || -z "$REASON" ]]; then
+              echo "::error::grant requires task_id, model_name, and reason."
               exit 2
             fi
             python -m provider_approval_admin grant \
@@ -146,23 +173,39 @@ jobs:
           RESULT_FILE: ${{ runner.temp }}/provider-approval-result.json
         run: |
           python - <<'PY'
+          import html
           import json
           import os
           from pathlib import Path
 
           result = json.loads(Path(os.environ["RESULT_FILE"]).read_text(encoding="utf-8"))
-          lines = [
-              "## GeoLink provider approval administration",
-              "",
-              f"- Operation: {result.get('status', 'unknown')}",
-              f"- Approval ID: {result.get('approval_id', 'n/a')}",
-              f"- Task ID: {result.get('task_id', 'n/a')}",
-              f"- Providers: {', '.join(result.get('allowed_providers', [])) or 'n/a'}",
-              f"- Models: {', '.join(result.get('allowed_models', [])) or 'n/a'}",
-              f"- Expires at (epoch): {result.get('expires_at', 'n/a')}",
-              f"- Queue demoted on revoke: {result.get('queue_demoted', 'n/a')}",
-              f"- Queue route: {result.get('queue_task_type', 'n/a')}",
-          ]
+          lines = ["## GeoLink provider approval administration", ""]
+          if isinstance(result.get("tasks"), list):
+              lines.append(f"- Pending candidates: {result.get('count', 0)}")
+              lines.append(f"- Recent queue records scanned: {result.get('scanned_records', 0)} / {result.get('scan_limit', 500)}")
+              if result["tasks"]:
+                  lines.extend(["", "| Task ID | Route | Model | Objective preview |", "|---|---|---|---|"])
+                  for task in result["tasks"]:
+                      preview = html.escape(str(task.get("objective_preview", ""))).replace("|", "\\|").replace(chr(96), "&#96;")
+                      model = html.escape(str(task.get("model_name") or "not specified"))
+                      lines.append(
+                          f"| `{task.get('task_id', '')}` | {task.get('task_type', '')} "
+                          f"| {model} | {preview} |"
+                      )
+                  lines.extend(["", "To approve a task, rerun this workflow with operation=grant, its task_id, and an explicit free model ID. Listing is read-only."])
+              else:
+                  lines.append("- No queued, unapproved tasks are currently eligible for free-only OpenRouter review.")
+          else:
+              lines.extend([
+                  f"- Operation: {result.get('status', 'unknown')}",
+                  f"- Approval ID: {result.get('approval_id', 'n/a')}",
+                  f"- Task ID: {result.get('task_id', 'n/a')}",
+                  f"- Providers: {', '.join(result.get('allowed_providers', [])) or 'n/a'}",
+                  f"- Models: {', '.join(result.get('allowed_models', [])) or 'n/a'}",
+                  f"- Expires at (epoch): {result.get('expires_at', 'n/a')}",
+                  f"- Queue demoted on revoke: {result.get('queue_demoted', 'n/a')}",
+                  f"- Queue route: {result.get('queue_task_type', 'n/a')}",
+              ])
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
               handle.write("\n".join(lines) + "\n")
           PY

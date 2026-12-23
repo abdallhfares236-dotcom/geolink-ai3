@@ -1,6 +1,6 @@
 import pytest
 
-from provider_approval_admin import grant_task_approval, revoke_task_approval
+from provider_approval_admin import grant_task_approval, list_pending_approvals, revoke_task_approval
 
 
 class FakeQueue:
@@ -8,9 +8,15 @@ class FakeQueue:
         self.job = job
 
     def get_by_task_id(self, task_id):
-        if self.job is None:
+        if self.job is None or isinstance(self.job, list):
             return None
         return self.job if self.job["payload"]["task_request"]["task_id"] == task_id else None
+
+    def list_jobs(self, limit=100):
+        if self.job is None:
+            return []
+        items = self.job if isinstance(self.job, list) else [self.job]
+        return items[:limit]
 
     def promote_task_for_provider_approval(self, task_id, *, provider, model_name):
         assert provider == "openrouter"
@@ -58,6 +64,11 @@ class FakeApprovalStore:
     def revoke(self, approval_id, *, revoked_by, reason=""):
         self.revokes.append((approval_id, revoked_by, reason))
         return approval_id in self.records
+
+
+@pytest.fixture(autouse=True)
+def _provider_approver_allowlist(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "repo-maintainer,maintainer")
 
 
 def _job(task_id="goal-1-step-01", status="queued", provider=None, model=None):
@@ -174,3 +185,84 @@ def test_grant_approval_preserves_specialist_task_route():
     assert record["queue_task_type"] == "ai.task.approved.openrouter.research"
     assert queue.job["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter.research"
 
+
+
+def test_pending_approval_inbox_lists_only_queued_eligible_tasks_and_redacts_secrets():
+    candidate = _job("goal-ready-task")
+    candidate["created_at"] = 1735000000
+    candidate["payload"]["task_request"].update({
+        "objective": "Review source OPENAI_API_KEY=sk-topsecret API_KEY=topsecret and Authorization: Bearer abc.def.ghi",
+        "preferred_provider": None,
+        "model_name": None,
+    })
+    running = _job("goal-running-task", status="running")
+    approved = _job("goal-approved-task")
+    approved["task_type"] = "ai.task.approved.openrouter"
+    approved["payload"]["task_request"]["task_type"] = "ai.task.approved.openrouter"
+    wrong_provider = _job("goal-gemini-task", provider="gemini")
+    wrong_model = _job("goal-paid-model-task", model="openai/gpt-4o")
+    malformed = _job("goal-malformed-task")
+    malformed["payload"]["task_request"]["task_type"] = "ai.task.research"
+
+    result = list_pending_approvals(
+        FakeQueue([candidate, running, approved, wrong_provider, wrong_model, malformed]),
+        limit=10,
+    )
+
+    assert result["status"] == "pending"
+    assert result["count"] == 1
+    assert result["scanned_records"] == 6
+    assert result["has_more_candidates"] is False
+    item = result["tasks"][0]
+    assert item["task_id"] == "goal-ready-task"
+    assert item["task_type"] == "ai.task"
+    assert "topsecret" not in item["objective_preview"]
+    assert "sk-topsecret" not in item["objective_preview"]
+    assert "abc.def.ghi" not in item["objective_preview"]
+    assert "[REDACTED]" in item["objective_preview"]
+
+
+def test_pending_approval_inbox_enforces_bounded_limit():
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        list_pending_approvals(FakeQueue([]), limit=0)
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        list_pending_approvals(FakeQueue([]), limit=101)
+
+
+def test_grant_rejects_non_allowlisted_actor_before_queue_or_store_mutation():
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    with pytest.raises(PermissionError, match="not an approved provider approver"):
+        grant_task_approval(
+            queue, store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="unlisted-user",
+        )
+    assert queue.job["task_type"] == "ai.task"
+    assert store.grants == []
+
+
+def test_revoke_rejects_non_allowlisted_actor_before_store_or_queue_mutation():
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    approval_id = "gh-approval-untrusted"
+    store.records[approval_id] = {"approval_id": approval_id, "task_id": "goal-1-step-01"}
+    with pytest.raises(PermissionError, match="not an approved provider approver"):
+        revoke_task_approval(
+            queue, store, approval_id=approval_id, task_id="goal-1-step-01",
+            revoked_by="unlisted-user",
+        )
+    assert store.revokes == []
+    assert queue.job["task_type"] == "ai.task"
+
+
+def test_grant_fails_closed_when_approver_allowlist_is_missing(monkeypatch):
+    monkeypatch.delenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST")
+    queue = FakeQueue(_job())
+    store = FakeApprovalStore()
+    with pytest.raises(PermissionError, match="allowlist is not configured"):
+        grant_task_approval(
+            queue, store, task_id="goal-1-step-01",
+            model_name="openai/gpt-oss-20b:free", approved_by="repo-maintainer",
+        )
+    assert queue.job["task_type"] == "ai.task"
+    assert store.grants == []
