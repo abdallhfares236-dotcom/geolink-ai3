@@ -194,17 +194,18 @@ jobs:
               lines.append(f"- Pending candidates: {result.get('count', 0)}")
               lines.append(f"- Recent queue records scanned: {result.get('scanned_records', 0)} / {result.get('scan_limit', 500)}")
               if result["tasks"]:
-                  lines.extend(["", "| Task ID | Route | Model | Objective preview |", "|---|---|---|---|"])
+                  lines.extend(["", "| Task ID | Route | Provider | Model | Objective preview |", "|---|---|---|---|---|"])
                   for task in result["tasks"]:
                       preview = html.escape(str(task.get("objective_preview", ""))).replace("|", "\\|").replace(chr(96), "&#96;")
                       model = html.escape(str(task.get("model_name") or "not specified"))
+                      provider = html.escape(str(task.get("provider") or "choose at approval"))
                       lines.append(
                           f"| `{task.get('task_id', '')}` | {task.get('task_type', '')} "
-                          f"| {model} | {preview} |"
+                          f"| {provider} | {model} | {preview} |"
                       )
                   lines.extend(["", "To approve a task, rerun this workflow with operation=grant, its task_id, a provider, and a model from that provider's pinned free-only allowlist. Listing is read-only."])
               else:
-                  lines.append("- No queued, unapproved tasks are currently eligible for free-only OpenRouter review.")
+                  lines.append("- No queued, unapproved tasks are currently eligible for free-only provider review.")
           else:
               lines.extend([
                   f"- Operation: {result.get('status', 'unknown')}",
