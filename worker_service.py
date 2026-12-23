@@ -26,7 +26,7 @@ from portable_skill_context import ApprovedPortableSkillContext
 SUPPORTED_MODEL_PROVIDERS = frozenset(ModelGateway.PROVIDER_DEFAULTS)
 from budget_ledger_backend import BudgetLedgerBackend
 from budgeted_model_task_adapter import create_budgeted_model_task_handler
-from provider_registry import FREE_MODEL_ALLOWLIST, ProviderRegistry
+from provider_registry import ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from queue_backend_factory import create_queue_from_environment
