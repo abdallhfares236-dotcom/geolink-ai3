@@ -22,7 +22,7 @@ def pg_queue():
     if not url:
         pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
     schema = "geolink_test_" + uuid.uuid4().hex[:12]
-    admin = create_engine(url, future=True)
+    admin = create_engine(url, pool_pre_ping=True, future=True)
     with admin.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
     parsed = make_url(url)
@@ -34,6 +34,8 @@ def pg_queue():
         yield queue
     finally:
         queue.engine.dispose()
+        # The server-restart regression invalidates pre-restart admin connections too.
+        admin.dispose()
         with admin.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin.dispose()
