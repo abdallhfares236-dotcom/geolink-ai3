@@ -435,6 +435,19 @@ def build_default_service(
         raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    portable_context_enabled = os.getenv(
+        "GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", ""
+    ).strip().lower() in {"1", "true", "yes"}
+    portable_database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    if portable_context_enabled and (
+        queue_backend != "postgresql"
+        or os.getenv("GEOLINK_APPROVAL_BACKEND", "sqlite").strip().lower() != "postgresql"
+        or not portable_database_url
+    ):
+        raise ValueError(
+            "portable skill context requires PostgreSQL queue, "
+            "GEOLINK_APPROVAL_BACKEND=postgresql, and GEOLINK_DATABASE_URL"
+        )
     presence_enabled = os.getenv("GEOLINK_WORKER_PRESENCE_ENABLED", "").strip().lower() in {
         "1", "true", "yes",
     }
@@ -569,17 +582,7 @@ def build_default_service(
     portable_skill_context_resolver = None
     portable_skill_catalog = None
     portable_approval_store = None
-    portable_context_enabled = os.getenv(
-        "GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", ""
-    ).strip().lower() in {"1", "true", "yes"}
     if portable_context_enabled:
-        approval_backend = os.getenv("GEOLINK_APPROVAL_BACKEND", "sqlite").strip().lower()
-        database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
-        if queue_backend != "postgresql" or approval_backend != "postgresql" or not database_url:
-            raise ValueError(
-                "portable skill context requires PostgreSQL queue, "
-                "GEOLINK_APPROVAL_BACKEND=postgresql, and GEOLINK_DATABASE_URL"
-            )
         if not hasattr(queue, "engine"):
             raise ValueError("portable skill context requires a PostgreSQL queue engine")
         from postgres_portable_skill_catalog import (
@@ -587,7 +590,7 @@ def build_default_service(
             PostgreSQLPortableSkillLifecycle,
         )
         skill_registry = SkillRegistry()
-        portable_skill_catalog = PostgreSQLPortableSkillCatalog(database_url, engine=queue.engine)
+        portable_skill_catalog = PostgreSQLPortableSkillCatalog(portable_database_url, engine=queue.engine)
         portable_skill_catalog.list(status="approved_for_context", limit=1)
         portable_skill_lifecycle = PostgreSQLPortableSkillLifecycle(
             skill_registry, portable_skill_catalog,
