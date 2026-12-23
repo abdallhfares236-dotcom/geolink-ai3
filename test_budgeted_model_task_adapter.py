@@ -391,3 +391,44 @@ def test_paid_call_requires_trusted_worker_lease_context(tmp_path):
     assert quote_calls == []
     assert gateway.calls == []
     assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 0
+
+
+def test_free_remote_provider_requires_active_worker_lease_without_budget_reservation(tmp_path):
+    model = "openai/gpt-oss-20b:free"
+    gateway = FakeGateway({
+        "ok": True, "text": "Approved free-model result",
+        "provider": "openrouter", "model": model, "is_mock": False,
+    })
+    approval = TrustedProviderApproval(
+        "approval-free-lease", "task-budget-1", "operator-1",
+        frozenset({"openrouter"}), False,
+        allowed_models=frozenset({model}), allow_free_calls=True,
+    )
+    registry = ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"})
+    inner = create_model_task_handler(
+        gateway, default_provider="mock", trusted_approval=approval,
+        provider_registry=registry,
+    )
+    ledger = BudgetLedger(str(tmp_path / "free-provider-lease.sqlite3"))
+    handler = create_budgeted_model_task_handler(
+        inner, ledger=ledger, provider_registry=registry,
+        trusted_approval=approval,
+        quote_resolver=lambda req, provider: (_ for _ in ()).throw(
+            AssertionError("free-only route must not request a monetary quote")
+        ),
+        settlement_resolver=lambda req, provider, result: (_ for _ in ()).throw(
+            AssertionError("free-only route must not settle a monetary reservation")
+        ),
+    )
+
+    with pytest.raises(LeaseError, match="active worker lease context"):
+        handler(payload(preferred_provider="openrouter", model_name=model), context=None)
+    assert gateway.calls == []
+
+    result = handler(
+        payload(preferred_provider="openrouter", model_name=model),
+        context=ActiveLeaseContext(),
+    )
+    assert result["status"] == "completed"
+    assert len(gateway.calls) == 1
+    assert ledger.summary(scope_type="project", scope_id="project-budget-1")["reserved_minor"] == 0
