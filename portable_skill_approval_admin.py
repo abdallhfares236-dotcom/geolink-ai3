@@ -40,8 +40,9 @@ def trusted_admin_principal(environ: Mapping[str, str]) -> dict[str, str]:
 def list_portable_skill_approvals(store: Any, *, limit: int = 20) -> list[dict[str, Any]]:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("limit must be between 1 and 100")
-    rows = store.list_requests(status="pending", limit=limit)
-    return [
+    # Filter after a bounded scan so unrelated approval types cannot hide skill requests.
+    rows = store.list_requests(status="pending", limit=500)
+    filtered = [
         {
             key: row.get(key)
             for key in (
@@ -52,6 +53,7 @@ def list_portable_skill_approvals(store: Any, *, limit: int = 20) -> list[dict[s
         for row in rows
         if row.get("tool_name") == TOOL_NAME
     ]
+    return filtered[:limit]
 
 
 def decide_portable_skill_approval(service: Any, request_id: str, *, decision: str, reason: str = ""):
