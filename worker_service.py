@@ -57,6 +57,7 @@ class WorkerService:
         presence_identity: Mapping[str, Any] | None = None,
         presence_interval_seconds: float = 30.0,
         presence_lease_seconds: int = 90,
+        evaluation_ledger: Any | None = None,
     ) -> None:
         if not isinstance(dispatcher, WorkerDispatcher):
             raise TypeError("dispatcher must be a WorkerDispatcher")
@@ -107,6 +108,9 @@ class WorkerService:
                 raise ValueError("presence_lease_seconds must be between 15 and 300")
             if float(presence_interval_seconds) >= presence_lease_seconds / 2:
                 raise ValueError("presence interval must be less than half the lease duration")
+        if evaluation_ledger is not None and not callable(getattr(evaluation_ledger, "record", None)):
+            raise TypeError("evaluation_ledger must expose record")
+        self.evaluation_ledger = evaluation_ledger
         self._presence_store = presence_store
         self._presence_identity = dict(presence_identity or {})
         self._presence_interval_seconds = float(presence_interval_seconds)
@@ -233,8 +237,39 @@ class WorkerService:
         )
 
     def run_once(self) -> dict[str, Any]:
-        """Process at most one supported job, or return idle."""
-        return self.dispatcher.dispatch_once(self.worker_id)
+        """Process at most one job and append non-promotional execution telemetry."""
+        result = self.dispatcher.dispatch_once(self.worker_id)
+        if self.evaluation_ledger is None or not isinstance(result, dict):
+            return result
+        status = result.get("status")
+        job = result.get("job")
+        if status not in {"completed", "failed"} or not isinstance(job, dict):
+            # Retry attempts and lease-lost work are not final task outcomes.
+            return result
+        task_type = job.get("task_type")
+        job_id = job.get("id")
+        registered = self.dispatcher.registry.for_task_type(task_type) if isinstance(task_type, str) else None
+        if registered is None or not isinstance(job_id, str) or not job_id:
+            return {**result, "evaluation_observation": "skipped_missing_worker_identity"}
+        provider = registered.definition.model_provider.strip().lower()
+        source = "mock_simulation" if provider in {"mock", "local", "offline"} else "production_task"
+        try:
+            self.evaluation_ledger.record(
+                agent_id=registered.definition.worker_id,
+                source=source,
+                passed=status == "completed",
+                verified=False,
+                evidence_ref=f"queue://jobs/{job_id}",
+                record_id=f"worker-outcome:{job_id}",
+            )
+            return {**result, "evaluation_observation": "recorded_unverified"}
+        except Exception as exc:
+            # A telemetry outage must never rewrite a completed task or trigger a retry.
+            return {
+                **result,
+                "evaluation_observation": "record_failed",
+                "evaluation_error_type": type(exc).__name__,
+            }
 
     def run_forever(
         self, *, max_tasks: int | None = None, max_runtime_seconds: float | None = None,
@@ -439,6 +474,14 @@ def build_default_service(
         "GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", ""
     ).strip().lower() in {"1", "true", "yes"}
     portable_database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    evaluation_enabled = os.getenv("GEOLINK_AGENT_EVALUATION_ENABLED", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if evaluation_enabled and (queue_backend != "postgresql" or not portable_database_url):
+        raise ValueError(
+            "agent evaluation telemetry requires GEOLINK_QUEUE_BACKEND=postgresql "
+            "and GEOLINK_DATABASE_URL"
+        )
     if portable_context_enabled and (
         queue_backend != "postgresql"
         or os.getenv("GEOLINK_APPROVAL_BACKEND", "sqlite").strip().lower() != "postgresql"
@@ -572,6 +615,10 @@ def build_default_service(
     # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = create_queue_from_environment(database_path=database_path)
     usage_ledger = UsageLedger(usage_path)
+    evaluation_ledger = None
+    if evaluation_enabled:
+        from postgres_agent_evaluation import PostgreSQLAgentEvaluationLedger
+        evaluation_ledger = PostgreSQLAgentEvaluationLedger(portable_database_url)
     if approval_store is not None:
         # Expired/revoked approvals must not leave jobs on the claimable provider route.
         for expired_task_id in approval_store.list_unusable_task_ids(limit=1000):
@@ -721,11 +768,13 @@ def build_default_service(
     closable_resources = tuple(
         resource for resource in (
             budget_ledger, approval_store, presence_store, portable_approval_store,
+            evaluation_ledger,
         ) if resource is not None
     )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
         resources_to_close=closable_resources,
+        evaluation_ledger=evaluation_ledger,
         presence_store=presence_store,
         presence_identity=presence_identity,
         presence_interval_seconds=presence_interval_seconds,
