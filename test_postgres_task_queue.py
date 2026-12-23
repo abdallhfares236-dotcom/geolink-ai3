@@ -174,3 +174,42 @@ def test_provider_approval_preserves_specialist_route_and_revoke_restores_it(pg_
     restored = pg_queue.get_by_task_id(task_id)
     assert restored["task_type"] == "ai.task.research"
     assert restored["payload"]["task_request"]["task_type"] == "ai.task.research"
+
+
+
+def test_postgres_expired_lease_reclaim_fences_stale_worker(pg_queue):
+    job = pg_queue.enqueue("work.task", {"recovery": "lease-expiry"})["job"]
+    first = pg_queue.claim_next("host-a", lease_seconds=30)
+    assert first is not None
+    assert first["id"] == job["id"]
+
+    # Expire the lease using the database clock, avoiding sleeps and host clock skew.
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id = :id
+        """), {"id": job["id"]})
+
+    # An expired owner cannot renew, even before another worker reclaims the task.
+    assert pg_queue.heartbeat(
+        job["id"], "host-a", lease_token=first["lease_token"]
+    ) is False
+
+    second = pg_queue.claim_next("host-b", lease_seconds=30)
+    assert second is not None
+    assert second["id"] == job["id"]
+    assert second["lease_token"] != first["lease_token"]
+
+    # Reclaiming rotates the fencing token; every stale mutation is rejected.
+    assert pg_queue.heartbeat(
+        job["id"], "host-a", lease_token=first["lease_token"]
+    ) is False
+    with pytest.raises(LeaseError):
+        pg_queue.complete(
+            job["id"], "host-a", {"stale": True},
+            lease_token=first["lease_token"],
+        )
+    assert pg_queue.heartbeat(
+        job["id"], "host-b", lease_token=second["lease_token"]
+    ) is True
