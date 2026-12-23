@@ -535,7 +535,8 @@ def test_postgres_dispatchers_execute_distinct_jobs_concurrently(pg_queue):
     )
 
     def dispatch(worker_index):
-        dispatcher = WorkerDispatcher(pg_queue, registry)        return dispatcher.dispatch_once(
+        dispatcher = WorkerDispatcher(pg_queue, registry)
+        return dispatcher.dispatch_once(
             f"postgres-concurrent-runtime-{worker_index}", lease_seconds=30
         )
 
