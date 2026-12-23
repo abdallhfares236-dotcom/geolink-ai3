@@ -182,14 +182,25 @@ class PostgreSQLTaskQueue:
     def heartbeat(self, job_id: str, worker_id: str, lease_seconds: float = 60.0,
                   *, lease_token: str | None = None) -> bool:
         self._validate_token(lease_token)
+        lease = self._lease_seconds(lease_seconds)
         with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
+            # Lock the matching lease row first, then evaluate expiry and read the
+            # database clock in the UPDATE. A timestamp fetched before waiting on
+            # this row lock could otherwise revive a lease that expired while blocked.
             result = conn.execute(text("""
-                UPDATE geolink_jobs SET lease_until=:until, updated_at=:now
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now
-            """), {"until": now + self._lease_seconds(lease_seconds), "now": now,
-                   "id": job_id, "owner": worker_id, "token": lease_token})
+                WITH locked AS MATERIALIZED (
+                    SELECT id FROM geolink_jobs
+                    WHERE id=:id AND status='running' AND lease_owner=:owner
+                      AND lease_token=:token
+                    FOR UPDATE
+                )
+                UPDATE geolink_jobs AS job
+                SET lease_until=EXTRACT(EPOCH FROM clock_timestamp()) + :lease,
+                    updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM locked
+                WHERE job.id=locked.id
+                  AND job.lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+            """), {"lease": lease, "id": job_id, "owner": worker_id, "token": lease_token})
             return result.rowcount == 1
 
     def complete(self, job_id: str, worker_id: str, result: Any = None,
