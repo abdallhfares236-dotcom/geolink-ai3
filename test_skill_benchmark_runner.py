@@ -153,6 +153,24 @@ def test_runner_suite_rejects_duplicate_task_ids():
     assert executor.calls == []
 
 
+def test_runner_suite_prevalidates_all_payloads_before_execution():
+    private_pem, _ = keys()
+    executor = FakeSandboxExecutor()
+    benchmark_runner = runner(executor, private_pem)
+    with pytest.raises(ValueError, match="payload"):
+        benchmark_runner.run_suite(
+            skill_id="test-skill",
+            skill_revision="rev-1",
+            benchmark_id="suite",
+            benchmark_version="1",
+            tasks=[
+                {"task_id": "valid-first", "payload": {"input": "safe"}},
+                {"task_id": "invalid-second", "payload": ["not", "an", "object"]},
+            ],
+        )
+    assert executor.calls == []
+
+
 def test_runner_rejects_non_ed25519_key():
     from cryptography.hazmat.primitives.asymmetric import rsa
 
