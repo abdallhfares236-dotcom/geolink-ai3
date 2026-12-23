@@ -185,3 +185,18 @@ def test_partial_live_snapshot_never_claims_full_institution_health():
     assert "invalid_queue_metric_stale_owner_writes" in codes
     assert "invalid_approvals_metric_unapproved_claims" in codes
     assert "invalid_budgets_metric_unknown_cost_tasks" in codes
+
+
+def test_malformed_schema_tables_are_treated_as_unobserved():
+    snapshot = collect_snapshot(
+        "geolink-primary",
+        list_fn=registered_connection,
+        inspect_fn=lambda _: {"ok": True, "tables": None},
+        query_fn=lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("no query should run for malformed schema metadata")
+        ),
+    )
+    assert snapshot["queue"]["observed"] is False
+    assert snapshot["workers"]["observed"] is False
+    assert snapshot["approvals"]["observed"] is False
+    assert snapshot["budgets"]["observed"] is False
