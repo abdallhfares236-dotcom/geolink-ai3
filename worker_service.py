@@ -300,6 +300,10 @@ class WorkerService:
             "idle_polls": 0,
             "dispatch_errors": 0,
             "last_error_type": None,
+            "evaluation_observations_recorded": 0,
+            "evaluation_observations_failed": 0,
+            "evaluation_observations_skipped": 0,
+            "last_evaluation_error_type": None,
             "started_at": started,
         }
         backoff = self.initial_error_backoff_seconds
@@ -321,6 +325,18 @@ class WorkerService:
                 continue
 
             status = result.get("status") if isinstance(result, dict) else None
+            evaluation_observation = result.get("evaluation_observation") if isinstance(result, dict) else None
+            if evaluation_observation == "recorded_unverified":
+                stats["evaluation_observations_recorded"] += 1
+            elif evaluation_observation == "record_failed":
+                stats["evaluation_observations_failed"] += 1
+                error_type = result.get("evaluation_error_type")
+                stats["last_evaluation_error_type"] = (
+                    error_type if isinstance(error_type, str) else "UnknownEvaluationError"
+                )
+            elif isinstance(evaluation_observation, str) and evaluation_observation.startswith("skipped_"):
+                stats["evaluation_observations_skipped"] += 1
+
             if status == "idle":
                 stats["idle_polls"] += 1
                 wait_for = self.idle_poll_seconds if remaining is None else min(

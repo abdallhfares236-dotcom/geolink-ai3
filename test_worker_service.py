@@ -939,3 +939,40 @@ def test_worker_evaluation_telemetry_requires_postgres_before_opening_resources(
 
     assert not (tmp_path / "jobs.sqlite3").exists()
     assert not (tmp_path / "usage.sqlite3").exists()
+
+
+def test_worker_service_reports_successful_evaluation_observation_in_runtime_stats(tmp_path):
+    class RecordingLedger:
+        def record(self, **kwargs):
+            return kwargs
+
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    service.evaluation_ledger = RecordingLedger()
+    queue.enqueue("service.task", {"value": "measure"})
+    stats = service.run_forever(max_tasks=1)
+
+    assert stats["jobs_completed"] == 1
+    assert stats["evaluation_observations_recorded"] == 1
+    assert stats["evaluation_observations_failed"] == 0
+    assert stats["evaluation_observations_skipped"] == 0
+    assert stats["last_evaluation_error_type"] is None
+    service.close()
+
+
+def test_worker_service_surfaces_evaluation_storage_failure_without_secret_details(tmp_path):
+    class BrokenLedger:
+        def record(self, **kwargs):
+            raise RuntimeError("database password=must-not-leak")
+
+    queue, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    service.evaluation_ledger = BrokenLedger()
+    queue.enqueue("service.task", {"value": "complete"})
+    stats = service.run_forever(max_tasks=1)
+
+    assert stats["jobs_completed"] == 1
+    assert stats["evaluation_observations_recorded"] == 0
+    assert stats["evaluation_observations_failed"] == 1
+    assert stats["last_evaluation_error_type"] == "RuntimeError"
+    assert "must-not-leak" not in str(stats)
+    assert queue.list_jobs()[0]["status"] == "completed"
+    service.close()
