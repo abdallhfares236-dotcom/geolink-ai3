@@ -163,7 +163,7 @@ jobs:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           GEOLINK_WORKER_PROVIDER: ${{ steps.config.outputs.worker_provider }}
           GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
-          GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || (vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}
+          GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || 'none' }}
           GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
           GEOLINK_PLANNER_MODEL: ${{ steps.config.outputs.selection }}
           GEOLINK_ALLOW_PAID_CALLS: "false"
