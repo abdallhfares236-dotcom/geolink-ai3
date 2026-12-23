@@ -62,6 +62,7 @@ class PostgreSQLTaskQueue:
             created_at DOUBLE PRECISION NOT NULL,
             delivered_at DOUBLE PRECISION,
             claim_token VARCHAR(120),
+            claim_owner VARCHAR(120),
             claimed_until DOUBLE PRECISION,
             attempts INTEGER NOT NULL DEFAULT 0,
             last_error_type VARCHAR(120)
@@ -70,6 +71,7 @@ class PostgreSQLTaskQueue:
         with self.engine.begin() as conn:
             conn.execute(text(ddl))
             conn.execute(text(outbox_ddl))
+            conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS claim_owner VARCHAR(120)"))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_evaluation_outbox_pending "
                 "ON geolink_agent_evaluation_outbox(delivered_at, claimed_until, created_at)"
@@ -342,11 +344,11 @@ class PostgreSQLTaskQueue:
                     LIMIT :limit
                 )
                 UPDATE geolink_agent_evaluation_outbox AS outbox
-                SET claim_token=:token, claimed_until=:until, attempts=outbox.attempts+1
+                SET claim_token=:token, claim_owner=:owner, claimed_until=:until, attempts=outbox.attempts+1
                 FROM pending
                 WHERE outbox.event_id=pending.event_id
                 RETURNING outbox.*
-            """), {"now": now, "limit": limit, "token": token, "until": now + lease}).mappings().all()
+            """), {"now": now, "limit": limit, "token": token, "owner": worker_id.strip(), "until": now + lease}).mappings().all()
         return [dict(row) for row in rows]
 
     def mark_evaluation_outbox_delivered(self, event_id: str, claim_token: str) -> bool:
@@ -354,7 +356,7 @@ class PostgreSQLTaskQueue:
             result = conn.execute(text("""
                 UPDATE geolink_agent_evaluation_outbox
                 SET delivered_at=EXTRACT(EPOCH FROM clock_timestamp()),
-                    claim_token=NULL, claimed_until=NULL, last_error_type=NULL
+                    claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=NULL
                 WHERE event_id=:event_id AND claim_token=:token AND delivered_at IS NULL
             """), {"event_id": event_id, "token": claim_token})
             return result.rowcount == 1
@@ -364,7 +366,7 @@ class PostgreSQLTaskQueue:
         with self.engine.begin() as conn:
             result = conn.execute(text("""
                 UPDATE geolink_agent_evaluation_outbox
-                SET claim_token=NULL, claimed_until=NULL, last_error_type=:error_type
+                SET claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=:error_type
                 WHERE event_id=:event_id AND claim_token=:token AND delivered_at IS NULL
             """), {"event_id": event_id, "token": claim_token, "error_type": safe_type})
             return result.rowcount == 1
