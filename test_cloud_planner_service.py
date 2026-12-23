@@ -775,3 +775,24 @@ def test_goal_request_processor_does_not_ack_or_fail_after_lease_loss(monkeypatc
     assert outcome == {"claimed": 1, "created": 0, "failed": 1}
     assert queue.completed == []
     assert queue.failed == []
+
+
+def test_cloud_planner_routes_tasks_to_selected_gemini_free_worker():
+    assert resolve_specialist_task_type(
+        "ai.task.research",
+        environ={
+            "GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql",
+            "GEOLINK_WORKER_PROVIDER": "gemini",
+        },
+    ) == "ai.task.approved.gemini.research"
+
+
+def test_cloud_planner_rejects_unknown_free_worker_provider():
+    with pytest.raises(ValueError, match="GEOLINK_WORKER_PROVIDER"):
+        resolve_specialist_task_type(
+            "ai.task.research",
+            environ={
+                "GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql",
+                "GEOLINK_WORKER_PROVIDER": "anthropic",
+            },
+        )
