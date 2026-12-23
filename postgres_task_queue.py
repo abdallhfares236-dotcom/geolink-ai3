@@ -5,6 +5,7 @@ deployment configuration (GEOLINK_DATABASE_URL), never by a task payload.
 """
 from __future__ import annotations
 
+from provider_registry import FREE_MODEL_ALLOWLIST
 import json
 import math
 import re
@@ -257,10 +258,16 @@ class PostgreSQLTaskQueue:
         self, task_id: str, *, provider: str, model_name: str
     ) -> dict[str, Any]:
         """Move one queued generic task onto a provider-specific approved route."""
-        if provider != "openrouter":
-            raise ValueError("only the free-only OpenRouter approval route is supported")
-        if not isinstance(model_name, str) or not model_name.strip().endswith(":free"):
+        if provider not in {"openrouter", "gemini"}:
+            raise ValueError("provider approval route is not in the pinned free-only allowlist")
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise ValueError("approved model must be an explicit free-only model ID")
+        if provider == "openrouter" and (
+            not model_name.strip().endswith(":free") or model_name.strip() == "explicit-model:free"
+        ):
             raise ValueError("approved OpenRouter model must be an explicit :free model")
+        if provider == "gemini" and model_name.strip() not in FREE_MODEL_ALLOWLIST["gemini"]:
+            raise ValueError("approved Gemini model must be in the pinned free-only model allowlist")
         with self.engine.begin() as conn:
             row = conn.execute(text("""
                 SELECT * FROM geolink_jobs
@@ -306,8 +313,8 @@ class PostgreSQLTaskQueue:
 
     def revoke_task_for_provider_approval(self, task_id: str, *, provider: str = "openrouter") -> bool:
         """Return a still-queued approved task to the generic, non-claimable route."""
-        if provider != "openrouter":
-            raise ValueError("only the free-only OpenRouter approval route is supported")
+        if provider not in {"openrouter", "gemini"}:
+            raise ValueError("provider approval route is not in the pinned free-only allowlist")
         with self.engine.begin() as conn:
             row = conn.execute(text("""
                 SELECT * FROM geolink_jobs
@@ -320,10 +327,12 @@ class PostgreSQLTaskQueue:
             if job is None or job.get("status") != "queued":
                 return False
             approved_route = job.get("task_type")
+            approved_prefix = f"ai.task.approved.{provider}"
+            approved_pattern = rf"ai\.task\.approved\.{re.escape(provider)}(?:\.[a-z0-9_-]+)*"
             if (not isinstance(approved_route, str)
-                    or not re.fullmatch(r"ai\.task\.approved\.openrouter(?:\.[a-z0-9_-]+)*", approved_route)):
+                    or not re.fullmatch(approved_pattern, approved_route)):
                 return False
-            original_route = "ai.task" + approved_route[len("ai.task.approved.openrouter"):]
+            original_route = "ai.task" + approved_route[len(approved_prefix):]
             payload = job.get("payload")
             request = payload.get("task_request") if isinstance(payload, dict) else None
             if not isinstance(request, dict) or request.get("task_id") != task_id:
