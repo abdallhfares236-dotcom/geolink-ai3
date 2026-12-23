@@ -3,6 +3,7 @@ name: GeoLink PostgreSQL Cloud Goal-to-Worker Acceptance
 on:
   push:
     branches:
+      - main
       - integration/postgres-cloud-goal-worker-acceptance-v1
   pull_request:
     branches:
