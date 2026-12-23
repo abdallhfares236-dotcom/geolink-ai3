@@ -331,3 +331,79 @@ def test_postgres_terminal_mutation_rejects_lease_expired_during_row_lock_wait(
         assert persisted["lease_until"] is not None
     finally:
         event.remove(pg_queue.engine, "before_cursor_execute", observe_statement)
+
+
+def test_postgres_crash_recovery_reclaims_and_fences_old_owner(pg_queue):
+    job = pg_queue.enqueue(
+        "work.task", {"recovery": "crashed-worker"}, max_attempts=3
+    )["job"]
+    first = pg_queue.claim_next("crashed-host", lease_seconds=30)
+    assert first is not None and first["id"] == job["id"]
+
+    # Simulate process death: the queue retains the running lease until expiry.
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id = :id
+        """), {"id": job["id"]})
+
+    recovered = pg_queue.claim_next("recovery-host", lease_seconds=30)
+    assert recovered is not None
+    assert recovered["id"] == job["id"]
+    assert recovered["attempts"] == 2
+    assert recovered["lease_token"] != first["lease_token"]
+
+    with pytest.raises(LeaseError):
+        pg_queue.fail(
+            job["id"], "crashed-host", "late stale failure",
+            retryable=True, lease_token=first["lease_token"],
+        )
+    with pytest.raises(LeaseError):
+        pg_queue.complete(
+            job["id"], "crashed-host", {"stale": True},
+            lease_token=first["lease_token"],
+        )
+
+    completed = pg_queue.complete(
+        job["id"], "recovery-host", {"recovered": True},
+        lease_token=recovered["lease_token"],
+    )
+    assert completed["status"] == "completed"
+    assert completed["result"] == {"recovered": True}
+
+
+def test_postgres_retry_limit_terminalizes_expired_job(pg_queue):
+    job = pg_queue.enqueue(
+        "work.task", {"recovery": "retry-limit"}, max_attempts=2
+    )["job"]
+    first = pg_queue.claim_next("host-a", lease_seconds=30)
+    assert first is not None and first["id"] == job["id"]
+
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id = :id
+        """), {"id": job["id"]})
+
+    second = pg_queue.claim_next("host-b", lease_seconds=30)
+    assert second is not None
+    assert second["id"] == job["id"]
+    assert second["attempts"] == 2
+    assert second["lease_token"] != first["lease_token"]
+
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id = :id
+        """), {"id": job["id"]})
+
+    assert pg_queue.claim_next("host-c", lease_seconds=30) is None
+    persisted = pg_queue.get(job["id"])
+    assert persisted["status"] == "failed"
+    assert persisted["attempts"] == 2
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
+    assert persisted["last_error"] == "worker lease expired; retry limit reached"
