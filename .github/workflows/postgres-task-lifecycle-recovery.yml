@@ -5,6 +5,7 @@ on:
     branches:
       - test/postgres-task-lifecycle-recovery-parity-v1
       - test/postgres-worker-service-polling-v1
+      - test/postgres-worker-repeated-outage-recovery-v1
       - test/postgres-worker-lease-loss-recovery-v1
       - test/postgres-worker-dispatch-integration-v1
   pull_request:
@@ -19,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: geolink-postgres-worker-service-polling
+  group: geolink-postgres-worker-repeated-outage-recovery
   cancel-in-progress: false
 
 jobs:
