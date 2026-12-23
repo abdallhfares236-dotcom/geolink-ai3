@@ -11,7 +11,6 @@ def test_scheduled_free_model_worker_is_explicitly_opt_in_and_fail_closed():
     assert 'GEOLINK_WORKER_PROVIDER: ${{ steps.config.outputs.provider }}' in workflow
     assert 'vars.GEOLINK_FREE_WORKER_PROVIDER' in workflow
     assert 'secrets.GEMINI_API_KEY' in workflow
-    assert 'provider="gemini"' in workflow or 'provider="gemini"' not in workflow
     assert 'GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql' in workflow
     assert 'GEOLINK_ALLOW_FREE_CALLS: "false"' in workflow
     assert 'GEOLINK_ALLOW_PAID_CALLS: "false"' in workflow
