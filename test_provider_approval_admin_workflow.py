@@ -43,3 +43,14 @@ def test_provider_approval_admin_exposes_read_only_pending_task_inbox():
 
     assert "reason (required for grant)" in workflow
     assert "grant requires task_id, model_name, and reason." in workflow
+
+
+def test_provider_approval_mutations_require_admin_allowlist_but_listing_is_read_only():
+    workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
+    cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
+    assert "APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}" in workflow
+    assert 'if [[ "$OPERATION" != "list" ]]' in workflow
+    assert "Provider approver allowlist is not configured" in workflow
+    assert "GEOLINK_PROVIDER_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}" in workflow
+    assert 'os.getenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "")' in cli
+    assert "not an approved provider approver" in cli
