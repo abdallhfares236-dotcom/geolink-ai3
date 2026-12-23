@@ -59,3 +59,25 @@ def test_postgresql_backend_selects_shared_store_without_creating_schema(monkeyp
     assert isinstance(service, AuthenticatedApprovalService)
     assert isinstance(service.store, FakePostgresStore)
     assert captured["url"].startswith("postgresql://")
+
+
+def test_skill_registry_uses_configured_approval_service_factory(tmp_path, monkeypatch):
+    import skill_registry
+
+    captured = {}
+    service = object()
+
+    def factory(*, sqlite_path):
+        captured["sqlite_path"] = sqlite_path
+        return service
+
+    monkeypatch.setattr(skill_registry, "create_approval_service_from_environment", factory)
+    registry = skill_registry.SkillRegistry(
+        skills_dir=str(tmp_path / "skills"),
+        registry_file=str(tmp_path / "state" / "skills.json"),
+        sandbox_dir=str(tmp_path / "sandbox"),
+        sandbox_registry_file=str(tmp_path / "state" / "staged.json"),
+        sandbox_runner=object(),
+    )
+    assert registry.approval_service is service
+    assert captured["sqlite_path"].endswith("state/approvals.sqlite3")
