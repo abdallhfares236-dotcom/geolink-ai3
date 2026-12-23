@@ -358,14 +358,11 @@ def create_model_worker_handler(
     if not isinstance(registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
     capability = registry.get(provider)
-    free_only_provider = (
-        capability is not None
-        and (
-            capability.billing_mode == "free_only"
-            or capability.default_model in FREE_MODEL_ALLOWLIST.get(provider, frozenset())
-        )
-    )
-    paid_provider = capability is not None and capability.requires_budget and not free_only_provider
+    # This helper may receive approvals for arbitrary models on a provider. Treat
+    # Gemini as paid-capable here so a free default cannot bypass the budget gate
+    # if a task-scoped approval later authorizes a paid Gemini model.
+    free_only_provider = capability is not None and capability.billing_mode == "free_only"
+    paid_provider = capability is not None and capability.requires_budget
     if (paid_provider or (trusted_approval is not None and trusted_approval.allow_paid_calls)
             or (trusted_approval_resolver is not None and not free_only_provider)) and not budget_configured:
         raise ValueError("model workers with paid-provider authorization require budget enforcement")
