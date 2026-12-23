@@ -37,18 +37,44 @@ jobs:
         id: config
         env:
           ENABLE_WORKER: ${{ vars.GEOLINK_ENABLE_FREE_MODEL_WORKER }}
+          FREE_PROVIDER: ${{ vars.GEOLINK_FREE_WORKER_PROVIDER }}
           DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
         run: |
+          set -euo pipefail
           if [[ "${ENABLE_WORKER,,}" != "true" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Free-model worker is disabled. Set GEOLINK_ENABLE_FREE_MODEL_WORKER=true to opt in."
-          elif [[ -z "$DATABASE_URL" || -z "$OPENROUTER_API_KEY" ]]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Missing PostgreSQL or OpenRouter secret; worker safely skipped."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [[ -z "$DATABASE_URL" ]]; then
+            echo "::error::GEOLINK_DATABASE_URL is required when the free worker is enabled."
+            exit 2
+          fi
+          provider="${FREE_PROVIDER,,}"
+          if [[ -z "$provider" ]]; then provider="gemini"; fi
+          case "$provider" in
+            gemini)
+              if [[ -z "$GEMINI_API_KEY" ]]; then
+                echo "::error::GEMINI_API_KEY is required for the free-only Gemini worker."
+                exit 2
+              fi
+              ;;
+            openrouter)
+              if [[ -z "$OPENROUTER_API_KEY" ]]; then
+                echo "::error::OPENROUTER_API_KEY is required for the free-only OpenRouter worker."
+                exit 2
+              fi
+              ;;
+            *)
+              echo "::error::GEOLINK_FREE_WORKER_PROVIDER must be gemini or openrouter."
+              exit 2
+              ;;
+          esac
+          echo "provider=$provider" >> "$GITHUB_OUTPUT"
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Check out repository
         if: steps.config.outputs.configured == 'true'
@@ -150,7 +176,7 @@ jobs:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           GEOLINK_WORKER_ID: github-actions-free-model-worker
           GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
-          GEOLINK_WORKER_PROVIDER: openrouter
+          GEOLINK_WORKER_PROVIDER: ${{ steps.config.outputs.provider }}
           GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql
           GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED: ${{ vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true' && 'true' || 'false' }}
           GEOLINK_APPROVAL_BACKEND: ${{ vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true' && 'postgresql' || 'sqlite' }}
@@ -158,6 +184,7 @@ jobs:
           GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS: "30"
           GEOLINK_WORKER_PRESENCE_LEASE_SECONDS: "90"
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEOLINK_ALLOW_FREE_CALLS: "false"
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "false"
