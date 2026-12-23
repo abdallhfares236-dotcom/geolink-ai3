@@ -316,3 +316,34 @@ def test_postgres_worker_rejects_corrupted_persisted_skill_body(tmp_path):
             lifecycle.load_approved_for_context("safe-research")
     finally:
         cleanup(admin, schema, engine, catalog)
+
+
+def test_postgres_restaging_same_approved_digest_backfills_legacy_body_without_reapproval(tmp_path):
+    admin, schema, engine, catalog, registry, lifecycle, _ = make_postgres(tmp_path)
+    try:
+        folder = write_skill(registry.skills_dir)
+        lifecycle.stage("safe-research")
+        request = lifecycle.request_activation("safe-research")
+        lifecycle.decide_activation(request["request_id"], decision="approve")
+        lifecycle.activate("safe-research")
+        before = catalog.get("safe-research")
+        with engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE geolink_portable_skills
+                SET skill_content=NULL
+                WHERE skill_name='safe-research'
+            """))
+
+        manifest, digest = lifecycle._read_current("safe-research")
+        manifest.pop("skill_dir", None)
+        content = (folder / "SKILL.md").read_bytes().decode("utf-8")
+        backfilled = catalog.stage(
+            skill_name="safe-research", content_sha256=digest,
+            manifest=manifest, skill_content=content, actor_role="admin",
+        )
+        assert backfilled["status"] == "approved_for_context"
+        assert backfilled["version"] == before["version"]
+        loaded = lifecycle.load_approved_for_context("safe-research")
+        assert loaded["manifest"]["instructions"] == "Use approved read-only references."
+    finally:
+        cleanup(admin, schema, engine, catalog)
