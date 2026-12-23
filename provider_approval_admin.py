@@ -1,7 +1,8 @@
 """Authenticated GitHub Actions entrypoint for task-scoped free-model approvals.
 
-This CLI grants only free-only OpenRouter approvals for an existing queued task.
-It never accepts provider permissions from task payloads or user-supplied actor IDs.
+This CLI grants only pinned free-only OpenRouter or Gemini approvals for an
+existing queued task. It never accepts provider permissions from task payloads
+or user-supplied actor IDs.
 """
 from __future__ import annotations
 
@@ -47,6 +48,8 @@ def grant_task_approval(
     actor = _trusted_actor(approved_by)
     if not isinstance(provider, str) or provider not in {"openrouter", "gemini"}:
         raise ValueError("provider must be openrouter or gemini")
+    if not isinstance(model_name, str) or not model_name:
+        raise ValueError("an explicit free-only model ID is required")
     if provider == "openrouter":
         if not model_name.endswith(":free") or model_name == "explicit-model:free":
             raise ValueError("OpenRouter model must be a concrete :free model ID")
@@ -117,6 +120,9 @@ def revoke_task_approval(
     record = store.get_by_approval_id(approval_id)
     if record is None or record.get("task_id") != task_id:
         raise ValueError("approval ID does not belong to the supplied task ID")
+    providers = record.get("allowed_providers")
+    if not isinstance(providers, list) or len(providers) != 1 or providers[0] not in {"openrouter", "gemini"}:
+        raise ValueError("approval provider binding is invalid")
     revoked = store.revoke(
         approval_id,
         revoked_by=actor,
@@ -124,9 +130,6 @@ def revoke_task_approval(
     )
     if not revoked:
         raise ValueError("approval was not found or is already revoked")
-    providers = record.get("allowed_providers")
-    if not isinstance(providers, list) or len(providers) != 1 or providers[0] not in {"openrouter", "gemini"}:
-        raise ValueError("approval provider binding is invalid")
     demoted = queue.revoke_task_for_provider_approval(task_id, provider=providers[0])
     return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
