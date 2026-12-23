@@ -94,3 +94,54 @@ def test_context_enforces_total_prompt_size_limit():
     resolver = ApprovedPortableSkillContext(lifecycle, max_total_characters=256)
     with pytest.raises(ValueError, match="size limit"):
         resolver(None, SimpleNamespace(definition=SimpleNamespace(role="researcher")))
+
+
+def test_approved_portable_skill_reaches_model_through_real_worker_dispatch(tmp_path):
+    from ai_task_protocol import TaskRequest
+    from model_task_adapter import create_model_task_handler
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    class Gateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"ok": True, "text": "Research completed.", "provider": "mock", "is_mock": True}
+
+    lifecycle = FakeLifecycle(
+        [entry("research-notes")],
+        {"research-notes": loaded("research-notes", "Prefer primary sources and cite evidence.")},
+    )
+    resolver = ApprovedPortableSkillContext(lifecycle)
+    gateway = Gateway()
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "portable-research-worker",
+            "Portable skill research worker",
+            "researcher",
+            ("research.web",),
+            ("portable-skill-context",),
+            "mock",
+        ),
+        create_model_task_handler(gateway, system_prompt_resolver=resolver),
+    )
+    queue = SQLiteTaskQueue(str(tmp_path / "portable-skill-worker.sqlite3"))
+    try:
+        request = TaskRequest(
+            task_id="portable-skill-e2e-task",
+            task_type="research.web",
+            objective="Research current project dependencies",
+            preferred_provider="mock",
+        )
+        created = queue.enqueue("research.web", {"task_request": request.to_dict()})
+        result = WorkerDispatcher(queue, registry).dispatch_once("portable-skill-runtime")
+
+        assert result["status"] == "completed"
+        assert result["job"]["id"] == created["job"]["id"]
+        assert "Prefer primary sources and cite evidence." in gateway.calls[0]["system_prompt"]
+        assert lifecycle.calls == ["research-notes"]
+    finally:
+        queue.close()
