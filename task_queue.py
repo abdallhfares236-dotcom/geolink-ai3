@@ -230,9 +230,13 @@ class SQLiteTaskQueue:
         lease_token: str | None = None,
     ) -> bool:
         self._validate_lease_token(lease_token)
-        now = time.time()
         lease = max(1.0, min(float(lease_seconds), 3600.0))
         with closing(self._connect()) as conn:
+            # Acquire the SQLite write lock before reading wall-clock time. Otherwise
+            # a heartbeat can wait behind another writer and later overwrite a newer
+            # lease expiry with a timestamp calculated before it waited.
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
             cur = conn.execute(
                 """
                 UPDATE geolink_jobs SET lease_until=?, updated_at=?
@@ -241,6 +245,7 @@ class SQLiteTaskQueue:
                 """,
                 (now + lease, now, job_id, worker_id, lease_token, lease_token, now),
             )
+            conn.commit()
             return cur.rowcount == 1
 
     def complete(
