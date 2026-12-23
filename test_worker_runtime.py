@@ -4,8 +4,8 @@ import time
 
 import pytest
 
-from task_queue import SQLiteTaskQueue
-from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+from task_queue import LeaseError, SQLiteTaskQueue
+from worker_runtime import WorkerContext, WorkerDefinition, WorkerDispatcher, WorkerRegistry
 
 
 def make_queue(tmp_path):
@@ -285,3 +285,37 @@ def test_dispatcher_persists_valid_json_object_results(tmp_path):
 
     assert result["status"] == "completed"
     assert queue.get(created["job"]["id"])["result"] == expected
+
+
+def test_worker_context_ensure_lease_synchronously_renews_current_fenced_lease():
+    renewed_for = []
+    context = WorkerContext(
+        job_id="job-lease-check", runtime_worker_id="runtime-lease-check",
+        definition=WorkerDefinition("lease-checker", "Lease checker", "tester", ("lease.check",)),
+        lease_token="fenced-token", lease_lost=threading.Event(),
+        heartbeat=lambda seconds: renewed_for.append(seconds) or True,
+        lease_seconds=23.0,
+    )
+
+    context.ensure_lease()
+
+    assert renewed_for == [23.0]
+    assert not context.lease_lost.is_set()
+
+
+@pytest.mark.parametrize("heartbeat", [
+    lambda seconds: False,
+    lambda seconds: (_ for _ in ()).throw(OSError("queue unavailable")),
+])
+def test_worker_context_ensure_lease_fails_closed_when_live_lease_cannot_be_confirmed(heartbeat):
+    context = WorkerContext(
+        job_id="job-lease-lost", runtime_worker_id="runtime-lease-lost",
+        definition=WorkerDefinition("lease-checker", "Lease checker", "tester", ("lease.check",)),
+        lease_token="stale-token", lease_lost=threading.Event(),
+        heartbeat=heartbeat, lease_seconds=5.0,
+    )
+
+    with pytest.raises(LeaseError, match="worker lease"):
+        context.ensure_lease()
+
+    assert context.lease_lost.is_set()
