@@ -15,10 +15,12 @@ on:
       - feature/institutional-autonomous-mission-v1
       - feature/approved-task-queue-routing-v2
       - feature/postgres-project-memory-store-v1
+      - test/planner-approved-route-regression-v1
   pull_request:
     branches:
       - main
       - security/registered-readonly-database-connectors-v1
+      - feature/executive-management-kernel-rebased-v1
   workflow_dispatch:
 
 permissions:
