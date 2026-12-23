@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - test/postgres-task-lifecycle-recovery-parity-v1
+      - test/postgres-worker-dispatch-integration-v1
   pull_request:
     branches:
       - fix/worker-dispatch-preflight-lease-v1
+      - test/postgres-task-lifecycle-recovery-parity-v1
 
 permissions:
   contents: read
