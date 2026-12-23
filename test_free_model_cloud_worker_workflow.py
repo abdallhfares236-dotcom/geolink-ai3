@@ -48,5 +48,6 @@ def test_portable_skill_context_is_explicitly_opt_in_and_requires_shared_schemas
     assert "GEOLINK_APPROVAL_BACKEND:" in workflow
     assert "geolink_tool_approvals" in workflow
     assert "geolink_portable_skills" in workflow
+    assert "column_name='skill_content'" in workflow
     assert "Apply the reviewed PostgreSQL approval and portable-skill migrations first." in workflow
     assert "steps.queue.outputs.has_work == 'true'" in workflow
