@@ -109,7 +109,10 @@ def create_budgeted_model_task_handler(
         # Local/mock execution does not need approval or a monetary reservation.
         resolved_context = _with_trusted_approval_context(context, approval)
         if not selected.requires_budget:
-            # Local and explicitly approved free-only routes do not reserve monetary budget.
+            # Free-only remote providers still perform external side effects. Require
+            # the live worker lease, while local/in-process routes remain lease-free.
+            if selected.transport == "https":
+                _ensure_worker_lease(context)
             return handler(payload, resolved_context)
         if approval is None:
             raise ModelTaskExecutionError("model.provider_approval_missing")
