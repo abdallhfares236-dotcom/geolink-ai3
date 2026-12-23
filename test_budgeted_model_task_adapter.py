@@ -410,6 +410,14 @@ def test_free_remote_provider_requires_active_worker_lease_without_budget_reserv
         provider_registry=registry,
     )
     ledger = BudgetLedger(str(tmp_path / "free-provider-lease.sqlite3"))
+    ledger.configure_budget(
+        scope_type="project", scope_id="project-budget-1",
+        limit_minor=1000, currency="USD", policy_ref="policy-free-lease",
+    )
+    ledger.configure_budget(
+        scope_type="run", scope_id="task-budget-1",
+        limit_minor=500, currency="USD", policy_ref="policy-free-lease",
+    )
     handler = create_budgeted_model_task_handler(
         inner, ledger=ledger, provider_registry=registry,
         trusted_approval=approval,
