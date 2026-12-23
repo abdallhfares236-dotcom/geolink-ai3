@@ -197,7 +197,7 @@ def test_pending_approval_inbox_lists_only_queued_eligible_tasks_and_redacts_sec
     wrong_provider = _job("goal-gemini-task", provider="gemini")
     wrong_model = _job("goal-paid-model-task", model="openai/gpt-4o")
     malformed = _job("goal-malformed-task")
-    malformed["payload"]["task_request"]["task_id"] = "different-task"
+    malformed["payload"]["task_request"]["task_type"] = "ai.task.research"
 
     result = list_pending_approvals(
         FakeQueue([candidate, running, approved, wrong_provider, wrong_model, malformed]),
