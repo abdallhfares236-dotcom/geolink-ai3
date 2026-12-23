@@ -71,10 +71,13 @@ def _normalize_observations(
         missing = _REQUIRED_FIELDS - set(item)
         if missing:
             raise ValueError(f"benchmark record is missing fields: {', '.join(sorted(missing))}")
-        benchmark_id = str(item["benchmark_id"]).strip()
-        benchmark_version = str(item["benchmark_version"]).strip()
-        task_id = str(item["task_id"]).strip()
-        revision = str(item["skill_revision"]).strip()
+        for field in ("benchmark_id", "benchmark_version", "task_id", "skill_revision"):
+            if not isinstance(item[field], str):
+                raise ValueError(f"{field} must be a string")
+        benchmark_id = item["benchmark_id"].strip()
+        benchmark_version = item["benchmark_version"].strip()
+        task_id = item["task_id"].strip()
+        revision = item["skill_revision"].strip()
         if not benchmark_id or not benchmark_version or not task_id or not revision:
             raise ValueError("benchmark identity fields must be non-empty")
         if revision != expected_revision:
@@ -88,7 +91,8 @@ def _normalize_observations(
             raise ValueError(f"duplicate task_id: {task_id}")
         if not isinstance(item["passed"], bool) or not isinstance(item["security_passed"], bool):
             raise ValueError("passed and security_passed must be booleans")
-        record = dict(item)
+        # Keep only the declared schema; never carry arbitrary runner metadata into evidence.
+        record = {field: item[field] for field in _REQUIRED_FIELDS}
         record["benchmark_id"] = benchmark_id
         record["benchmark_version"] = benchmark_version
         record["task_id"] = task_id
