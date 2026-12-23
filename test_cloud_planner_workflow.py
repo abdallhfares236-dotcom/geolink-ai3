@@ -13,6 +13,13 @@ def test_scheduled_cloud_planner_is_opt_in_and_main_only():
     assert "cancel-in-progress: false" in workflow
 
 
+def test_free_model_planner_routes_tasks_to_task_scoped_approval_queue():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert 'echo "approval_backend=postgresql" >> "$GITHUB_OUTPUT"' in workflow
+    assert 'echo "approval_backend=none" >> "$GITHUB_OUTPUT"' in workflow
+    assert "GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ steps.config.outputs.approval_backend }}" in workflow
+
+
 def test_scheduled_cloud_planner_allows_only_explicit_free_openrouter_model():
     workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
     assert "vars.GEOLINK_PLANNER_MODEL" in workflow
