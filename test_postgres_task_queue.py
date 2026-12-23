@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.engine import make_url
 
 from postgres_task_queue import PostgreSQLTaskQueue
@@ -247,8 +248,7 @@ def test_postgres_heartbeat_does_not_revive_lease_after_lock_wait(pg_queue):
                 WHERE id = :id
             """), {"id": job["id"]})
 
-            def renew():
-                try:
+            def renew():                try:
                     heartbeat_result.append(pg_queue.heartbeat(
                         job["id"], "host-a", lease_seconds=30,
                         lease_token=claim["lease_token"],
@@ -497,8 +497,7 @@ def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queu
 
     recovered = pg_queue.claim_next("postgres-recovery-runtime", lease_seconds=30)
     assert recovered is not None
-    assert recovered["id"] == created["job"]["id"]
-    assert len(stale_lease_tokens) == 1
+    assert recovered["id"] == created["job"]["id"]    assert len(stale_lease_tokens) == 1
     assert recovered["lease_token"] != stale_lease_tokens[0]
     completed = pg_queue.complete(
         recovered["id"], "postgres-recovery-runtime",
@@ -695,3 +694,58 @@ def test_postgres_worker_fleet_processes_distinct_jobs_without_duplicate_executi
         }
         assert persisted["lease_owner"] is None
         assert persisted["lease_until"] is None
+
+
+def test_postgres_worker_service_recovers_after_transient_database_disconnect(
+    pg_queue, monkeypatch
+):
+    created = pg_queue.enqueue(
+        "integration.research", {"goal": "resume after transient database disconnect"}
+    )
+    original_claim_next = pg_queue.claim_next
+    attempts = {"count": 0}
+
+    def disconnect_once(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            # Drop pooled connections and surface a DBAPI-level socket-reset error.
+            pg_queue.engine.dispose()
+            raise OperationalError(
+                "SELECT claim_next", {}, OSError("simulated PostgreSQL connection reset")
+            )
+        return original_claim_next(*args, **kwargs)
+
+    monkeypatch.setattr(pg_queue, "claim_next", disconnect_once)
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "postgres-reconnect-worker", "PostgreSQL reconnect worker",
+            "researcher", ("integration.research",), ("db-reconnect",), "mock",
+        ),
+        lambda payload, context: {"resumed_goal": payload["goal"]},
+    )
+    service = WorkerService(
+        WorkerDispatcher(pg_queue, registry),
+        "postgres-reconnect-runtime",
+        idle_poll_seconds=0.01,
+        initial_error_backoff_seconds=0.01,
+        max_error_backoff_seconds=0.05,
+    )
+
+    stats = service.run_forever(max_tasks=1, max_runtime_seconds=5)
+
+    assert attempts["count"] >= 2
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_tasks"
+    assert stats["dispatch_errors"] == 1
+    assert stats["last_error_type"] == "OperationalError"
+    assert stats["jobs_completed"] == 1
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["attempts"] == 1
+    assert persisted["result"] == {
+        "resumed_goal": "resume after transient database disconnect"
+    }
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
+    service.close()
