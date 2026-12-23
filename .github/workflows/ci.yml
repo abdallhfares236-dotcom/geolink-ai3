@@ -15,6 +15,7 @@ on:
       - feature/institutional-autonomous-mission-v1
       - feature/approved-task-queue-routing-v2
       - feature/postgres-project-memory-store-v1
+      - test/postgres-executive-supervision-persistence-v1
   pull_request:
     branches:
       - main
