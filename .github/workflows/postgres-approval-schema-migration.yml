@@ -1,0 +1,73 @@
+name: GeoLink PostgreSQL Approval Schema Migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: Explicitly authorize applying the approval schema migration to the configured shared database
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-postgres-approval-schema-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_apply == 'YES'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST: ${{ vars.GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST }}
+      DISPATCH_ACTOR: ${{ github.actor }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Check out the selected main commit
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Verify trusted migration operator and database configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$REPOSITORY" = "abdallhfares236-dotcom/geolink-ai3"
+          test "$RUN_ATTEMPT" = "1"
+          test "$DISPATCH_ACTOR" = "$TRIGGERING_ACTOR"
+          test -n "$GEOLINK_DATABASE_URL" || { echo "::error::GEOLINK_DATABASE_URL secret is required"; exit 2; }
+          test -n "$GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST" || { echo "::error::Schema migrator allowlist is empty"; exit 2; }
+          actor="$(printf '%s' "$DISPATCH_ACTOR" | tr '[:upper:]' '[:lower:]')"
+          allowed=false
+          IFS=',' read -ra operators <<< "$GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST"
+          for operator in "${operators[@]}"; do
+            operator="$(printf '%s' "$operator" | xargs | tr '[:upper:]' '[:lower:]')"
+            if [[ -n "$operator" && "$actor" == "$operator" ]]; then allowed=true; fi
+          done
+          test "$allowed" = true || { echo "::error::Dispatch actor is not an approved schema migrator"; exit 2; }
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Apply approval schema migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$GEOLINK_DATABASE_URL" \
+            --file migrations/20261223_postgres_tool_approvals.sql
+      - name: Verify approval schema objects
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --tuples-only --no-align "$GEOLINK_DATABASE_URL" <<'SQL'
+          SELECT to_regclass('public.geolink_tool_approvals') IS NOT NULL;
+          SELECT to_regclass('public.idx_geolink_tool_approvals_status_expiry') IS NOT NULL;
+          SQL
