@@ -10,6 +10,7 @@ from sqlalchemy.engine import make_url
 from postgres_task_queue import PostgreSQLTaskQueue
 from task_queue import LeaseError, TaskQueueError
 from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+from worker_service import WorkerService
 
 
 @pytest.fixture
@@ -501,3 +502,33 @@ def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queu
     )
     assert completed["status"] == "completed"
     assert completed["result"] == {"recovered": True}
+
+
+
+def test_postgres_worker_service_polls_executes_and_stops_after_one_task(pg_queue):
+    created = pg_queue.enqueue(
+        "integration.research", {"goal": "verify durable service polling"}
+    )
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            "postgres-service-worker", "PostgreSQL service worker",
+            "researcher", ("integration.research",), ("service-polling",), "mock",
+        ),
+        lambda payload, context: {"processed_goal": payload["goal"]},
+    )
+    service = WorkerService(
+        WorkerDispatcher(pg_queue, registry),
+        "postgres-service-runtime",
+        idle_poll_seconds=0.05,
+    )
+
+    stats = service.run_forever(max_tasks=1, max_runtime_seconds=5)
+
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_tasks"
+    assert stats["processed_tasks"] == 1
+    assert stats["jobs_completed"] == 1
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["result"] == {"processed_goal": "verify durable service polling"}
