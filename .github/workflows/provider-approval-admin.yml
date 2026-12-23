@@ -159,6 +159,7 @@ jobs:
           RESULT_FILE: ${{ runner.temp }}/provider-approval-result.json
         run: |
           python - <<'PY'
+          import html
           import json
           import os
           from pathlib import Path
@@ -171,10 +172,11 @@ jobs:
               if result["tasks"]:
                   lines.extend(["", "| Task ID | Route | Model | Objective preview |", "|---|---|---|---|"])
                   for task in result["tasks"]:
-                      preview = str(task.get("objective_preview", "")).replace("|", "\\|")
+                      preview = html.escape(str(task.get("objective_preview", ""))).replace("|", "\\|").replace(chr(96), "&#96;")
+                      model = html.escape(str(task.get("model_name") or "not specified"))
                       lines.append(
                           f"| `{task.get('task_id', '')}` | {task.get('task_type', '')} "
-                          f"| {task.get('model_name') or 'not specified'} | {preview} |"
+                          f"| {model} | {preview} |"
                       )
                   lines.extend(["", "To approve a task, rerun this workflow with operation=grant, its task_id, and an explicit free model ID. Listing is read-only."])
               else:
