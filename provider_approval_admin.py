@@ -161,7 +161,9 @@ def list_pending_approvals(queue: Any, *, limit: int = 10) -> dict[str, Any]:
             continue
         model_name = request.get("model_name")
         if model_name is not None and (
-            not isinstance(model_name, str) or not model_name.endswith(":free")
+            not isinstance(model_name, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model_name)
+            or not model_name.endswith(":free")
             or model_name == "explicit-model:free"
         ):
             continue
