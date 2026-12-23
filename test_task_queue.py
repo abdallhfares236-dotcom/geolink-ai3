@@ -262,3 +262,64 @@ def test_sqlite_heartbeat_reads_time_after_acquiring_write_lock(tmp_path, monkey
     assert not heartbeat_thread.is_alive()
     assert outcome == [True]
     assert queue.get(job_id)["lease_until"] >= newer_expiry
+
+
+@pytest.mark.parametrize("operation", ["complete", "fail"])
+def test_sqlite_terminal_mutation_reads_clock_after_write_lock_and_rejects_expired_lease(
+    tmp_path, monkeypatch, operation
+):
+    database_path = str(tmp_path / (operation + "-lock-order.sqlite3"))
+    queue = SQLiteTaskQueue(database_path)
+    created = queue.enqueue("terminal.test", {"operation": operation})
+    claimed = queue.claim_next("terminal-worker", lease_seconds=60)
+    job_id = created["job"]["id"]
+
+    lock_connection = sqlite3.connect(database_path, timeout=10.0, isolation_level=None)
+    lock_connection.execute("BEGIN IMMEDIATE")
+    original_time = time.time
+    clock_read = threading.Event()
+
+    def observed_time():
+        clock_read.set()
+        return original_time()
+
+    monkeypatch.setattr(task_queue.time, "time", observed_time)
+    outcomes = []
+    errors = []
+
+    def mutate():
+        try:
+            if operation == "complete":
+                outcomes.append(queue.complete(
+                    job_id, "terminal-worker", {"late": True},
+                    lease_token=claimed["lease_token"],
+                ))
+            else:
+                outcomes.append(queue.fail(
+                    job_id, "terminal-worker", "late failure",
+                    retryable=True, lease_token=claimed["lease_token"],
+                ))
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=mutate)
+    worker.start()
+    # A correct implementation cannot read time until it owns BEGIN IMMEDIATE.
+    assert not clock_read.wait(timeout=0.25)
+
+    lock_connection.execute(
+        "UPDATE geolink_jobs SET lease_until=? WHERE id=?",
+        (original_time() + 0.3, job_id),
+    )
+    time.sleep(0.4)
+    lock_connection.commit()
+    lock_connection.close()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert outcomes == []
+    assert len(errors) == 1
+    assert isinstance(errors[0], LeaseError)
+    persisted = queue.get(job_id)
+    assert persisted["status"] == "running"
+    assert persisted["lease_until"] < original_time()
