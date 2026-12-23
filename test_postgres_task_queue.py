@@ -248,7 +248,8 @@ def test_postgres_heartbeat_does_not_revive_lease_after_lock_wait(pg_queue):
                 WHERE id = :id
             """), {"id": job["id"]})
 
-            def renew():                try:
+            def renew():
+                try:
                     heartbeat_result.append(pg_queue.heartbeat(
                         job["id"], "host-a", lease_seconds=30,
                         lease_token=claim["lease_token"],
@@ -497,7 +498,8 @@ def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queu
 
     recovered = pg_queue.claim_next("postgres-recovery-runtime", lease_seconds=30)
     assert recovered is not None
-    assert recovered["id"] == created["job"]["id"]    assert len(stale_lease_tokens) == 1
+    assert recovered["id"] == created["job"]["id"]
+    assert len(stale_lease_tokens) == 1
     assert recovered["lease_token"] != stale_lease_tokens[0]
     completed = pg_queue.complete(
         recovered["id"], "postgres-recovery-runtime",
