@@ -23,3 +23,11 @@ def test_automatic_phone_to_cloud_acceptance_is_separate_bounded_and_unique():
     assert "timeout-minutes: 12" in workflow
     assert "Require the persisted goal to be completed" in workflow
 
+
+
+def test_phone_to_cloud_workflows_use_supported_job_level_workspace_context():
+    runtime = Path(".github/workflows/phone-to-cloud-runtime.yml").read_text(encoding="utf-8")
+    acceptance = Path(".github/workflows/phone-to-cloud-acceptance.yml").read_text(encoding="utf-8")
+    for workflow in (runtime, acceptance):
+        assert "GEOLINK_USAGE_DB_PATH: ${{ github.workspace }}/geolink-usage.sqlite3" in workflow
+        assert "GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}" not in workflow
