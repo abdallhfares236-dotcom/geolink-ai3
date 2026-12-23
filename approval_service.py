@@ -19,8 +19,9 @@ class AuthenticatedApprovalService:
         store: ApprovalStore,
         principal_provider: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
-        if not isinstance(store, ApprovalStore):
-            raise TypeError("store must be an ApprovalStore")
+        required_store_methods = ("create_request", "decide", "consume", "get_request", "list_requests")
+        if not all(callable(getattr(store, name, None)) for name in required_store_methods):
+            raise TypeError("store must implement the durable approval store contract")
         if principal_provider is not None and not callable(principal_provider):
             raise TypeError("principal_provider must be callable")
         self.store = store
