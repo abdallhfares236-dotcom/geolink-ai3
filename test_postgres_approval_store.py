@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -53,7 +54,7 @@ def create_request(store, *, requested_by="worker:portable-skill"):
             "tool_grants": [], "network_access": False, "code_execution": False,
         },
         ttl_seconds=300,
-        now=1000,
+        now=time.time(),
     )
 
 
@@ -106,14 +107,14 @@ def test_postgres_store_expiry_and_rejection_are_terminal(store):
     expired = create_request(store)
     assert store.decide(
         expired["request_id"], decision="approve", decided_by="human-admin",
-        decided_role="admin", now=1300,
+        decided_role="admin", now=expired["expires_at"] + 1,
     )["status"] == "expired"
     rejected = create_request(store)
     assert store.decide(
         rejected["request_id"], decision="reject", decided_by="human-admin",
-        decided_role="admin", now=1100,
+        decided_role="admin", now=rejected["requested_at"] + 100,
     )["status"] == "rejected"
-    assert store.consume(rejected["request_id"], **binding(), now=1101)["status"] == "rejected"
+    assert store.consume(rejected["request_id"], **binding(), now=rejected["requested_at"] + 101)["status"] == "rejected"
 
 
 def test_postgres_store_serializes_concurrent_single_use_consumption(store):
@@ -121,7 +122,7 @@ def test_postgres_store_serializes_concurrent_single_use_consumption(store):
     service = decide_as_admin(store)
     assert service.decide(request["request_id"], decision="approve")["status"] == "approved"
     def consume(_):
-        return store.consume(request["request_id"], **binding(), now=1101)
+        return store.consume(request["request_id"], **binding(), now=request["requested_at"] + 101)
     with ThreadPoolExecutor(max_workers=8) as pool:
         outcomes = list(pool.map(consume, range(8)))
     assert sum(result["ok"] for result in outcomes) == 1
