@@ -43,7 +43,7 @@ def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> N
     task_id = "approved-task-" + ("x" * 110)  # exercise the full 128-character task ID contract
     approval_id = "approval-" + uuid.uuid4().hex[:12]
     try:
-        with pytest.raises(ValueError, match="only free-only OpenRouter calls"):
+        with pytest.raises(ValueError, match="one free-only provider"):
             store.grant(
                 approval_id="approval-paid-" + uuid.uuid4().hex[:10],
                 task_id="paid-task-" + uuid.uuid4().hex[:10],
@@ -283,6 +283,49 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
     finally:
         if service is not None:
             service.close()
+        store.close()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def test_postgres_provider_approval_accepts_only_pinned_free_gemini_model() -> None:
+    admin, schema, scoped_url = _isolated_database()
+    store = PostgreSQLProviderApprovalStore(scoped_url)
+    try:
+        approval_id = "gemini-approval-" + uuid.uuid4().hex[:12]
+        task_id = "gemini-task-" + uuid.uuid4().hex[:12]
+        created = store.grant(
+            approval_id=approval_id,
+            task_id=task_id,
+            approved_by="trusted-admin",
+            allowed_providers={"gemini"},
+            allowed_models={"gemini-4-hydrogen"},
+            allow_paid_calls=False,
+            allow_free_calls=True,
+            ttl_seconds=600,
+            reason="explicit free-tier Gemini approval",
+        )
+        assert created["allowed_providers"] == ["gemini"]
+        assert created["allowed_models"] == ["gemini-4-hydrogen"]
+        approval = store.resolve_for_task(SimpleNamespace(task_id=task_id))
+        assert approval is not None
+        assert approval.allowed_providers == frozenset({"gemini"})
+        assert approval.allowed_models == frozenset({"gemini-4-hydrogen"})
+        assert approval.allow_free_calls is True
+        assert approval.allow_paid_calls is False
+
+        with pytest.raises(ValueError, match="pinned free-only model allowlist"):
+            store.grant(
+                approval_id="gemini-paid-" + uuid.uuid4().hex[:12],
+                task_id="gemini-paid-task-" + uuid.uuid4().hex[:12],
+                approved_by="trusted-admin",
+                allowed_providers={"gemini"},
+                allowed_models={"gemini-4-carbon"},
+                allow_paid_calls=False,
+                allow_free_calls=True,
+            )
+    finally:
         store.close()
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
