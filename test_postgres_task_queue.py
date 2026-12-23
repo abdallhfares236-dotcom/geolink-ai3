@@ -4,7 +4,7 @@ import threading
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 
 from postgres_task_queue import PostgreSQLTaskQueue
@@ -213,3 +213,57 @@ def test_postgres_expired_lease_reclaim_fences_stale_worker(pg_queue):
     assert pg_queue.heartbeat(
         job["id"], "host-b", lease_token=second["lease_token"]
     ) is True
+
+
+def test_postgres_heartbeat_does_not_revive_lease_after_lock_wait(pg_queue):
+    job = pg_queue.enqueue("work.task", {"race": "heartbeat-expiry"})["job"]
+    claim = pg_queue.claim_next("host-a", lease_seconds=30)
+    assert claim is not None
+
+    statement_started = threading.Event()
+    heartbeat_result = []
+    heartbeat_errors = []
+    heartbeat_statement = {"value": False}
+
+    def observe_statement(_conn, _cursor, statement, _parameters, _context, _executemany):
+        normalized = " ".join(statement.upper().split())
+        if ("WITH LOCKED AS MATERIALIZED" in normalized
+                or "UPDATE GEO_LINK_JOBS SET LEASE_UNTIL" in normalized):
+            heartbeat_statement["value"] = True
+            statement_started.set()
+
+    event.listen(pg_queue.engine, "before_cursor_execute", observe_statement)
+    try:
+        with pg_queue.engine.connect() as blocker:
+            transaction = blocker.begin()
+            blocker.execute(text(
+                "SELECT id FROM geolink_jobs WHERE id=:id FOR UPDATE"
+            ), {"id": job["id"]})
+            blocker.execute(text("""
+                UPDATE geolink_jobs
+                SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) + 0.4
+                WHERE id = :id
+            """), {"id": job["id"]})
+
+            def renew():
+                try:
+                    heartbeat_result.append(pg_queue.heartbeat(
+                        job["id"], "host-a", lease_seconds=30,
+                        lease_token=claim["lease_token"],
+                    ))
+                except Exception as exc:  # surfaced in the main test thread
+                    heartbeat_errors.append(exc)
+
+            worker = threading.Thread(target=renew)
+            worker.start()
+            assert statement_started.wait(timeout=5), "heartbeat did not reach its SQL statement"
+            # The heartbeat is now blocked behind our row lock. Let its lease expire.
+            import time
+            time.sleep(0.6)
+            transaction.commit()
+            worker.join(timeout=5)
+            assert not worker.is_alive(), "heartbeat thread did not finish"
+        assert not heartbeat_errors
+        assert heartbeat_result == [False]
+    finally:
+        event.remove(pg_queue.engine, "before_cursor_execute", observe_statement)
