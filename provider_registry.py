@@ -14,6 +14,8 @@ from typing import Iterable
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+# Model IDs are pinned to the provider's published free tier; update only after
+# rechecking the official pricing and data-use terms.
 FREE_MODEL_ALLOWLIST = {
     "gemini": frozenset({"gemini-4-hydrogen"}),
 }
