@@ -133,7 +133,13 @@ class PortableSkillLifecycle:
         old_id = entry.get("approval_request_id")
         if isinstance(old_id, str):
             old = self.approval_service.store.get_request(old_id)
-            if old and old.get("status") in {"pending", "approved"}:
+            if (
+                old
+                and old.get("tool_name") == self.TOOL_NAME
+                and old.get("actor_role") == actor_role
+                and old.get("requested_by") == self.REQUESTED_BY
+                and old.get("status") in {"pending", "approved"}
+            ):
                 return {"ok": True, "status": old["status"], "request_id": old_id}
         arguments, definition = self._approval_binding(entry)
         try:
