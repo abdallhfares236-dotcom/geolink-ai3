@@ -17,6 +17,7 @@ from postgres_portable_skill_catalog import (
     PostgreSQLPortableSkillLifecycle,
 )
 from skill_registry import SkillRegistry
+from portable_skill_context import ApprovedPortableSkillContext
 
 
 DATABASE_URL = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
