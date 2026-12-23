@@ -22,7 +22,7 @@ class FakeQueue:
         assert provider == "openrouter"
         assert self.job["payload"]["task_request"]["task_id"] == task_id
         original_route = self.job["task_type"]
-        approved_route = "ai.task.approved.openrouter" + original_route[len("ai.task"):]
+        approved_route = f"ai.task.approved.{provider}" + original_route[len("ai.task"):]
         self.job["task_type"] = approved_route
         self.job["payload"]["task_request"]["task_type"] = approved_route
         return self.job
@@ -31,9 +31,10 @@ class FakeQueue:
         assert provider == "openrouter"
         if self.job is None or self.job["payload"]["task_request"]["task_id"] != task_id:
             return False
-        if self.job["status"] != "queued" or not self.job["task_type"].startswith("ai.task.approved.openrouter"):
+        prefix = f"ai.task.approved.{provider}"
+        if self.job["status"] != "queued" or not self.job["task_type"].startswith(prefix):
             return False
-        original_route = "ai.task" + self.job["task_type"][len("ai.task.approved.openrouter"):]
+        original_route = "ai.task" + self.job["task_type"][len(prefix):]
         self.job["task_type"] = original_route
         self.job["payload"]["task_request"]["task_type"] = original_route
         return True
@@ -142,7 +143,7 @@ def test_revoke_uses_authenticated_actor_and_demotes_queued_task():
     store = FakeApprovalStore()
     approval_id = "gh-approval-1"
     task_id = "goal-1-step-01"
-    store.records[approval_id] = {"approval_id": approval_id, "task_id": task_id}
+    store.records[approval_id] = {"approval_id": approval_id, "task_id": task_id, "allowed_providers": ["openrouter"]}
     queue.promote_task_for_provider_approval(
         task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
     )
@@ -199,23 +200,26 @@ def test_pending_approval_inbox_lists_only_queued_eligible_tasks_and_redacts_sec
     approved = _job("goal-approved-task")
     approved["task_type"] = "ai.task.approved.openrouter"
     approved["payload"]["task_request"]["task_type"] = "ai.task.approved.openrouter"
-    wrong_provider = _job("goal-gemini-task", provider="gemini")
+    gemini_candidate = _job("goal-gemini-task", provider="gemini")
+    unsupported_provider = _job("goal-anthropic-task", provider="anthropic")
     wrong_model = _job("goal-paid-model-task", model="openai/gpt-4o")
     malformed = _job("goal-malformed-task")
     malformed["payload"]["task_request"]["task_type"] = "ai.task.research"
 
     result = list_pending_approvals(
-        FakeQueue([candidate, running, approved, wrong_provider, wrong_model, malformed]),
+        FakeQueue([candidate, running, approved, gemini_candidate, unsupported_provider, wrong_model, malformed]),
         limit=10,
     )
 
     assert result["status"] == "pending"
-    assert result["count"] == 1
-    assert result["scanned_records"] == 6
+    assert result["count"] == 2
+    assert result["scanned_records"] == 7
     assert result["has_more_candidates"] is False
     item = result["tasks"][0]
     assert item["task_id"] == "goal-ready-task"
     assert item["task_type"] == "ai.task"
+    assert item["provider"] is None
+    assert result["tasks"][1]["provider"] == "gemini"
     assert "topsecret" not in item["objective_preview"]
     assert "sk-topsecret" not in item["objective_preview"]
     assert "abc.def.ghi" not in item["objective_preview"]
@@ -263,6 +267,34 @@ def test_grant_fails_closed_when_approver_allowlist_is_missing(monkeypatch):
         grant_task_approval(
             queue, store, task_id="goal-1-step-01",
             model_name="openai/gpt-oss-20b:free", approved_by="repo-maintainer",
+        )
+    assert queue.job["task_type"] == "ai.task"
+    assert store.grants == []
+
+
+def test_grant_gemini_free_approval_promotes_only_gemini_route():
+    queue = FakeQueue(_job(provider="gemini"))
+    store = FakeApprovalStore()
+    record = grant_task_approval(
+        queue, store, task_id="goal-1-step-01",
+        model_name="gemini-4-hydrogen", provider="gemini",
+        approved_by="repo-maintainer", ttl_seconds=3600,
+        reason="approved free-tier Gemini task",
+    )
+    assert record["queue_task_type"] == "ai.task.approved.gemini"
+    assert store.grants[0]["allowed_providers"] == ("gemini",)
+    assert store.grants[0]["allowed_models"] == ("gemini-4-hydrogen",)
+    assert queue.job["task_type"] == "ai.task.approved.gemini"
+
+
+def test_gemini_approval_rejects_paid_or_unlisted_model():
+    queue = FakeQueue(_job(provider="gemini"))
+    store = FakeApprovalStore()
+    with pytest.raises(ValueError, match="pinned free-only"):
+        grant_task_approval(
+            queue, store, task_id="goal-1-step-01",
+            model_name="gemini-4-carbon", provider="gemini",
+            approved_by="repo-maintainer",
         )
     assert queue.job["task_type"] == "ai.task"
     assert store.grants == []
