@@ -84,3 +84,25 @@ def test_evidence_ids_are_idempotent_but_cannot_be_rewritten():
             agent_id="worker-d", source="production_task", passed=True,
             verified=True, evidence_ref="",
         )
+
+
+
+def test_report_separates_unverified_execution_telemetry_from_promotion_evidence():
+    ledger = AgentEvaluationLedger()
+    ledger.record(
+        agent_id="worker-telemetry", source="mock_simulation", passed=True,
+        verified=False, evidence_ref="queue://jobs/mock-1", record_id="mock-outcome-1",
+    )
+    ledger.record(
+        agent_id="worker-telemetry", source="production_task", passed=False,
+        verified=False, evidence_ref="queue://jobs/real-2", record_id="real-outcome-2",
+    )
+
+    report = ledger.report("worker-telemetry")
+    assert report["observed_execution_samples"] == 2
+    assert report["observed_execution_successes"] == 1
+    assert report["observed_execution_failures"] == 1
+    assert report["observed_execution_success_rate"] == 0.5
+    assert report["observed_execution_unverified_samples"] == 2
+    assert report["verified_samples"] == 0
+    assert ledger.promotion_decision("worker-telemetry")["eligible_for_review"] is False
