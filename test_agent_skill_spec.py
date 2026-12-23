@@ -145,14 +145,15 @@ def test_skill_names_may_contain_lowercase_digits():
 def test_parse_agent_skill_content_without_local_directory():
     from agent_skill_spec import parse_agent_skill_content
 
-    content = (
-        "---\\n"
-        "name: durable-research\\n"
-        "description: Research sources and preserve evidence.\\n"
-        "metadata:\\n  geolink.roles: researcher\\n"
-        "---\\n\\n"
-        "Prefer primary sources and identify uncertainty.\\n"
-    )
+    content = """---
+name: durable-research
+description: Research sources and preserve evidence.
+metadata:
+  geolink.roles: researcher
+---
+
+Prefer primary sources and identify uncertainty.
+"""
     manifest = parse_agent_skill_content(
         content, expected_name="durable-research", include_instructions=True,
     )
