@@ -8,8 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from approval_service import AuthenticatedApprovalService
-from approval_store import ApprovalStore
+from approval_store_factory import create_approval_service_from_environment
 from governance import GovernanceManager
 from sandbox_runtime import SandboxRunner
 
@@ -92,8 +91,9 @@ class SkillRegistry:
         self.governance = governance or GovernanceManager(base_dir=str(self.registry_file.parent))
         self.sandbox_runner = sandbox_runner if sandbox_runner is not None else SandboxRunner()
         if approval_service is None:
-            approval_db = self.registry_file.parent / "approvals.sqlite3"
-            approval_service = AuthenticatedApprovalService(ApprovalStore(str(approval_db)))
+            approval_service = create_approval_service_from_environment(
+                sqlite_path=str(self.registry_file.parent / "approvals.sqlite3")
+            )
         if not callable(getattr(approval_service, "request", None)) or not callable(
             getattr(approval_service, "decide", None)
         ) or not callable(getattr(approval_service, "consume", None)):
