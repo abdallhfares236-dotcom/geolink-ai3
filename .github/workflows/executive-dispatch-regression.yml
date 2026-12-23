@@ -1,0 +1,33 @@
+name: GeoLink Executive Dispatch Regression
+
+on:
+  push:
+    branches:
+      - fix/executive-dispatch-cycle-idempotency-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-executive-dispatch-regression
+  cancel-in-progress: false
+
+jobs:
+  cycle-idempotency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out regression branch
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify cycle-scoped dispatch idempotency
+        run: >-
+          python -m pytest -q test_executive_supervisor.py
+          -k idempotent_within_cycle_but_fresh_across_cycles

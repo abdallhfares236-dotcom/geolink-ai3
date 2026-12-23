@@ -203,10 +203,15 @@ def dispatch_cycle_work_items(
     factory = runtime_factory or build_runtime
     objective = str(cycle.get("directive", "Evidence-backed executive work"))[:2000]
     dispatch_material = json.dumps(
-        {"directive": objective, "work_items": work_items},
+        {
+            "cycle_id": cycle_id,
+            "directive": objective,
+            "work_items": work_items,
+        },
         ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"),
     )
-    # Stable across workflow reruns: identical work plans reuse the same planner goal.
+    # A rerun of the same supervision cycle reuses its goal, while a later cycle
+    # gets a fresh goal even when it produces an identical work plan.
     goal_id = "geolink-institution-exec-" + sha256(dispatch_material.encode("utf-8")).hexdigest()[:16]
     from agent_capability_framework import SkillRegistry
     skill_id_by_worker = {
