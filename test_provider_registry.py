@@ -108,3 +108,33 @@ def test_openrouter_requires_separate_free_approval_and_explicit_free_model():
     assert selected.billing_mode == "free_only"
     assert selected.requires_credential is True
     assert selected.requires_budget is False
+
+
+def test_gemini_hydrogen_is_free_only_under_explicit_task_approval(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    registry = ProviderRegistry()
+    with pytest.raises(ProviderPolicyError, match="free provider calls are not authorized"):
+        registry.select("gemini", model_name="gemini-4-hydrogen")
+    with pytest.raises(ProviderPolicyError, match="explicitly allowlisted"):
+        registry.select(
+            "gemini", allow_free_calls=True,
+            allowed_providers={"openrouter"}, model_name="gemini-4-hydrogen",
+        )
+
+    selected = registry.select(
+        "gemini", allow_free_calls=True,
+        allowed_providers={"gemini"}, model_name="gemini-4-hydrogen",
+    )
+    assert selected.billing_mode == "free_only"
+    assert selected.requires_budget is False
+    assert selected.requires_credential is True
+
+
+def test_gemini_paid_model_cannot_use_free_only_approval(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    registry = ProviderRegistry()
+    with pytest.raises(ProviderPolicyError, match="paid provider calls are not authorized"):
+        registry.select(
+            "gemini", allow_free_calls=True,
+            allowed_providers={"gemini"}, model_name="gemini-4-carbon",
+        )
