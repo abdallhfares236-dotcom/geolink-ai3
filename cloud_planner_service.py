@@ -235,7 +235,10 @@ def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] |
     if backend == "none":
         return task_type
     if backend == "postgresql":
-        return "ai.task.approved.openrouter" + task_type[len("ai.task"):]
+        provider = str(env.get("GEOLINK_WORKER_PROVIDER", "openrouter")).strip().lower()
+        if provider not in {"openrouter", "gemini"}:
+            raise ValueError("GEOLINK_WORKER_PROVIDER must be openrouter or gemini for free-only task approvals")
+        return f"ai.task.approved.{provider}" + task_type[len("ai.task"):]
     raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
 
 
