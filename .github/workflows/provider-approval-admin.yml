@@ -15,11 +15,19 @@ on:
         description: Existing queued task ID (required for grant)
         required: false
         type: string
+      provider:
+        description: Free-only provider to authorize for this task
+        required: false
+        type: choice
+        options:
+          - gemini
+          - openrouter
+        default: gemini
       model_name:
-        description: Exact OpenRouter free model ID (must end in :free)
+        description: Exact pinned free-only model ID for the selected provider
         required: false
         type: string
-        default: openai/gpt-oss-20b:free
+        default: gemini-4-hydrogen
       approval_id:
         description: Existing approval ID (required for revoke)
         required: false
@@ -135,6 +143,7 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           TASK_ID: ${{ inputs.task_id }}
           MODEL_NAME: ${{ inputs.model_name }}
+          PROVIDER: ${{ inputs.provider || 'gemini' }}
           APPROVAL_ID: ${{ inputs.approval_id }}
           TTL_SECONDS: ${{ inputs.ttl_seconds }}
           REASON: ${{ inputs.reason }}
@@ -152,6 +161,7 @@ jobs:
             python -m provider_approval_admin grant \
               --task-id "$TASK_ID" \
               --model-name "$MODEL_NAME" \
+              --provider "$PROVIDER" \
               --ttl-seconds "$TTL_SECONDS" \
               --reason "$REASON" | tee "$RUNNER_TEMP/provider-approval-result.json"
           elif [[ "$OPERATION" == "revoke" ]]; then
@@ -192,7 +202,7 @@ jobs:
                           f"| `{task.get('task_id', '')}` | {task.get('task_type', '')} "
                           f"| {model} | {preview} |"
                       )
-                  lines.extend(["", "To approve a task, rerun this workflow with operation=grant, its task_id, and an explicit free model ID. Listing is read-only."])
+                  lines.extend(["", "To approve a task, rerun this workflow with operation=grant, its task_id, a provider, and a model from that provider's pinned free-only allowlist. Listing is read-only."])
               else:
                   lines.append("- No queued, unapproved tasks are currently eligible for free-only OpenRouter review.")
           else:
