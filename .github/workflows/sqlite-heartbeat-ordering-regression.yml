@@ -6,7 +6,7 @@ on:
       - fix/sqlite-heartbeat-lock-time-order-v1
   pull_request:
     branches:
-      - fix/sqlite-heartbeat-lock-time-order-v1
+      - fix/synchronous-worker-lease-validation-v1
 
 permissions:
   contents: read
