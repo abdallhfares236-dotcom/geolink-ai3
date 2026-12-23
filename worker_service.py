@@ -111,14 +111,16 @@ class WorkerService:
         if evaluation_ledger is not None and not callable(getattr(evaluation_ledger, "record", None)):
             raise TypeError("evaluation_ledger must expose record")
         self.evaluation_ledger = evaluation_ledger
-        queue = self.dispatcher.queue
+        queue = getattr(self.dispatcher, "queue", None)
         self._evaluation_outbox_enabled = (
             evaluation_ledger is not None
+            and queue is not None
             and callable(getattr(queue, "claim_evaluation_outbox", None))
             and callable(getattr(queue, "mark_evaluation_outbox_delivered", None))
             and callable(getattr(queue, "mark_evaluation_outbox_failed", None))
         )
-        self.dispatcher.outcome_tracking_enabled = self._evaluation_outbox_enabled
+        if hasattr(self.dispatcher, "outcome_tracking_enabled"):
+            self.dispatcher.outcome_tracking_enabled = self._evaluation_outbox_enabled
         self._presence_store = presence_store
         self._presence_identity = dict(presence_identity or {})
         self._presence_interval_seconds = float(presence_interval_seconds)
