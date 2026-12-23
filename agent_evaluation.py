@@ -148,8 +148,20 @@ class AgentEvaluationLedger:
         posterior_mean = (successes + 2.0) / (len(verified) + 4.0)
         tests = [r for r in verified if r.source in {"unit_test", "integration_test"}]
         failed_tests = sum(1 for r in tests if not r.passed)
+        execution = [r for r in records if r.source in {"production_task", "mock_simulation"}]
+        execution_successes = sum(1 for r in execution if r.passed)
+        execution_failures = len(execution) - execution_successes
+        execution_unverified = [r for r in execution if not r.verified]
         return {
             "agent_id": str(agent_id),
+            # Operational telemetry is intentionally separate from verified promotion evidence.
+            "observed_execution_samples": len(execution),
+            "observed_execution_successes": execution_successes,
+            "observed_execution_failures": execution_failures,
+            "observed_execution_success_rate": (
+                round(execution_successes / len(execution), 6) if execution else None
+            ),
+            "observed_execution_unverified_samples": len(execution_unverified),
             "verified_samples": len(verified),
             "successes": successes,
             "failures": failures,
