@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import pytest
+
+from skill_gap_intelligence import detect_skill_gaps
+
+
+def report(agent_id, samples, successes):
+    failures = samples - successes
+    return {
+        "agent_id": agent_id,
+        "observed_execution_samples": samples,
+        "observed_execution_successes": successes,
+        "observed_execution_failures": failures,
+        "observed_execution_success_rate": successes / samples if samples else None,
+        "observed_execution_unverified_samples": samples,
+        "verified_samples": 0,
+    }
+
+
+def test_skill_gap_detection_recommends_benchmark_for_sustained_low_observed_success():
+    result = detect_skill_gaps([
+        report("coding_worker", 8, 3),
+        report("testing_worker", 8, 7),
+    ])
+
+    assert result["recommendation_count"] == 1
+    proposal = result["recommendations"][0]
+    assert proposal["worker_id"] == "coding_worker"
+    assert proposal["skill_id"] == "coding"
+    assert proposal["observed_success_rate"] == 0.375
+    assert proposal["severity"] == "high"
+    assert proposal["signal_class"] == "unverified_operational_telemetry"
+    assert proposal["recommended_action"] == "design_and_run_controlled_skill_benchmark"
+    assert proposal["requires_independent_benchmark"] is True
+    assert proposal["requires_human_review"] is True
+    assert proposal["skill_modified"] is False
+    assert result["automatic_training_performed"] is False
+    assert result["automatic_skill_promotion_performed"] is False
+    assert result["worker_activation_performed"] is False
+
+
+def test_skill_gap_detection_ignores_small_samples_and_unknown_workers():
+    result = detect_skill_gaps([
+        report("coding_worker", 4, 0),
+        report("unknown_worker", 8, 0),
+        report("testing_worker", 8, 8),
+    ])
+
+    assert result["recommendation_count"] == 0
+    assert result["insufficient_data_agents"] == ["coding_worker"]
+    assert result["unmapped_workers"] == ["unknown_worker"]
+
+
+def test_skill_gap_detection_uses_configurable_thresholds_and_stable_order():
+    result = detect_skill_gaps(
+        [report("testing_worker", 10, 7), report("coding_worker", 10, 6)],
+        minimum_samples=10,
+        success_threshold=0.75,
+    )
+
+    assert [item["worker_id"] for item in result["recommendations"]] == [
+        "coding_worker", "testing_worker",
+    ]
+    assert all(item["severity"] == "medium" for item in result["recommendations"])
+
+
+def test_skill_gap_detection_rejects_inconsistent_or_duplicate_reports():
+    with pytest.raises(ValueError, match="inconsistent"):
+        detect_skill_gaps([{
+            **report("coding_worker", 8, 4),
+            "observed_execution_success_rate": 0.9,
+        }])
+    with pytest.raises(ValueError, match="duplicate"):
+        detect_skill_gaps([
+            report("coding_worker", 8, 4),
+            report("coding_worker", 8, 4),
+        ])
+
+
+@pytest.mark.parametrize("threshold", [-0.1, 1.1, float("nan"), True])
+def test_skill_gap_detection_rejects_invalid_thresholds(threshold):
+    with pytest.raises(ValueError):
+        detect_skill_gaps([], success_threshold=threshold)
+
+
+def test_skill_gap_detection_rejects_invalid_sample_count():
+    with pytest.raises(ValueError, match="sample counts"):
+        detect_skill_gaps([{
+            **report("coding_worker", 8, 4),
+            "observed_execution_failures": 5,
+        }])
