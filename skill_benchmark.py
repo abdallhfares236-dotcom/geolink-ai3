@@ -36,7 +36,7 @@ class BenchmarkPolicy:
             if name.endswith("_ratio"):
                 if value < 1.0:
                     raise ValueError(f"{name} must be at least 1.0")
-            elif value < 0.0 or (name == "maximum_success_rate_regression" and value > 1.0):
+            elif value < 0.0 or (name in {"maximum_success_rate_regression", "minimum_quality_gain"} and value > 1.0):
                 raise ValueError(f"{name} is outside its valid range")
 
 
@@ -145,6 +145,10 @@ def evaluate_paired_benchmark(
     candidate = _normalize_observations(candidate_observations, expected_revision=candidate_revision)
     if not baseline or not candidate:
         raise ValueError("baseline and candidate observations are required")
+    baseline_suite = {(row["benchmark_id"], row["benchmark_version"]) for row in baseline.values()}
+    candidate_suite = {(row["benchmark_id"], row["benchmark_version"]) for row in candidate.values()}
+    if len(baseline_suite) != 1 or baseline_suite != candidate_suite:
+        raise ValueError("baseline and candidate must use the same benchmark suite and version")
     if set(baseline) != set(candidate):
         raise ValueError("baseline and candidate must contain exactly the same task IDs")
     if len(baseline) < selected_policy.minimum_samples:
