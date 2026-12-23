@@ -129,19 +129,16 @@ def test_approved_portable_skill_reaches_model_through_real_worker_dispatch(tmp_
         create_model_task_handler(gateway, system_prompt_resolver=resolver),
     )
     queue = SQLiteTaskQueue(str(tmp_path / "portable-skill-worker.sqlite3"))
-    try:
-        request = TaskRequest(
-            task_id="portable-skill-e2e-task",
-            task_type="research.web",
-            objective="Research current project dependencies",
-            preferred_provider="mock",
-        )
-        created = queue.enqueue("research.web", {"task_request": request.to_dict()})
-        result = WorkerDispatcher(queue, registry).dispatch_once("portable-skill-runtime")
+    request = TaskRequest(
+        task_id="portable-skill-e2e-task",
+        task_type="research.web",
+        objective="Research current project dependencies",
+        preferred_provider="mock",
+    )
+    created = queue.enqueue("research.web", {"task_request": request.to_dict()})
+    result = WorkerDispatcher(queue, registry).dispatch_once("portable-skill-runtime")
 
-        assert result["status"] == "completed"
-        assert result["job"]["id"] == created["job"]["id"]
-        assert "Prefer primary sources and cite evidence." in gateway.calls[0]["system_prompt"]
-        assert lifecycle.calls == ["research-notes"]
-    finally:
-        queue.close()
+    assert result["status"] == "completed"
+    assert result["job"]["id"] == created["job"]["id"]
+    assert "Prefer primary sources and cite evidence." in gateway.calls[0]["system_prompt"]
+    assert lifecycle.calls == ["research-notes"]
