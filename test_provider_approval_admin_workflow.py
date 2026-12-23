@@ -61,8 +61,8 @@ def test_provider_approval_admin_exposes_pinned_gemini_free_route():
     cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
     registry = Path("provider_registry.py").read_text(encoding="utf-8")
     assert "          - gemini" in workflow
-    assert "default: gemini-4-hydrogen" in workflow
+    assert "default: gemini-helium" in workflow
     assert '--provider "$PROVIDER"' in workflow
     assert 'provider in {"openrouter", "gemini"}' in cli
     assert 'FREE_MODEL_ALLOWLIST["gemini"]' in cli
-    assert '"gemini-4-hydrogen"' in registry
+    assert '"gemini-helium"' in registry
