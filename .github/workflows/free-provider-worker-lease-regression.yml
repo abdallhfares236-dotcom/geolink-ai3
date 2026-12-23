@@ -1,0 +1,32 @@
+name: GeoLink Free Provider Worker Lease Regression
+
+on:
+  push:
+    branches:
+      - fix/free-provider-worker-lease-gate-v1
+  pull_request:
+    branches:
+      - fix/free-provider-worker-lease-gate-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-free-provider-worker-lease-regression
+  cancel-in-progress: false
+
+jobs:
+  free-provider-worker-lease:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run free-provider worker lease regressions
+        run: python -m pytest -q test_budgeted_model_task_adapter.py
