@@ -451,3 +451,71 @@ def test_executive_cycle_dispatches_to_postgres_worker_and_completes_goal(monkey
         with admin_engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin_engine.dispose()
+
+
+
+def test_observed_worker_skill_gaps_become_executive_benchmark_work_and_review_proposals():
+    store = FakeStore()
+    report = {
+        "agent_id": "coding_worker",
+        "observed_execution_samples": 8,
+        "observed_execution_successes": 3,
+        "observed_execution_failures": 5,
+        "observed_execution_success_rate": 3 / 8,
+        "observed_execution_unverified_samples": 8,
+        "verified_samples": 0,
+    }
+
+    result = supervise_snapshot(
+        complete_snapshot(),
+        cycle_id="skill-gap-cycle-001",
+        store=store,
+        evaluation_reports=[report],
+    )
+
+    assert result["skill_gap_recommendation_count"] == 1
+    assert result["gap_count"] == 1
+    assert result["skill_gap_analysis"]["automatic_training_performed"] is False
+    assert result["skill_gap_analysis"]["automatic_skill_promotion_performed"] is False
+    assert result["activation_performed"] is False
+    work_item = store.cycles["skill-gap-cycle-001"]["work_items"][0]
+    assert work_item["director"] == "evaluation_director"
+    assert work_item["specialist"] == "testing_worker"
+    assert "controlled" in work_item["objective"]
+    proposal = next(iter(store.proposals.values()))
+    assert proposal["requires_human_approval"] is True
+    assert proposal["activation_performed"] is False
+    assert "worker:coding_worker" in proposal["evidence"]
+    assert "signal:unverified_operational_telemetry" in proposal["evidence"]
+
+
+def test_skill_gap_integration_ignores_small_samples_and_healthy_workers():
+    store = FakeStore()
+    reports = [
+        {
+            "agent_id": "coding_worker",
+            "observed_execution_samples": 4,
+            "observed_execution_successes": 0,
+            "observed_execution_failures": 4,
+            "observed_execution_success_rate": 0.0,
+        },
+        {
+            "agent_id": "testing_worker",
+            "observed_execution_samples": 8,
+            "observed_execution_successes": 8,
+            "observed_execution_failures": 0,
+            "observed_execution_success_rate": 1.0,
+        },
+    ]
+
+    result = supervise_snapshot(
+        complete_snapshot(),
+        cycle_id="skill-gap-cycle-002",
+        store=store,
+        evaluation_reports=reports,
+    )
+
+    assert result["skill_gap_recommendation_count"] == 0
+    assert result["gap_count"] == 0
+    assert result["work_item_count"] == 0
+    assert store.proposals == {}
