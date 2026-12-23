@@ -291,6 +291,27 @@ class PostgreSQLPortableSkillLifecycle:
         return manifest.to_dict(include_instructions=include_instructions), hashlib.sha256(raw).hexdigest()
 
     @staticmethod
+    def _verified_catalog_manifest(
+        entry: dict[str, Any], skill_name: str, *, include_instructions: bool
+    ) -> tuple[dict[str, Any], str]:
+        content = entry.get("skill_content")
+        if not isinstance(content, str):
+            raise ValueError("portable skill content is not persisted; re-stage it from its source")
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if digest != entry.get("content_sha256"):
+            raise ValueError("stored portable skill content digest mismatch")
+        parsed = parse_agent_skill_content(
+            content, expected_name=skill_name, include_instructions=include_instructions,
+        )
+        manifest = parsed.to_dict(include_instructions=include_instructions)
+        manifest.pop("skill_dir", None)
+        metadata_only = parsed.to_dict(include_instructions=False)
+        metadata_only.pop("skill_dir", None)
+        if metadata_only != entry.get("manifest"):
+            raise ValueError("stored portable skill manifest does not match its content")
+        return manifest, digest
+
+    @staticmethod
     def _binding(entry: dict[str, Any]):
         arguments = {"skill_name": entry["skill_name"], "sha256": entry["content_sha256"]}
         definition = {
@@ -321,15 +342,15 @@ class PostgreSQLPortableSkillLifecycle:
         return self.catalog.list(status=status, limit=limit)
 
     def request_activation(self, skill_name: str, *, actor_role: str = "admin") -> dict[str, Any]:
-        entry = self.catalog.get(skill_name)
+        entry = self.catalog.get(skill_name, include_skill_content=True)
         if not entry or entry["status"] != "quarantined":
             return {"ok": False, "status": "not_eligible"}
         try:
-            _, digest = self._read_current(skill_name)
+            _, digest = self._verified_catalog_manifest(
+                entry, skill_name, include_instructions=False,
+            )
         except (OSError, UnicodeError, ValueError):
             return {"ok": False, "status": "content_invalid"}
-        if digest != entry["content_sha256"]:
-            return {"ok": False, "status": "content_changed"}
         old_id = entry.get("approval_request_id")
         if isinstance(old_id, str):
             old = self.approval_service.store.get_request(old_id)
@@ -365,15 +386,15 @@ class PostgreSQLPortableSkillLifecycle:
         return self.approval_service.decide(request_id, decision=decision, reason=reason)
 
     def activate(self, skill_name: str, *, actor_role: str = "admin") -> dict[str, Any]:
-        entry = self.catalog.get(skill_name)
+        entry = self.catalog.get(skill_name, include_skill_content=True)
         if not entry or entry["status"] != "quarantined":
             return {"ok": False, "status": "not_eligible"}
         try:
-            manifest, digest = self._read_current(skill_name)
+            _, digest = self._verified_catalog_manifest(
+                entry, skill_name, include_instructions=False,
+            )
         except (OSError, UnicodeError, ValueError):
             return {"ok": False, "status": "content_invalid"}
-        if digest != entry["content_sha256"]:
-            return {"ok": False, "status": "content_changed"}
         request_id = entry.get("approval_request_id")
         if not isinstance(request_id, str) or entry.get("approval_actor_role") != actor_role:
             return {"ok": False, "status": "approval_required"}
@@ -409,21 +430,9 @@ class PostgreSQLPortableSkillLifecycle:
         entry = self.catalog.get(skill_name, include_skill_content=True)
         if not entry or entry["status"] != "approved_for_context":
             raise PermissionError("portable skill is not approved for instruction context")
-        content = entry.get("skill_content")
-        if not isinstance(content, str):
-            raise ValueError("portable skill content is not persisted; re-stage it from its source")
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        if digest != entry["content_sha256"]:
-            raise ValueError("stored portable skill content digest mismatch")
-        parsed = parse_agent_skill_content(
-            content, expected_name=skill_name, include_instructions=True,
+        manifest, _ = self._verified_catalog_manifest(
+            entry, skill_name, include_instructions=True,
         )
-        manifest = parsed.to_dict(include_instructions=True)
-        manifest.pop("skill_dir", None)
-        metadata_only = parsed.to_dict(include_instructions=False)
-        metadata_only.pop("skill_dir", None)
-        if metadata_only != entry.get("manifest"):
-            raise ValueError("stored portable skill manifest does not match its content")
         return {
             "manifest": manifest,
             "trust_boundary": "untrusted_instructions",
