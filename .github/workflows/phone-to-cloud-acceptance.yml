@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - test/postgres-worker-service-polling-v1
 
 permissions:
   contents: read
