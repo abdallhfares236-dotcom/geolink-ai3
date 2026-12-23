@@ -299,11 +299,10 @@ class WorkerService:
     def run_once(self) -> dict[str, Any]:
         """Process one job and recover durable, non-promotional outcome telemetry."""
         if self._evaluation_outbox_enabled:
-            before = self._flush_evaluation_outbox()
             result = self.dispatcher.dispatch_once(self.worker_id)
-            after = self._flush_evaluation_outbox()
-            delivered_ids = before["delivered_event_ids"] + after["delivered_event_ids"]
-            failed_ids = before["failed_event_ids"] + after["failed_event_ids"]
+            delivery = self._flush_evaluation_outbox()
+            delivered_ids = delivery["delivered_event_ids"]
+            failed_ids = delivery["failed_event_ids"]
             event_id = result.get("evaluation_outbox_event_id") if isinstance(result, dict) else None
             observation = None
             if isinstance(event_id, str) and event_id in delivered_ids:
@@ -314,15 +313,10 @@ class WorkerService:
                 observation = "pending_outbox"
             elif delivered_ids:
                 observation = "recorded_unverified"
-            elif failed_ids or before["last_error_type"] or after["last_error_type"]:
+            elif failed_ids or delivery["last_error_type"]:
                 observation = "record_failed"
             if not isinstance(result, dict):
                 result = {"status": "unknown"}
-            delivery = {
-                "delivered": before["delivered"] + after["delivered"],
-                "failed": before["failed"] + after["failed"],
-                "last_error_type": after["last_error_type"] or before["last_error_type"],
-            }
             enriched = {**result, "evaluation_outbox_delivery": delivery}
             if observation:
                 enriched["evaluation_observation"] = observation
