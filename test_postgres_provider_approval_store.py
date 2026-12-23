@@ -330,3 +330,108 @@ def test_postgres_provider_approval_accepts_only_pinned_free_gemini_model() -> N
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()
+
+
+def test_postgres_gemini_free_approval_routes_worker_end_to_end(tmp_path, monkeypatch) -> None:
+    import worker_service
+
+    admin, schema, scoped_url = _isolated_database()
+    store = PostgreSQLProviderApprovalStore(scoped_url)
+    service = None
+    task_id = "gemini-e2e-" + uuid.uuid4().hex[:12]
+
+    class FakeGateway:
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "ok": True,
+                "text": "Gemini free-only worker completed the task",
+                "provider": "gemini",
+                "model": kwargs["model_name"],
+                "is_mock": False,
+            }
+
+    gateway = FakeGateway()
+    try:
+        monkeypatch.setattr(worker_service, "ModelGateway", lambda: gateway)
+        monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
+        monkeypatch.setenv("GEOLINK_DATABASE_URL", scoped_url)
+        monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "gemini")
+        monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+        monkeypatch.setenv("GEMINI_API_KEY", "test-only-gemini-credential")
+        monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
+        monkeypatch.setenv("GEOLINK_ALLOW_PAID_CALLS", "false")
+        monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "gemini-e2e-usage.sqlite3"))
+
+        store.grant(
+            approval_id="gemini-e2e-approval-" + uuid.uuid4().hex[:10],
+            task_id=task_id,
+            approved_by="trusted-admin",
+            allowed_providers={"gemini"},
+            allowed_models={"gemini-4-hydrogen"},
+            allow_paid_calls=False,
+            allow_free_calls=True,
+            ttl_seconds=600,
+            reason="Gemini free-only worker integration test",
+        )
+        service = worker_service.build_default_service()
+        request = TaskRequest(
+            task_id=task_id,
+            task_type="ai.task",
+            objective="Execute through the pinned free-only Gemini route",
+            preferred_provider="gemini",
+            model_name="gemini-4-hydrogen",
+            idempotency_key="idempotency-" + task_id,
+        )
+        service.dispatcher.queue.enqueue(
+            "ai.task",
+            {"task_request": request.to_dict()},
+            idempotency_key=request.idempotency_key,
+        )
+        promoted = service.dispatcher.queue.promote_task_for_provider_approval(
+            task_id, provider="gemini", model_name="gemini-4-hydrogen",
+        )
+        assert promoted["task_type"] == "ai.task.approved.gemini"
+
+        stats = service.run_forever(max_tasks=1)
+        job = service.dispatcher.queue.get_by_task_id(task_id)
+        assert stats["jobs_completed"] == 1
+        assert stats["jobs_failed"] == 0
+        assert job["status"] == "completed"
+        assert job["result"]["provider"] == "gemini"
+        assert gateway.calls[0]["model_name"] == "gemini-4-hydrogen"
+        assert not (tmp_path / "gemini-e2e-budget.sqlite3").exists()
+    finally:
+        if service is not None:
+            service.close()
+        store.close()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def test_postgres_queue_can_revoke_gemini_approved_route(tmp_path) -> None:
+    admin, schema, scoped_url = _isolated_database()
+    queue = PostgreSQLTaskQueue(scoped_url)
+    task_id = "gemini-revoke-" + uuid.uuid4().hex[:12]
+    try:
+        request = TaskRequest(
+            task_id=task_id, task_type="ai.task.research",
+            objective="Route then revoke Gemini approval",
+            preferred_provider="gemini", model_name="gemini-4-hydrogen",
+        )
+        queue.enqueue("ai.task.research", {"task_request": request.to_dict()})
+        queue.promote_task_for_provider_approval(
+            task_id, provider="gemini", model_name="gemini-4-hydrogen",
+        )
+        assert queue.get_by_task_id(task_id)["task_type"] == "ai.task.approved.gemini.research"
+        assert queue.revoke_task_for_provider_approval(task_id, provider="gemini") is True
+        assert queue.get_by_task_id(task_id)["task_type"] == "ai.task.research"
+    finally:
+        queue.close()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
