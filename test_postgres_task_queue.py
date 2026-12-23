@@ -751,3 +751,78 @@ def test_postgres_worker_service_recovers_after_transient_database_disconnect(
     assert persisted["lease_owner"] is None
     assert persisted["lease_until"] is None
     service.close()
+
+
+def test_postgres_worker_service_reconnects_after_backend_connection_termination(
+    pg_queue
+):
+    created = pg_queue.enqueue(
+        "integration.research", {"goal": "resume after terminated PostgreSQL backend"}
+    )
+    admin_engine = create_engine(pg_queue.engine.url, future=True)
+    terminated = {"count": 0}
+
+    def terminate_worker_backend_once(
+        connection, _cursor, statement, _parameters, _context, _executemany
+    ):
+        if terminated["count"] or not statement.lstrip().startswith(
+            "SELECT EXTRACT(EPOCH FROM clock_timestamp())"
+        ):
+            return
+        dbapi_connection = connection.connection.driver_connection
+        probe = dbapi_connection.cursor()
+        try:
+            probe.execute("SELECT pg_backend_pid()")
+            backend_pid = probe.fetchone()[0]
+        finally:
+            probe.close()
+        with admin_engine.begin() as admin:
+            killed = admin.execute(
+                text("SELECT pg_terminate_backend(:pid)"), {"pid": backend_pid}
+            ).scalar_one()
+        assert killed is True
+        terminated["count"] += 1
+
+    event.listen(pg_queue.engine, "before_cursor_execute", terminate_worker_backend_once)
+    registry = WorkerRegistry()
+    handler_calls = []
+    registry.register(
+        WorkerDefinition(
+            "postgres-backend-recovery-worker", "PostgreSQL backend recovery worker",
+            "researcher", ("integration.research",), ("backend-reconnect",), "mock",
+        ),
+        lambda payload, context: (
+            handler_calls.append(payload["goal"])
+            or {"resumed_goal": payload["goal"]}
+        ),
+    )
+    service = WorkerService(
+        WorkerDispatcher(pg_queue, registry),
+        "postgres-backend-recovery-runtime",
+        idle_poll_seconds=0.01,
+        initial_error_backoff_seconds=0.01,
+        max_error_backoff_seconds=0.05,
+    )
+
+    try:
+        stats = service.run_forever(max_tasks=1, max_runtime_seconds=5)
+    finally:
+        event.remove(pg_queue.engine, "before_cursor_execute", terminate_worker_backend_once)
+        admin_engine.dispose()
+
+    assert terminated["count"] == 1
+    assert stats["status"] == "stopped"
+    assert stats["stop_reason"] == "max_tasks"
+    assert stats["dispatch_errors"] == 1
+    assert stats["last_error_type"] == "OperationalError"
+    assert stats["jobs_completed"] == 1
+    assert handler_calls == ["resume after terminated PostgreSQL backend"]
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["attempts"] == 1
+    assert persisted["result"] == {
+        "resumed_goal": "resume after terminated PostgreSQL backend"
+    }
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
+    service.close()
