@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from approval_service import AuthenticatedApprovalService
-from approval_store import ApprovalStore
+from postgres_approval_store import PostgreSQLApprovalStore
 from governance import GovernanceManager
 from postgres_portable_skill_catalog import (
     PostgreSQLPortableSkillCatalog,
@@ -44,9 +44,10 @@ def make_postgres(tmp_path):
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
     engine = create_engine(scoped_url, pool_pre_ping=True, future=True)
     PostgreSQLPortableSkillCatalog.initialize_schema(engine)
+    PostgreSQLApprovalStore.initialize_schema(engine)
     catalog = PostgreSQLPortableSkillCatalog(scoped_url, engine=engine)
 
-    approvals = ApprovalStore(str(tmp_path / "state" / "approvals.sqlite3"))
+    approvals = PostgreSQLApprovalStore(scoped_url, engine=engine)
     approval_service = AuthenticatedApprovalService(
         approvals,
         principal_provider=lambda: {
@@ -85,6 +86,7 @@ def write_skill(root: Path, *, body: str = "Use approved read-only references.",
 
 def cleanup(admin, schema, engine, catalog):
     catalog.close()
+    approvals = None  # the approval store shares the fixture engine
     engine.dispose()
     with admin.begin() as connection:
         connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
@@ -206,5 +208,53 @@ def test_postgres_catalog_approval_attachment_is_compare_and_swap(tmp_path):
         stored = catalog.get("safe-research")
         assert stored["approval_request_id"] == "request-two"
         assert stored["approval_actor_role"] == "researcher"
+    finally:
+        cleanup(admin, schema, engine, catalog)
+
+
+def test_postgres_activation_does_not_consume_approval_when_catalog_binding_changes(tmp_path):
+    admin, schema, engine, catalog, registry, lifecycle, approvals = make_postgres(tmp_path)
+    try:
+        write_skill(registry.skills_dir)
+        lifecycle.stage("safe-research")
+        request = lifecycle.request_activation("safe-research")
+        assert lifecycle.decide_activation(request["request_id"], decision="approve")["status"] == "approved"
+
+        # Simulate a concurrent catalog revision after the approval was granted.
+        entry = catalog.get("safe-research")
+        arguments, definition = lifecycle._binding(entry)
+        with engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE geolink_portable_skills
+                SET approval_request_id=NULL, approval_actor_role=NULL
+                WHERE skill_name='safe-research'
+            """))
+        result = approvals.consume_and_activate_portable_skill(
+            request["request_id"], tool_name=lifecycle.TOOL_NAME,
+            actor_role="admin", actor_id=lifecycle.REQUESTED_BY,
+            arguments=arguments, definition=definition,
+            skill_name="safe-research", content_sha256=entry["content_sha256"],
+        )
+        assert result["status"] == "catalog_changed"
+        assert approvals.get_request(request["request_id"])["status"] == "approved"
+        assert catalog.get("safe-research")["status"] == "quarantined"
+    finally:
+        cleanup(admin, schema, engine, catalog)
+
+
+def test_postgres_skill_activation_is_single_winner_across_workers(tmp_path):
+    admin, schema, engine, catalog, registry, lifecycle, approvals = make_postgres(tmp_path)
+    try:
+        write_skill(registry.skills_dir)
+        lifecycle.stage("safe-research")
+        request = lifecycle.request_activation("safe-research")
+        lifecycle.decide_activation(request["request_id"], decision="approve")
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            outcomes = list(pool.map(
+                lambda _: lifecycle.activate("safe-research"), range(6)
+            ))
+        assert sum(result["ok"] for result in outcomes) == 1
+        assert approvals.get_request(request["request_id"])["status"] == "consumed"
+        assert catalog.get("safe-research")["status"] == "approved_for_context"
     finally:
         cleanup(admin, schema, engine, catalog)

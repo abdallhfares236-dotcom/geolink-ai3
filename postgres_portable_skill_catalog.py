@@ -337,6 +337,19 @@ class PostgreSQLPortableSkillLifecycle:
         if not isinstance(request_id, str) or entry.get("approval_actor_role") != actor_role:
             return {"ok": False, "status": "approval_required"}
         arguments, definition = self._binding(entry)
+        atomic_activate = getattr(
+            self.approval_service.store, "consume_and_activate_portable_skill", None
+        )
+        if callable(atomic_activate):
+            result = atomic_activate(
+                request_id, tool_name=self.TOOL_NAME, actor_role=actor_role,
+                actor_id=self.REQUESTED_BY, arguments=arguments, definition=definition,
+                skill_name=skill_name, content_sha256=digest,
+            )
+            if not result.get("ok"):
+                return {"ok": False, "status": "approval_" + str(result.get("status", "denied"))}
+            return {"ok": True, "status": result["status"], "entry": result["entry"]}
+
         consumed = self.approval_service.consume(
             request_id, tool_name=self.TOOL_NAME, actor_role=actor_role,
             actor_id=self.REQUESTED_BY, arguments=arguments, definition=definition,
