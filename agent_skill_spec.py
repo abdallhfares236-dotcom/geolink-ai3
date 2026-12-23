@@ -87,7 +87,7 @@ def parse_agent_skill_content(
     """Parse a bounded SKILL.md string without requiring a local filesystem path."""
     if (
         not isinstance(content, str)
-        or "\\x00" in content
+        or chr(0) in content
         or len(content.encode("utf-8")) > MAX_SKILL_FILE_BYTES
     ):
         raise ValueError("SKILL.md content is invalid or exceeds the 128 KiB safety limit")
