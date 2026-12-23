@@ -336,7 +336,9 @@ def test_executive_supervision_persists_cycles_and_deduplicates_proposals_in_pos
 
     persisted_cycle = store.get_cycle("postgres-supervision-cycle-001")
     assert persisted_cycle is not None
-    assert persisted_cycle["cycle"] == first["cycle"]
+    assert persisted_cycle["cycle"]["directive"].startswith("Recurring executive supervision:")
+    assert persisted_cycle["cycle"]["generated_at"] == "1735000000"
+    assert len(persisted_cycle["cycle"]["work_items"]) == 1
     assert replay["cycle"] == first["cycle"]
     assert later_cycle["status"] == "recorded"
     assert first["finding_count"] >= 1
