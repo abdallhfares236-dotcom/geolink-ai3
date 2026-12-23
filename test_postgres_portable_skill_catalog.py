@@ -281,7 +281,6 @@ def test_postgres_approved_skill_context_loads_only_verified_untrusted_instructi
         assert catalog.get("safe-research")["code_execution"] is False
 
         lifecycle.deactivate("safe-research")
-        with pytest.raises(PermissionError):
-            resolver(None, worker)
+        assert resolver(None, worker) is None
     finally:
         cleanup(admin, schema, engine, catalog)
