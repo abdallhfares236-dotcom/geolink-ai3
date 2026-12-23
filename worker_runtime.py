@@ -252,6 +252,10 @@ class WorkerDispatcher:
         heartbeat_thread.start()
         try:
             try:
+                # A successful claim is not proof that the lease is still valid
+                # when this process is ready to invoke user code. Confirm ownership
+                # synchronously before the handler can cause external side effects.
+                context.ensure_lease()
                 result = registered.handler(job["payload"], context)
                 if not isinstance(result, dict):
                     raise WorkerResultValidationError(
