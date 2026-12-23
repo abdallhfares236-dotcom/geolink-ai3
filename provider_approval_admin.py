@@ -45,7 +45,7 @@ def grant_task_approval(
 ) -> dict[str, Any]:
     """Approve and promote exactly one queued task onto a pinned free-only provider route."""
     actor = _trusted_actor(approved_by)
-    if provider not in {"openrouter", "gemini"}:
+    if not isinstance(provider, str) or provider not in {"openrouter", "gemini"}:
         raise ValueError("provider must be openrouter or gemini")
     if provider == "openrouter":
         if not model_name.endswith(":free") or model_name == "explicit-model:free":
