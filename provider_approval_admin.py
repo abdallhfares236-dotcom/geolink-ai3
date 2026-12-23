@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
+from provider_registry import FREE_MODEL_ALLOWLIST
 from postgres_task_queue import PostgreSQLTaskQueue
 
 
@@ -38,11 +39,19 @@ def grant_task_approval(
     task_id: str,
     model_name: str,
     approved_by: str,
+    provider: str = "openrouter",
     ttl_seconds: int = 3600,
     reason: str = "",
 ) -> dict[str, Any]:
-    """Approve and promote exactly one queued task onto the free OpenRouter route."""
+    """Approve and promote exactly one queued task onto a pinned free-only provider route."""
     actor = _trusted_actor(approved_by)
+    if provider not in {"openrouter", "gemini"}:
+        raise ValueError("provider must be openrouter or gemini")
+    if provider == "openrouter":
+        if not model_name.endswith(":free") or model_name == "explicit-model:free":
+            raise ValueError("OpenRouter model must be a concrete :free model ID")
+    elif model_name not in FREE_MODEL_ALLOWLIST["gemini"]:
+        raise ValueError("Gemini model must be in the pinned free-only model allowlist")
     job = queue.get_by_task_id(task_id)
     if job is None:
         raise ValueError("task_id does not match a queued task")
@@ -58,7 +67,7 @@ def grant_task_approval(
     if request.get("task_type") != original_route:
         raise ValueError("queued task payload route does not match the queue route")
     requested_provider = request.get("preferred_provider")
-    if requested_provider not in (None, "openrouter"):
+    if requested_provider not in (None, provider):
         raise ValueError("task is explicitly routed to a different provider")
     requested_model = request.get("model_name")
     if requested_model not in (None, model_name):
@@ -68,7 +77,7 @@ def grant_task_approval(
         approval_id=approval_id,
         task_id=task_id,
         approved_by=actor,
-        allowed_providers=("openrouter",),
+        allowed_providers=(provider,),
         allowed_models=(model_name,),
         allow_paid_calls=False,
         allow_free_calls=True,
@@ -77,7 +86,7 @@ def grant_task_approval(
     )
     try:
         promoted = queue.promote_task_for_provider_approval(
-            task_id, provider="openrouter", model_name=model_name
+            task_id, provider=provider, model_name=model_name
         )
     except Exception:
         try:
@@ -87,7 +96,7 @@ def grant_task_approval(
                 reason="queue promotion failed; approval rollback attempted",
             )
         except Exception:
-            # The generic queue route is not claimable by the OpenRouter worker.
+            # The generic queue route is not claimable by the approved provider worker.
             # Preserve the promotion error; an operator can reconcile the orphan record.
             pass
         raise
@@ -115,7 +124,10 @@ def revoke_task_approval(
     )
     if not revoked:
         raise ValueError("approval was not found or is already revoked")
-    demoted = queue.revoke_task_for_provider_approval(task_id, provider="openrouter")
+    providers = record.get("allowed_providers")
+    if not isinstance(providers, list) or len(providers) != 1 or providers[0] not in {"openrouter", "gemini"}:
+        raise ValueError("approval provider binding is invalid")
+    demoted = queue.revoke_task_for_provider_approval(task_id, provider=providers[0])
     return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
 
@@ -134,7 +146,7 @@ def _safe_objective_preview(value: Any, *, max_length: int = 180) -> str:
 
 
 def list_pending_approvals(queue: Any, *, limit: int = 10) -> dict[str, Any]:
-    """List recent queued tasks eligible for a human's free-only OpenRouter review.
+    """List recent queued tasks eligible for a human's free-only provider review.
 
     The inbox reads at most the newest 500 queue records and returns only bounded,
     redacted metadata. It never grants approval or changes task routing.
@@ -164,18 +176,29 @@ def list_pending_approvals(queue: Any, *, limit: int = 10) -> dict[str, Any]:
         if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", task_id)
                 or request.get("task_type") != route):
             continue
-        if request.get("preferred_provider") not in (None, "openrouter"):
+        requested_provider = request.get("preferred_provider")
+        if requested_provider not in (None, "openrouter", "gemini"):
             continue
         model_name = request.get("model_name")
-        if model_name is not None and (
-            not isinstance(model_name, str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model_name)
-            or not model_name.endswith(":free")
-            or model_name == "explicit-model:free"
-        ):
-            continue
+        if model_name is not None:
+            if not isinstance(model_name, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model_name
+            ):
+                continue
+            if requested_provider == "openrouter" and (
+                not model_name.endswith(":free") or model_name == "explicit-model:free"
+            ):
+                continue
+            if requested_provider == "gemini" and model_name not in FREE_MODEL_ALLOWLIST["gemini"]:
+                continue
+            if requested_provider is None and not (
+                (model_name.endswith(":free") and model_name != "explicit-model:free")
+                or model_name in FREE_MODEL_ALLOWLIST["gemini"]
+            ):
+                continue
         candidates.append({
             "task_id": task_id,
+            "provider": requested_provider,
             "task_type": route,
             "created_at": job.get("created_at"),
             "model_name": model_name,
@@ -197,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     grant = subparsers.add_parser("grant")
     grant.add_argument("--task-id", required=True)
     grant.add_argument("--model-name", required=True)
+    grant.add_argument("--provider", choices=("openrouter", "gemini"), default="openrouter")
     grant.add_argument("--ttl-seconds", type=int, default=3600)
     grant.add_argument("--reason", default="")
     revoke = subparsers.add_parser("revoke")
@@ -225,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
                     task_id=args.task_id,
                     model_name=args.model_name,
                     approved_by=actor,
+                    provider=args.provider,
                     ttl_seconds=args.ttl_seconds,
                     reason=args.reason,
                 )
