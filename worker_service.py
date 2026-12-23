@@ -461,11 +461,11 @@ def build_default_service(
             "mock workers cannot claim a shared PostgreSQL queue unless "
             "GEOLINK_ALLOW_MOCK_CLOUD_TASKS=true is explicitly set for a dedicated mock/test queue"
         )
-    approval_backend = os.getenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none").strip().lower()
-    if approval_backend not in {"none", "postgresql"}:
+    provider_approval_backend = os.getenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none").strip().lower()
+    if provider_approval_backend not in {"none", "postgresql"}:
         raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
     approval_store = None
-    if approval_backend == "postgresql":
+    if provider_approval_backend == "postgresql":
         if trusted_approval_resolver is not None:
             raise ValueError("configure either GEOLINK_PROVIDER_APPROVAL_BACKEND or an injected resolver, not both")
         if queue_backend != "postgresql" or provider != "openrouter":
@@ -560,12 +560,12 @@ def build_default_service(
     # gateway when the local adapter is selected.
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
-    if queue_backend == "postgresql" and provider == "openrouter" and approval_backend != "postgresql":
+    if queue_backend == "postgresql" and provider == "openrouter" and provider_approval_backend != "postgresql":
         raise ValueError(
             "shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals"
         )
     provider_approval_active = (
-        queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
+        queue_backend == "postgresql" and provider == "openrouter" and provider_approval_backend == "postgresql"
     )
     generic_task_type = "ai.task.approved.openrouter" if provider_approval_active else "ai.task"
 
