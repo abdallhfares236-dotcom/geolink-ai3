@@ -690,3 +690,88 @@ def test_generic_planner_tasks_use_approved_namespace_when_enabled(monkeypatch):
     plan = build_goal_steps(encoded, {"revision": 1})
     assert plan[0].task_type == "ai.task.approved.openrouter"
     assert plan[0].payload["task_request"]["task_type"] == "ai.task.approved.openrouter"
+
+
+def test_goal_request_processor_renews_lease_during_slow_planning(monkeypatch):
+    import time
+    import cloud_planner_service
+    from cloud_planner_service import process_goal_requests
+    from continuous_planning import PlanningError
+
+    monkeypatch.setattr(cloud_planner_service, "GOAL_REQUEST_HEARTBEAT_INTERVAL_SECONDS", 0.005)
+
+    class Queue:
+        def __init__(self):
+            self.claimed = False
+            self.heartbeats = 0
+            self.completed = []
+        def claim_next(self, worker_id, *, lease_seconds, task_types):
+            if self.claimed:
+                return None
+            self.claimed = True
+            assert lease_seconds == 90
+            return {"id": "slow-request", "lease_token": "lease-slow",
+                    "payload": {"goal_id": "slow-goal", "objective": "Build a durable service"}}
+        def heartbeat(self, job_id, worker_id, *, lease_seconds, lease_token):
+            assert (job_id, worker_id, lease_seconds, lease_token) == (
+                "slow-request", "planner-test", 90, "lease-slow"
+            )
+            self.heartbeats += 1
+            return True
+        def complete(self, job_id, worker_id, result, *, lease_token):
+            self.completed.append((job_id, result, lease_token))
+        def fail(self, *args, **kwargs):
+            raise AssertionError("successful lease renewal must not fail the request")
+
+    class Engine:
+        def get_goal(self, goal_id):
+            raise PlanningError("goal was not found")
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            time.sleep(0.04)
+            return {"status": "queued", "revision": 1, "steps": [1]}
+
+    queue = Queue()
+    outcome = process_goal_requests(queue, Engine(), worker_id="planner-test")
+    assert outcome == {"claimed": 1, "created": 1, "failed": 0}
+    assert queue.heartbeats >= 1
+    assert len(queue.completed) == 1
+
+
+def test_goal_request_processor_does_not_ack_or_fail_after_lease_loss(monkeypatch):
+    import time
+    import cloud_planner_service
+    from cloud_planner_service import process_goal_requests
+    from continuous_planning import PlanningError
+
+    monkeypatch.setattr(cloud_planner_service, "GOAL_REQUEST_HEARTBEAT_INTERVAL_SECONDS", 0.005)
+
+    class Queue:
+        def __init__(self):
+            self.claimed = False
+            self.completed = []
+            self.failed = []
+        def claim_next(self, worker_id, *, lease_seconds, task_types):
+            if self.claimed:
+                return None
+            self.claimed = True
+            return {"id": "lost-request", "lease_token": "lease-lost",
+                    "payload": {"goal_id": "lost-goal", "objective": "Build a durable service"}}
+        def heartbeat(self, job_id, worker_id, *, lease_seconds, lease_token):
+            return False
+        def complete(self, *args, **kwargs):
+            self.completed.append(args)
+        def fail(self, *args, **kwargs):
+            self.failed.append((args, kwargs))
+
+    class Engine:
+        def get_goal(self, goal_id):
+            raise PlanningError("goal was not found")
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            time.sleep(0.03)
+            return {"status": "queued", "revision": 1, "steps": [1]}
+
+    queue = Queue()
+    outcome = process_goal_requests(queue, Engine(), worker_id="planner-test")
+    assert outcome == {"claimed": 1, "created": 0, "failed": 1}
+    assert queue.completed == []
+    assert queue.failed == []
