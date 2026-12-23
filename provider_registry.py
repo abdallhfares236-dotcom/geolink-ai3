@@ -6,7 +6,7 @@ provider endpoint is healthy or reachable.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import re
 from typing import Iterable
@@ -14,6 +14,9 @@ from typing import Iterable
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+FREE_MODEL_ALLOWLIST = {
+    "gemini": frozenset({"gemini-4-hydrogen"}),
+}
 
 
 @dataclass(frozen=True)
@@ -55,7 +58,7 @@ class ProviderRegistry:
         ProviderCapability("local", "local-model", "in-process", local_only=True),
         ProviderCapability("offline", "offline-model", "in-process", local_only=True),
         ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
-        ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), billing_mode="paid"),
+        ProviderCapability("gemini", "gemini-4-hydrogen", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), billing_mode="paid"),
         ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",), billing_mode="paid"),
         ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",), billing_mode="paid"),
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",), billing_mode="paid"),
@@ -121,17 +124,31 @@ class ProviderRegistry:
             if any(not _PROVIDER_ID.fullmatch(item) for item in allowed):
                 raise ProviderPolicyError("allowed_providers contains an invalid provider id")
 
-        if capability.billing_mode == "free_only":
+        billing_mode = capability.billing_mode
+        if model_name in FREE_MODEL_ALLOWLIST.get(selected, frozenset()):
+            billing_mode = "free_only"
+        effective_capability = (
+            capability if capability.billing_mode == billing_mode
+            else replace(capability, billing_mode=billing_mode)
+        )
+
+        if billing_mode == "free_only":
             if not allow_free_calls:
                 raise ProviderPolicyError("free provider calls are not authorized")
             if allowed is None or selected not in allowed:
                 raise ProviderPolicyError("free provider must be explicitly allowlisted for this task")
-            if (not isinstance(model_name, str) or not _MODEL_NAME.fullmatch(model_name)
-                    or not model_name.endswith(":free") or model_name == "explicit-model:free"):
-                raise ProviderPolicyError("free provider requires an explicit :free model id")
+            if selected == "openrouter":
+                if (not isinstance(model_name, str) or not _MODEL_NAME.fullmatch(model_name)
+                        or not model_name.endswith(":free") or model_name == "explicit-model:free"):
+                    raise ProviderPolicyError("free OpenRouter provider requires an explicit :free model id")
+            elif selected in FREE_MODEL_ALLOWLIST:
+                if model_name not in FREE_MODEL_ALLOWLIST[selected]:
+                    raise ProviderPolicyError("free Gemini provider model is not in the pinned free-only allowlist")
+            else:
+                raise ProviderPolicyError("free provider has no pinned model allowlist")
             if not self.is_configured(selected):
                 raise ProviderPolicyError("provider credentials are not configured")
-        elif capability.requires_credential:
+        elif effective_capability.requires_credential:
             if not allow_paid_calls:
                 raise ProviderPolicyError("paid provider calls are not authorized")
             if allowed is None or selected not in allowed:
@@ -141,4 +158,4 @@ class ProviderRegistry:
         elif allowed is not None and selected not in allowed:
             raise ProviderPolicyError("provider is not allowlisted for this task")
 
-        return capability
+        return effective_capability
