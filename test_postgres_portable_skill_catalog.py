@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from approval_service import AuthenticatedApprovalService
-from approval_store import ApprovalStore
+from postgres_approval_store import PostgreSQLApprovalStore
 from governance import GovernanceManager
 from postgres_portable_skill_catalog import (
     PostgreSQLPortableSkillCatalog,
@@ -44,9 +44,10 @@ def make_postgres(tmp_path):
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
     engine = create_engine(scoped_url, pool_pre_ping=True, future=True)
     PostgreSQLPortableSkillCatalog.initialize_schema(engine)
+    PostgreSQLApprovalStore.initialize_schema(engine)
     catalog = PostgreSQLPortableSkillCatalog(scoped_url, engine=engine)
 
-    approvals = ApprovalStore(str(tmp_path / "state" / "approvals.sqlite3"))
+    approvals = PostgreSQLApprovalStore(scoped_url, engine=engine)
     approval_service = AuthenticatedApprovalService(
         approvals,
         principal_provider=lambda: {
@@ -85,6 +86,7 @@ def write_skill(root: Path, *, body: str = "Use approved read-only references.",
 
 def cleanup(admin, schema, engine, catalog):
     catalog.close()
+    approvals = None  # the approval store shares the fixture engine
     engine.dispose()
     with admin.begin() as connection:
         connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
