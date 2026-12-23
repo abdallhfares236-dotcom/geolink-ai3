@@ -1,0 +1,32 @@
+name: GeoLink Worker Lease Preflight Regression
+
+on:
+  push:
+    branches:
+      - fix/worker-dispatch-preflight-lease-v1
+  pull_request:
+    branches:
+      - test/postgres-lease-expiry-fencing-parity-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-worker-lease-preflight-regression
+  cancel-in-progress: false
+
+jobs:
+  worker-lease-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run worker and SQLite queue regressions
+        run: python -m pytest -q test_worker_runtime.py test_task_queue.py
