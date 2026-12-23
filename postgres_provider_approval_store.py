@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import Engine
 
 from provider_approval import TrustedProviderApproval
+from provider_registry import FREE_MODEL_ALLOWLIST
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
@@ -109,12 +110,17 @@ class PostgreSQLProviderApprovalStore:
             raise ValueError("approval permissions must be booleans")
         if not (allow_paid_calls or allow_free_calls):
             raise ValueError("approval must explicitly allow paid or free calls")
-        if providers != ("openrouter",) or allow_paid_calls or not allow_free_calls:
-            raise ValueError(
-                "this PostgreSQL approval store currently supports only free-only OpenRouter calls"
-            )
-        if any(not model.endswith(":free") or model == "explicit-model:free" for model in models):
-            raise ValueError("approved OpenRouter models must be explicit free model identifiers")
+        if len(providers) != 1 or allow_paid_calls or not allow_free_calls:
+            raise ValueError("provider approvals must authorize one free-only provider")
+        provider = providers[0]
+        if provider == "openrouter":
+            if any(not model.endswith(":free") or model == "explicit-model:free" for model in models):
+                raise ValueError("approved OpenRouter models must be explicit free model identifiers")
+        elif provider in FREE_MODEL_ALLOWLIST:
+            if any(model not in FREE_MODEL_ALLOWLIST[provider] for model in models):
+                raise ValueError("approved Gemini models must be in the pinned free-only model allowlist")
+        else:
+            raise ValueError("provider is not supported by the free-only approval store")
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 1 <= ttl_seconds <= _MAX_TTL_SECONDS:
             raise ValueError("ttl_seconds must be between 1 second and 7 days")
         if not isinstance(reason, str) or len(reason) > 500:
