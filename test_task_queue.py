@@ -1,5 +1,10 @@
+import sqlite3
+import threading
+import time
+
 import pytest
 
+import task_queue
 from task_queue import LeaseError, SQLiteTaskQueue
 
 
@@ -216,3 +221,44 @@ def test_lease_mutations_require_a_fencing_token(tmp_path):
     assert queue.complete(
         job_id, "worker", {"ok": True}, lease_token=claimed["lease_token"]
     )["status"] == "completed"
+
+
+def test_sqlite_heartbeat_reads_time_after_acquiring_write_lock(tmp_path, monkeypatch):
+    database_path = str(tmp_path / "heartbeat-lock-order.sqlite3")
+    queue = SQLiteTaskQueue(database_path)
+    created = queue.enqueue("lease.test", {"goal": "avoid lease regression"})
+    claimed = queue.claim_next("heartbeat-worker", lease_seconds=60)
+    job_id = created["job"]["id"]
+    token = claimed["lease_token"]
+
+    lock_connection = sqlite3.connect(database_path, timeout=10.0, isolation_level=None)
+    lock_connection.execute("BEGIN IMMEDIATE")
+    original_time = time.time
+    time_was_read = threading.Event()
+
+    def observed_time():
+        time_was_read.set()
+        return original_time()
+
+    monkeypatch.setattr(task_queue.time, "time", observed_time)
+    outcome = []
+    heartbeat_thread = threading.Thread(
+        target=lambda: outcome.append(
+            queue.heartbeat(job_id, "heartbeat-worker", lease_seconds=60, lease_token=token)
+        )
+    )
+    heartbeat_thread.start()
+
+    # Old code reads time before waiting for the write lock; fixed code waits first.
+    time_was_read.wait(timeout=0.25)
+    newer_expiry = original_time() + 60
+    lock_connection.execute(
+        "UPDATE geolink_jobs SET lease_until=? WHERE id=?", (newer_expiry, job_id)
+    )
+    lock_connection.commit()
+    lock_connection.close()
+    heartbeat_thread.join(timeout=5)
+
+    assert not heartbeat_thread.is_alive()
+    assert outcome == [True]
+    assert queue.get(job_id)["lease_until"] >= newer_expiry
