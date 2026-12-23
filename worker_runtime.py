@@ -162,6 +162,7 @@ class WorkerDispatcher:
             raise TypeError("registry must be a WorkerRegistry")
         self.queue = queue
         self.registry = registry
+        self.outcome_tracking_enabled = False
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:
@@ -172,6 +173,33 @@ class WorkerDispatcher:
             message,
         )
         return f"{type(exc).__name__}: {message[:900]}"
+
+    def _outcome_metadata(self, job: dict[str, Any], registered: RegisteredWorker, *, passed: bool) -> dict[str, str] | None:
+        if not self.outcome_tracking_enabled:
+            return None
+        if not callable(getattr(self.queue, "complete_with_outcome", None)):
+            return None
+        provider = registered.definition.model_provider.strip().lower()
+        source = "mock_simulation" if provider in {"mock", "local", "offline"} else "production_task"
+        return {"agent_id": registered.definition.worker_id, "source": source}
+
+    def _fail_job(
+        self, job_id: str, runtime_worker_id: str, error: str, *,
+        retry_delay_seconds: float, retryable: bool, lease_token: str | None,
+        outcome: dict[str, str] | None,
+    ) -> dict[str, Any]:
+        fail_with_outcome = getattr(self.queue, "fail_with_outcome", None)
+        if outcome is not None and callable(fail_with_outcome):
+            return fail_with_outcome(
+                job_id, runtime_worker_id, error, outcome=outcome,
+                retry_delay_seconds=retry_delay_seconds,
+                retryable=retryable, lease_token=lease_token,
+            )
+        return self.queue.fail(
+            job_id, runtime_worker_id, error,
+            retry_delay_seconds=retry_delay_seconds,
+            retryable=retryable, lease_token=lease_token,
+        )
 
     def dispatch_once(
         self,
@@ -276,13 +304,12 @@ class WorkerDispatcher:
                 if not isinstance(retryable, bool):
                     retryable = True
                 try:
-                    failed = self.queue.fail(
-                        job["id"],
-                        runtime_worker_id,
-                        error,
+                    outcome = self._outcome_metadata(job, registered, passed=False)
+                    failed = self._fail_job(
+                        job["id"], runtime_worker_id, error,
                         retry_delay_seconds=retry_delay_seconds,
-                        retryable=retryable,
-                        lease_token=lease_token,
+                        retryable=retryable, lease_token=lease_token,
+                        outcome=outcome,
                     )
                 except LeaseError:
                     return {
@@ -290,7 +317,10 @@ class WorkerDispatcher:
                         "job_id": job["id"],
                         "error": "worker lease was lost before failure could be recorded",
                     }
-                return {"status": failed["status"], "job": failed, "error": error}
+                response = {"status": failed["status"], "job": failed, "error": error}
+                if outcome is not None and failed["status"] == "failed":
+                    response["evaluation_outbox_event_id"] = f"worker-outcome:{job['id']}"
+                return response
             if lease_lost.is_set():
                 return {
                     "status": "lease_lost",
@@ -298,6 +328,17 @@ class WorkerDispatcher:
                     "error": "worker lease was lost while the handler was running",
                 }
             try:
+                outcome = self._outcome_metadata(job, registered, passed=True)
+                complete_with_outcome = getattr(self.queue, "complete_with_outcome", None)
+                if outcome is not None and callable(complete_with_outcome):
+                    completed = complete_with_outcome(
+                        job["id"], runtime_worker_id, result,
+                        lease_token=lease_token, outcome=outcome,
+                    )
+                    return {
+                        "status": "completed", "job": completed,
+                        "evaluation_outbox_event_id": f"worker-outcome:{job['id']}",
+                    }
                 completed = self.queue.complete(
                     job["id"], runtime_worker_id, result, lease_token=lease_token
                 )
@@ -313,13 +354,12 @@ class WorkerDispatcher:
             except Exception as exc:
                 error = self._safe_error(exc)
                 try:
-                    failed = self.queue.fail(
-                        job["id"],
-                        runtime_worker_id,
-                        error,
+                    outcome = self._outcome_metadata(job, registered, passed=False)
+                    failed = self._fail_job(
+                        job["id"], runtime_worker_id, error,
                         retry_delay_seconds=retry_delay_seconds,
-                        retryable=True,
-                        lease_token=lease_token,
+                        retryable=True, lease_token=lease_token,
+                        outcome=outcome,
                     )
                 except LeaseError:
                     return {
@@ -327,7 +367,10 @@ class WorkerDispatcher:
                         "job_id": job["id"],
                         "error": "worker lease was lost before failure could be recorded",
                     }
-                return {"status": failed["status"], "job": failed, "error": error}
+                response = {"status": failed["status"], "job": failed, "error": error}
+                if outcome is not None and failed["status"] == "failed":
+                    response["evaluation_outbox_event_id"] = f"worker-outcome:{job['id']}"
+                return response
         finally:
             stop_heartbeat.set()
             heartbeat_thread.join(timeout=max(1.0, heartbeat_interval * 2.0))
