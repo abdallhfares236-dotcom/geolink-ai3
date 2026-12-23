@@ -119,7 +119,7 @@ def _safe_objective_preview(value: Any, *, max_length: int = 180) -> str:
         return ""
     safe = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", value)
     safe = re.sub(
-        r"(?i)\b(api[_-]?key|token|password|secret|authorization)\b\s*[:=]\s*[^\s,;]+",
+        r"(?i)\b([A-Za-z0-9_-]*(?:api[_-]?key|token|password|secret|authorization))\b\s*[:=]\s*[^\s,;]+",
         r"\1=[REDACTED]",
         safe,
     )
