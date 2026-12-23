@@ -563,40 +563,6 @@ def build_default_service(
         # Expired/revoked approvals must not leave jobs on the claimable provider route.
         for expired_task_id in approval_store.list_unusable_task_ids(limit=1000):
             queue.revoke_task_for_provider_approval(expired_task_id, provider="openrouter")
-    registry = WorkerRegistry()
-    provider_registry = ProviderRegistry()
-    handler = create_model_task_handler(
-        gateway,
-        default_provider=provider,
-        allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
-        trusted_approval=trusted_approval,
-        trusted_approval_resolver=trusted_approval_resolver,
-        provider_registry=provider_registry,
-        provider_gateways=provider_gateways,
-        usage_ledger=usage_ledger,
-        system_prompt_resolver=portable_skill_context_resolver,
-    )
-    if budget_ledger is not None:
-        handler = create_budgeted_model_task_handler(
-            handler,
-            ledger=budget_ledger,
-            provider_registry=provider_registry,
-            trusted_approval=trusted_approval,
-            trusted_approval_resolver=trusted_approval_resolver,
-            quote_resolver=quote_resolver,
-            settlement_resolver=settlement_resolver,
-        )
-    main_definition = WorkerDefinition(
-        worker_id=worker_id,
-        name="GeoLink model task worker",
-        role="general",
-        task_types=(generic_task_type,),
-        capabilities=("provider-neutral-model-task", "durable-queue"),
-        model_provider=provider,
-    )
-    registry.register(main_definition, handler)
-    registered_definitions = [main_definition]
-
     # Skill definitions are trusted application metadata; model and web outputs cannot
     # register handlers or alter provider permissions. Portable skill context is an
     # explicit PostgreSQL-only opt-in and never grants tools or executes skill code.
@@ -632,6 +598,41 @@ def build_default_service(
         portable_approval_store = skill_registry.approval_service.store
     else:
         skill_registry = SkillRegistry()
+
+    registry = WorkerRegistry()
+    provider_registry = ProviderRegistry()
+    handler = create_model_task_handler(
+        gateway,
+        default_provider=provider,
+        allow_paid_calls=trusted_approval is not None or trusted_approval_resolver is not None,
+        trusted_approval=trusted_approval,
+        trusted_approval_resolver=trusted_approval_resolver,
+        provider_registry=provider_registry,
+        provider_gateways=provider_gateways,
+        usage_ledger=usage_ledger,
+        system_prompt_resolver=portable_skill_context_resolver,
+    )
+    if budget_ledger is not None:
+        handler = create_budgeted_model_task_handler(
+            handler,
+            ledger=budget_ledger,
+            provider_registry=provider_registry,
+            trusted_approval=trusted_approval,
+            trusted_approval_resolver=trusted_approval_resolver,
+            quote_resolver=quote_resolver,
+            settlement_resolver=settlement_resolver,
+        )
+    main_definition = WorkerDefinition(
+        worker_id=worker_id,
+        name="GeoLink model task worker",
+        role="general",
+        task_types=(generic_task_type,),
+        capabilities=("provider-neutral-model-task", "durable-queue"),
+        model_provider=provider,
+    )
+    registry.register(main_definition, handler)
+    registered_definitions = [main_definition]
+
     skill_roles = {
         "planner": "planner", "researcher": "researcher", "coder": "coder",
         "tester": "tester", "reviewer": "reviewer", "architect": "architect",
