@@ -39,3 +39,15 @@ def test_scheduled_free_model_worker_requires_and_reports_durable_presence():
     assert 'GEOLINK_WORKER_PRESENCE_ENABLED: "true"' in workflow
     assert 'GEOLINK_WORKER_HEARTBEAT_INTERVAL_SECONDS: "30"' in workflow
     assert 'GEOLINK_WORKER_PRESENCE_LEASE_SECONDS: "90"' in workflow
+
+
+def test_portable_skill_context_requires_explicit_opt_in_and_durable_schema():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert "vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true'" in workflow
+    assert "GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED:" in workflow
+    assert "GEOLINK_APPROVAL_BACKEND:" in workflow
+    assert "geolink_tool_approvals" in workflow
+    assert "geolink_portable_skills" in workflow
+    assert "column_name='skill_content'" in workflow
+    assert "Apply the reviewed PostgreSQL approval and portable-skill migrations first." in workflow
+    assert "steps.queue.outputs.has_work == 'true'" in workflow
