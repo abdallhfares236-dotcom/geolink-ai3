@@ -111,6 +111,16 @@ class WorkerService:
         if evaluation_ledger is not None and not callable(getattr(evaluation_ledger, "record", None)):
             raise TypeError("evaluation_ledger must expose record")
         self.evaluation_ledger = evaluation_ledger
+        queue = getattr(self.dispatcher, "queue", None)
+        self._evaluation_outbox_enabled = (
+            evaluation_ledger is not None
+            and queue is not None
+            and callable(getattr(queue, "claim_evaluation_outbox", None))
+            and callable(getattr(queue, "mark_evaluation_outbox_delivered", None))
+            and callable(getattr(queue, "mark_evaluation_outbox_failed", None))
+        )
+        if hasattr(self.dispatcher, "outcome_tracking_enabled"):
+            self.dispatcher.outcome_tracking_enabled = self._evaluation_outbox_enabled
         self._presence_store = presence_store
         self._presence_identity = dict(presence_identity or {})
         self._presence_interval_seconds = float(presence_interval_seconds)
@@ -236,8 +246,83 @@ class WorkerService:
             max_attempts=max_attempts,
         )
 
+    def _flush_evaluation_outbox(self) -> dict[str, Any]:
+        """Replay durable outcomes idempotently; leave failures pending for later recovery."""
+        queue = self.dispatcher.queue
+        summary: dict[str, Any] = {
+            "delivered": 0,
+            "failed": 0,
+            "delivered_event_ids": [],
+            "failed_event_ids": [],
+            "last_error_type": None,
+        }
+        try:
+            events = queue.claim_evaluation_outbox(self.worker_id, limit=25, lease_seconds=60)
+        except Exception as exc:
+            summary["failed"] = 1
+            summary["last_error_type"] = type(exc).__name__
+            return summary
+        for event in events:
+            event_id = event.get("event_id")
+            claim_token = event.get("claim_token")
+            try:
+                if not isinstance(event_id, str) or not isinstance(claim_token, str):
+                    raise ValueError("outbox event identity is invalid")
+                self.evaluation_ledger.record(
+                    agent_id=event["agent_id"],
+                    source=event["source"],
+                    passed=bool(event["passed"]),
+                    verified=False,
+                    evidence_ref=event["evidence_ref"],
+                    record_id=event_id,
+                )
+                if not queue.mark_evaluation_outbox_delivered(event_id, claim_token):
+                    raise RuntimeError("outbox delivery claim was lost")
+            except Exception as exc:
+                summary["failed"] += 1
+                summary["last_error_type"] = type(exc).__name__
+                if isinstance(event_id, str) and isinstance(claim_token, str):
+                    try:
+                        queue.mark_evaluation_outbox_failed(
+                            event_id, claim_token, type(exc).__name__
+                        )
+                    except Exception:
+                        # The claim expires and another worker can safely replay the event.
+                        pass
+                if isinstance(event_id, str):
+                    summary["failed_event_ids"].append(event_id)
+            else:
+                summary["delivered"] += 1
+                summary["delivered_event_ids"].append(event_id)
+        return summary
+
     def run_once(self) -> dict[str, Any]:
-        """Process at most one job and append non-promotional execution telemetry."""
+        """Process one job and recover durable, non-promotional outcome telemetry."""
+        if self._evaluation_outbox_enabled:
+            result = self.dispatcher.dispatch_once(self.worker_id)
+            delivery = self._flush_evaluation_outbox()
+            delivered_ids = delivery["delivered_event_ids"]
+            failed_ids = delivery["failed_event_ids"]
+            event_id = result.get("evaluation_outbox_event_id") if isinstance(result, dict) else None
+            observation = None
+            if isinstance(event_id, str) and event_id in delivered_ids:
+                observation = "recorded_unverified"
+            elif isinstance(event_id, str) and event_id in failed_ids:
+                observation = "record_failed"
+            elif isinstance(event_id, str):
+                observation = "pending_outbox"
+            elif delivered_ids:
+                observation = "recorded_unverified"
+            elif failed_ids or delivery["last_error_type"]:
+                observation = "record_failed"
+            if not isinstance(result, dict):
+                result = {"status": "unknown"}
+            enriched = {**result, "evaluation_outbox_delivery": delivery}
+            if observation:
+                enriched["evaluation_observation"] = observation
+            if observation == "record_failed":
+                enriched["evaluation_error_type"] = delivery["last_error_type"] or "UnknownEvaluationError"
+            return enriched
         result = self.dispatcher.dispatch_once(self.worker_id)
         if self.evaluation_ledger is None or not isinstance(result, dict):
             return result
@@ -303,6 +388,7 @@ class WorkerService:
             "evaluation_observations_recorded": 0,
             "evaluation_observations_failed": 0,
             "evaluation_observations_skipped": 0,
+            "evaluation_observations_pending": 0,
             "last_evaluation_error_type": None,
             "started_at": started,
         }
@@ -334,6 +420,8 @@ class WorkerService:
                 stats["last_evaluation_error_type"] = (
                     error_type if isinstance(error_type, str) else "UnknownEvaluationError"
                 )
+            elif evaluation_observation == "pending_outbox":
+                stats["evaluation_observations_pending"] += 1
             elif isinstance(evaluation_observation, str) and evaluation_observation.startswith("skipped_"):
                 stats["evaluation_observations_skipped"] += 1
 

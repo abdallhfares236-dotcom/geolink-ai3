@@ -976,3 +976,74 @@ def test_worker_service_surfaces_evaluation_storage_failure_without_secret_detai
     assert "must-not-leak" not in str(stats)
     assert queue.list_jobs()[0]["status"] == "completed"
     service.close()
+
+
+
+def test_worker_service_recovers_failed_evaluation_delivery_from_postgres_outbox(monkeypatch):
+    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not database_url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    import uuid
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+    from postgres_task_queue import PostgreSQLTaskQueue
+
+    schema = "geolink_outbox_" + uuid.uuid4().hex[:12]
+    admin = create_engine(database_url, future=True)
+    with admin.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    parsed = make_url(database_url)
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    queue = PostgreSQLTaskQueue(parsed.set(query=query).render_as_string(hide_password=False))
+
+    class BrokenLedger:
+        def record(self, **kwargs):
+            raise RuntimeError("evaluation database password=must-not-leak")
+
+    class RecordingLedger:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+            return kwargs
+
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition("outbox-worker", "Outbox worker", "general", ("outbox.task",), model_provider="mock"),
+        lambda payload, context: {"ok": True},
+    )
+    service = WorkerService(
+        WorkerDispatcher(queue, registry),
+        "outbox-runtime",
+        idle_poll_seconds=0.01,
+        initial_error_backoff_seconds=0.01,
+        max_error_backoff_seconds=0.05,
+        evaluation_ledger=BrokenLedger(),
+    )
+    try:
+        job = queue.enqueue("outbox.task", {"value": "persist"})["job"]
+        first = service.run_once()
+        assert first["status"] == "completed"
+        assert first["evaluation_observation"] == "record_failed"
+        assert queue.get(job["id"])["status"] == "completed"
+        pending = queue.list_evaluation_outbox()
+        assert len(pending) == 1
+        assert pending[0]["delivered_at"] is None
+        assert pending[0]["last_error_type"] == "RuntimeError"
+
+        ledger = RecordingLedger()
+        service.evaluation_ledger = ledger
+        recovered = service.run_once()
+        assert recovered["status"] == "idle"
+        assert recovered["evaluation_observation"] == "recorded_unverified"
+        assert len(ledger.records) == 1
+        assert ledger.records[0]["record_id"] == f"worker-outcome:{job['id']}"
+        assert ledger.records[0]["verified"] is False
+        assert queue.list_evaluation_outbox()[0]["delivered_at"] is not None
+    finally:
+        service.close()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()

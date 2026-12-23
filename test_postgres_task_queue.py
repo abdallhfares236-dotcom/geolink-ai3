@@ -174,3 +174,69 @@ def test_provider_approval_preserves_specialist_route_and_revoke_restores_it(pg_
     restored = pg_queue.get_by_task_id(task_id)
     assert restored["task_type"] == "ai.task.research"
     assert restored["payload"]["task_request"]["task_type"] == "ai.task.research"
+
+
+
+def test_postgres_complete_with_outcome_atomically_writes_outbox_and_claims_it(pg_queue):
+    job = pg_queue.enqueue("work.task", {"value": "complete"})["job"]
+    claim = pg_queue.claim_next("worker-a", lease_seconds=30)
+    completed = pg_queue.complete_with_outcome(
+        job["id"], "worker-a", {"ok": True},
+        lease_token=claim["lease_token"],
+        outcome={"agent_id": "coding_worker", "source": "mock_simulation"},
+    )
+
+    assert completed["status"] == "completed"
+    events = pg_queue.list_evaluation_outbox()
+    assert len(events) == 1
+    assert events[0]["event_id"] == f"worker-outcome:{job['id']}"
+    assert events[0]["agent_id"] == "coding_worker"
+    assert events[0]["passed"] is True
+    assert events[0]["verified"] is False
+    assert events[0]["evidence_ref"] == f"queue://jobs/{job['id']}"
+    assert events[0]["delivered_at"] is None
+
+    claimed = pg_queue.claim_evaluation_outbox("outbox-worker")
+    assert len(claimed) == 1
+    assert claimed[0]["claim_token"]
+    assert pg_queue.mark_evaluation_outbox_delivered(
+        claimed[0]["event_id"], claimed[0]["claim_token"]
+    ) is True
+    assert pg_queue.list_evaluation_outbox()[0]["delivered_at"] is not None
+
+
+def test_postgres_final_failure_emits_outbox_but_retry_attempt_does_not(pg_queue):
+    job = pg_queue.enqueue("work.task", {"value": "fail"}, max_attempts=2)["job"]
+    first_claim = pg_queue.claim_next("worker-a", lease_seconds=30)
+    retry = pg_queue.fail_with_outcome(
+        job["id"], "worker-a", "transient failure",
+        outcome={"agent_id": "coding_worker", "source": "production_task"},
+        retryable=True, lease_token=first_claim["lease_token"],
+    )
+    assert retry["status"] == "queued"
+    assert pg_queue.list_evaluation_outbox() == []
+
+    second_claim = pg_queue.claim_next("worker-a", lease_seconds=30)
+    failed = pg_queue.fail_with_outcome(
+        job["id"], "worker-a", "terminal failure",
+        outcome={"agent_id": "coding_worker", "source": "production_task"},
+        retryable=True, lease_token=second_claim["lease_token"],
+    )
+    assert failed["status"] == "failed"
+    events = pg_queue.list_evaluation_outbox()
+    assert len(events) == 1
+    assert events[0]["passed"] is False
+    assert events[0]["verified"] is False
+
+
+def test_postgres_outbox_insert_failure_rolls_back_task_completion(pg_queue):
+    job = pg_queue.enqueue("work.task", {"value": "atomic"})["job"]
+    claim = pg_queue.claim_next("worker-a", lease_seconds=30)
+    with pytest.raises(ValueError, match="unsupported worker outcome source"):
+        pg_queue.complete_with_outcome(
+            job["id"], "worker-a", {"ok": True},
+            lease_token=claim["lease_token"],
+            outcome={"agent_id": "coding_worker", "source": "untrusted"},
+        )
+    assert pg_queue.get(job["id"])["status"] == "running"
+    assert pg_queue.list_evaluation_outbox() == []
