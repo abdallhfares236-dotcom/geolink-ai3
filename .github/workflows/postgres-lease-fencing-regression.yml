@@ -46,3 +46,18 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Run PostgreSQL queue integration regressions
         run: python -m pytest -q test_postgres_task_queue.py
+
+  sqlite-terminal-lease-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run SQLite queue regressions
+        run: python -m pytest -q test_task_queue.py
