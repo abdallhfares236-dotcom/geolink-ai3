@@ -111,7 +111,7 @@ def parse_agent_skill_content(
 
     name = _validate_name(metadata.get("name"))
     if name != expected_name:
-        raise ValueError("skill name must match its expected identity")
+        raise ValueError("skill name must match its parent directory name or expected identity")
     description = metadata.get("description")
     if not isinstance(description, str) or not 1 <= len(description.strip()) <= 1024:
         raise ValueError("description must contain 1-1024 non-empty characters")
