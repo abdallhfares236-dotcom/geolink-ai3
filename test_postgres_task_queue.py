@@ -328,6 +328,6 @@ def test_postgres_terminal_mutation_rejects_lease_expired_during_row_lock_wait(
         assert isinstance(errors[0], LeaseError)
         persisted = pg_queue.get(job["id"])
         assert persisted["status"] == "running"
-        assert persisted["lease_token"] == claim["lease_token"] if "lease_token" in persisted else True
+        assert persisted["lease_until"] is not None
     finally:
         event.remove(pg_queue.engine, "before_cursor_execute", observe_statement)
