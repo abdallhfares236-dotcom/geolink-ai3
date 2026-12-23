@@ -40,3 +40,6 @@ def test_provider_approval_admin_exposes_read_only_pending_task_inbox():
     assert "def list_pending_approvals(" in cli
     assert "queue.list_jobs(limit=500)" in cli
     assert "Listing is read-only." in workflow
+
+    assert "reason (required for grant)" in workflow
+    assert "grant requires task_id, model_name, and reason." in workflow
