@@ -268,13 +268,11 @@ def test_postgres_approved_skill_context_loads_on_a_remote_worker_without_local_
     try:
         write_skill(registry.skills_dir, body="Prefer primary sources and cite evidence.")
         lifecycle.stage("safe-research")
-        request = lifecycle.request_activation("safe-research")
-        lifecycle.decide_activation(request["request_id"], decision="approve")
-        assert lifecycle.activate("safe-research")["status"] == "approved_for_context"
-
         assert "skill_content" not in catalog.get("safe-research")
         assert catalog.get("safe-research", include_skill_content=True)["skill_content"].startswith("---")
 
+        # A second host with no local SKILL.md can request, receive human approval,
+        # activate, and load the digest-bound skill using PostgreSQL alone.
         remote_registry = SkillRegistry(
             skills_dir=str(tmp_path / "remote-worker-skills"),
             registry_file=str(tmp_path / "remote-state" / "skills.json"),
@@ -285,6 +283,10 @@ def test_postgres_approved_skill_context_loads_on_a_remote_worker_without_local_
             approval_service=registry.approval_service,
         )
         remote_lifecycle = PostgreSQLPortableSkillLifecycle(remote_registry, catalog)
+        request = remote_lifecycle.request_activation("safe-research")
+        assert request["status"] == "pending"
+        remote_lifecycle.decide_activation(request["request_id"], decision="approve")
+        assert remote_lifecycle.activate("safe-research")["status"] == "approved_for_context"
         resolver = ApprovedPortableSkillContext(remote_lifecycle)
         worker = type("Worker", (), {"definition": type("Definition", (), {"role": "researcher"})()})()
         context = resolver(None, worker)
