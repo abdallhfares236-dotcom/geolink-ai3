@@ -1,6 +1,8 @@
 """Integration tests run only against a dedicated disposable PostgreSQL database."""
 import os
+import subprocess
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -897,6 +899,110 @@ def test_postgres_worker_service_recovers_after_repeated_database_outage_errors(
     assert persisted["attempts"] == 1
     assert persisted["result"] == {
         "recovered_goal": "preserve queued work across repeated database outages"
+    }
+    assert persisted["lease_owner"] is None
+    assert persisted["lease_until"] is None
+    service.close()
+
+
+
+def test_postgres_worker_recovers_after_actual_server_process_restart(
+    pg_queue, monkeypatch
+):
+    container_id = os.getenv("GEOLINK_TEST_POSTGRES_RESTART_CONTAINER", "").strip()
+    if not container_id:
+        pytest.skip("dedicated PostgreSQL container restart was not enabled")
+    if len(container_id) > 128 or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in container_id):
+        raise ValueError("PostgreSQL restart container identifier is invalid")
+
+    created = pg_queue.enqueue(
+        "integration.research",
+        {"goal": "resume durable work after PostgreSQL server restart"},
+    )
+    original_claim_next = pg_queue.claim_next
+    outage_seen = threading.Event()
+    observed_errors = {"count": 0}
+
+    def observe_real_database_outage(*args, **kwargs):
+        try:
+            return original_claim_next(*args, **kwargs)
+        except OperationalError:
+            observed_errors["count"] += 1
+            outage_seen.set()
+            raise
+
+    monkeypatch.setattr(pg_queue, "claim_next", observe_real_database_outage)
+    handler_calls = []
+    registry = WorkerRegistry()
+
+    def handler(payload, context):
+        handler_calls.append(payload["goal"])
+        return {"recovered_after_restart": payload["goal"]}
+
+    registry.register(
+        WorkerDefinition(
+            "postgres-server-restart-worker",
+            "PostgreSQL server restart recovery worker",
+            "researcher",
+            ("integration.research",),
+            ("server-restart-recovery",),
+            "mock",
+        ),
+        handler,
+    )
+    service = WorkerService(
+        WorkerDispatcher(pg_queue, registry),
+        "postgres-server-restart-runtime",
+        idle_poll_seconds=0.02,
+        initial_error_backoff_seconds=0.05,
+        max_error_backoff_seconds=0.5,
+    )
+    outcome = {}
+    worker_thread = threading.Thread(
+        target=lambda: outcome.update(
+            service.run_forever(max_tasks=1, max_runtime_seconds=25)
+        ),
+        name="geolink-postgres-restart-recovery-test",
+        daemon=True,
+    )
+    container_stopped = False
+
+    try:
+        subprocess.run(
+            ["docker", "stop", "--time", "1", container_id],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        container_stopped = True
+        worker_thread.start()
+        assert outage_seen.wait(timeout=15), (
+            "WorkerService did not observe a real PostgreSQL server outage"
+        )
+    finally:
+        if container_stopped:
+            subprocess.run(
+                ["docker", "start", container_id],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+
+    worker_thread.join(timeout=30)
+    if worker_thread.is_alive():
+        service.request_stop()
+        worker_thread.join(timeout=5)
+    assert not worker_thread.is_alive(), "WorkerService did not finish after PostgreSQL restart"
+    assert outcome["status"] == "stopped"
+    assert outcome["stop_reason"] == "max_tasks"
+    assert outcome["dispatch_errors"] >= 1
+    assert outcome["last_error_type"] == "OperationalError"
+    assert outcome["jobs_completed"] == 1
+    assert observed_errors["count"] >= 1
+    assert handler_calls == [
+        "resume durable work after PostgreSQL server restart"
+    ]
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "completed"
+    assert persisted["attempts"] == 1
+    assert persisted["result"] == {
+        "recovered_after_restart": "resume durable work after PostgreSQL server restart"
     }
     assert persisted["lease_owner"] is None
     assert persisted["lease_until"] is None
