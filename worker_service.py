@@ -20,6 +20,7 @@ from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
 from model_gateway import ModelGateway
 from model_task_adapter import create_model_task_handler
+from portable_skill_context import ApprovedPortableSkillContext
 
 # Capture supported provider IDs before tests or runtime adapters replace the gateway factory.
 SUPPORTED_MODEL_PROVIDERS = frozenset(ModelGateway.PROVIDER_DEFAULTS)
@@ -434,6 +435,19 @@ def build_default_service(
         raise ValueError("resolved worker identity must contain 1-120 characters")
     provider = os.getenv("GEOLINK_WORKER_PROVIDER", "mock").strip().lower()
     queue_backend = os.getenv("GEOLINK_QUEUE_BACKEND", "sqlite").strip().lower()
+    portable_context_enabled = os.getenv(
+        "GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED", ""
+    ).strip().lower() in {"1", "true", "yes"}
+    portable_database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    if portable_context_enabled and (
+        queue_backend != "postgresql"
+        or os.getenv("GEOLINK_APPROVAL_BACKEND", "sqlite").strip().lower() != "postgresql"
+        or not portable_database_url
+    ):
+        raise ValueError(
+            "portable skill context requires PostgreSQL queue, "
+            "GEOLINK_APPROVAL_BACKEND=postgresql, and GEOLINK_DATABASE_URL"
+        )
     presence_enabled = os.getenv("GEOLINK_WORKER_PRESENCE_ENABLED", "").strip().lower() in {
         "1", "true", "yes",
     }
@@ -562,6 +576,32 @@ def build_default_service(
         # Expired/revoked approvals must not leave jobs on the claimable provider route.
         for expired_task_id in approval_store.list_unusable_task_ids(limit=1000):
             queue.revoke_task_for_provider_approval(expired_task_id, provider="openrouter")
+    # Skill definitions are trusted application metadata; model and web outputs cannot
+    # register handlers or alter provider permissions. Portable skill context is an
+    # explicit PostgreSQL-only opt-in and never grants tools or executes skill code.
+    portable_skill_context_resolver = None
+    portable_skill_catalog = None
+    portable_approval_store = None
+    if portable_context_enabled:
+        if not hasattr(queue, "engine"):
+            raise ValueError("portable skill context requires a PostgreSQL queue engine")
+        from postgres_portable_skill_catalog import (
+            PostgreSQLPortableSkillCatalog,
+            PostgreSQLPortableSkillLifecycle,
+        )
+        skill_registry = SkillRegistry()
+        portable_skill_catalog = PostgreSQLPortableSkillCatalog(portable_database_url, engine=queue.engine)
+        portable_skill_catalog.list(status="approved_for_context", limit=1)
+        portable_skill_lifecycle = PostgreSQLPortableSkillLifecycle(
+            skill_registry, portable_skill_catalog,
+        )
+        portable_skill_context_resolver = ApprovedPortableSkillContext(
+            portable_skill_lifecycle,
+        )
+        portable_approval_store = skill_registry.approval_service.store
+    else:
+        skill_registry = SkillRegistry()
+
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
@@ -573,6 +613,7 @@ def build_default_service(
         provider_registry=provider_registry,
         provider_gateways=provider_gateways,
         usage_ledger=usage_ledger,
+        system_prompt_resolver=portable_skill_context_resolver,
     )
     if budget_ledger is not None:
         handler = create_budgeted_model_task_handler(
@@ -595,9 +636,6 @@ def build_default_service(
     registry.register(main_definition, handler)
     registered_definitions = [main_definition]
 
-    # Skill definitions are trusted application metadata; model and web outputs cannot
-    # register handlers or alter provider permissions.
-    skill_registry = SkillRegistry()
     skill_roles = {
         "planner": "planner", "researcher": "researcher", "coder": "coder",
         "tester": "tester", "reviewer": "reviewer", "architect": "architect",
@@ -629,6 +667,7 @@ def build_default_service(
             provider_registry=provider_registry,
             provider_gateways=provider_gateways,
             usage_ledger=usage_ledger,
+            system_prompt_resolver=portable_skill_context_resolver,
         )
         if budget_ledger is not None:
             specialist_handler = create_budgeted_model_task_handler(
@@ -679,7 +718,9 @@ def build_default_service(
         }
 
     closable_resources = tuple(
-        resource for resource in (budget_ledger, approval_store, presence_store) if resource is not None
+        resource for resource in (
+            budget_ledger, approval_store, presence_store, portable_approval_store,
+        ) if resource is not None
     )
     return WorkerService(
         WorkerDispatcher(queue, registry), worker_id,
