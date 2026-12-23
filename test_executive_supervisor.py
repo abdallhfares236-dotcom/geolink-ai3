@@ -352,3 +352,99 @@ def test_executive_supervision_persists_cycles_and_deduplicates_proposals_in_pos
     assert proposals[0]["proposal"]["requires_human_approval"] is True
     assert proposals[0]["proposal"]["activation_performed"] is False
     assert later_cycle["workforce_proposals"][0]["existing"] is True
+
+
+def test_executive_cycle_dispatches_to_postgres_worker_and_completes_goal(monkeypatch):
+    """Prove the persisted executive plan reaches a trusted worker and durable completion."""
+    from cloud_planner_service import build_goal_steps, build_runtime
+    from planning_service import PlanningService
+    from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
+
+    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
+    if not database_url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    parsed = make_url(database_url)
+    if parsed.drivername in {"postgresql", "postgres"}:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    schema = "geolink_exec_dispatch_" + uuid.uuid4().hex[:12]
+    admin_engine = create_engine(parsed, future=True)
+    with admin_engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
+
+    store_engine = create_engine(scoped_url, pool_pre_ping=True, future=True)
+    queue = planner = None
+    try:
+        store = ExecutiveManagementStore(store_engine, initialize_schema=True)
+        cycle_id = "postgres-executive-dispatch-cycle"
+        supervised = supervise_snapshot(
+            complete_snapshot(failed_queue_tasks=1, generated_at=1735000100),
+            cycle_id=cycle_id,
+            store=store,
+        )
+        assert supervised["work_item_count"] == 1
+        persisted = store.get_cycle(cycle_id)
+        assert persisted is not None
+        cycle_payload = persisted["cycle"]
+        assert cycle_payload["work_items"]
+
+        dispatch = dispatch_cycle_work_items(
+            cycle_id, cycle_payload, database_url=scoped_url,
+        )
+        assert dispatch["submitted"] is True
+        assert dispatch["execution_mode"] == "durable_queue_only"
+        assert dispatch["provider_calls_performed"] is False
+        assert dispatch["worker_processes_started"] is False
+
+        queue, planner = build_runtime(scoped_url)
+        goal = planner.get_goal(dispatch["goal_id"])
+        assert goal["status"] == "queued"
+        step = goal["steps"][0]
+        worker_id = step["worker_id"]
+        task_type = step["task_type"]
+        handler_results = []
+        registry = WorkerRegistry()
+
+        def trusted_handler(payload, context):
+            context.ensure_lease()
+            result = {
+                "status": "verified",
+                "goal_id": dispatch["goal_id"],
+                "task_id": payload["task_request"]["task_id"],
+                "worker_id": context.definition.worker_id,
+            }
+            handler_results.append(result)
+            return result
+
+        registry.register(
+            WorkerDefinition(
+                worker_id, "Approved integration-test specialist", "general",
+                (task_type,), capabilities=("postgres-e2e",), model_provider="mock",
+            ),
+            trusted_handler,
+        )
+        execution = WorkerDispatcher(queue, registry).dispatch_once(
+            worker_id, lease_seconds=30,
+        )
+        assert execution["status"] == "completed"
+        assert len(handler_results) == 1
+        assert handler_results[0]["status"] == "verified"
+
+        planning = PlanningService(planner, build_goal_steps, interval_seconds=1)
+        advanced = planning.run_forever(max_cycles=1)
+        assert advanced["errors"] == 0
+        completed = planner.get_goal(dispatch["goal_id"])
+        assert completed["status"] == "completed"
+        assert completed["steps"][0]["status"] == "completed"
+    finally:
+        if planner is not None:
+            planner.close()
+        if queue is not None:
+            queue.close()
+        store_engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin_engine.dispose()
