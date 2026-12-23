@@ -48,6 +48,21 @@ def test_postgresql_backend_selects_shared_store_without_creating_schema(monkeyp
         def __init__(self, url):
             captured["url"] = url
 
+        def create_request(self, **kwargs):
+            return {}
+
+        def decide(self, *args, **kwargs):
+            return {}
+
+        def consume(self, *args, **kwargs):
+            return {}
+
+        def get_request(self, *args, **kwargs):
+            return None
+
+        def list_requests(self, *args, **kwargs):
+            return []
+
     monkeypatch.setattr(approval_store_factory, "PostgreSQLApprovalStore", FakePostgresStore)
     service = approval_store_factory.create_approval_service_from_environment(
         environ={
