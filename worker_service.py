@@ -640,6 +640,7 @@ def build_default_service(
         "planner": "planner", "researcher": "researcher", "coder": "coder",
         "tester": "tester", "reviewer": "reviewer", "architect": "architect",
         "integrator": "integrator", "diagnostician": "diagnostician",
+        "ui_builder": "ui_builder",
     }
     for skill_metadata in skill_registry.list_skills():
         skill = skill_registry.get(skill_metadata["skill_id"])
