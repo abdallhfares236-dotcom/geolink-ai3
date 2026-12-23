@@ -19,6 +19,8 @@ from executive_management import CapabilityGap, ExecutiveManagementKernel
 from executive_management_store import ExecutiveManagementStore
 from sqlalchemy import create_engine
 from scripts.diagnose_institution import collect_snapshot
+from skill_gap_intelligence import detect_skill_gaps
+from sqlalchemy.exc import SQLAlchemyError
 
 
 DOMAIN_BY_FINDING = {
@@ -86,17 +88,93 @@ def gaps_from_diagnostics(
     return gaps
 
 
+def load_skill_gap_evaluation_reports(engine: Any) -> dict[str, Any]:
+    """Read bounded operational outcomes without initializing or mutating the ledger."""
+    query = """
+        SELECT
+            agent_id,
+            COUNT(*) AS observed_execution_samples,
+            COUNT(*) FILTER (WHERE passed IS TRUE) AS observed_execution_successes,
+            COUNT(*) FILTER (WHERE passed IS FALSE) AS observed_execution_failures
+        FROM geolink_agent_evaluation_evidence
+        WHERE source IN ('production_task', 'mock_simulation')
+        GROUP BY agent_id
+        ORDER BY agent_id
+        LIMIT 200
+    """
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(text(query)).mappings().all()
+    except SQLAlchemyError as exc:
+        return {
+            "status": "unavailable",
+            "reports": [],
+            "error_type": type(exc).__name__,
+        }
+    reports = []
+    for row in rows:
+        samples = int(row["observed_execution_samples"])
+        successes = int(row["observed_execution_successes"])
+        failures = int(row["observed_execution_failures"])
+        reports.append({
+            "agent_id": str(row["agent_id"]),
+            "observed_execution_samples": samples,
+            "observed_execution_successes": successes,
+            "observed_execution_failures": failures,
+            "observed_execution_success_rate": successes / samples if samples else None,
+            "observed_execution_unverified_samples": samples,
+            "verified_samples": 0,
+        })
+    return {"status": "available", "reports": reports, "error_type": None}
+
+
+def skill_gap_capability_gaps(reports: list[dict[str, Any]]) -> tuple[list[CapabilityGap], dict[str, Any]]:
+    """Convert low-confidence operational signals into bounded executive benchmark work."""
+    analysis = detect_skill_gaps(reports)
+    gaps = []
+    for recommendation in analysis["recommendations"]:
+        worker_id = recommendation["worker_id"]
+        skill_id = recommendation["skill_id"]
+        rate = recommendation["observed_success_rate"]
+        samples = recommendation["observed_samples"]
+        slug = re.sub(r"[^a-z0-9_-]+", "-", worker_id.casefold()).strip("-")[:48]
+        evidence = (
+            "signal:unverified_operational_telemetry",
+            f"worker:{worker_id}",
+            f"skill:{skill_id}",
+            f"observed_samples:{samples}",
+            f"observed_success_rate:{rate:.6f}",
+            "verified_promotion_samples:0",
+        )
+        gaps.append(CapabilityGap(
+            gap_id=f"skill-gap-{slug}",
+            domain="evaluation",
+            symptom=(
+                f"Worker {worker_id} has a sustained observed success rate of "
+                f"{rate:.3f} across {samples} execution samples for skill {skill_id}. "
+                "Design and run a controlled, independently scored benchmark before "
+                "any skill change or worker training."
+            ),
+            evidence=evidence,
+            impact=recommendation["severity"],
+        ))
+    return gaps, analysis
+
+
 def supervise_snapshot(
     snapshot: dict[str, Any],
     *,
     cycle_id: str,
     store: ExecutiveManagementStore,
+    evaluation_reports: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Persist one idempotent executive cycle and its reviewable workforce proposals."""
     if not isinstance(cycle_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", cycle_id):
         raise ValueError("cycle_id must be a stable 1-160 character identifier")
     findings = diagnose_runtime(snapshot)
     gaps = gaps_from_diagnostics(snapshot, findings)
+    skill_gaps, skill_gap_analysis = skill_gap_capability_gaps(evaluation_reports or [])
+    gaps.extend(skill_gaps)
     kernel = ExecutiveManagementKernel()
     directive = (
         "Recurring executive supervision: inspect the supplied read-only telemetry, "
@@ -148,6 +226,8 @@ def supervise_snapshot(
         "cycle_id": cycle_id,
         "finding_count": len(findings),
         "gap_count": len(gaps),
+        "skill_gap_recommendation_count": skill_gap_analysis["recommendation_count"],
+        "skill_gap_analysis": skill_gap_analysis,
         "work_item_count": len(cycle.work_items),
         "escalations": list(cycle.escalations),
         "cycle": cycle_result,
@@ -294,7 +374,16 @@ def main() -> int:
         if not cycle_id:
             cycle_id = f"github-actions-{os.getenv('GITHUB_RUN_ID', 'manual')}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}"
         store = ExecutiveManagementStore(engine)
-        result = supervise_snapshot(snapshot, cycle_id=cycle_id, store=store)
+        skill_gap_telemetry = load_skill_gap_evaluation_reports(engine)
+        result = supervise_snapshot(
+            snapshot, cycle_id=cycle_id, store=store,
+            evaluation_reports=skill_gap_telemetry["reports"],
+        )
+        result["skill_gap_telemetry"] = {
+            "status": skill_gap_telemetry["status"],
+            "agent_reports": len(skill_gap_telemetry["reports"]),
+            "error_type": skill_gap_telemetry["error_type"],
+        }
         dispatch_enabled = os.getenv(
             "GEOLINK_ENABLE_EXECUTIVE_DISPATCH", ""
         ).strip().lower() in {"1", "true", "yes"}
