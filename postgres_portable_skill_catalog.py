@@ -69,7 +69,7 @@ class PostgreSQLPortableSkillCatalog:
 
     @staticmethod
     def _validate_name(name: str) -> str:
-        if not isinstance(name, str) or not _NAME.fullmatch(name):
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or "--" in name:
             raise ValueError("skill_name must be a valid lowercase portable skill identifier")
         return name
 
@@ -90,8 +90,11 @@ class PostgreSQLPortableSkillCatalog:
               actor_role: str) -> dict[str, Any]:
         name = self._validate_name(skill_name)
         digest = self._validate_digest(content_sha256)
-        if not isinstance(manifest, dict) or manifest.get("name") != name:
-            raise ValueError("manifest identity must match skill_name")
+        if (
+            not isinstance(manifest, dict) or manifest.get("name") != name
+            or "skill_dir" in manifest or "instructions" in manifest
+        ):
+            raise ValueError("manifest must match skill_name and contain portable metadata only")
         if not isinstance(actor_role, str) or not actor_role.strip() or len(actor_role) > 80:
             raise ValueError("actor_role must contain 1-80 characters")
         now = datetime.now(timezone.utc)
@@ -139,13 +142,21 @@ class PostgreSQLPortableSkillCatalog:
             raise ValueError("limit must be an integer between 1 and 5000")
         if status not in {None, "quarantined", "approved_for_context"}:
             raise ValueError("unsupported portable skill status")
-        query = """
-            SELECT * FROM geolink_portable_skills
-            WHERE (:status IS NULL OR status=:status)
-            ORDER BY updated_at DESC, skill_name ASC LIMIT :limit
-        """
+        if status is None:
+            query = """
+                SELECT * FROM geolink_portable_skills
+                ORDER BY updated_at DESC, skill_name ASC LIMIT :limit
+            """
+            parameters = {"limit": limit}
+        else:
+            query = """
+                SELECT * FROM geolink_portable_skills
+                WHERE status=:status
+                ORDER BY updated_at DESC, skill_name ASC LIMIT :limit
+            """
+            parameters = {"status": status, "limit": limit}
         with self.engine.connect() as connection:
-            rows = connection.execute(text(query), {"status": status, "limit": limit}).mappings().all()
+            rows = connection.execute(text(query), parameters).mappings().all()
         return [self._record(row) for row in rows]
 
     def attach_approval(self, *, skill_name: str, content_sha256: str,
