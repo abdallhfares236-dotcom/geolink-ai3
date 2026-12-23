@@ -84,6 +84,73 @@ class GeminiGateway:
 
 
 
+class GeminiInteractionsGateway:
+    """Free-only Gemini worker adapter using the current Interactions API."""
+
+    FREE_MODEL = "gemini-helium"
+
+    def __init__(self, api_key: Optional[str] = None):
+        resolved_key = (api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+        if not resolved_key:
+            raise ValueError("GEMINI_API_KEY is required for the Gemini Interactions gateway")
+        self.client = genai.Client(api_key=resolved_key)
+
+    def generate(
+        self,
+        prompt: str,
+        *,
+        system_prompt: str = "",
+        provider: str = "gemini",
+        model_name: Optional[str] = None,
+        temperature: float = 0.2,
+        **_: Any,
+    ) -> Dict[str, Any]:
+        if provider != "gemini":
+            raise ValueError("Gemini Interactions gateway only supports the gemini provider")
+        selected_model = model_name or self.FREE_MODEL
+        if selected_model != self.FREE_MODEL:
+            raise ValueError("Gemini Interactions gateway only permits the pinned free-tier model")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("Gemini prompt must be a non-empty string")
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            raise ValueError("temperature must be numeric")
+
+        request: Dict[str, Any] = {
+            "model": selected_model,
+            "input": prompt,
+            "generation_config": {"temperature": float(temperature)},
+            "store": False,
+        }
+        if system_prompt:
+            request["system_instruction"] = system_prompt
+        interaction = self.client.interactions.create(**request)
+        output = getattr(interaction, "output_text", None)
+        if not isinstance(output, str) or not output.strip():
+            pieces: List[str] = []
+            for step in getattr(interaction, "steps", []) or []:
+                if getattr(step, "type", None) != "model_output":
+                    continue
+                for part in getattr(step, "content", []) or []:
+                    value = getattr(part, "text", None)
+                    if isinstance(value, str) and value:
+                        pieces.append(value)
+            output = "\\n".join(pieces)
+        if not output.strip():
+            raise RuntimeError("Gemini Interactions returned no model output")
+
+        usage = getattr(interaction, "usage", None)
+        if hasattr(usage, "model_dump"):
+            usage = usage.model_dump()
+        return {
+            "ok": True,
+            "text": output,
+            "provider": "gemini",
+            "model": selected_model,
+            "is_mock": False,
+            "usage": usage,
+        }
+
+
 class ModelGateway:
     """واجهة توافق موحدة لمهام GeoLink؛ تعمل محلياً دون مفاتيح وتدعم مزودات HTTPS المعروفة."""
 
