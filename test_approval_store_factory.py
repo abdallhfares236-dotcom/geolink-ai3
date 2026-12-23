@@ -65,7 +65,18 @@ def test_skill_registry_uses_configured_approval_service_factory(tmp_path, monke
     import skill_registry
 
     captured = {}
-    service = object()
+
+    class FakeService:
+        def request(self, **kwargs):
+            return {}
+
+        def decide(self, *args, **kwargs):
+            return {}
+
+        def consume(self, *args, **kwargs):
+            return {}
+
+    service = FakeService()
 
     def factory(*, sqlite_path):
         captured["sqlite_path"] = sqlite_path
