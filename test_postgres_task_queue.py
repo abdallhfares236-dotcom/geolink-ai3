@@ -2,7 +2,6 @@
 import os
 import subprocess
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -966,6 +965,7 @@ def test_postgres_worker_recovers_after_actual_server_process_restart(
         daemon=True,
     )
     container_stopped = False
+    outage_observed = False
 
     try:
         subprocess.run(
@@ -974,36 +974,38 @@ def test_postgres_worker_recovers_after_actual_server_process_restart(
         )
         container_stopped = True
         worker_thread.start()
-        assert outage_seen.wait(timeout=15), (
-            "WorkerService did not observe a real PostgreSQL server outage"
-        )
+        outage_observed = outage_seen.wait(timeout=15)
     finally:
         if container_stopped:
             subprocess.run(
                 ["docker", "start", container_id],
                 check=True, capture_output=True, text=True, timeout=30,
             )
+        if worker_thread.ident is not None:
+            worker_thread.join(timeout=30)
+            if worker_thread.is_alive():
+                service.request_stop()
+                worker_thread.join(timeout=5)
 
-    worker_thread.join(timeout=30)
-    if worker_thread.is_alive():
-        service.request_stop()
-        worker_thread.join(timeout=5)
-    assert not worker_thread.is_alive(), "WorkerService did not finish after PostgreSQL restart"
-    assert outcome["status"] == "stopped"
-    assert outcome["stop_reason"] == "max_tasks"
-    assert outcome["dispatch_errors"] >= 1
-    assert outcome["last_error_type"] == "OperationalError"
-    assert outcome["jobs_completed"] == 1
-    assert observed_errors["count"] >= 1
-    assert handler_calls == [
-        "resume durable work after PostgreSQL server restart"
-    ]
-    persisted = pg_queue.get(created["job"]["id"])
-    assert persisted["status"] == "completed"
-    assert persisted["attempts"] == 1
-    assert persisted["result"] == {
-        "recovered_after_restart": "resume durable work after PostgreSQL server restart"
-    }
-    assert persisted["lease_owner"] is None
-    assert persisted["lease_until"] is None
-    service.close()
+    try:
+        assert outage_observed, "WorkerService did not observe a real PostgreSQL server outage"
+        assert not worker_thread.is_alive(), "WorkerService did not finish after PostgreSQL restart"
+        assert outcome["status"] == "stopped"
+        assert outcome["stop_reason"] == "max_tasks"
+        assert outcome["dispatch_errors"] >= 1
+        assert outcome["last_error_type"] == "OperationalError"
+        assert outcome["jobs_completed"] == 1
+        assert observed_errors["count"] >= 1
+        assert handler_calls == [
+            "resume durable work after PostgreSQL server restart"
+        ]
+        persisted = pg_queue.get(created["job"]["id"])
+        assert persisted["status"] == "completed"
+        assert persisted["attempts"] == 1
+        assert persisted["result"] == {
+            "recovered_after_restart": "resume durable work after PostgreSQL server restart"
+        }
+        assert persisted["lease_owner"] is None
+        assert persisted["lease_until"] is None
+    finally:
+        service.close()
