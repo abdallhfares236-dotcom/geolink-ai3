@@ -19,7 +19,6 @@ concurrency:
 
 jobs:
   bounded-cloud-acceptance:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/postgres-task-lifecycle-recovery-parity-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
