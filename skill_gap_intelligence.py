@@ -1,0 +1,118 @@
+"""Evidence-led, non-activating skill-gap detection from worker execution telemetry.
+
+Observed execution outcomes are operational signals, not verified promotion evidence.
+This module may recommend a benchmark or training investigation; it never changes skills,
+worker permissions, provider approvals, or runtime behavior.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Iterable
+
+from agent_capability_framework import SkillRegistry
+
+
+def detect_skill_gaps(
+    reports: Iterable[dict[str, Any]],
+    *,
+    registry: SkillRegistry | None = None,
+    minimum_samples: int = 5,
+    success_threshold: float = 0.75,
+) -> dict[str, Any]:
+    """Return deterministic, reviewable skill-gap proposals from observed outcomes.
+
+    Reports must use the AgentEvaluationLedger.report() shape. Small samples,
+    unmapped workers, and healthy workers are deliberately not turned into gaps.
+    """
+    if isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int) or minimum_samples < 1:
+        raise ValueError("minimum_samples must be a positive integer")
+    if (
+        isinstance(success_threshold, bool)
+        or not isinstance(success_threshold, (int, float))
+        or not math.isfinite(float(success_threshold))
+        or not 0.0 <= float(success_threshold) <= 1.0
+    ):
+        raise ValueError("success_threshold must be between 0 and 1")
+    if isinstance(reports, (str, bytes, dict)) or not isinstance(reports, Iterable):
+        raise TypeError("reports must be an iterable of evaluation report objects")
+
+    catalog = registry or SkillRegistry()
+    skill_by_worker = {
+        item["worker_id"]: item
+        for item in catalog.list_skills()
+    }
+    recommendations: list[dict[str, Any]] = []
+    insufficient_data: list[str] = []
+    unmapped_workers: list[str] = []
+    analyzed: set[str] = set()
+
+    for report in reports:
+        if not isinstance(report, dict):
+            raise ValueError("each evaluation report must be an object")
+        agent_id = report.get("agent_id")
+        samples = report.get("observed_execution_samples")
+        successes = report.get("observed_execution_successes")
+        failures = report.get("observed_execution_failures")
+        rate = report.get("observed_execution_success_rate")
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("evaluation report agent_id is required")
+        agent_id = agent_id.strip()
+        if agent_id in analyzed:
+            raise ValueError("duplicate evaluation report for agent_id")
+        analyzed.add(agent_id)
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in (samples, successes, failures)):
+            raise ValueError("execution sample counts must be integers")
+        if samples < 0 or successes < 0 or failures < 0 or successes + failures != samples:
+            raise ValueError("execution sample counts are inconsistent")
+        if samples == 0:
+            if rate is not None:
+                raise ValueError("success rate must be null when there are no samples")
+            insufficient_data.append(agent_id)
+            continue
+        if (
+            isinstance(rate, bool)
+            or not isinstance(rate, (int, float))
+            or not math.isfinite(float(rate))
+            or not 0.0 <= float(rate) <= 1.0
+            or abs(float(rate) - (successes / samples)) > 0.00001
+        ):
+            raise ValueError("execution success rate is inconsistent with sample counts")
+        if samples < minimum_samples:
+            insufficient_data.append(agent_id)
+            continue
+        skill = skill_by_worker.get(agent_id)
+        if skill is None:
+            unmapped_workers.append(agent_id)
+            continue
+        if float(rate) >= float(success_threshold):
+            continue
+
+        recommendations.append({
+            "worker_id": agent_id,
+            "skill_id": skill["skill_id"],
+            "skill_name": skill["name"],
+            "observed_samples": samples,
+            "observed_successes": successes,
+            "observed_failures": failures,
+            "observed_success_rate": round(float(rate), 6),
+            "severity": "high" if float(rate) < 0.40 else "medium",
+            "signal_class": "unverified_operational_telemetry",
+            "recommended_action": "design_and_run_controlled_skill_benchmark",
+            "requires_independent_benchmark": True,
+            "requires_human_review": True,
+            "skill_modified": False,
+            "worker_permissions_changed": False,
+        })
+
+    recommendations.sort(key=lambda item: (item["observed_success_rate"], item["worker_id"]))
+    return {
+        "status": "analyzed",
+        "analyzed_agents": len(analyzed),
+        "recommendation_count": len(recommendations),
+        "insufficient_data_agents": sorted(insufficient_data),
+        "unmapped_workers": sorted(unmapped_workers),
+        "recommendations": recommendations,
+        "automatic_training_performed": False,
+        "automatic_skill_promotion_performed": False,
+        "worker_activation_performed": False,
+    }
