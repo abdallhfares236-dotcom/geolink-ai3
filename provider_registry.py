@@ -17,7 +17,7 @@ _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 # Model IDs are pinned to the provider's published free tier; update only after
 # rechecking the official pricing and data-use terms.
 FREE_MODEL_ALLOWLIST = {
-    "gemini": frozenset({"gemini-4-hydrogen"}),
+    "gemini": frozenset({"gemini-helium"}),
 }
 
 
@@ -60,7 +60,7 @@ class ProviderRegistry:
         ProviderCapability("local", "local-model", "in-process", local_only=True),
         ProviderCapability("offline", "offline-model", "in-process", local_only=True),
         ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
-        ProviderCapability("gemini", "gemini-4-hydrogen", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), billing_mode="paid"),
+        ProviderCapability("gemini", "gemini-helium", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), billing_mode="paid"),
         ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",), billing_mode="paid"),
         ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",), billing_mode="paid"),
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",), billing_mode="paid"),
