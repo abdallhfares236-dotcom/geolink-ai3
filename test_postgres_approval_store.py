@@ -11,6 +11,7 @@ from sqlalchemy.engine import make_url
 
 from approval_service import AuthenticatedApprovalService
 from postgres_approval_store import PostgreSQLApprovalStore
+from portable_skill_approval_admin import decide_portable_skill_approval, list_portable_skill_approvals
 
 
 DATABASE_URL = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
@@ -137,3 +138,21 @@ def test_postgres_store_list_does_not_expose_digest_material(store):
     assert "definition_digest" not in rows[0]
     with pytest.raises(ValueError):
         store.list_requests(status="not-a-status")
+
+
+def test_postgres_skill_admin_inbox_and_decision_use_authenticated_facade(store):
+    request = create_request(store)
+    service = AuthenticatedApprovalService(
+        store,
+        principal_provider=lambda: {
+            "authenticated": True, "subject": "github:approved-admin", "role": "admin",
+        },
+    )
+    inbox = list_portable_skill_approvals(store, limit=10)
+    assert any(row["request_id"] == request["request_id"] for row in inbox)
+    assert all("arguments_digest" not in row for row in inbox)
+    result = decide_portable_skill_approval(
+        service, request["request_id"], decision="approve", reason="reviewed in Actions"
+    )
+    assert result["status"] == "approved"
+    assert store.get_request(request["request_id"])["decided_by"] == "github:approved-admin"
