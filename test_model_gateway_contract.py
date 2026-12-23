@@ -4,8 +4,9 @@ import io
 import json
 import urllib.error
 import urllib.request
-
 from types import SimpleNamespace
+
+import pytest
 
 from model_gateway import GeminiInteractionsGateway, ModelGateway
 from provider_registry import ProviderRegistry
@@ -181,7 +182,10 @@ def test_gateway_clamps_valid_numeric_ranges(monkeypatch):
 
 
 def test_gemini_worker_default_model_is_the_pinned_free_tier_model():
-    assert ProviderRegistry._CAPABILITIES["gemini"].default_model == "gemini-helium"
+    assert next(
+        capability for capability in ProviderRegistry._CAPABILITIES
+        if capability.provider_id == "gemini"
+    ).default_model == "gemini-helium"
 
 
 def test_gemini_interactions_gateway_uses_pinned_model_and_disables_server_storage(monkeypatch):
