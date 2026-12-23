@@ -16,7 +16,7 @@ on:
         required: false
         type: string
       provider:
-        description: Free-only provider to authorize for this task
+        description: Must match GEOLINK_FREE_WORKER_PROVIDER; default is Gemini
         required: false
         type: choice
         options:
@@ -24,7 +24,7 @@ on:
           - openrouter
         default: gemini
       model_name:
-        description: Exact pinned free-only model ID for the selected provider
+        description: Gemini defaults to gemini-4-hydrogen; for OpenRouter use a concrete model ID ending in :free
         required: false
         type: string
         default: gemini-4-hydrogen
