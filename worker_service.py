@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from external_handoff_queue_bridge import ExternalHandoffQueueBridge
 from external_handoff_store import ExternalHandoffStore
-from model_gateway import ModelGateway
+from model_gateway import GeminiInteractionsGateway, ModelGateway
 from model_task_adapter import create_model_task_handler
 from portable_skill_context import ApprovedPortableSkillContext
 
@@ -381,6 +381,8 @@ def create_model_worker_handler(
     if gateway is None:
         gateway = OllamaGateway() if provider == "ollama" else ModelGateway()
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
+    if provider == "gemini":
+        provider_gateways["gemini"] = GeminiInteractionsGateway()
     handler = create_model_task_handler(
         gateway,
         default_provider=provider,
