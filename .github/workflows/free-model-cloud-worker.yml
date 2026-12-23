@@ -118,10 +118,21 @@ jobs:
                           )
                       """), {"table": table}).scalar_one()
                   ]
-              if missing:
+                  content_column = connection.execute(text("""
+                      SELECT EXISTS (
+                          SELECT 1 FROM information_schema.columns
+                          WHERE table_schema=current_schema()
+                            AND table_name='geolink_portable_skills'
+                            AND column_name='skill_content'
+                      )
+                  """)).scalar_one()
+              if missing or not content_column:
+                  details = ", ".join(missing)
+                  if not content_column:
+                      details = (details + ", " if details else "") + "geolink_portable_skills.skill_content"
                   raise SystemExit(
-                      "Portable skill context is enabled but required schemas are missing: "
-                      + ", ".join(missing)
+                      "Portable skill context is enabled but required schemas/columns are missing: "
+                      + details
                       + ". Apply the reviewed PostgreSQL approval and portable-skill migrations first."
                   )
           finally:
