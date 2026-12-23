@@ -149,7 +149,8 @@ class PostgreSQLPortableSkillCatalog:
         return [self._record(row) for row in rows]
 
     def attach_approval(self, *, skill_name: str, content_sha256: str,
-                        request_id: str, actor_role: str) -> bool:
+                        request_id: str, actor_role: str,
+                        expected_request_id: str | None = None) -> bool:
         name = self._validate_name(skill_name)
         digest = self._validate_digest(content_sha256)
         with self.engine.begin() as connection:
@@ -158,9 +159,10 @@ class PostgreSQLPortableSkillCatalog:
                 SET approval_request_id=:request, approval_actor_role=:actor, updated_at=:now
                 WHERE skill_name=:name AND content_sha256=:digest
                   AND status='quarantined'
-                  AND (approval_request_id IS NULL OR approval_request_id=:request)
+                  AND approval_request_id IS NOT DISTINCT FROM :expected
             """), {"name": name, "digest": digest, "request": request_id,
-                   "actor": actor_role, "now": datetime.now(timezone.utc)})
+                   "actor": actor_role, "expected": expected_request_id,
+                   "now": datetime.now(timezone.utc)})
             return result.rowcount == 1
 
     def activate(self, *, skill_name: str, content_sha256: str,
@@ -249,6 +251,7 @@ class PostgreSQLPortableSkillLifecycle:
 
     def stage(self, skill_name: str, *, actor_role: str = "researcher") -> dict[str, Any]:
         manifest, digest = self._read_current(skill_name)
+        manifest.pop("skill_dir", None)  # host-local paths must never enter the shared catalog
         entry = self.catalog.stage(
             skill_name=manifest["name"], content_sha256=digest,
             manifest=manifest, actor_role=actor_role,
@@ -297,6 +300,7 @@ class PostgreSQLPortableSkillLifecycle:
         attached = self.catalog.attach_approval(
             skill_name=skill_name, content_sha256=digest,
             request_id=request["request_id"], actor_role=actor_role,
+            expected_request_id=old_id if isinstance(old_id, str) else None,
         )
         if not attached:
             return {"ok": False, "status": "catalog_changed"}
@@ -343,6 +347,7 @@ class PostgreSQLPortableSkillLifecycle:
         manifest, digest = self._read_current(skill_name, include_instructions=True)
         if digest != entry["content_sha256"]:
             raise ValueError("portable skill content changed after approval")
+        manifest.pop("skill_dir", None)
         return {
             "manifest": manifest,
             "trust_boundary": "untrusted_instructions",
