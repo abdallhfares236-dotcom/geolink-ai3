@@ -88,7 +88,7 @@ class ModelGateway:
     """واجهة توافق موحدة لمهام GeoLink؛ تعمل محلياً دون مفاتيح وتدعم مزودات HTTPS المعروفة."""
 
     PROVIDER_DEFAULTS = {
-        "gemini": ("gemini-helium", "https://generativelanguage.googleapis.com"),
+        "gemini": ("gemini-3.5-flash-lite", "https://generativelanguage.googleapis.com"),
         "openai": ("gpt-4o-mini", "https://api.openai.com"),
         "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
