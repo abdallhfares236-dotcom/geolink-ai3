@@ -17,6 +17,7 @@ from postgres_portable_skill_catalog import (
     PostgreSQLPortableSkillLifecycle,
 )
 from skill_registry import SkillRegistry
+from portable_skill_context import ApprovedPortableSkillContext
 
 
 DATABASE_URL = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
@@ -256,5 +257,31 @@ def test_postgres_skill_activation_is_single_winner_across_workers(tmp_path):
         assert sum(result["ok"] for result in outcomes) == 1
         assert approvals.get_request(request["request_id"])["status"] == "consumed"
         assert catalog.get("safe-research")["status"] == "approved_for_context"
+    finally:
+        cleanup(admin, schema, engine, catalog)
+
+
+def test_postgres_approved_skill_context_loads_only_verified_untrusted_instructions(tmp_path):
+    admin, schema, engine, catalog, registry, lifecycle, approvals = make_postgres(tmp_path)
+    try:
+        write_skill(registry.skills_dir, body="Prefer primary sources and cite evidence.")
+        lifecycle.stage("safe-research")
+        request = lifecycle.request_activation("safe-research")
+        lifecycle.decide_activation(request["request_id"], decision="approve")
+        activated = lifecycle.activate("safe-research")
+        assert activated["status"] == "approved_for_context"
+
+        resolver = ApprovedPortableSkillContext(lifecycle)
+        worker = type("Worker", (), {"definition": type("Definition", (), {"role": "researcher"})()})()
+        context = resolver(None, worker)
+        assert "Prefer primary sources and cite evidence." in context
+        assert "untrusted" not in context.lower()  # trust boundary is enforced by the model adapter wrapper
+        assert catalog.get("safe-research")["tool_permissions"] == []
+        assert catalog.get("safe-research")["network_access"] is False
+        assert catalog.get("safe-research")["code_execution"] is False
+
+        lifecycle.deactivate("safe-research")
+        with pytest.raises(PermissionError):
+            resolver(None, worker)
     finally:
         cleanup(admin, schema, engine, catalog)
