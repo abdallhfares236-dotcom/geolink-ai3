@@ -129,6 +129,13 @@ def test_postgres_budget_ledger_integrates_with_model_task_gate(pg_ledger):
     from provider_approval import TrustedProviderApproval
     from provider_registry import ProviderRegistry
 
+    class ActiveWorkerLeaseContext:
+        def __init__(self):
+            self.confirmations = 0
+
+        def ensure_lease(self):
+            self.confirmations += 1
+
     class Gateway:
         def generate(self, **kwargs):
             return {
@@ -158,10 +165,12 @@ def test_postgres_budget_ledger_integrates_with_model_task_gate(pg_ledger):
             "actual_minor": 75, "settlement_ref": "pg-settlement",
         },
     )
+    context = ActiveWorkerLeaseContext()
     result = handler({"task_request": {
         "task_id": "pg-budget-task", "task_type": "research.web",
         "objective": "Research", "project_id": "pg-project", "preferred_provider": "gemini",
-    }}, context=None)
+    }}, context=context)
+    assert context.confirmations == 2
     assert result["status"] == "completed"
     assert pg_ledger.summary(scope_type="project", scope_id="pg-project")["spent_minor"] == 75
 
