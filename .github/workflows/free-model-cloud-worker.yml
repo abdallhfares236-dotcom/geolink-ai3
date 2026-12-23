@@ -151,6 +151,7 @@ jobs:
           GEOLINK_WORKER_ID: github-actions-free-model-worker
           GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
           GEOLINK_WORKER_PROVIDER: openrouter
+          GEOLINK_AGENT_EVALUATION_ENABLED: ${{ vars.GEOLINK_ENABLE_AGENT_EVALUATION == 'true' && 'true' || 'false' }}
           GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql
           GEOLINK_PORTABLE_SKILL_CONTEXT_ENABLED: ${{ vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true' && 'true' || 'false' }}
           GEOLINK_APPROVAL_BACKEND: ${{ vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true' && 'postgresql' || 'sqlite' }}
