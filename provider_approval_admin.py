@@ -112,6 +112,77 @@ def revoke_task_approval(
     return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
 
+
+def _safe_objective_preview(value: Any, *, max_length: int = 180) -> str:
+    """Return a short queue-inbox preview with common credential forms redacted."""
+    if not isinstance(value, str):
+        return ""
+    safe = re.sub(
+        r"(?i)\\b(api[_-]?key|token|password|secret|authorization)\\b\\s*[:=]\\s*[^\\s,;]+",
+        r"\\1=[REDACTED]",
+        value,
+    )
+    safe = re.sub(r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", safe)
+    return " ".join(safe.split())[:max_length]
+
+
+def list_pending_approvals(queue: Any, *, limit: int = 10) -> dict[str, Any]:
+    """List recent queued tasks eligible for a human's free-only OpenRouter review.
+
+    The inbox reads at most the newest 500 queue records and returns only bounded,
+    redacted metadata. It never grants approval or changes task routing.
+    """
+    if not callable(getattr(queue, "list_jobs", None)):
+        raise TypeError("queue must implement list_jobs")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+
+    jobs = queue.list_jobs(limit=500)
+    if not isinstance(jobs, list):
+        raise ValueError("queue list_jobs must return a list")
+    candidates: list[dict[str, Any]] = []
+    for job in jobs:
+        if not isinstance(job, dict) or job.get("status") != "queued":
+            continue
+        route = job.get("task_type")
+        if (not isinstance(route, str)
+                or not re.fullmatch(r"ai\\.task(?:\\.[a-z0-9_-]+)*", route)
+                or route.startswith("ai.task.approved.")):
+            continue
+        payload = job.get("payload")
+        request = payload.get("task_request") if isinstance(payload, dict) else None
+        if not isinstance(request, dict):
+            continue
+        task_id = request.get("task_id")
+        if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", task_id)
+                or request.get("task_type") != route):
+            continue
+        if request.get("preferred_provider") not in (None, "openrouter"):
+            continue
+        model_name = request.get("model_name")
+        if model_name is not None and (
+            not isinstance(model_name, str) or not model_name.endswith(":free")
+            or model_name == "explicit-model:free"
+        ):
+            continue
+        candidates.append({
+            "task_id": task_id,
+            "task_type": route,
+            "created_at": job.get("created_at"),
+            "model_name": model_name,
+            "objective_preview": _safe_objective_preview(request.get("objective")),
+        })
+
+    return {
+        "status": "pending",
+        "count": min(len(candidates), limit),
+        "scanned_records": len(jobs),
+        "scan_limit": 500,
+        "has_more_candidates": len(candidates) > limit,
+        "tasks": candidates[:limit],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Administer task-scoped free-model approvals")
     subparsers = parser.add_subparsers(dest="operation", required=True)
@@ -124,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     revoke.add_argument("--approval-id", required=True)
     revoke.add_argument("--task-id", required=True)
     revoke.add_argument("--reason", default="")
+    listing = subparsers.add_parser("list")
+    listing.add_argument("--limit", type=int, default=10)
     args = parser.parse_args(argv)
 
     database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
@@ -132,39 +205,44 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("GEOLINK_DATABASE_URL and authenticated GITHUB_ACTOR are required")
 
     queue = PostgreSQLTaskQueue(database_url)
-    store = PostgreSQLProviderApprovalStore(database_url)
+    store = None
     try:
-        if args.operation == "grant":
-            record = grant_task_approval(
-                queue, store,
-                task_id=args.task_id,
-                model_name=args.model_name,
-                approved_by=actor,
-                ttl_seconds=args.ttl_seconds,
-                reason=args.reason,
-            )
-            output = {
-                "status": "approved",
-                "approval_id": record["approval_id"],
-                "task_id": record["task_id"],
-                "allowed_providers": record["allowed_providers"],
-                "allowed_models": record["allowed_models"],
-                "expires_at": record["expires_at"],
-                "queue_task_type": record["queue_task_type"],
-            }
+        if args.operation == "list":
+            output = list_pending_approvals(queue, limit=args.limit)
         else:
-            output = revoke_task_approval(
-                queue, store,
-                approval_id=args.approval_id,
-                task_id=args.task_id,
-                revoked_by=actor,
-                reason=args.reason,
-            )
+            store = PostgreSQLProviderApprovalStore(database_url)
+            if args.operation == "grant":
+                record = grant_task_approval(
+                    queue, store,
+                    task_id=args.task_id,
+                    model_name=args.model_name,
+                    approved_by=actor,
+                    ttl_seconds=args.ttl_seconds,
+                    reason=args.reason,
+                )
+                output = {
+                    "status": "approved",
+                    "approval_id": record["approval_id"],
+                    "task_id": record["task_id"],
+                    "allowed_providers": record["allowed_providers"],
+                    "allowed_models": record["allowed_models"],
+                    "expires_at": record["expires_at"],
+                    "queue_task_type": record["queue_task_type"],
+                }
+            else:
+                output = revoke_task_approval(
+                    queue, store,
+                    approval_id=args.approval_id,
+                    task_id=args.task_id,
+                    revoked_by=actor,
+                    reason=args.reason,
+                )
         print(json.dumps(output, sort_keys=True))
         return 0
     finally:
         queue.close()
-        store.close()
+        if store is not None:
+            store.close()
 
 
 if __name__ == "__main__":
