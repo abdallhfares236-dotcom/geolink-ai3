@@ -1,6 +1,9 @@
 name: GeoLink Phone-to-Cloud Runtime
 
 on:
+  push:
+    branches:
+      - test/postgres-worker-service-polling-v1
   workflow_dispatch:
     inputs:
       goal_id:
