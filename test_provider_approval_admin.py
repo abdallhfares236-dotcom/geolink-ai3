@@ -277,13 +277,13 @@ def test_grant_gemini_free_approval_promotes_only_gemini_route():
     store = FakeApprovalStore()
     record = grant_task_approval(
         queue, store, task_id="goal-1-step-01",
-        model_name="gemini-4-hydrogen", provider="gemini",
+        model_name="gemini-helium", provider="gemini",
         approved_by="repo-maintainer", ttl_seconds=3600,
         reason="approved free-tier Gemini task",
     )
     assert record["queue_task_type"] == "ai.task.approved.gemini"
     assert store.grants[0]["allowed_providers"] == ("gemini",)
-    assert store.grants[0]["allowed_models"] == ("gemini-4-hydrogen",)
+    assert store.grants[0]["allowed_models"] == ("gemini-helium",)
     assert queue.job["task_type"] == "ai.task.approved.gemini"
 
 
