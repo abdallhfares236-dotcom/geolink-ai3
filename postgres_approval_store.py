@@ -208,6 +208,95 @@ class PostgreSQLApprovalStore:
                 return {"ok": False, "status": "replayed"}
         return {"ok": True, "status": "consumed", "request_id": request_id}
 
+    def consume_and_activate_portable_skill(
+        self, request_id: str, *, tool_name: str, actor_role: str,
+        actor_id: str, arguments: Mapping[str, Any], definition: Mapping[str, Any],
+        skill_name: str, content_sha256: str, now: float | None = None,
+    ) -> dict[str, Any]:
+        """Atomically consume a skill approval and activate its catalog row."""
+        if not isinstance(request_id, str) or not _ID.fullmatch(request_id):
+            return {"ok": False, "status": "invalid"}
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            return {"ok": False, "status": "invalid"}
+        try:
+            args_digest = _canonical_digest(dict(arguments))
+            definition_digest = _canonical_digest(dict(definition))
+        except (TypeError, ValueError):
+            return {"ok": False, "status": "invalid"}
+        if (
+            not isinstance(skill_name, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?", skill_name)
+            or not isinstance(content_sha256, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", content_sha256)
+        ):
+            return {"ok": False, "status": "invalid"}
+        timestamp = self._timestamp(now)
+        with self.engine.begin() as connection:
+            approval = connection.execute(text("""
+                SELECT * FROM geolink_tool_approvals
+                WHERE request_id=:id FOR UPDATE
+            """), {"id": request_id}).mappings().first()
+            if approval is None:
+                return {"ok": False, "status": "not_found"}
+            if approval["status"] in {"pending", "approved"} and approval["expires_at"] <= timestamp:
+                connection.execute(text("""
+                    UPDATE geolink_tool_approvals SET status='expired'
+                    WHERE request_id=:id AND status IN ('pending','approved')
+                """), {"id": request_id})
+                return {"ok": False, "status": "expired"}
+            if approval["status"] != "approved":
+                return {"ok": False, "status": approval["status"]}
+            if (
+                approval["tool_name"] != tool_name
+                or approval["actor_role"] != actor_role
+                or approval["requested_by"] != actor_id
+                or approval["arguments_digest"] != args_digest
+                or approval["definition_digest"] != definition_digest
+            ):
+                return {"ok": False, "status": "binding_mismatch"}
+
+            skill = connection.execute(text("""
+                SELECT * FROM geolink_portable_skills
+                WHERE skill_name=:name FOR UPDATE
+            """), {"name": skill_name}).mappings().first()
+            if skill is None or skill["status"] != "quarantined":
+                return {"ok": False, "status": "catalog_changed"}
+            if (
+                skill["content_sha256"] != content_sha256
+                or skill["approval_request_id"] != request_id
+                or skill["approval_actor_role"] != actor_role
+            ):
+                return {"ok": False, "status": "catalog_changed"}
+
+            consumed = connection.execute(text("""
+                UPDATE geolink_tool_approvals
+                SET status='consumed', consumed_at=:now
+                WHERE request_id=:id AND status='approved' AND expires_at>:now
+            """), {"id": request_id, "now": timestamp})
+            if consumed.rowcount != 1:
+                return {"ok": False, "status": "replayed"}
+            connection.execute(text("""
+                UPDATE geolink_portable_skills
+                SET status='approved_for_context', instruction_context_enabled=TRUE,
+                    tool_permissions_json='[]', network_access=FALSE, code_execution=FALSE,
+                    approved_at=:now, updated_at=:now, version=version+1
+                WHERE skill_name=:name AND content_sha256=:digest
+                  AND status='quarantined' AND approval_request_id=:request
+                  AND approval_actor_role=:actor
+            """), {
+                "now": __import__("datetime").datetime.fromtimestamp(
+                    timestamp, __import__("datetime").timezone.utc
+                ),
+                "name": skill_name, "digest": content_sha256,
+                "request": request_id, "actor": actor_role,
+            })
+            row = connection.execute(text("""
+                SELECT * FROM geolink_portable_skills WHERE skill_name=:name
+            """), {"name": skill_name}).mappings().one()
+            result = dict(row)
+            result["manifest"] = __import__("json").loads(result.pop("manifest_json"))
+            result["tool_permissions"] = __import__("json").loads(result.pop("tool_permissions_json"))
+        return {"ok": True, "status": result["status"], "entry": result}
+
     def list_requests(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         allowed = {"pending", "approved", "rejected", "expired", "consumed"}
         if status is not None and status not in allowed:
