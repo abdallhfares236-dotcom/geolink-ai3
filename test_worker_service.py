@@ -982,6 +982,8 @@ def test_postgres_provider_approval_backend_requires_gemini_credential(monkeypat
 
 
 def test_postgres_gemini_worker_claims_only_provider_approved_tasks(monkeypatch, tmp_path):
+    import worker_service
+
     database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
     if not database_url:
         pytest.skip("PostgreSQL integration URL is not configured")
