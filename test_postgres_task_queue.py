@@ -2,6 +2,7 @@
 import os
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -508,6 +509,55 @@ def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queu
     assert completed["status"] == "completed"
     assert completed["result"] == {"recovered": True}
 
+
+
+def test_postgres_dispatchers_execute_distinct_jobs_concurrently(pg_queue):
+    jobs = [
+        pg_queue.enqueue("integration.research", {"index": index})["job"]
+        for index in range(2)
+    ]
+    barrier = threading.Barrier(2)
+    executions = []
+    execution_lock = threading.Lock()
+    registry = WorkerRegistry()
+
+    def handler(payload, context):
+        # Hold both workers until both have claimed distinct jobs.
+        barrier.wait(timeout=5)
+        with execution_lock:
+            executions.append((payload["index"], context.runtime_worker_id))
+        return {"processed_index": payload["index"]}
+
+    registry.register(
+        WorkerDefinition(
+            "postgres-concurrent-worker", "PostgreSQL concurrent worker",
+            "researcher", ("integration.research",), ("concurrent-dispatch",), "mock",
+        ),
+        handler,
+    )
+
+    def dispatch(worker_index):
+        dispatcher = WorkerDispatcher(pg_queue, registry)
+        return dispatcher.dispatch_once(
+            f"postgres-concurrent-runtime-{worker_index}", lease_seconds=30
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(dispatch, range(2)))
+
+    assert [result["status"] for result in results] == ["completed", "completed"]
+    completed_ids = [result["job"]["id"] for result in results]
+    assert set(completed_ids) == {job["id"] for job in jobs}
+    assert len(set(completed_ids)) == 2
+    assert sorted(index for index, _ in executions) == [0, 1]
+    assert len({worker_id for _, worker_id in executions}) == 2
+
+    for job in jobs:
+        persisted = pg_queue.get(job["id"])
+        assert persisted["status"] == "completed"
+        assert persisted["result"] == {"processed_index": job["payload"]["index"]}
+        assert persisted["lease_owner"] is None
+        assert persisted["lease_until"] is None
 
 
 def test_postgres_worker_service_polls_executes_and_stops_after_one_task(pg_queue):
