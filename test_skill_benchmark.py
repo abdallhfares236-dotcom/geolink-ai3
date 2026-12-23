@@ -132,3 +132,14 @@ def test_benchmark_policy_rejects_unsafe_thresholds():
         BenchmarkPolicy(minimum_samples=0)
     with pytest.raises(ValueError):
         BenchmarkPolicy(maximum_latency_regression_ratio=0.5)
+
+
+
+def test_paired_benchmark_rejects_different_suite_versions_between_revisions():
+    baseline = rows("rev-a", quality=0.7)
+    candidate = rows("rev-b", quality=0.9)
+    candidate[0]["benchmark_id"] = "other-suite"
+    with pytest.raises(ValueError, match="same benchmark suite"):
+        evaluate_paired_benchmark(
+            baseline, candidate, baseline_revision="rev-a", candidate_revision="rev-b"
+        )
