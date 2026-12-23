@@ -118,7 +118,7 @@ class GeminiInteractionsGateway:
         request: Dict[str, Any] = {
             "model": selected_model,
             "input": prompt,
-            "generation_config": {"temperature": float(temperature)},
+            "generation_config": {"temperature": float(temperature), "thinking_level": "medium"},
             "store": False,
         }
         if system_prompt:
