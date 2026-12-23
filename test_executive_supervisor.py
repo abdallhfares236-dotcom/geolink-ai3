@@ -478,7 +478,7 @@ def test_observed_worker_skill_gaps_become_executive_benchmark_work_and_review_p
     assert result["skill_gap_analysis"]["automatic_training_performed"] is False
     assert result["skill_gap_analysis"]["automatic_skill_promotion_performed"] is False
     assert result["activation_performed"] is False
-    work_item = result["cycle"]["work_items"][0]
+    work_item = store.cycles["skill-gap-cycle-001"]["work_items"][0]
     assert work_item["director"] == "evaluation_director"
     assert work_item["specialist"] == "testing_worker"
     assert "controlled" in work_item["objective"]
