@@ -41,7 +41,9 @@ class PostgreSQLPortableSkillCatalog:
                     skill_name VARCHAR(64) PRIMARY KEY,
                     content_sha256 CHAR(64) NOT NULL CHECK (content_sha256 ~ '^[a-f0-9]{64}$'),
                     manifest_json TEXT NOT NULL,
-                    skill_content TEXT,
+                    skill_content TEXT CHECK (
+                        skill_content IS NULL OR octet_length(skill_content) <= 131072
+                    ),
                     status VARCHAR(32) NOT NULL CHECK (
                         status IN ('quarantined','approved_for_context')
                     ),
