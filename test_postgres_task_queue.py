@@ -453,3 +453,51 @@ def test_postgres_worker_dispatch_preflights_lease_and_persists_result(pg_queue,
     assert persisted["result"] == result["job"]["result"]
     assert persisted["lease_owner"] is None
     assert persisted["lease_until"] is None
+
+
+
+def test_postgres_worker_does_not_commit_after_lease_lost_inside_handler(pg_queue):
+    created = pg_queue.enqueue(
+        "integration.research", {"goal": "simulate worker pause and lease expiry"}
+    )
+    registry = WorkerRegistry()
+
+    def handler(payload, context):
+        # Model a process pause long enough for another owner to reclaim the job.
+        with pg_queue.engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE geolink_jobs
+                SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+                WHERE id = :job_id
+            """), {"job_id": context.job_id})
+        context.ensure_lease()
+        return {"stale": True}
+
+    registry.register(
+        WorkerDefinition(
+            "postgres-paused-worker", "PostgreSQL paused worker",
+            "researcher", ("integration.research",), ("lease-recovery",), "mock",
+        ),
+        handler,
+    )
+
+    result = WorkerDispatcher(pg_queue, registry).dispatch_once(
+        "postgres-paused-runtime", lease_seconds=30
+    )
+
+    assert result["status"] == "lease_lost"
+    assert result["job_id"] == created["job"]["id"]
+    persisted = pg_queue.get(created["job"]["id"])
+    assert persisted["status"] == "running"
+    assert persisted["result"] is None
+
+    recovered = pg_queue.claim_next("postgres-recovery-runtime", lease_seconds=30)
+    assert recovered is not None
+    assert recovered["id"] == created["job"]["id"]
+    assert recovered["lease_token"] != persisted["lease_token"]
+    completed = pg_queue.complete(
+        recovered["id"], "postgres-recovery-runtime",
+        {"recovered": True}, lease_token=recovered["lease_token"],
+    )
+    assert completed["status"] == "completed"
+    assert completed["result"] == {"recovered": True}
