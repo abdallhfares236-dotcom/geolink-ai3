@@ -51,10 +51,12 @@ jobs:
               exit 2
             fi
             echo "free_enabled=true" >> "$GITHUB_OUTPUT"
+            echo "approval_backend=postgresql" >> "$GITHUB_OUTPUT"
             echo "selection=openrouter/$model" >> "$GITHUB_OUTPUT"
             echo "::notice::Free-only OpenRouter planning is enabled for this bounded cycle."
           else
             echo "free_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "approval_backend=none" >> "$GITHUB_OUTPUT"
             echo "selection=" >> "$GITHUB_OUTPUT"
             echo "::notice::No free planner model configured; deterministic planning fallback will be used."
           fi
@@ -85,6 +87,7 @@ jobs:
           GEOLINK_PLANNER_MODEL: ${{ steps.config.outputs.selection }}
           GEOLINK_ALLOW_PAID_CALLS: "false"
           GEOLINK_ALLOW_FREE_CALLS: ${{ steps.config.outputs.free_enabled }}
+          GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ steps.config.outputs.approval_backend }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           set -euo pipefail
