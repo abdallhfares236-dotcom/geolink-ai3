@@ -134,7 +134,7 @@ class GeminiInteractionsGateway:
                     value = getattr(part, "text", None)
                     if isinstance(value, str) and value:
                         pieces.append(value)
-            output = "\\n".join(pieces)
+            output = chr(10).join(pieces)
         if not output.strip():
             raise RuntimeError("Gemini Interactions returned no model output")
 
