@@ -26,7 +26,7 @@ from portable_skill_context import ApprovedPortableSkillContext
 SUPPORTED_MODEL_PROVIDERS = frozenset(ModelGateway.PROVIDER_DEFAULTS)
 from budget_ledger_backend import BudgetLedgerBackend
 from budgeted_model_task_adapter import create_budgeted_model_task_handler
-from provider_registry import ProviderRegistry
+from provider_registry import FREE_MODEL_ALLOWLIST, ProviderRegistry
 from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from queue_backend_factory import create_queue_from_environment
@@ -358,8 +358,14 @@ def create_model_worker_handler(
     if not isinstance(registry, ProviderRegistry):
         raise TypeError("provider_registry must be a ProviderRegistry")
     capability = registry.get(provider)
-    paid_provider = capability is not None and capability.requires_budget
-    free_only_provider = capability is not None and capability.billing_mode == "free_only"
+    free_only_provider = (
+        capability is not None
+        and (
+            capability.billing_mode == "free_only"
+            or capability.default_model in FREE_MODEL_ALLOWLIST.get(provider, frozenset())
+        )
+    )
+    paid_provider = capability is not None and capability.requires_budget and not free_only_provider
     if (paid_provider or (trusted_approval is not None and trusted_approval.allow_paid_calls)
             or (trusted_approval_resolver is not None and not free_only_provider)) and not budget_configured:
         raise ValueError("model workers with paid-provider authorization require budget enforcement")
@@ -468,10 +474,10 @@ def build_default_service(
     if approval_backend == "postgresql":
         if trusted_approval_resolver is not None:
             raise ValueError("configure either GEOLINK_PROVIDER_APPROVAL_BACKEND or an injected resolver, not both")
-        if queue_backend != "postgresql" or provider != "openrouter":
+        if queue_backend != "postgresql" or provider not in {"openrouter", "gemini"}:
             raise ValueError(
-                "PostgreSQL provider approvals currently require a PostgreSQL queue and "
-                "the free-only OpenRouter worker; paid providers require the budgeted worker integration"
+                "PostgreSQL provider approvals require a PostgreSQL queue and a pinned free-only "
+                "OpenRouter or Gemini worker; other providers require the budgeted worker integration"
             )
         if (
             os.getenv("GEOLINK_ALLOW_PAID_CALLS", "").strip().lower() in {"1", "true", "yes"}
@@ -483,8 +489,14 @@ def build_default_service(
         database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
         if not database_url:
             raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL provider approvals")
-        if not os.getenv("OPENROUTER_API_KEY", "").strip():
-            raise ValueError("OPENROUTER_API_KEY is required for the free-only OpenRouter worker")
+        credential_names = (
+            ("OPENROUTER_API_KEY",) if provider == "openrouter"
+            else ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+        )
+        if not any(os.getenv(name, "").strip() for name in credential_names):
+            raise ValueError(
+                "the selected free-only provider API credential is required for the PostgreSQL worker"
+            )
         from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
         approval_store = PostgreSQLProviderApprovalStore(database_url)
         trusted_approval_resolver = approval_store.resolve_for_task
@@ -560,14 +572,16 @@ def build_default_service(
     # gateway when the local adapter is selected.
     provider_gateways = {"ollama": gateway if provider == "ollama" else OllamaGateway()}
 
-    if queue_backend == "postgresql" and provider == "openrouter" and approval_backend != "postgresql":
+    if queue_backend == "postgresql" and provider in {"openrouter", "gemini"} and approval_backend != "postgresql":
         raise ValueError(
-            "shared PostgreSQL OpenRouter workers require task-scoped PostgreSQL approvals"
+            "shared PostgreSQL free-only model workers require task-scoped PostgreSQL provider approvals"
         )
     provider_approval_active = (
-        queue_backend == "postgresql" and provider == "openrouter" and approval_backend == "postgresql"
+        queue_backend == "postgresql"
+        and provider in {"openrouter", "gemini"}
+        and approval_backend == "postgresql"
     )
-    generic_task_type = "ai.task.approved.openrouter" if provider_approval_active else "ai.task"
+    generic_task_type = f"ai.task.approved.{provider}" if provider_approval_active else "ai.task"
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = create_queue_from_environment(database_path=database_path)
@@ -575,7 +589,7 @@ def build_default_service(
     if approval_store is not None:
         # Expired/revoked approvals must not leave jobs on the claimable provider route.
         for expired_task_id in approval_store.list_unusable_task_ids(limit=1000):
-            queue.revoke_task_for_provider_approval(expired_task_id, provider="openrouter")
+            queue.revoke_task_for_provider_approval(expired_task_id, provider=provider)
     # Skill definitions are trusted application metadata; model and web outputs cannot
     # register handlers or alter provider permissions. Portable skill context is an
     # explicit PostgreSQL-only opt-in and never grants tools or executes skill code.
@@ -647,7 +661,7 @@ def build_default_service(
         if skill is None:
             continue
         specialist_task_type = (
-            "ai.task.approved.openrouter" + skill.task_type[len("ai.task"):]
+            f"ai.task.approved.{provider}" + skill.task_type[len("ai.task"):]
             if provider_approval_active else skill.task_type
         )
         definition = WorkerDefinition(
