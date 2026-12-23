@@ -78,7 +78,7 @@ jobs:
       GEOLINK_ALLOW_PAID_CALLS: "false"
       GEOLINK_ALLOW_FREE_CALLS: "false"
       GEOLINK_WORKER_ID: cloud-e2e-worker
-      GEOLINK_USAGE_DB_PATH: ${{ runner.temp }}/geolink-usage.sqlite3
+      GEOLINK_USAGE_DB_PATH: ${{ github.workspace }}/geolink-usage.sqlite3
       GOAL_ID: geolink-e2e-${{ github.run_id }}
       GOAL_OBJECTIVE: "Verify PostgreSQL durable goal intake, task scheduling, worker execution, and planner completion."
       GOAL_STEP_1: "Persist a durable goal and schedule its first specialist task."
