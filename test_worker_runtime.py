@@ -287,6 +287,67 @@ def test_dispatcher_persists_valid_json_object_results(tmp_path):
     assert queue.get(created["job"]["id"])["result"] == expected
 
 
+def test_dispatcher_confirms_lease_before_invoking_handler(tmp_path, monkeypatch):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    heartbeat_calls = []
+    original_heartbeat = queue.heartbeat
+
+    def tracked_heartbeat(*args, **kwargs):
+        heartbeat_calls.append((args, kwargs))
+        return original_heartbeat(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "heartbeat", tracked_heartbeat)
+    handler_calls = []
+
+    def handler(payload, context):
+        assert heartbeat_calls, "handler ran before synchronous lease confirmation"
+        handler_calls.append(payload)
+        return {"ok": True}
+
+    registry.register(
+        WorkerDefinition("preflight-worker", "Preflight worker", "tester", ("preflight.task",)),
+        handler,
+    )
+    queue.enqueue("preflight.task", {"goal": "confirm ownership first"})
+
+    result = WorkerDispatcher(queue, registry).dispatch_once("preflight-runtime")
+
+    assert result["status"] == "completed"
+    assert len(heartbeat_calls) >= 1
+    assert handler_calls == [{"goal": "confirm ownership first"}]
+
+
+@pytest.mark.parametrize("heartbeat_result", [
+    False,
+    OSError("queue unavailable"),
+])
+def test_dispatcher_does_not_invoke_handler_when_preflight_lease_fails(
+    tmp_path, monkeypatch, heartbeat_result
+):
+    queue = make_queue(tmp_path)
+    registry = WorkerRegistry()
+    handler_calls = []
+    registry.register(
+        WorkerDefinition("preflight-fail-worker", "Preflight fail worker", "tester", ("preflight.fail",)),
+        lambda payload, context: handler_calls.append(payload) or {"unsafe": True},
+    )
+    created = queue.enqueue("preflight.fail", {"goal": "must not start"})
+
+    def fail_heartbeat(*args, **kwargs):
+        if isinstance(heartbeat_result, Exception):
+            raise heartbeat_result
+        return heartbeat_result
+
+    monkeypatch.setattr(queue, "heartbeat", fail_heartbeat)
+    result = WorkerDispatcher(queue, registry).dispatch_once("preflight-fail-runtime")
+
+    assert result["status"] == "lease_lost"
+    assert result["job_id"] == created["job"]["id"]
+    assert handler_calls == []
+    assert queue.get(created["job"]["id"])["status"] == "running"
+
+
 def test_worker_context_ensure_lease_synchronously_renews_current_fenced_lease():
     renewed_for = []
     context = WorkerContext(
