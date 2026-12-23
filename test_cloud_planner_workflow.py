@@ -48,3 +48,11 @@ def test_cloud_planner_fails_closed_when_enabled_free_worker_is_not_ready():
     assert "Free-model worker is enabled but OPENROUTER_API_KEY is missing" in workflow
     assert "Verify worker presence schema for enabled free worker" in workflow
     assert "migrations/20261222_worker_presence.sql" in workflow
+
+
+def test_free_model_planner_inherits_task_scoped_approval_route_for_worker():
+    workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    assert (
+        "GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || "
+        "(vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}"
+    ) in workflow
