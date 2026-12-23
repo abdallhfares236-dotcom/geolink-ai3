@@ -287,7 +287,7 @@ class PostgreSQLTaskQueue:
                 raise ValueError("task is explicitly routed to a different provider")
             if request.get("model_name") not in (None, model_name):
                 raise ValueError("approved model does not match the task's explicit model")
-            approved_route = "ai.task.approved.openrouter" + original_route[len("ai.task"):]
+            approved_route = f"ai.task.approved.{provider}" + original_route[len("ai.task"):]
             request["task_type"] = approved_route
             conn.execute(text("""
                 UPDATE geolink_jobs
