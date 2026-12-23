@@ -92,3 +92,13 @@ def test_decision_only_targets_portable_skill_approval():
         service, "other-1", decision="approve"
     )["status"] == "not_found"
     assert service.decided == [("skill-1", "approve", "reviewed")]
+
+
+def test_skill_inbox_scans_past_unrelated_approval_types():
+    store = FakeStore()
+    store.rows = [
+        {"request_id": f"provider-{index}", "tool_name": "provider.call"}
+        for index in range(25)
+    ] + [store.rows[0]]
+    rows = list_portable_skill_approvals(store, limit=10)
+    assert [row["request_id"] for row in rows] == ["skill-1"]
