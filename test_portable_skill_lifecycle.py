@@ -137,3 +137,14 @@ def test_corrupt_portable_catalog_fails_closed(tmp_path):
     lifecycle.catalog_file.write_text("{not-json", encoding="utf-8")
     with pytest.raises(RuntimeError, match="corrupt"):
         lifecycle.list()
+
+
+def test_pending_approval_is_not_reused_across_actor_roles(tmp_path):
+    registry, lifecycle, _ = make_lifecycle(tmp_path)
+    write_skill(registry.skills_dir)
+    lifecycle.stage("safe-research")
+    admin_request = lifecycle.request_activation("safe-research", actor_role="admin")
+    reviewer_request = lifecycle.request_activation("safe-research", actor_role="researcher")
+    assert admin_request["status"] == "pending"
+    assert reviewer_request["status"] == "pending"
+    assert reviewer_request["request_id"] != admin_request["request_id"]
