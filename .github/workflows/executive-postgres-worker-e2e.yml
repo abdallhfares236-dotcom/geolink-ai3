@@ -1,0 +1,63 @@
+name: GeoLink Executive PostgreSQL Worker E2E
+
+on:
+  push:
+    branches:
+      - integration/executive-postgres-worker-e2e-train-v1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-executive-postgres-worker-e2e
+  cancel-in-progress: false
+
+jobs:
+  executive-postgres-worker-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: geolink
+          POSTGRES_PASSWORD: geolink
+          POSTGRES_DB: geolink_exec
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geolink -d geolink_exec"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://geolink:geolink@127.0.0.1:5432/geolink_exec
+      GEOLINK_PROVIDER_APPROVAL_BACKEND: none
+      GEOLINK_ALLOW_PAID_CALLS: "false"
+      GEOLINK_ALLOW_FREE_CALLS: "false"
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify PostgreSQL connectivity
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+          engine = create_engine(os.environ["GEOLINK_TEST_POSTGRES_URL"])
+          with engine.connect() as connection:
+              assert connection.execute(text("SELECT 1")).scalar_one() == 1
+          engine.dispose()
+          PY
+      - name: Verify executive supervision, durable dispatch, worker lease, and goal completion
+        run: python -m pytest -q test_executive_supervisor.py -k "postgres"
