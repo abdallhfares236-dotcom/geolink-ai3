@@ -402,9 +402,12 @@ def test_executive_cycle_dispatches_to_postgres_worker_and_completes_goal(monkey
         queue, planner = build_runtime(scoped_url)
         goal = planner.get_goal(dispatch["goal_id"])
         assert goal["status"] == "queued"
-        step = goal["steps"][0]
-        worker_id = step["worker_id"]
-        task_type = step["task_type"]
+        # Public goal snapshots intentionally expose lifecycle state, not internal
+        # routing metadata. Resolve the trusted route from the persisted plan itself.
+        _, persisted_plan, _ = planner._active(dispatch["goal_id"])
+        planned_step = persisted_plan.steps[0]
+        worker_id = planned_step.worker_id
+        task_type = planned_step.task_type
         handler_results = []
         registry = WorkerRegistry()
 
