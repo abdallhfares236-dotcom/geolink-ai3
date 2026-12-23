@@ -29,8 +29,9 @@ SettlementResolver = Callable[[Any, str, Mapping[str, Any]], Mapping[str, Any]]
 def _ensure_worker_lease(context: Any) -> None:
     """Stop before paid side effects when the dispatcher has detected lease loss."""
     ensure_lease = getattr(context, "ensure_lease", None)
-    if callable(ensure_lease):
-        ensure_lease()
+    if not callable(ensure_lease):
+        raise LeaseError("paid model execution requires an active worker lease context")
+    ensure_lease()
 
 
 def create_budgeted_model_task_handler(
