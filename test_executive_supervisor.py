@@ -1,5 +1,11 @@
-import pytest
+import os
+import uuid
 
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from executive_management_store import ExecutiveManagementStore
 from executive_management import ExecutiveManagementKernel
 from executive_supervisor import dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics, supervise_snapshot
 
@@ -282,3 +288,65 @@ def test_executive_dispatch_requires_cloud_planner_and_worker_presence():
     assert executive_dispatch_block_reason(
         {"worker_presence_observed": True}, planner_enabled=True,
     ) is None
+
+
+
+@pytest.fixture
+def postgres_executive_store():
+    database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL", "").strip()
+    if not database_url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    schema = "geolink_exec_test_" + uuid.uuid4().hex[:12]
+    admin_engine = create_engine(database_url, future=True)
+    with admin_engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    parsed = make_url(database_url)
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped_url = parsed.set(query=query)
+    engine = create_engine(
+        scoped_url.render_as_string(hide_password=False),
+        pool_pre_ping=True,
+        future=True,
+    )
+    try:
+        yield ExecutiveManagementStore(engine, initialize_schema=True)
+    finally:
+        engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin_engine.dispose()
+
+
+def test_executive_supervision_persists_cycles_and_deduplicates_proposals_in_postgres(
+    postgres_executive_store,
+):
+    store = postgres_executive_store
+    snapshot = complete_snapshot(failed_queue_tasks=1, generated_at=1735000000)
+
+    first = supervise_snapshot(
+        snapshot, cycle_id="postgres-supervision-cycle-001", store=store,
+    )
+    replay = supervise_snapshot(
+        snapshot, cycle_id="postgres-supervision-cycle-001", store=store,
+    )
+    later_cycle = supervise_snapshot(
+        snapshot, cycle_id="postgres-supervision-cycle-002", store=store,
+    )
+
+    persisted_cycle = store.get_cycle("postgres-supervision-cycle-001")
+    assert persisted_cycle is not None
+    assert persisted_cycle["cycle"] == first["cycle"]
+    assert replay["cycle"] == first["cycle"]
+    assert later_cycle["status"] == "recorded"
+    assert first["finding_count"] >= 1
+    assert first["gap_count"] == 1
+    assert first["work_item_count"] == 1
+    assert first["activation_performed"] is False
+
+    proposals = store.list_workforce_proposals(limit=10)
+    assert len(proposals) == 1
+    assert proposals[0]["proposal"]["status"] == "proposed"
+    assert proposals[0]["proposal"]["requires_human_approval"] is True
+    assert proposals[0]["proposal"]["activation_performed"] is False
+    assert later_cycle["workforce_proposals"][0]["existing"] is True
