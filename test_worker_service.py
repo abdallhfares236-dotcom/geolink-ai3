@@ -878,3 +878,64 @@ def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypa
         assert "ai.task" not in service.dispatcher.registry.task_types
     finally:
         service.close()
+
+
+
+def test_worker_service_records_completed_execution_as_unverified_telemetry(tmp_path):
+    class RecordingLedger:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+            return kwargs
+
+    queue, service = make_service(
+        tmp_path, lambda payload, context: {"ok": True}
+    )
+    ledger = RecordingLedger()
+    service.evaluation_ledger = ledger
+    queued = queue.enqueue("service.task", {"value": "measure"})
+    result = service.run_once()
+
+    assert result["status"] == "completed"
+    assert result["evaluation_observation"] == "recorded_unverified"
+    assert len(ledger.records) == 1
+    record = ledger.records[0]
+    assert record["agent_id"] == "service-worker"
+    assert record["source"] == "mock_simulation"
+    assert record["passed"] is True
+    assert record["verified"] is False
+    assert record["evidence_ref"] == f"queue://jobs/{queued['job']['id']}"
+    assert record["record_id"] == f"worker-outcome:{queued['job']['id']}"
+
+
+def test_worker_evaluation_telemetry_failure_never_retries_completed_work(tmp_path):
+    class BrokenLedger:
+        def record(self, **kwargs):
+            raise RuntimeError("database password=must-not-leak")
+
+    queue, service = make_service(
+        tmp_path, lambda payload, context: {"ok": True}
+    )
+    service.evaluation_ledger = BrokenLedger()
+    queue.enqueue("service.task", {"value": "complete"})
+    result = service.run_once()
+
+    assert result["status"] == "completed"
+    assert result["evaluation_observation"] == "record_failed"
+    assert result["evaluation_error_type"] == "RuntimeError"
+    assert queue.list_jobs()[0]["status"] == "completed"
+
+
+def test_worker_evaluation_telemetry_requires_postgres_before_opening_resources(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEOLINK_AGENT_EVALUATION_ENABLED", "true")
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
+
+    with pytest.raises(ValueError, match="requires GEOLINK_QUEUE_BACKEND=postgresql"):
+        build_default_service()
+
+    assert not (tmp_path / "jobs.sqlite3").exists()
+    assert not (tmp_path / "usage.sqlite3").exists()
