@@ -1,0 +1,32 @@
+name: GeoLink Paid Worker Lease Context Regression
+
+on:
+  push:
+    branches:
+      - fix/require-worker-lease-for-paid-calls-v1
+  pull_request:
+    branches:
+      - fix/require-worker-lease-for-paid-calls-v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-paid-worker-lease-context-regression
+  cancel-in-progress: false
+
+jobs:
+  paid-worker-lease-context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run paid worker lease regressions
+        run: python -m pytest -q test_budgeted_model_task_adapter.py
