@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
-from agent_skill_spec import parse_agent_skill
+from agent_skill_spec import MAX_SKILL_FILE_BYTES, parse_agent_skill, parse_agent_skill_content
 
 
 _NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
@@ -41,6 +41,7 @@ class PostgreSQLPortableSkillCatalog:
                     skill_name VARCHAR(64) PRIMARY KEY,
                     content_sha256 CHAR(64) NOT NULL CHECK (content_sha256 ~ '^[a-f0-9]{64}$'),
                     manifest_json TEXT NOT NULL,
+                    skill_content TEXT,
                     status VARCHAR(32) NOT NULL CHECK (
                         status IN ('quarantined','approved_for_context')
                     ),
@@ -80,14 +81,16 @@ class PostgreSQLPortableSkillCatalog:
         return digest
 
     @staticmethod
-    def _record(row: Any) -> dict[str, Any]:
+    def _record(row: Any, *, include_skill_content: bool = False) -> dict[str, Any]:
         item = dict(row)
         item["manifest"] = json.loads(item.pop("manifest_json"))
         item["tool_permissions"] = json.loads(item.pop("tool_permissions_json"))
+        if not include_skill_content:
+            item.pop("skill_content", None)
         return item
 
     def stage(self, *, skill_name: str, content_sha256: str, manifest: dict[str, Any],
-              actor_role: str) -> dict[str, Any]:
+              skill_content: str, actor_role: str) -> dict[str, Any]:
         name = self._validate_name(skill_name)
         digest = self._validate_digest(content_sha256)
         if (
@@ -95,6 +98,18 @@ class PostgreSQLPortableSkillCatalog:
             or "skill_dir" in manifest or "instructions" in manifest
         ):
             raise ValueError("manifest must match skill_name and contain portable metadata only")
+        if (
+            not isinstance(skill_content, str)
+            or len(skill_content.encode("utf-8")) > MAX_SKILL_FILE_BYTES
+            or hashlib.sha256(skill_content.encode("utf-8")).hexdigest() != digest
+        ):
+            raise ValueError("skill_content must be bounded UTF-8 content matching content_sha256")
+        parsed = parse_agent_skill_content(
+            skill_content, expected_name=name, include_instructions=False,
+        ).to_dict(include_instructions=False)
+        parsed.pop("skill_dir", None)
+        if parsed != manifest:
+            raise ValueError("manifest metadata must be derived from the staged skill content")
         if not isinstance(actor_role, str) or not actor_role.strip() or len(actor_role) > 80:
             raise ValueError("actor_role must contain 1-80 characters")
         now = datetime.now(timezone.utc)
@@ -102,20 +117,33 @@ class PostgreSQLPortableSkillCatalog:
         with self.engine.begin() as connection:
             connection.execute(text("""
                 INSERT INTO geolink_portable_skills
-                    (skill_name,content_sha256,manifest_json,status,staged_by,staged_at,updated_at)
-                VALUES (:name,:digest,:manifest,'quarantined',:actor,:now,:now)
+                    (skill_name,content_sha256,manifest_json,skill_content,status,staged_by,staged_at,updated_at)
+                VALUES (:name,:digest,:manifest,:content,'quarantined',:actor,:now,:now)
                 ON CONFLICT (skill_name) DO NOTHING
             """), {"name": name, "digest": digest, "manifest": manifest_json,
-                   "actor": actor_role, "now": now})
+                   "content": skill_content, "actor": actor_role, "now": now})
             row = connection.execute(text("""
                 SELECT * FROM geolink_portable_skills
                 WHERE skill_name=:name FOR UPDATE
             """), {"name": name}).mappings().one()
             if row["content_sha256"] == digest:
+                if row["skill_content"] is None:
+                    connection.execute(text("""
+                        UPDATE geolink_portable_skills
+                        SET skill_content=:content, manifest_json=:manifest, updated_at=:now
+                        WHERE skill_name=:name AND content_sha256=:digest
+                          AND skill_content IS NULL
+                    """), {"name": name, "digest": digest, "manifest": manifest_json,
+                           "content": skill_content, "now": now})
+                    row = connection.execute(text("""
+                        SELECT * FROM geolink_portable_skills WHERE skill_name=:name
+                    """), {"name": name}).mappings().one()
+                elif row["skill_content"] != skill_content:
+                    raise ValueError("stored skill content conflicts with the approved digest")
                 return self._record(row)
             connection.execute(text("""
                 UPDATE geolink_portable_skills
-                SET content_sha256=:digest, manifest_json=:manifest,
+                SET content_sha256=:digest, manifest_json=:manifest, skill_content=:content,
                     status='quarantined', approval_request_id=NULL,
                     approval_actor_role=NULL, instruction_context_enabled=FALSE,
                     tool_permissions_json='[]', network_access=FALSE, code_execution=FALSE,
@@ -123,19 +151,21 @@ class PostgreSQLPortableSkillCatalog:
                     approved_at=NULL, updated_at=:now
                 WHERE skill_name=:name
             """), {"name": name, "digest": digest, "manifest": manifest_json,
-                   "actor": actor_role, "now": now})
+                   "content": skill_content, "actor": actor_role, "now": now})
             updated = connection.execute(text("""
                 SELECT * FROM geolink_portable_skills WHERE skill_name=:name
             """), {"name": name}).mappings().one()
         return self._record(updated)
 
-    def get(self, skill_name: str) -> dict[str, Any] | None:
+    def get(
+        self, skill_name: str, *, include_skill_content: bool = False
+    ) -> dict[str, Any] | None:
         name = self._validate_name(skill_name)
         with self.engine.connect() as connection:
             row = connection.execute(text("""
                 SELECT * FROM geolink_portable_skills WHERE skill_name=:name
             """), {"name": name}).mappings().first()
-        return self._record(row) if row is not None else None
+        return self._record(row, include_skill_content=include_skill_content) if row is not None else None
 
     def list(self, *, status: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
@@ -263,9 +293,10 @@ class PostgreSQLPortableSkillLifecycle:
     def stage(self, skill_name: str, *, actor_role: str = "researcher") -> dict[str, Any]:
         manifest, digest = self._read_current(skill_name)
         manifest.pop("skill_dir", None)  # host-local paths must never enter the shared catalog
+        skill_content = (self.skills_root / manifest["name"] / "SKILL.md").read_text(encoding="utf-8")
         entry = self.catalog.stage(
             skill_name=manifest["name"], content_sha256=digest,
-            manifest=manifest, actor_role=actor_role,
+            manifest=manifest, skill_content=skill_content, actor_role=actor_role,
         )
         governance = getattr(self.skill_registry, "governance", None)
         if callable(getattr(governance, "log_audit", None)):
@@ -365,13 +396,24 @@ class PostgreSQLPortableSkillLifecycle:
         return {"ok": True, "status": activated["status"], "entry": activated}
 
     def load_approved_for_context(self, skill_name: str) -> dict[str, Any]:
-        entry = self.catalog.get(skill_name)
+        entry = self.catalog.get(skill_name, include_skill_content=True)
         if not entry or entry["status"] != "approved_for_context":
             raise PermissionError("portable skill is not approved for instruction context")
-        manifest, digest = self._read_current(skill_name, include_instructions=True)
+        content = entry.get("skill_content")
+        if not isinstance(content, str):
+            raise ValueError("portable skill content is not persisted; re-stage it from its source")
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         if digest != entry["content_sha256"]:
-            raise ValueError("portable skill content changed after approval")
+            raise ValueError("stored portable skill content digest mismatch")
+        parsed = parse_agent_skill_content(
+            content, expected_name=skill_name, include_instructions=True,
+        )
+        manifest = parsed.to_dict(include_instructions=True)
         manifest.pop("skill_dir", None)
+        metadata_only = parsed.to_dict(include_instructions=False)
+        metadata_only.pop("skill_dir", None)
+        if metadata_only != entry.get("manifest"):
+            raise ValueError("stored portable skill manifest does not match its content")
         return {
             "manifest": manifest,
             "trust_boundary": "untrusted_instructions",
