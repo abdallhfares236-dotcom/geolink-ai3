@@ -1,9 +1,11 @@
 """Shared PostgreSQL implementation of the single-use approval store contract."""
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -283,9 +285,7 @@ class PostgreSQLApprovalStore:
                   AND status='quarantined' AND approval_request_id=:request
                   AND approval_actor_role=:actor
             """), {
-                "now": __import__("datetime").datetime.fromtimestamp(
-                    timestamp, __import__("datetime").timezone.utc
-                ),
+                "now": datetime.fromtimestamp(timestamp, timezone.utc),
                 "name": skill_name, "digest": content_sha256,
                 "request": request_id, "actor": actor_role,
             })
@@ -293,8 +293,8 @@ class PostgreSQLApprovalStore:
                 SELECT * FROM geolink_portable_skills WHERE skill_name=:name
             """), {"name": skill_name}).mappings().one()
             result = dict(row)
-            result["manifest"] = __import__("json").loads(result.pop("manifest_json"))
-            result["tool_permissions"] = __import__("json").loads(result.pop("tool_permissions_json"))
+            result["manifest"] = json.loads(result.pop("manifest_json"))
+            result["tool_permissions"] = json.loads(result.pop("tool_permissions_json"))
         return {"ok": True, "status": result["status"], "entry": result}
 
     def list_requests(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
