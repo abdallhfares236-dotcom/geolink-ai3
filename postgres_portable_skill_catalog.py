@@ -183,14 +183,14 @@ class PostgreSQLPortableSkillCatalog:
         if status not in {None, "quarantined", "approved_for_context"}:
             raise ValueError("unsupported portable skill status")
         if status is None:
-            query = """
-                SELECT * FROM geolink_portable_skills
+            query = f"""
+                SELECT {self._PUBLIC_COLUMNS} FROM geolink_portable_skills
                 ORDER BY updated_at DESC, skill_name ASC LIMIT :limit
             """
             parameters = {"limit": limit}
         else:
-            query = """
-                SELECT * FROM geolink_portable_skills
+            query = f"""
+                SELECT {self._PUBLIC_COLUMNS} FROM geolink_portable_skills
                 WHERE status=:status
                 ORDER BY updated_at DESC, skill_name ASC LIMIT :limit
             """
