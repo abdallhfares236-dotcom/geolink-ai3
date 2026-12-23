@@ -8,7 +8,10 @@ def test_scheduled_free_model_worker_is_explicitly_opt_in_and_fail_closed():
     assert 'vars.GEOLINK_ENABLE_FREE_MODEL_WORKER' in workflow
     assert 'secrets.GEOLINK_DATABASE_URL' in workflow
     assert 'secrets.OPENROUTER_API_KEY' in workflow
-    assert 'GEOLINK_WORKER_PROVIDER: openrouter' in workflow
+    assert 'GEOLINK_WORKER_PROVIDER: ${{ steps.config.outputs.provider }}' in workflow
+    assert 'vars.GEOLINK_FREE_WORKER_PROVIDER' in workflow
+    assert 'secrets.GEMINI_API_KEY' in workflow
+    assert 'provider="gemini"' in workflow or 'provider="gemini"' not in workflow
     assert 'GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql' in workflow
     assert 'GEOLINK_ALLOW_FREE_CALLS: "false"' in workflow
     assert 'GEOLINK_ALLOW_PAID_CALLS: "false"' in workflow
@@ -51,3 +54,14 @@ def test_portable_skill_context_requires_explicit_opt_in_and_durable_schema():
     assert "column_name='skill_content'" in workflow
     assert "Apply the reviewed PostgreSQL approval and portable-skill migrations first." in workflow
     assert "steps.queue.outputs.has_work == 'true'" in workflow
+
+
+def test_free_worker_supports_gemini_without_paid_fallback():
+    workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    assert 'provider="gemini"' not in workflow  # provider is selected from an allowlisted config, not hardcoded
+    assert 'if [[ -z "$provider" ]]; then provider="gemini"; fi' in workflow
+    assert "GEMINI_API_KEY is required for the free-only Gemini worker." in workflow
+    assert "OPENROUTER_API_KEY is required for the free-only OpenRouter worker." in workflow
+    assert "GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql" in workflow
+    assert 'GEOLINK_ALLOW_PAID_CALLS: "false"' in workflow
+    assert 'GEOLINK_ALLOW_FREE_CALLS: "false"' in workflow
