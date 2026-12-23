@@ -293,7 +293,7 @@ class PostgreSQLPortableSkillLifecycle:
     def stage(self, skill_name: str, *, actor_role: str = "researcher") -> dict[str, Any]:
         manifest, digest = self._read_current(skill_name)
         manifest.pop("skill_dir", None)  # host-local paths must never enter the shared catalog
-        skill_content = (self.skills_root / manifest["name"] / "SKILL.md").read_text(encoding="utf-8")
+        skill_content = (self.skills_root / manifest["name"] / "SKILL.md").read_bytes().decode("utf-8")
         entry = self.catalog.stage(
             skill_name=manifest["name"], content_sha256=digest,
             manifest=manifest, skill_content=skill_content, actor_role=actor_role,
