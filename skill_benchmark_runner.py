@@ -208,25 +208,40 @@ class SkillBenchmarkRunner:
     ) -> list[dict[str, Any]]:
         if isinstance(tasks, (str, bytes, dict)):
             raise TypeError("tasks must be an iterable of task objects")
-        results: list[dict[str, Any]] = []
+
+        # Validate the complete suite before crossing the executor boundary. A
+        # malformed later task must never leave earlier tasks partially executed.
+        skill_id = _identifier(skill_id, "skill_id")
+        skill_revision = _identifier(skill_revision, "skill_revision")
+        benchmark_id = _identifier(benchmark_id, "benchmark_id")
+        benchmark_version = _identifier(benchmark_version, "benchmark_version")
+        prepared_tasks: list[tuple[str, dict[str, Any]]] = []
         seen: set[str] = set()
         for task in tasks:
             if not isinstance(task, dict):
                 raise ValueError("each benchmark task must be an object")
-            task_id = task.get("task_id")
-            if not isinstance(task_id, str) or task_id in seen:
+            task_id = _identifier(task.get("task_id"), "task_id")
+            if task_id in seen:
                 raise ValueError("benchmark task IDs must be unique strings")
             seen.add(task_id)
+            payload = task.get("payload", {})
+            if not isinstance(payload, dict):
+                raise ValueError("benchmark task payload must be a JSON object")
+            _canonical_bytes({"value": payload})
+            prepared_tasks.append((task_id, payload))
+        if not prepared_tasks:
+            raise ValueError("benchmark suite must contain at least one task")
+
+        results: list[dict[str, Any]] = []
+        for task_id, payload in prepared_tasks:
             results.append(self.run_task(
                 skill_id=skill_id,
                 skill_revision=skill_revision,
                 benchmark_id=benchmark_id,
                 benchmark_version=benchmark_version,
                 task_id=task_id,
-                task_payload=task.get("payload", {}),
+                task_payload=payload,
             ))
-        if not results:
-            raise ValueError("benchmark suite must contain at least one task")
         return results
 
 
