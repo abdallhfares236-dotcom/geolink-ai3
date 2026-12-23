@@ -186,7 +186,7 @@ def test_pending_approval_inbox_lists_only_queued_eligible_tasks_and_redacts_sec
     candidate = _job("goal-ready-task")
     candidate["created_at"] = 1735000000
     candidate["payload"]["task_request"].update({
-        "objective": "Review source API_KEY=topsecret and Authorization: Bearer abc.def.ghi",
+        "objective": "Review source OPENAI_API_KEY=sk-topsecret API_KEY=topsecret and Authorization: Bearer abc.def.ghi",
         "preferred_provider": None,
         "model_name": None,
     })
@@ -212,6 +212,7 @@ def test_pending_approval_inbox_lists_only_queued_eligible_tasks_and_redacts_sec
     assert item["task_id"] == "goal-ready-task"
     assert item["task_type"] == "ai.task"
     assert "topsecret" not in item["objective_preview"]
+    assert "sk-topsecret" not in item["objective_preview"]
     assert "abc.def.ghi" not in item["objective_preview"]
     assert "[REDACTED]" in item["objective_preview"]
 
