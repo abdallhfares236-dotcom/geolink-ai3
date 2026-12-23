@@ -20,6 +20,7 @@ on:
     branches:
       - main
       - security/registered-readonly-database-connectors-v1
+      - feature/executive-management-kernel-rebased-v1
   workflow_dispatch:
 
 permissions:
