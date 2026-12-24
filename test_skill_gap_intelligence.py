@@ -90,3 +90,46 @@ def test_skill_gap_detection_rejects_invalid_sample_count():
             **report("coding_worker", 8, 4),
             "observed_execution_failures": 5,
         }])
+
+
+def test_skill_gap_proposal_flows_into_paired_evaluation_without_activation():
+    from skill_gap_intelligence import evaluate_skill_gap_candidate
+
+    proposal = detect_skill_gaps([report("coding_worker", 8, 3)])["recommendations"][0]
+    baseline = [
+        {"case_id": f"case-{i}", "score": 0.5, "passed": True,
+         "verified": True, "source": "integration_test", "evidence_ref": f"base://{i}"}
+        for i in range(8)
+    ]
+    candidate = [
+        {"case_id": f"case-{i}", "score": 0.8, "passed": True,
+         "verified": True, "source": "integration_test", "evidence_ref": f"candidate://{i}"}
+        for i in range(8)
+    ]
+    result = evaluate_skill_gap_candidate(
+        proposal,
+        benchmark_id="coding-v1",
+        baseline_revision="r1",
+        candidate_revision="r2",
+        baseline_fingerprint="a" * 64,
+        candidate_fingerprint="b" * 64,
+        baseline_runs=baseline,
+        candidate_runs=candidate,
+    )
+    assert result["worker_id"] == "coding_worker"
+    assert result["skill_id"] == "coding"
+    assert result["evaluation"]["status"] == "candidate_improved"
+    assert result["proposal_remains_non_activating"] is True
+    assert result["human_review_required"] is True
+
+
+def test_skill_gap_proposal_rejects_activation_or_missing_benchmark_gate():
+    from skill_gap_intelligence import evaluate_skill_gap_candidate
+
+    with pytest.raises(ValueError, match="independent benchmark"):
+        evaluate_skill_gap_candidate(
+            {"worker_id": "coding_worker", "skill_id": "coding"},
+            benchmark_id="suite", baseline_revision="r1", candidate_revision="r2",
+            baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
+            baseline_runs=[], candidate_runs=[],
+        )
