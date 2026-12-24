@@ -17,6 +17,7 @@ import threading
 from typing import Any, Mapping
 
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 
 from agent_team_manager import AgentTeamManager, TeamDefinition, TeamPlanStep
 from ai_task_protocol import TaskRequest
@@ -40,6 +41,19 @@ from agent_capability_framework import SkillRegistry, route_specialist
 
 PLANNER_WORKER_ID = "cloud_model_worker"
 PLANNER_TEAM_ID = "cloud_team"
+
+
+def normalize_postgres_database_url(database_url: str) -> str:
+    """Normalize provider-style PostgreSQL schemes to the installed psycopg 3 dialect."""
+    if not isinstance(database_url, str) or not database_url.strip():
+        raise ValueError("a PostgreSQL database URL is required")
+    try:
+        parsed = make_url(database_url.strip())
+    except Exception as exc:
+        raise ValueError("GEOLINK_DATABASE_URL is not a valid SQLAlchemy URL") from exc
+    if parsed.drivername not in {"postgres", "postgresql", "postgresql+psycopg"}:
+        raise ValueError("GEOLINK_DATABASE_URL must use a PostgreSQL scheme")
+    return parsed.set(drivername="postgresql+psycopg").render_as_string(hide_password=False)
 
 
 def decompose_goal(objective: str) -> list[str]:
@@ -500,6 +514,7 @@ def build_runtime(database_url: str | None = None):
     url = (database_url or os.getenv("GEOLINK_DATABASE_URL", "")).strip()
     if not url:
         raise ValueError("GEOLINK_DATABASE_URL is required for the cloud planner")
+    url = normalize_postgres_database_url(url)
     queue = PostgreSQLTaskQueue(url)
     workers = WorkerRegistry()
     # The planner needs the trusted route definition, not a second execution handler.
@@ -578,7 +593,9 @@ def main(argv: list[str] | None = None) -> int:
             if not database_url:
                 raise ValueError("GEOLINK_DATABASE_URL is required for executive goal intake")
             from executive_management_store import ExecutiveManagementStore
-            executive_engine = create_engine(database_url, pool_pre_ping=True, future=True)
+            executive_engine = create_engine(
+                normalize_postgres_database_url(database_url), pool_pre_ping=True, future=True,
+            )
             executive_store = ExecutiveManagementStore(executive_engine)
         service = PlanningService(
             engine, build_goal_steps, interval_seconds=interval,
