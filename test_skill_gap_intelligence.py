@@ -133,3 +133,78 @@ def test_skill_gap_proposal_rejects_activation_or_missing_benchmark_gate():
             baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
             baseline_runs=[], candidate_runs=[],
         )
+
+
+def test_signed_skill_gap_candidate_uses_verified_postgres_evidence_bridge():
+    from skill_gap_intelligence import evaluate_signed_skill_gap_candidate
+
+    proposal = {
+        "worker_id": "coding_worker",
+        "skill_id": "coding",
+        "signal_class": "unverified_operational_telemetry",
+        "requires_independent_benchmark": True,
+        "skill_modified": False,
+        "worker_permissions_changed": False,
+    }
+
+    class SignedEvidenceStore:
+        expected_key_id = "geolink-test-key-v1"
+
+        def list_benchmark_observations(self, *, benchmark_id, benchmark_version, skill_revision):
+            score = 0.5 if skill_revision == "r1" else 0.8
+            return [
+                {
+                    "signature_verified": True,
+                    "signing_key_id": self.expected_key_id,
+                    "benchmark_id": benchmark_id,
+                    "benchmark_version": benchmark_version,
+                    "skill_revision": skill_revision,
+                    "task_id": f"case-{index}",
+                    "quality_score": score,
+                    "passed": True,
+                    "evidence_ref": f"signed://{skill_revision}/{index}",
+                }
+                for index in range(8)
+            ]
+
+    result = evaluate_signed_skill_gap_candidate(
+        proposal,
+        evidence_store=SignedEvidenceStore(),
+        expected_signing_key_id="geolink-test-key-v1",
+        benchmark_id="coding-v1",
+        benchmark_version="1",
+        baseline_revision="r1",
+        candidate_revision="r2",
+        baseline_fingerprint="a" * 64,
+        candidate_fingerprint="b" * 64,
+    )
+    assert result["evaluation"]["status"] == "candidate_improved"
+    assert result["evaluation"]["verification_status"] == "trusted_signed_benchmark_loader"
+    assert result["evidence_source"] == "postgresql_signed_benchmark"
+    assert result["proposal_remains_non_activating"] is True
+    assert result["human_review_required"] is True
+    assert result["automatic_skill_promotion_performed"] is False
+
+
+def test_signed_skill_gap_candidate_rejects_untrusted_key_before_evaluation():
+    from skill_gap_intelligence import evaluate_signed_skill_gap_candidate
+
+    proposal = {
+        "worker_id": "coding_worker", "skill_id": "coding",
+        "requires_independent_benchmark": True, "skill_modified": False,
+        "worker_permissions_changed": False,
+    }
+
+    class WrongKeyStore:
+        expected_key_id = "unexpected-key"
+
+        def list_benchmark_observations(self, **kwargs):
+            return []
+
+    with pytest.raises(PermissionError, match="expected signing key"):
+        evaluate_signed_skill_gap_candidate(
+            proposal, evidence_store=WrongKeyStore(),
+            expected_signing_key_id="trusted-key", benchmark_id="coding-v1",
+            benchmark_version="1", baseline_revision="r1", candidate_revision="r2",
+            baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
+        )
