@@ -1,0 +1,54 @@
+name: GeoLink Skill Effectiveness Evaluation
+
+on:
+  push:
+    branches:
+      - feat/skill-effectiveness-evaluation-v1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-skill-effectiveness-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  paired-skill-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: geolink
+          POSTGRES_PASSWORD: geolink_test
+          POSTGRES_DB: geolink_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geolink -d geolink_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GEOLINK_TEST_POSTGRES_URL: postgresql+psycopg://geolink:geolink_test@127.0.0.1:5432/geolink_test
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Compile evaluation modules
+        run: python -m compileall -q skill_effectiveness_evaluation.py postgres_skill_effectiveness_store.py skill_gap_intelligence.py
+      - name: Run paired evaluation and skill-gap tests
+        run: python -m pytest -q test_skill_effectiveness_evaluation.py test_skill_gap_intelligence.py test_agent_evaluation.py
+      - name: Run PostgreSQL append-only ledger tests
+        run: python -m pytest -q test_postgres_skill_effectiveness_store.py
