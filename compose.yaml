@@ -77,6 +77,8 @@ services:
       GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
       GEOLINK_DB_PATH: /tmp/geolink-unused.sqlite3
       GEOLINK_USAGE_DB_PATH: /tmp/geolink-worker-usage.sqlite3
+      GEOLINK_USAGE_BACKEND: ${GEOLINK_USAGE_BACKEND:-sqlite}
+      GEOLINK_USAGE_DATABASE_URL: ${GEOLINK_USAGE_DATABASE_URL:-}
       GEOLINK_WORKER_ID: geolink-mock-worker
       GEOLINK_WORKER_CONCURRENCY: ${GEOLINK_WORKER_CONCURRENCY:-1}
       GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"

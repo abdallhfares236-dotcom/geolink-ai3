@@ -1092,3 +1092,57 @@ def test_worker_fleet_rejects_unbounded_or_invalid_concurrency(tmp_path):
         with pytest.raises(ValueError, match="concurrency"):
             WorkerFleet(service, concurrency=invalid)
     service.close()
+
+
+def test_default_service_can_use_shared_postgres_usage_ledger(tmp_path, monkeypatch):
+    instances = []
+
+    class FakePostgreSQLUsageLedger:
+        def __init__(self, database_url):
+            self.database_url = database_url
+            self.closed = False
+            instances.append(self)
+
+        def record(self, **kwargs):
+            return {"event_id": kwargs.get("event_id")}
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr("worker_service.PostgreSQLUsageLedger", FakePostgreSQLUsageLedger)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_BACKEND", "postgresql")
+    monkeypatch.setenv("GEOLINK_USAGE_DATABASE_URL", "postgresql://usage-db.example/geolink")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+
+    service = build_default_service()
+    assert len(instances) == 1
+    assert instances[0].database_url == "postgresql://usage-db.example/geolink"
+    assert instances[0] in service._resources_to_close
+    service.close()
+    assert instances[0].closed is True
+
+
+def test_postgres_usage_backend_requires_database_url_before_opening_queue(tmp_path, monkeypatch):
+    jobs_path = tmp_path / "must-not-exist.sqlite3"
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(jobs_path))
+    monkeypatch.setenv("GEOLINK_USAGE_BACKEND", "postgresql")
+    monkeypatch.delenv("GEOLINK_USAGE_DATABASE_URL", raising=False)
+    monkeypatch.delenv("GEOLINK_DATABASE_URL", raising=False)
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+
+    with pytest.raises(ValueError, match="GEOLINK_USAGE_DATABASE_URL"):
+        build_default_service()
+    assert not jobs_path.exists()
+
+
+def test_unknown_usage_backend_fails_closed_before_opening_queue(tmp_path, monkeypatch):
+    jobs_path = tmp_path / "must-not-exist.sqlite3"
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(jobs_path))
+    monkeypatch.setenv("GEOLINK_USAGE_BACKEND", "remote-magic")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+
+    with pytest.raises(ValueError, match="GEOLINK_USAGE_BACKEND"):
+        build_default_service()
+    assert not jobs_path.exists()
