@@ -582,3 +582,67 @@ def test_execution_evidence_failure_does_not_repeat_or_fail_completed_model_call
     assert len(gateway.calls) == 1
     assert evidence.calls == 1
     assert "must-not-leak" not in str(result)
+
+
+def test_model_gateway_exception_records_failure_without_persisting_exception_message():
+    import hashlib
+    from types import SimpleNamespace
+
+    class RaisingGateway:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, **kwargs):
+            self.calls += 1
+            raise RuntimeError("provider secret=must-not-leak")
+
+    class EvidenceStore:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+
+    gateway = RaisingGateway()
+    evidence = EvidenceStore()
+    handler = create_model_task_handler(gateway, execution_evidence_store=evidence)
+
+    with pytest.raises(RuntimeError, match="must-not-leak"):
+        handler(
+            make_payload(),
+            context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
+        )
+
+    assert gateway.calls == 1
+    assert len(evidence.records) == 1
+    record = evidence.records[0]
+    assert record["outcome"] == "failed"
+    assert record["result_sha256"] == hashlib.sha256(b"RuntimeError").hexdigest()
+    assert "must-not-leak" not in str(record)
+
+
+def test_provider_error_response_records_failure_and_preserves_retry_policy():
+    from types import SimpleNamespace
+
+    class EvidenceStore:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+
+    gateway = FakeGateway({"ok": False, "retryable": True})
+    evidence = EvidenceStore()
+    handler = create_model_task_handler(gateway, execution_evidence_store=evidence)
+
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(
+            make_payload(),
+            context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
+        )
+
+    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.retryable is True
+    assert len(gateway.calls) == 1
+    assert len(evidence.records) == 1
+    assert evidence.records[0]["outcome"] == "failed"
