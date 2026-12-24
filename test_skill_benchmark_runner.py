@@ -172,6 +172,27 @@ def test_runner_suite_prevalidates_all_payloads_before_execution():
     assert executor.calls == []
 
 
+def test_runner_rejects_missing_skill_content_fingerprint():
+    private_pem, _ = keys()
+
+    class MissingFingerprintExecutor:
+        def execute(self, **kwargs):
+            return {
+                "result": {"passed": True, "quality_score": 0.8},
+                "sandbox": FakeSandboxExecutor().sandbox,
+            }
+
+    with pytest.raises(ValueError, match="exact skill content SHA-256"):
+        runner(MissingFingerprintExecutor(), private_pem).run_task(
+            skill_id="test-skill",
+            skill_revision="rev-1",
+            benchmark_id="suite",
+            benchmark_version="1",
+            task_id="task-fingerprint",
+            task_payload={},
+        )
+
+
 def test_runner_rejects_non_ed25519_key():
     from cryptography.hazmat.primitives.asymmetric import rsa
 

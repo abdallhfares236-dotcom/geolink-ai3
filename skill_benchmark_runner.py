@@ -2,8 +2,9 @@
 
 The adapter is an explicitly trusted deployment boundary. It must execute the
 selected approved skill revision in an isolated container and return measured
-sandbox metadata. This module validates the contract and signs the resulting
-attestation; it does not treat portable skill instructions as executable code.
+sandbox metadata plus `skill_content_sha256`, the digest of the exact skill bytes
+mounted for that execution. This module validates the digest and signs it into
+the attestation; it does not treat portable skill instructions as executable code.
 """
 from __future__ import annotations
 
