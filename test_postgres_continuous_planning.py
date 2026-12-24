@@ -116,9 +116,9 @@ def test_stale_fencing_token_cannot_write_planning_metadata(postgres_planning):
     )
     with engine._pg_engine.begin() as conn:
         conn.execute(text("""
-            UPDATE geolink_planner_leases
-            SET expires_at=EXTRACT(EPOCH FROM clock_timestamp()) - 1
-            WHERE lease_name=:name
+            UPDATE geolink_scheduler_leases
+            SET lease_expires_at=clock_timestamp() - INTERVAL '1 second'
+            WHERE scheduler_name=:name
         """), {"name": engine._planner_lease_name})
     successor = engine._planner_lease.acquire(
         engine._planner_lease_name, "planner-host-successor", lease_seconds=60,
