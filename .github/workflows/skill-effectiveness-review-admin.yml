@@ -91,26 +91,16 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 2
           fi
-      - name: Publish safe review summary
+      - name: Publish evidence-rich review summary
         env:
           RESULT_FILE: ${{ runner.temp }}/skill-effectiveness-reviews.json
         run: |
           python - <<'PY'
           import json, os
           from pathlib import Path
+          from skill_effectiveness_review_summary import render_review_summary
           result = json.loads(Path(os.environ["RESULT_FILE"]).read_text(encoding="utf-8"))
-          lines = ["## GeoLink skill effectiveness review", ""]
-          if isinstance(result.get("requests"), list):
-              lines.append(f"- Pending review requests: {len(result['requests'])}")
-              if result["requests"]:
-                  lines.extend(["", "| Request ID | Role | Requester | Expires (epoch) |", "|---|---|---|---|"])
-                  for row in result["requests"]:
-                      lines.append(f"| `{row.get('request_id','')}` | {row.get('actor_role','')} | {row.get('requested_by','')} | {row.get('expires_at','')} |")
-              else:
-                  lines.append("- No pending skill effectiveness reviews.")
-          else:
-              lines.append(f"- Decision result: {result.get('status','unknown')}")
-              lines.append("- Skill activation: not performed.")
+          summary = render_review_summary(result)
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
-              out.write("\n".join(lines) + "\n")
+              out.write(summary)
           PY
