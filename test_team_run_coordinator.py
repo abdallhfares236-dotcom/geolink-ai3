@@ -136,7 +136,9 @@ def test_independent_steps_are_released_in_bounded_parallel_batches(tmp_path):
     assert len(queue.list_jobs()) == 2
 
     complete_job(queue, first["steps"][0]["job_id"])
-    second = coordinator.refresh("core-team", "parallel-run", max_parallel_steps=2)
+    # The configured cap is durable: a normal refresh must not silently
+    # expand the run back to the default capacity of four.
+    second = coordinator.refresh("core-team", "parallel-run")
     assert [step["status"] for step in second["steps"]] == ["completed", "queued", "queued"]
     assert len(queue.list_jobs()) == 3
 
