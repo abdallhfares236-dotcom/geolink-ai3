@@ -19,7 +19,7 @@ class EvaluationStore:
             "candidate_revision": "rev-2",
             "automatic_promotion": False,
             "human_review_required": True,
-            "verification_status": "verified",
+            "verification_status": "trusted_signed_benchmark_loader",
         }
     def get(self, evaluation_id):
         return {"evaluation_id": evaluation_id, "evaluation": self.evaluation, "evaluation_sha256": digest(self.evaluation)}
