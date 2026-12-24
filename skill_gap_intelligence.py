@@ -221,3 +221,51 @@ def evaluate_signed_skill_gap_candidate(
         "automatic_training_performed": False,
         "automatic_skill_promotion_performed": False,
     }
+
+
+def evaluate_and_record_signed_skill_gap_candidate(
+    proposal: dict[str, Any],
+    *,
+    evaluation_id: str,
+    evidence_store: Any,
+    evaluation_store: Any,
+    expected_signing_key_id: str,
+    benchmark_id: str,
+    benchmark_version: str,
+    baseline_revision: str,
+    candidate_revision: str,
+    baseline_fingerprint: str,
+    candidate_fingerprint: str,
+    minimum_pairs: int = 8,
+) -> dict[str, Any]:
+    """Evaluate from signed PostgreSQL evidence and append the advisory result.
+
+    The evaluation store is an append-only persistence boundary. Persistence
+    does not imply skill activation, worker dispatch, or candidate promotion.
+    """
+    if not isinstance(evaluation_id, str) or not evaluation_id.strip() or len(evaluation_id) > 200:
+        raise ValueError("evaluation_id must be a non-empty bounded string")
+    recorder = getattr(evaluation_store, "record", None)
+    if not callable(recorder):
+        raise TypeError("evaluation_store must expose an append-only record method")
+    result = evaluate_signed_skill_gap_candidate(
+        proposal,
+        evidence_store=evidence_store,
+        expected_signing_key_id=expected_signing_key_id,
+        benchmark_id=benchmark_id,
+        benchmark_version=benchmark_version,
+        baseline_revision=baseline_revision,
+        candidate_revision=candidate_revision,
+        baseline_fingerprint=baseline_fingerprint,
+        candidate_fingerprint=candidate_fingerprint,
+        minimum_pairs=minimum_pairs,
+    )
+    persistence = recorder(evaluation_id=evaluation_id.strip(), evaluation=result["evaluation"])
+    if not isinstance(persistence, dict) or persistence.get("evaluation_id") != evaluation_id.strip():
+        raise RuntimeError("evaluation store returned an invalid persistence receipt")
+    return {
+        **result,
+        "persistence": persistence,
+        "durably_recorded": True,
+        "activation_performed": False,
+    }
