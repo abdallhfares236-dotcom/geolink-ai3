@@ -10,6 +10,7 @@ import math
 from typing import Any, Iterable
 
 from agent_capability_framework import SkillRegistry
+from skill_effectiveness_evaluation import evaluate_skill_revision
 
 
 def detect_skill_gaps(
