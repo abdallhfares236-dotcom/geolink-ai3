@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from typing import Any
 from uuid import uuid4
 
@@ -51,31 +50,8 @@ class PostgreSQLTaskQueue:
             updated_at DOUBLE PRECISION NOT NULL
         )
         """
-        outbox_ddl = """
-        CREATE TABLE IF NOT EXISTS geolink_agent_evaluation_outbox (
-            event_id VARCHAR(200) PRIMARY KEY,
-            agent_id VARCHAR(120) NOT NULL,
-            source VARCHAR(40) NOT NULL CHECK (source IN ('mock_simulation','production_task')),
-            passed BOOLEAN NOT NULL,
-            verified BOOLEAN NOT NULL DEFAULT FALSE CHECK (verified IS FALSE),
-            evidence_ref TEXT NOT NULL,
-            created_at DOUBLE PRECISION NOT NULL,
-            delivered_at DOUBLE PRECISION,
-            claim_token VARCHAR(120),
-            claim_owner VARCHAR(120),
-            claimed_until DOUBLE PRECISION,
-            attempts INTEGER NOT NULL DEFAULT 0,
-            last_error_type VARCHAR(120)
-        )
-        """
         with self.engine.begin() as conn:
             conn.execute(text(ddl))
-            conn.execute(text(outbox_ddl))
-            conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS claim_owner VARCHAR(120)"))
-            conn.execute(text(
-                "CREATE INDEX IF NOT EXISTS idx_geolink_evaluation_outbox_pending "
-                "ON geolink_agent_evaluation_outbox(delivered_at, claimed_until, created_at)"
-            ))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_jobs_ready "
                 "ON geolink_jobs(status, available_at, created_at)"
@@ -237,149 +213,6 @@ class PostgreSQLTaskQueue:
                 raise LeaseError("worker does not own a valid lease for this job")
             return self._decode(row)
 
-    @staticmethod
-    def _validate_outcome_metadata(outcome: dict[str, Any]) -> tuple[str, str]:
-        if not isinstance(outcome, dict):
-            raise ValueError("outcome metadata must be an object")
-        agent_id = outcome.get("agent_id")
-        source = outcome.get("source")
-        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 120:
-            raise ValueError("outcome agent_id must be a non-empty string of at most 120 characters")
-        if source not in {"mock_simulation", "production_task"}:
-            raise ValueError("unsupported worker outcome source")
-        return agent_id.strip(), source
-
-    @staticmethod
-    def _insert_evaluation_outbox(conn: Any, job_id: str, outcome: dict[str, Any], passed: bool, now: float) -> str:
-        agent_id, source = PostgreSQLTaskQueue._validate_outcome_metadata(outcome)
-        event_id = f"worker-outcome:{job_id}"
-        conn.execute(text("""
-            INSERT INTO geolink_agent_evaluation_outbox
-                (event_id, agent_id, source, passed, verified, evidence_ref, created_at)
-            VALUES (:event_id, :agent_id, :source, :passed, FALSE, :evidence_ref, :created_at)
-            ON CONFLICT (event_id) DO NOTHING
-        """), {
-            "event_id": event_id,
-            "agent_id": agent_id,
-            "source": source,
-            "passed": passed,
-            "evidence_ref": f"queue://jobs/{job_id}",
-            "created_at": now,
-        })
-        return event_id
-
-    def complete_with_outcome(
-        self, job_id: str, worker_id: str, result: Any = None, *,
-        lease_token: str | None = None, outcome: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Complete a job and append its unverified outcome in the same transaction."""
-        self._validate_token(lease_token)
-        result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
-        if len(result_json.encode("utf-8")) > self.max_payload_bytes:
-            raise ValueError("result exceeds configured size limit")
-        with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
-            row = conn.execute(text("""
-                UPDATE geolink_jobs SET status='completed', result_json=:result,
-                    lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now RETURNING *
-            """), {"result": result_json, "now": now, "id": job_id,
-                   "owner": worker_id, "token": lease_token}).mappings().first()
-            if row is None:
-                raise LeaseError("worker does not own a valid lease for this job")
-            self._insert_evaluation_outbox(conn, job_id, outcome, True, now)
-            return self._decode(row)
-
-    def fail_with_outcome(
-        self, job_id: str, worker_id: str, error: str, *, outcome: dict[str, Any],
-        retry_delay_seconds: float = 0, retryable: bool = True,
-        lease_token: str | None = None,
-    ) -> dict[str, Any]:
-        """Persist a final failure outcome atomically; retryable attempts emit no final event."""
-        self._validate_token(lease_token)
-        if not isinstance(retryable, bool):
-            raise ValueError("retryable must be a boolean")
-        if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or not math.isfinite(float(retry_delay_seconds)):
-            raise ValueError("retry_delay_seconds must be finite")
-        with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
-            row = conn.execute(text("""
-                SELECT attempts,max_attempts FROM geolink_jobs
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now FOR UPDATE
-            """), {"id": job_id, "owner": worker_id, "token": lease_token, "now": now}).mappings().first()
-            if row is None:
-                raise LeaseError("worker does not own a valid lease for this job")
-            retry = retryable and row["attempts"] < row["max_attempts"]
-            status = "queued" if retry else "failed"
-            updated = conn.execute(text("""
-                UPDATE geolink_jobs SET status=:status, available_at=:available,
-                    last_error=:error, lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
-                WHERE id=:id RETURNING *
-            """), {"status": status, "available": now + max(0.0, float(retry_delay_seconds)),
-                   "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
-            if status == "failed":
-                self._insert_evaluation_outbox(conn, job_id, outcome, False, now)
-            return self._decode(updated)
-
-    def claim_evaluation_outbox(
-        self, worker_id: str, *, limit: int = 25, lease_seconds: float = 60.0,
-    ) -> list[dict[str, Any]]:
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 120:
-            raise ValueError("worker_id must be a non-empty string of at most 120 characters")
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
-            raise ValueError("limit must be between 1 and 100")
-        lease = self._lease_seconds(lease_seconds)
-        token = uuid4().hex
-        with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
-            rows = conn.execute(text("""
-                WITH pending AS (
-                    SELECT event_id FROM geolink_agent_evaluation_outbox
-                    WHERE delivered_at IS NULL
-                      AND (claimed_until IS NULL OR claimed_until <= :now)
-                    ORDER BY created_at, event_id
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT :limit
-                )
-                UPDATE geolink_agent_evaluation_outbox AS outbox
-                SET claim_token=:token, claim_owner=:owner, claimed_until=:until, attempts=outbox.attempts+1
-                FROM pending
-                WHERE outbox.event_id=pending.event_id
-                RETURNING outbox.*
-            """), {"now": now, "limit": limit, "token": token, "owner": worker_id.strip(), "until": now + lease}).mappings().all()
-        return [dict(row) for row in rows]
-
-    def mark_evaluation_outbox_delivered(self, event_id: str, claim_token: str) -> bool:
-        with self.engine.begin() as conn:
-            result = conn.execute(text("""
-                UPDATE geolink_agent_evaluation_outbox
-                SET delivered_at=EXTRACT(EPOCH FROM clock_timestamp()),
-                    claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=NULL
-                WHERE event_id=:event_id AND claim_token=:token AND delivered_at IS NULL
-            """), {"event_id": event_id, "token": claim_token})
-            return result.rowcount == 1
-
-    def mark_evaluation_outbox_failed(self, event_id: str, claim_token: str, error_type: str) -> bool:
-        safe_type = str(error_type or "UnknownEvaluationError")[:120]
-        with self.engine.begin() as conn:
-            result = conn.execute(text("""
-                UPDATE geolink_agent_evaluation_outbox
-                SET claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=:error_type
-                WHERE event_id=:event_id AND claim_token=:token AND delivered_at IS NULL
-            """), {"event_id": event_id, "token": claim_token, "error_type": safe_type})
-            return result.rowcount == 1
-
-    def list_evaluation_outbox(self, *, limit: int = 100) -> list[dict[str, Any]]:
-        safe = max(1, min(int(limit), 500))
-        with self.engine.connect() as conn:
-            rows = conn.execute(text("""
-                SELECT * FROM geolink_agent_evaluation_outbox
-                ORDER BY created_at, event_id LIMIT :limit
-            """), {"limit": safe}).mappings().all()
-        return [dict(row) for row in rows]
-
     def fail(self, job_id: str, worker_id: str, error: str, *, retry_delay_seconds: float = 0,
              retryable: bool = True, lease_token: str | None = None) -> dict[str, Any]:
         self._validate_token(lease_token)
@@ -405,108 +238,6 @@ class PostgreSQLTaskQueue:
             """), {"status": status, "available": now + max(0.0, float(retry_delay_seconds)),
                    "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
             return self._decode(updated)
-
-    def get_by_task_id(self, task_id: str) -> dict[str, Any] | None:
-        """Find a queued model task by its validated nested TaskRequest identity."""
-        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
-            raise ValueError("task_id must be a non-empty string of at most 128 characters")
-        with self.engine.connect() as conn:
-            row = conn.execute(text("""
-                SELECT * FROM geolink_jobs
-                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
-                ORDER BY created_at DESC
-                LIMIT 1
-            """), {"task_id": task_id.strip()}).mappings().first()
-        return self._decode(row)
-
-    def promote_task_for_provider_approval(
-        self, task_id: str, *, provider: str, model_name: str
-    ) -> dict[str, Any]:
-        """Move one queued generic task onto a provider-specific approved route."""
-        if provider != "openrouter":
-            raise ValueError("only the free-only OpenRouter approval route is supported")
-        if not isinstance(model_name, str) or not model_name.strip().endswith(":free"):
-            raise ValueError("approved OpenRouter model must be an explicit :free model")
-        with self.engine.begin() as conn:
-            row = conn.execute(text("""
-                SELECT * FROM geolink_jobs
-                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
-                ORDER BY created_at DESC
-                LIMIT 1
-                FOR UPDATE
-            """), {"task_id": task_id}).mappings().first()
-            job = self._decode(row)
-            if job is None:
-                raise ValueError("task_id does not match a queued task")
-            original_route = job.get("task_type")
-            if (job.get("status") != "queued" or not isinstance(original_route, str)
-                    or not re.fullmatch(r"ai\.task(?:\.[a-z0-9_-]+)*", original_route)
-                    or original_route.startswith("ai.task.approved.")):
-                raise ValueError("only unapproved queued ai.task specialist routes can be promoted")
-            payload = job.get("payload")
-            request = payload.get("task_request") if isinstance(payload, dict) else None
-            if not isinstance(request, dict) or request.get("task_id") != task_id:
-                raise ValueError("queued task request identity is invalid")
-            if request.get("task_type") != original_route:
-                raise ValueError("queued task request route does not match the queue route")
-            if request.get("preferred_provider") not in (None, provider):
-                raise ValueError("task is explicitly routed to a different provider")
-            if request.get("model_name") not in (None, model_name):
-                raise ValueError("approved model does not match the task's explicit model")
-            approved_route = "ai.task.approved.openrouter" + original_route[len("ai.task"):]
-            request["task_type"] = approved_route
-            conn.execute(text("""
-                UPDATE geolink_jobs
-                SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
-                WHERE id = :job_id AND status = 'queued'
-            """), {
-                "task_type": approved_route,
-                "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
-                "job_id": job["id"],
-            })
-            updated = conn.execute(
-                text("SELECT * FROM geolink_jobs WHERE id=:id"),
-                {"id": job["id"]},
-            ).mappings().first()
-        return self._decode(updated)
-
-    def revoke_task_for_provider_approval(self, task_id: str, *, provider: str = "openrouter") -> bool:
-        """Return a still-queued approved task to the generic, non-claimable route."""
-        if provider != "openrouter":
-            raise ValueError("only the free-only OpenRouter approval route is supported")
-        with self.engine.begin() as conn:
-            row = conn.execute(text("""
-                SELECT * FROM geolink_jobs
-                WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
-                ORDER BY created_at DESC
-                LIMIT 1
-                FOR UPDATE
-            """), {"task_id": task_id}).mappings().first()
-            job = self._decode(row)
-            if job is None or job.get("status") != "queued":
-                return False
-            approved_route = job.get("task_type")
-            if (not isinstance(approved_route, str)
-                    or not re.fullmatch(r"ai\.task\.approved\.openrouter(?:\.[a-z0-9_-]+)*", approved_route)):
-                return False
-            original_route = "ai.task" + approved_route[len("ai.task.approved.openrouter"):]
-            payload = job.get("payload")
-            request = payload.get("task_request") if isinstance(payload, dict) else None
-            if not isinstance(request, dict) or request.get("task_id") != task_id:
-                raise ValueError("approved task request identity is invalid")
-            if request.get("task_type") != approved_route:
-                raise ValueError("approved task payload route does not match queue route")
-            request["task_type"] = original_route
-            conn.execute(text("""
-                UPDATE geolink_jobs
-                SET task_type = :task_type, payload_json = :payload_json, updated_at = EXTRACT(EPOCH FROM clock_timestamp())
-                WHERE id = :job_id AND status = 'queued'
-            """), {
-                "task_type": original_route,
-                "payload_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
-                "job_id": job["id"],
-            })
-        return True
 
     def get_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
         """Look up a durable job by its stable idempotency key."""
