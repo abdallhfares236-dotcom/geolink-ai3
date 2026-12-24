@@ -165,3 +165,63 @@ def test_signed_evidence_bridge_fails_closed_when_metrics_are_missing():
     else:
         raise AssertionError("incomplete signed metrics must not enter the benchmark")
     engine.dispose()
+
+
+def test_verified_retrieval_detects_database_column_and_identity_tampering():
+    from sqlalchemy import text
+
+    private_pem, public_pem = _keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = PostgreSQLSkillBenchmarkEvidenceStore(
+        "postgresql://unused",
+        public_key_pem=public_pem,
+        expected_key_id="benchmark-key",
+        engine=engine,
+    )
+    executor = MeasuredExecutor(0.8)
+    runner = _runner(executor, private_pem)
+    outputs = [
+        runner.run_task(
+            skill_id="research-skill",
+            skill_revision="rev-protected",
+            benchmark_id="research-core",
+            benchmark_version="1.0.0",
+            task_id=f"task-{index}",
+            task_payload={"question": f"q-{index}"},
+        )
+        for index in range(2)
+    ]
+    saved = [
+        store.record(attestation=item["attestation"], result=item["result"])
+        for item in outputs
+    ]
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE geolink_skill_benchmark_evidence "
+                "SET skill_revision='forged-revision' WHERE evidence_id=:id"
+            ),
+            {"id": saved[0]["evidence_id"]},
+        )
+        conn.execute(
+            text(
+                "UPDATE geolink_skill_benchmark_evidence "
+                "SET evidence_id=:replacement WHERE evidence_id=:original"
+            ),
+            {"replacement": "f" * 64, "original": saved[1]["evidence_id"]},
+        )
+
+    try:
+        store.get(saved[0]["evidence_id"])
+    except ValueError as exc:
+        assert "columns differ" in str(exc)
+    else:
+        raise AssertionError("tampered denormalized columns must be rejected")
+
+    try:
+        store.get("f" * 64)
+    except ValueError as exc:
+        assert "identity does not match" in str(exc)
+    else:
+        raise AssertionError("tampered evidence identity must be rejected")
+    engine.dispose()
