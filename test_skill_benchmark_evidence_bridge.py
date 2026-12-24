@@ -129,6 +129,7 @@ def test_signed_evidence_bridge_fails_closed_when_metrics_are_missing():
     incomplete_executor = MeasuredExecutor(0.8)
     incomplete_executor.execute = lambda **kwargs: {
         "result": incomplete,
+        "skill_content_sha256": "d" * 64,
         "sandbox": {
             "executor_id": "trusted-measured-executor-incomplete",
             "execution_id": "exec-incomplete",
