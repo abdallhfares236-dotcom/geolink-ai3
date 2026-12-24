@@ -34,4 +34,10 @@ CREATE TRIGGER trg_geolink_model_skill_evidence_immutable
     BEFORE UPDATE OR DELETE ON geolink_model_skill_execution_evidence
     FOR EACH ROW EXECUTE FUNCTION geolink_reject_model_skill_evidence_mutation();
 
+DROP TRIGGER IF EXISTS trg_geolink_model_skill_evidence_no_truncate
+    ON geolink_model_skill_execution_evidence;
+CREATE TRIGGER trg_geolink_model_skill_evidence_no_truncate
+    BEFORE TRUNCATE ON geolink_model_skill_execution_evidence
+    FOR EACH STATEMENT EXECUTE FUNCTION geolink_reject_model_skill_evidence_mutation();
+
 COMMIT;
