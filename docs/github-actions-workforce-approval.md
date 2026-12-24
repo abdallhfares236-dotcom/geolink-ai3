@@ -13,6 +13,3 @@ The receipt is bound to the proposal ID, lifecycle action, repository, workflow,
 Construct the verifier inside a trusted GitHub Actions job and inject it into `WorkforceLifecycleStore(engine, approval_verifier=verifier)`. Build receipts with `verifier.receipt_for(proposal_id, action)` from that same runner context.
 
 This adapter authenticates the GitHub Actions dispatch context; it does not itself prove evaluation, security, license, or sandbox gates. `approve_staging` still requires those four independently established booleans, and still does not activate a worker. The workflow must check out reviewed code from `main`, keep the allowlist administrator-controlled, and never derive approval identity from task payloads or workflow inputs.
-
-
-Database prerequisite: apply `migrations/20261223_executive_management.sql` before enabling this workflow. The runtime does not create or alter executive or workforce audit tables; use a least-privilege application database role.
