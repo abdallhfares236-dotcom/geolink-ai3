@@ -162,3 +162,62 @@ def evaluate_skill_gap_candidate(
         "proposal_remains_non_activating": True,
         "human_review_required": True,
     }
+
+
+
+def evaluate_signed_skill_gap_candidate(
+    proposal: dict[str, Any],
+    *,
+    evidence_store: Any,
+    expected_signing_key_id: str,
+    benchmark_id: str,
+    benchmark_version: str,
+    baseline_revision: str,
+    candidate_revision: str,
+    baseline_fingerprint: str,
+    candidate_fingerprint: str,
+    minimum_pairs: int = 8,
+) -> dict[str, Any]:
+    """Evaluate a skill-gap proposal only from PostgreSQL's signature-verifying read path.
+
+    Operational telemetry can identify a suspected gap, but cannot qualify a
+    candidate revision. This bridge requires signed benchmark provenance and
+    preserves the existing human-review/non-activation boundary.
+    """
+    if not isinstance(proposal, dict):
+        raise TypeError("proposal must be an object")
+    worker_id = proposal.get("worker_id")
+    skill_id = proposal.get("skill_id")
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("proposal worker_id is required")
+    if not isinstance(skill_id, str) or not skill_id.strip():
+        raise ValueError("proposal skill_id is required")
+    if proposal.get("requires_independent_benchmark") is not True:
+        raise ValueError("proposal must require an independent benchmark")
+    if proposal.get("skill_modified") is not False or proposal.get("worker_permissions_changed") is not False:
+        raise ValueError("proposal must remain non-activating")
+
+    from signed_skill_evidence_evaluation_bridge import evaluate_postgres_signed_skill_revisions
+
+    evaluation = evaluate_postgres_signed_skill_revisions(
+        evidence_store=evidence_store,
+        expected_signing_key_id=expected_signing_key_id,
+        benchmark_id=benchmark_id,
+        benchmark_version=benchmark_version,
+        baseline_revision=baseline_revision,
+        candidate_revision=candidate_revision,
+        baseline_fingerprint=baseline_fingerprint,
+        candidate_fingerprint=candidate_fingerprint,
+        minimum_pairs=minimum_pairs,
+    )
+    return {
+        "worker_id": worker_id.strip(),
+        "skill_id": skill_id.strip(),
+        "proposal_signal_class": proposal.get("signal_class"),
+        "evaluation": evaluation,
+        "evidence_source": "postgresql_signed_benchmark",
+        "proposal_remains_non_activating": True,
+        "human_review_required": True,
+        "automatic_training_performed": False,
+        "automatic_skill_promotion_performed": False,
+    }
