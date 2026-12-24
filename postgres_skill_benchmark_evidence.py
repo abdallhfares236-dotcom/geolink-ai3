@@ -220,6 +220,79 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 "automatic_promotion": False,
             }
 
+    def list_benchmark_observations(
+        self,
+        *,
+        benchmark_id: str,
+        benchmark_version: str,
+        skill_revision: str,
+    ) -> list[dict[str, Any]]:
+        """Return only signature-verified evidence with complete benchmark metrics.
+
+        Measurement fields must be supplied by the trusted executor inside the
+        signed result. This adapter never estimates cost, latency, or security.
+        """
+        filters = {
+            "benchmark_id": _required_text({"value": benchmark_id}, "value"),
+            "benchmark_version": _required_text({"value": benchmark_version}, "value"),
+            "skill_revision": _required_text({"value": skill_revision}, "value"),
+        }
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT evidence_id FROM geolink_skill_benchmark_evidence
+                WHERE benchmark_id=:benchmark_id
+                  AND benchmark_version=:benchmark_version
+                  AND skill_revision=:skill_revision
+                ORDER BY task_id, evidence_id
+            """), filters).mappings().all()
+
+        observations: list[dict[str, Any]] = []
+        for row in rows:
+            evidence = self.get(row["evidence_id"])
+            if evidence is None:
+                raise RuntimeError("evidence disappeared during verified retrieval")
+            result = evidence["result"]
+            required = {
+                "passed", "quality_score", "duration_ms", "cost_usd",
+                "security_passed",
+            }
+            missing = required - set(result)
+            if missing:
+                raise ValueError(
+                    "signed benchmark result is missing measured fields: "
+                    + ", ".join(sorted(missing))
+                )
+            if not isinstance(result["passed"], bool) or not isinstance(result["security_passed"], bool):
+                raise ValueError("passed and security_passed must be booleans")
+            quality = result["quality_score"]
+            duration = result["duration_ms"]
+            cost = result["cost_usd"]
+            for value, name, minimum, maximum in (
+                (quality, "quality_score", 0.0, 1.0),
+                (duration, "duration_ms", 0.000001, None),
+                (cost, "cost_usd", 0.0, None),
+            ):
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"{name} must be a measured number")
+                if not math.isfinite(float(value)) or value < minimum or (maximum is not None and value > maximum):
+                    raise ValueError(f"{name} is outside its valid range")
+            attestation = evidence["attestation"]
+            observations.append({
+                "benchmark_id": attestation["benchmark_id"],
+                "benchmark_version": attestation["benchmark_version"],
+                "task_id": attestation["task_id"],
+                "skill_revision": attestation["skill_revision"],
+                "passed": result["passed"],
+                "quality_score": float(quality),
+                "duration_ms": float(duration),
+                "cost_usd": float(cost),
+                "security_passed": result["security_passed"],
+                "runner_id": attestation["runner_id"],
+                "run_id": attestation["sandbox"]["execution_id"],
+                "evidence_ref": evidence["evidence_id"],
+            })
+        return observations
+
     def get(self, evidence_id: str) -> dict[str, Any] | None:
         if not isinstance(evidence_id, str) or len(evidence_id) != 64:
             raise ValueError("evidence_id must be a SHA-256 hex digest")
