@@ -31,3 +31,10 @@ Ties do not count as wins. A score gain cannot hide a pass/fail regression. Insu
 ## Non-activation guarantee
 
 The output always marks automatic promotion and skill mutation false and requires human review. The function evaluates supplied data only: it does not launch agents, call models, run benchmark cases, validate evidence URLs, or prove production performance. The evidence refs must be independently checked by the caller/reviewer before relying on the result.
+
+
+## Durable PostgreSQL ledger
+
+`PostgreSQLSkillEffectivenessStore` persists the complete advisory evaluation as canonical JSON, with a SHA-256 digest and idempotent evaluation ID. The database rejects updates, deletes, and truncation. The schema migration is `migrations/20261224_skill_effectiveness_evaluations.sql`.
+
+The store refuses records that enable automatic promotion, skill mutation, worker-permission changes, benchmark execution claims, or omit human review. Persistence is not independent verification: the caller must validate evidence references and benchmark provenance. CI uses a temporary PostgreSQL service only; no production database is migrated by this change.
