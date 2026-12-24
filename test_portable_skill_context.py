@@ -29,6 +29,7 @@ def entry(name, roles="researcher", version=2):
         "skill_name": name,
         "status": "approved_for_context",
         "version": version,
+        "content_sha256": "a" * 64,
         "manifest": {"name": name, "metadata": {"geolink.roles": roles}},
     }
 
@@ -236,3 +237,20 @@ def test_context_relevance_ties_use_stable_skill_name_order():
     result = resolver(request, SimpleNamespace(definition=SimpleNamespace(role="researcher")))
     assert result.index("A guidance.") < result.index("Z guidance.")
     assert lifecycle.calls == ["a-research-guide", "z-research-guide"]
+
+
+def test_resolver_returns_exact_selected_skill_revision_and_digest():
+    lifecycle = FakeLifecycle(
+        [entry("research-notes", version=9)],
+        {"research-notes": loaded("research-notes", "Prefer primary sources.", version=9)},
+    )
+    resolver = ApprovedPortableSkillContext(lifecycle)
+    resolution = resolver.resolve_for_execution(
+        None, SimpleNamespace(definition=SimpleNamespace(role="researcher"))
+    )
+    assert "Prefer primary sources." in resolution["instructions"]
+    assert resolution["selected_skills"] == [{
+        "skill_name": "research-notes",
+        "revision": 9,
+        "content_sha256": "a" * 64,
+    }]
