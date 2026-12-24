@@ -50,7 +50,7 @@ class ApprovedPortableSkillContext:
     def _tokens(value: Any) -> frozenset[str]:
         if not isinstance(value, str):
             return frozenset()
-        return frozenset(re.findall(r"[a-z0-9][a-z0-9_-]{1,63}", value.lower()))
+        return frozenset(re.findall(r"[a-z0-9]{2,64}", value.lower()))
 
     @classmethod
     def _relevance_score(cls, request: Any, name: str, manifest: dict[str, Any]) -> int | None:
