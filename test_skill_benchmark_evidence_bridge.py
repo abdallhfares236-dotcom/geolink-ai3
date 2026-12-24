@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import create_engine
+
+from postgres_skill_benchmark_evidence import PostgreSQLSkillBenchmarkEvidenceStore
+from skill_benchmark import evaluate_paired_benchmark
+from skill_benchmark_runner import SkillBenchmarkRunner
+
+
+class MeasuredExecutor:
+    def __init__(self, quality: float, duration_ms: float = 100.0, cost_usd: float = 0.01):
+        self.quality = quality
+        self.duration_ms = duration_ms
+        self.cost_usd = cost_usd
+        self.counter = 0
+
+    def execute(self, **kwargs):
+        self.counter += 1
+        return {
+            "result": {
+                "passed": True,
+                "quality_score": self.quality,
+                "duration_ms": self.duration_ms,
+                "cost_usd": self.cost_usd,
+                "security_passed": True,
+            },
+            "sandbox": {
+                "executor_id": "trusted-measured-executor",
+                "execution_id": f"exec-{self.counter}",
+                "isolation": "container",
+                "image_digest": "sha256:" + "a" * 64,
+                "network_access": False,
+                "read_only_rootfs": True,
+                "cpu_limit": 1,
+                "memory_limit_mb": 256,
+            },
+        }
+
+
+def _keys():
+    private = Ed25519PrivateKey.generate()
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+def _runner(executor, private_pem):
+    return SkillBenchmarkRunner(
+        executor,
+        runner_id="verified-ci-runner",
+        operator_id="geolink-ci",
+        signing_key_id="benchmark-key",
+        signing_private_key_pem=private_pem,
+    )
+
+
+def test_signed_evidence_flows_into_paired_benchmark_without_invented_metrics():
+    private_pem, public_pem = _keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = PostgreSQLSkillBenchmarkEvidenceStore(
+        "postgresql://unused",
+        public_key_pem=public_pem,
+        expected_key_id="benchmark-key",
+        engine=engine,
+    )
+    tasks = [{"task_id": f"task-{i}", "payload": {"question": f"q-{i}"}}
+             for i in range(5)]
+
+    baseline_runs = _runner(MeasuredExecutor(0.70), private_pem).run_suite(
+        skill_id="research-skill",
+        skill_revision="rev-baseline",
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        tasks=tasks,
+    )
+    candidate_runs = _runner(MeasuredExecutor(0.90, duration_ms=110.0), private_pem).run_suite(
+        skill_id="research-skill",
+        skill_revision="rev-candidate",
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        tasks=tasks,
+    )
+    for run in baseline_runs + candidate_runs:
+        store.record(attestation=run["attestation"], result=run["result"])
+
+    baseline = store.list_benchmark_observations(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        skill_revision="rev-baseline",
+    )
+    candidate = store.list_benchmark_observations(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        skill_revision="rev-candidate",
+    )
+    report = evaluate_paired_benchmark(
+        baseline,
+        candidate,
+        baseline_revision="rev-baseline",
+        candidate_revision="rev-candidate",
+    )
+
+    assert len(baseline) == len(candidate) == 5
+    assert all(row["evidence_ref"] for row in baseline + candidate)
+    assert report["paired_samples"] == 5
+    assert report["eligible_for_human_review"] is True
+    assert report["automatic_promotion"] is False
+    engine.dispose()
+
+
+def test_signed_evidence_bridge_fails_closed_when_metrics_are_missing():
+    private_pem, public_pem = _keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = PostgreSQLSkillBenchmarkEvidenceStore(
+        "postgresql://unused",
+        public_key_pem=public_pem,
+        expected_key_id="benchmark-key",
+        engine=engine,
+    )
+    runner = _runner(MeasuredExecutor(0.8), private_pem)
+    output = runner.run_task(
+        skill_id="research-skill",
+        skill_revision="rev-incomplete",
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        task_id="task-1",
+        task_payload={"question": "q"},
+    )
+    incomplete = {"passed": True, "quality_score": 0.8}
+    # Re-sign through the runner so the incomplete result is still authentic.
+    incomplete_executor = MeasuredExecutor(0.8)
+    incomplete_executor.execute = lambda **kwargs: {
+        "result": incomplete,
+        "sandbox": {
+            "executor_id": "trusted-measured-executor",
+            "execution_id": "exec-incomplete",
+            "isolation": "container",
+            "image_digest": "sha256:" + "a" * 64,
+            "network_access": False,
+            "read_only_rootfs": True,
+            "cpu_limit": 1,
+            "memory_limit_mb": 256,
+        },
+    }
+    signed_incomplete = _runner(incomplete_executor, private_pem).run_task(
+        skill_id="research-skill",
+        skill_revision="rev-incomplete",
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        task_id="task-1",
+        task_payload={"question": "q"},
+    )
+    store.record(
+        attestation=signed_incomplete["attestation"],
+        result=signed_incomplete["result"],
+    )
+    try:
+        store.list_benchmark_observations(
+            benchmark_id="research-core",
+            benchmark_version="1.0.0",
+            skill_revision="rev-incomplete",
+        )
+    except ValueError as exc:
+        assert "missing measured fields" in str(exc)
+    else:
+        raise AssertionError("incomplete signed metrics must not enter the benchmark")
+    engine.dispose()
