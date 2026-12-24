@@ -1035,6 +1035,14 @@ def test_worker_service_recovers_failed_evaluation_delivery_from_postgres_outbox
         assert pending[0]["delivered_at"] is None
         assert pending[0]["last_error_type"] == "RuntimeError"
 
+        # Retry is deliberately delayed; make it eligible to keep this recovery test deterministic.
+        with queue.engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE geolink_agent_evaluation_outbox
+                SET available_at=EXTRACT(EPOCH FROM clock_timestamp())
+                WHERE event_id=:event_id
+            """), {"event_id": pending[0]["event_id"]})
+
         ledger = RecordingLedger()
         service.evaluation_ledger = ledger
         recovered = service.run_once()
