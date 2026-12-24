@@ -1,0 +1,202 @@
+"""Append-only PostgreSQL persistence for verified skill-runner evidence.
+
+The public key and key identity are supplied by trusted deployment configuration.
+This store verifies the runner signature before writing and never promotes a skill.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from typing import Any
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+
+from skill_benchmark_runner import verify_runner_attestation
+
+
+class EvidenceConflictError(RuntimeError):
+    """A runner execution identity was already recorded with different evidence."""
+
+
+def _canonical_bytes(value: Any) -> bytes:
+    try:
+        return json.dumps(
+            value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("evidence must contain finite JSON-compatible values") from exc
+
+
+def _required_text(mapping: dict[str, Any], key: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > 200:
+        raise ValueError(f"{key} must be a non-empty bounded string")
+    return value
+
+
+class PostgreSQLSkillBenchmarkEvidenceStore:
+    """Verify and persist signed attestations in a shared PostgreSQL database."""
+
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        public_key_pem: bytes,
+        expected_key_id: str,
+        engine: Engine | None = None,
+    ) -> None:
+        if not isinstance(database_url, str) or not database_url.strip():
+            raise ValueError("a PostgreSQL database URL is required")
+        if not database_url.startswith(
+            ("postgresql://", "postgresql+psycopg://", "postgres://")
+        ):
+            raise ValueError("evidence store requires a PostgreSQL URL")
+        if not isinstance(public_key_pem, bytes) or not public_key_pem:
+            raise ValueError("trusted Ed25519 public key PEM is required")
+        self.expected_key_id = _required_text(
+            {"key_id": expected_key_id}, "key_id"
+        )
+        self.public_key_pem = public_key_pem
+        normalized_url = (
+            database_url.replace("postgres://", "postgresql+psycopg://", 1)
+            .replace("postgresql://", "postgresql+psycopg://", 1)
+        )
+        self.engine = engine or create_engine(
+            normalized_url, pool_pre_ping=True, future=True
+        )
+        self._initialize()
+
+    def _initialize(self) -> None:
+        ddl = """
+        CREATE TABLE IF NOT EXISTS geolink_skill_benchmark_evidence (
+            evidence_id VARCHAR(64) PRIMARY KEY,
+            signing_key_id VARCHAR(200) NOT NULL,
+            executor_id VARCHAR(200) NOT NULL,
+            execution_id VARCHAR(200) NOT NULL,
+            task_id VARCHAR(200) NOT NULL,
+            runner_id VARCHAR(200) NOT NULL,
+            operator_id VARCHAR(200) NOT NULL,
+            skill_id VARCHAR(200) NOT NULL,
+            skill_revision VARCHAR(200) NOT NULL,
+            benchmark_id VARCHAR(200) NOT NULL,
+            benchmark_version VARCHAR(200) NOT NULL,
+            task_payload_sha256 VARCHAR(64) NOT NULL,
+            result_sha256 VARCHAR(64) NOT NULL,
+            attestation_json TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            recorded_at VARCHAR(40) NOT NULL,
+            UNIQUE(signing_key_id, executor_id, execution_id, task_id)
+        )
+        """
+        with self.engine.begin() as conn:
+            conn.execute(text(ddl))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_geolink_skill_evidence_suite "
+                "ON geolink_skill_benchmark_evidence "
+                "(benchmark_id, benchmark_version, skill_revision)"
+            ))
+
+    def record(
+        self,
+        *,
+        attestation: dict[str, Any],
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(attestation, dict):
+            raise ValueError("attestation must be an object")
+        if not isinstance(result, dict):
+            raise ValueError("result must be an object")
+        result_bytes = _canonical_bytes(result)
+        result_digest = hashlib.sha256(
+            _canonical_bytes({"value": result})
+        ).hexdigest()
+        if not verify_runner_attestation(
+            attestation,
+            public_key_pem=self.public_key_pem,
+            expected_key_id=self.expected_key_id,
+        ):
+            raise PermissionError("runner attestation signature is not trusted")
+        if attestation.get("result_sha256") != result_digest:
+            raise ValueError("result digest does not match signed attestation")
+
+        fields = {
+            key: _required_text(attestation, key)
+            for key in (
+                "signing_key_id", "runner_id", "operator_id", "skill_id",
+                "skill_revision", "benchmark_id", "benchmark_version",
+                "task_id", "task_payload_sha256",
+            )
+        }
+        sandbox = attestation.get("sandbox")
+        if not isinstance(sandbox, dict):
+            raise ValueError("signed sandbox metadata is required")
+        fields["executor_id"] = _required_text(sandbox, "executor_id")
+        fields["execution_id"] = _required_text(sandbox, "execution_id")
+        if fields["signing_key_id"] != self.expected_key_id:
+            raise PermissionError("attestation key identity is not trusted")
+
+        evidence_id = hashlib.sha256(
+            _canonical_bytes(attestation)
+        ).hexdigest()
+        attestation_json = _canonical_bytes(attestation).decode("utf-8")
+        result_json = result_bytes.decode("utf-8")
+        recorded_at = datetime.now(timezone.utc).isoformat()
+        values = {
+            "evidence_id": evidence_id,
+            **fields,
+            "result_sha256": result_digest,
+            "attestation_json": attestation_json,
+            "result_json": result_json,
+            "recorded_at": recorded_at,
+        }
+        with self.engine.begin() as conn:
+            inserted = conn.execute(text("""
+                INSERT INTO geolink_skill_benchmark_evidence (
+                    evidence_id, signing_key_id, executor_id, execution_id,
+                    task_id, runner_id, operator_id, skill_id, skill_revision,
+                    benchmark_id, benchmark_version, task_payload_sha256,
+                    result_sha256, attestation_json, result_json, recorded_at
+                ) VALUES (
+                    :evidence_id, :signing_key_id, :executor_id, :execution_id,
+                    :task_id, :runner_id, :operator_id, :skill_id, :skill_revision,
+                    :benchmark_id, :benchmark_version, :task_payload_sha256,
+                    :result_sha256, :attestation_json, :result_json, :recorded_at
+                ) ON CONFLICT DO NOTHING
+            """), values)
+            row = conn.execute(text("""
+                SELECT evidence_id FROM geolink_skill_benchmark_evidence
+                WHERE signing_key_id=:signing_key_id
+                  AND executor_id=:executor_id
+                  AND execution_id=:execution_id
+                  AND task_id=:task_id
+            """), values).mappings().first()
+            if row is None:
+                raise RuntimeError("evidence insert did not produce a durable row")
+            if row["evidence_id"] != evidence_id:
+                raise EvidenceConflictError(
+                    "execution identity already exists with different signed evidence"
+                )
+            return {
+                "evidence_id": evidence_id,
+                "created": inserted.rowcount == 1,
+                "verification_status": "signature_verified_and_persisted",
+                "automatic_promotion": False,
+            }
+
+    def get(self, evidence_id: str) -> dict[str, Any] | None:
+        if not isinstance(evidence_id, str) or len(evidence_id) != 64:
+            raise ValueError("evidence_id must be a SHA-256 hex digest")
+        with self.engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT * FROM geolink_skill_benchmark_evidence
+                WHERE evidence_id=:evidence_id
+            """), {"evidence_id": evidence_id}).mappings().first()
+        if row is None:
+            return None
+        item = dict(row)
+        item["attestation"] = json.loads(item.pop("attestation_json"))
+        item["result"] = json.loads(item.pop("result_json"))
+        return item
