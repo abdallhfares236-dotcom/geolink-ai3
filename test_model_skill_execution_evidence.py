@@ -5,6 +5,7 @@ import json
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 
 from model_skill_execution_evidence import ModelSkillExecutionEvidenceStore
 
@@ -119,7 +120,7 @@ def test_execution_evidence_postgres_table_is_append_only_when_configured():
 def test_runtime_schema_rejects_invalid_digest_even_when_insert_bypasses_python_validation():
     engine, store = make_store()
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(IntegrityError):
             with engine.begin() as connection:
                 connection.execute(text("""
                     INSERT INTO geolink_model_skill_execution_evidence (
