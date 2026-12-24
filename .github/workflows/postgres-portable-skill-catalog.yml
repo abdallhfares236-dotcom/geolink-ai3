@@ -48,4 +48,4 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Verify shared PostgreSQL approval store, skill catalog, concurrent consumption, approval fencing, and revocation
-        run: python -m pytest -q test_approval_service.py test_agent_skill_spec.py test_portable_skill_lifecycle.py test_portable_skill_approval_admin.py test_postgres_approval_store.py test_postgres_portable_skill_catalog.py test_portable_skill_context.py
+        run: python -m pytest -q test_approval_service.py test_agent_skill_spec.py test_portable_skill_lifecycle.py test_portable_skill_approval_admin.py test_postgres_approval_store.py test_postgres_portable_skill_catalog.py test_portable_skill_context.py test_model_skill_execution_evidence.py
