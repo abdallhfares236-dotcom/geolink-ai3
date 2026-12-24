@@ -329,6 +329,8 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 "runner_id": attestation["runner_id"],
                 "run_id": attestation["sandbox"]["execution_id"],
                 "evidence_ref": evidence["evidence_id"],
+                "signature_verified": True,
+                "signing_key_id": attestation["signing_key_id"],
             })
         return observations
 

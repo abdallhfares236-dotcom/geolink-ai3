@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from skill_benchmark_runner import SkillBenchmarkRunner
+from signed_skill_evidence_evaluation_bridge import evaluate_postgres_signed_skill_revisions
 from postgres_skill_benchmark_evidence import (
     EvidenceConflictError,
     PostgreSQLSkillBenchmarkEvidenceStore,
@@ -19,11 +20,18 @@ from postgres_skill_benchmark_evidence import (
 
 
 class FakeExecutor:
-    def __init__(self, execution_id="exec-001"):
+    def __init__(self, execution_id="exec-001", quality_score=0.93):
         self.execution_id = execution_id
+        self.quality_score = quality_score
 
     def execute(self, **kwargs):
-        result = {"passed": True, "quality_score": 0.93}
+        result = {
+            "passed": True,
+            "quality_score": self.quality_score,
+            "duration_ms": 25.0,
+            "cost_usd": 0.001,
+            "security_passed": True,
+        }
         return {
             "result": result,
             "sandbox": {
@@ -211,3 +219,77 @@ def test_postgres_evidence_is_durable_and_database_enforced_append_only():
         with admin.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin.dispose()
+
+
+
+def test_postgres_store_observations_feed_signed_skill_evaluation_bridge():
+    private_pem, public_pem = make_keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = make_store(engine, public_pem)
+
+    for revision, score, execution_id in (
+        ("baseline-rev", 0.50, "baseline-exec"),
+        ("candidate-rev", 0.80, "candidate-exec"),
+    ):
+        runner = SkillBenchmarkRunner(
+            FakeExecutor(execution_id=execution_id, quality_score=score),
+            runner_id="ci-runner",
+            operator_id="geolink-ci",
+            signing_key_id="bench-key-2026-01",
+            signing_private_key_pem=private_pem,
+        )
+        for index in range(8):
+            output = runner.run_task(
+                skill_id="research-skill",
+                skill_revision=revision,
+                benchmark_id="research-core",
+                benchmark_version="1.0.0",
+                task_id=f"case-{index}",
+                task_payload={"question": f"verify source {index}"},
+            )
+            store.record(attestation=output["attestation"], result=output["result"])
+
+    baseline = store.list_benchmark_observations(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        skill_revision="baseline-rev",
+    )
+    assert len(baseline) == 8
+    assert all(row["signature_verified"] is True for row in baseline)
+    assert all(row["signing_key_id"] == "bench-key-2026-01" for row in baseline)
+
+    report = evaluate_postgres_signed_skill_revisions(
+        evidence_store=store,
+        expected_signing_key_id="bench-key-2026-01",
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        baseline_revision="baseline-rev",
+        candidate_revision="candidate-rev",
+        baseline_fingerprint="1" * 64,
+        candidate_fingerprint="2" * 64,
+        minimum_pairs=8,
+    )
+    assert report["status"] == "candidate_improved"
+    assert report["verification_status"] == "trusted_signed_benchmark_loader"
+    assert report["signing_key_id"] == "bench-key-2026-01"
+    assert report["automatic_promotion"] is False
+    assert report["human_review_required"] is True
+    engine.dispose()
+
+
+def test_postgres_bridge_rejects_store_with_wrong_trusted_key():
+    private_pem, public_pem = make_keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = make_store(engine, public_pem)
+    with pytest.raises(PermissionError, match="expected signing key"):
+        evaluate_postgres_signed_skill_revisions(
+            evidence_store=store,
+            expected_signing_key_id="untrusted-key",
+            benchmark_id="research-core",
+            benchmark_version="1.0.0",
+            baseline_revision="baseline-rev",
+            candidate_revision="candidate-rev",
+            baseline_fingerprint="1" * 64,
+            candidate_fingerprint="2" * 64,
+        )
+    engine.dispose()

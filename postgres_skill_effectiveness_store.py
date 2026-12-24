@@ -147,3 +147,23 @@ class PostgreSQLSkillEffectivenessStore:
 
     def close(self) -> None:
         self.engine.dispose()
+
+
+    def list_recent(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Return bounded persisted evaluation summaries for the human review inbox."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self.engine.connect() as connection:
+            rows = connection.execute(text("""
+                SELECT evaluation_id, benchmark_id, baseline_revision, candidate_revision,
+                       status, evaluation_json, evaluation_sha256, recorded_at
+                FROM geolink_skill_effectiveness_evaluations
+                ORDER BY recorded_at DESC, evaluation_id DESC
+                LIMIT :limit
+            """), {"limit": limit}).mappings().all()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["evaluation"] = json.loads(item.pop("evaluation_json"))
+            results.append(item)
+        return results

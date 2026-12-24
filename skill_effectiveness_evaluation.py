@@ -11,7 +11,7 @@ from statistics import fmean
 from typing import Any, Iterable
 from agent_evaluation import wilson_lower_bound
 
-_ALLOWED_SOURCES = frozenset({"production_task", "unit_test", "integration_test", "human_review"})
+_ALLOWED_SOURCES = frozenset({"production_task", "unit_test", "integration_test", "human_review", "signed_benchmark"})
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 
 
@@ -115,7 +115,10 @@ def evaluate_skill_revision(
         "status": "candidate_improved" if improved else (
             "insufficient_evidence" if not enough_pairs else "no_measured_improvement"),
         "benchmark_id": benchmark_id, "baseline_revision": baseline_revision,
-        "candidate_revision": candidate_revision, "paired_cases": len(deltas),
+        "candidate_revision": candidate_revision,
+        "baseline_fingerprint": baseline_fingerprint,
+        "candidate_fingerprint": candidate_fingerprint,
+        "paired_cases": len(deltas),
         "candidate_wins": wins, "baseline_wins": losses, "ties": ties,
         "candidate_passes": sum(item["passed"] for item in candidate.values()),
         "baseline_passes": sum(item["passed"] for item in baseline.values()),
