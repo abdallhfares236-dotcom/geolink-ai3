@@ -148,8 +148,12 @@ class TeamRunCoordinator:
             if existing is None:
                 conn.execute(
                     "INSERT INTO geolink_team_runs "
-                    "(team_id, run_id, plan_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                    (validated.team_id, validated.run_id, serialized, now, now),
+                    "(team_id, run_id, plan_json, max_parallel_steps, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        validated.team_id, validated.run_id, serialized,
+                        max_parallel_steps, now, now,
+                    ),
                 )
             conn.commit()
         return self.refresh(
