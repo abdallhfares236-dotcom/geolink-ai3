@@ -231,3 +231,40 @@ def test_verified_retrieval_detects_database_column_and_identity_tampering():
     else:
         raise AssertionError("tampered evidence identity must be rejected")
     engine.dispose()
+
+
+def test_pipeline_rejects_invalid_late_task_before_any_execution_or_persistence():
+    private_pem, public_pem = _keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = PostgreSQLSkillBenchmarkEvidenceStore(
+        "postgresql://unused",
+        public_key_pem=public_pem,
+        expected_key_id="benchmark-key",
+        engine=engine,
+    )
+    executor = MeasuredExecutor(0.8)
+    runner = _runner(executor, private_pem)
+    tasks = [
+        {"task_id": "task-1", "payload": {"question": "first"}},
+        {"task_id": "task-1", "payload": {"question": "duplicate"}},
+    ]
+    try:
+        store.execute_and_record_suite(
+            runner,
+            skill_id="research-skill",
+            skill_revision="rev-invalid",
+            benchmark_id="research-core",
+            benchmark_version="1.0.0",
+            tasks=tasks,
+        )
+    except ValueError as exc:
+        assert "unique" in str(exc)
+    else:
+        raise AssertionError("duplicate task suite must be rejected")
+    assert executor.counter == 0
+    assert store.list_benchmark_observations(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        skill_revision="rev-invalid",
+    ) == []
+    engine.dispose()
