@@ -45,7 +45,7 @@ def test_execution_evidence_is_idempotent_and_contains_only_digests_and_skill_re
         first = store.record(**evidence())
         replay = store.record(**evidence())
         assert first["created"] is True
-        assert replay["created"] is True
+        assert replay["created"] is False
         assert first["evidence_sha256"] == replay["evidence_sha256"]
         saved = store.get("invoke-001")
         assert saved["task_id"] == "task-001"
