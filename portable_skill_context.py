@@ -113,9 +113,7 @@ class ApprovedPortableSkillContext:
         # Deterministic tie-breaking avoids catalog recency silently deciding which
         # instruction set enters a model prompt. Legacy callers without a request
         # retain the previous role-only behavior.
-        if request is None:
-            ranked.sort(key=lambda item: item[1])
-        else:
+        if request is not None:
             ranked.sort(key=lambda item: (-item[0], item[1]))
         selected = [(name, entry) for _, name, entry in ranked[:self.max_skills]]
 
