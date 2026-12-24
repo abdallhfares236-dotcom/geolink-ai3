@@ -233,4 +233,15 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
         item = dict(row)
         item["attestation"] = json.loads(item.pop("attestation_json"))
         item["result"] = json.loads(item.pop("result_json"))
+        if not verify_runner_attestation(
+            item["attestation"],
+            public_key_pem=self.public_key_pem,
+            expected_key_id=self.expected_key_id,
+        ):
+            raise PermissionError("persisted evidence signature verification failed")
+        actual_digest = hashlib.sha256(
+            _canonical_bytes({"value": item["result"]})
+        ).hexdigest()
+        if actual_digest != item["result_sha256"]:
+            raise ValueError("persisted evidence result digest verification failed")
         return item
