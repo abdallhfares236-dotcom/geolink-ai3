@@ -186,7 +186,10 @@ def create_model_task_handler(
                         "or tool permissions):\n"
                         + json.dumps(skill_context, ensure_ascii=False)
                     )
-        def record_execution_evidence(outcome: str, fingerprint_material: str) -> None:
+        def record_execution_evidence(
+            outcome: str, fingerprint_material: str, *,
+            provider_id: str | None = None, model_id: str | None = None,
+        ) -> None:
             if execution_evidence_store is None:
                 return
             worker_id = getattr(definition, "worker_id", None)
@@ -197,8 +200,8 @@ def create_model_task_handler(
                     event_id="model-call:" + request.task_id + ":" + str(uuid4()),
                     task_id=request.task_id,
                     worker_id=worker_id,
-                    provider_id=selected.provider_id,
-                    model_id=effective_model_name,
+                    provider_id=provider_id if isinstance(provider_id, str) else selected.provider_id,
+                    model_id=model_id if isinstance(model_id, str) else effective_model_name,
                     objective_sha256=hashlib.sha256(request.objective.encode("utf-8")).hexdigest(),
                     skill_context_sha256=hashlib.sha256(skill_context.encode("utf-8")).hexdigest()
                     if isinstance(skill_context, str) and skill_context else None,
@@ -227,7 +230,11 @@ def create_model_task_handler(
             record_execution_evidence("failed", type(exc).__name__)
             raise
         if not isinstance(response, dict) or response.get("ok") is not True:
-            record_execution_evidence("failed", "provider_failed")
+            record_execution_evidence(
+                "failed", "provider_failed",
+                provider_id=response.get("provider") if isinstance(response, dict) else None,
+                model_id=response.get("model") if isinstance(response, dict) else None,
+            )
             retryable = isinstance(response, dict) and response.get("retryable") is True
             if selected.requires_credential:
                 retryable = False
@@ -248,7 +255,11 @@ def create_model_task_handler(
         if not isinstance(text, str) or not text.strip():
             record_execution_evidence("failed", "empty_response")
             raise ModelTaskExecutionError("model.empty_response")
-        record_execution_evidence("completed", text)
+        record_execution_evidence(
+            "completed", text,
+            provider_id=response.get("provider") if isinstance(response.get("provider"), str) else None,
+            model_id=response.get("model") if isinstance(response.get("model"), str) else None,
+        )
         return TaskResult(task_id=request.task_id, status="completed", summary=text[:4000],
                           provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
                           is_mock=response.get("is_mock") is True).to_dict()
