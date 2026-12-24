@@ -142,3 +142,97 @@ def test_approved_portable_skill_reaches_model_through_real_worker_dispatch(tmp_
     assert result["job"]["id"] == created["job"]["id"]
     assert "Prefer primary sources and cite evidence." in gateway.calls[0]["system_prompt"]
     assert lifecycle.calls == ["research-notes"]
+
+
+def test_context_ranks_approved_skills_by_task_type_and_capabilities():
+    from ai_task_protocol import TaskRequest
+
+    entries = [
+        {
+            **entry("documentation-style", "researcher"),
+            "manifest": {
+                "name": "documentation-style",
+                "description": "Write concise documentation and changelogs.",
+                "metadata": {"geolink.roles": "researcher", "geolink.keywords": "evidence"},
+            },
+        },
+        {
+            **entry("primary-source-research", "researcher"),
+            "manifest": {
+                "name": "primary-source-research",
+                "description": "Research primary sources and citations.",
+                "metadata": {"geolink.roles": "researcher"},
+            },
+        },
+    ]
+    lifecycle = FakeLifecycle(
+        entries,
+        {
+            "documentation-style": loaded("documentation-style", "Use concise headings."),
+            "primary-source-research": loaded("primary-source-research", "Prefer primary sources."),
+        },
+    )
+    resolver = ApprovedPortableSkillContext(lifecycle)
+    request = TaskRequest(
+        task_id="task-skill-rank-1",
+        task_type="research.web",
+        objective="Find evidence about provider reliability.",
+        requested_capabilities=("source.search",),
+    )
+    result = resolver(request, SimpleNamespace(definition=SimpleNamespace(role="researcher")))
+
+    assert result.index("Prefer primary sources.") < result.index("Use concise headings.")
+    assert lifecycle.calls == ["primary-source-research", "documentation-style"]
+
+
+def test_context_excludes_role_matched_skills_with_no_task_relevance():
+    from ai_task_protocol import TaskRequest
+
+    lifecycle = FakeLifecycle(
+        [
+            {
+                **entry("unrelated-writing", "researcher"),
+                "manifest": {
+                    "name": "unrelated-writing",
+                    "description": "Format newsletters and social posts.",
+                    "metadata": {"geolink.roles": "researcher"},
+                },
+            }
+        ],
+        {"unrelated-writing": loaded("unrelated-writing", "Use newsletter formatting.")},
+    )
+    resolver = ApprovedPortableSkillContext(lifecycle)
+    request = TaskRequest(
+        task_id="task-skill-rank-2",
+        task_type="research.web",
+        objective="Compare database failover approaches.",
+    )
+
+    assert resolver(request, SimpleNamespace(definition=SimpleNamespace(role="researcher"))) is None
+    assert lifecycle.calls == []
+
+
+def test_context_relevance_ties_use_stable_skill_name_order():
+    from ai_task_protocol import TaskRequest
+
+    entries = [
+        entry("z-research-guide", "researcher"),
+        entry("a-research-guide", "researcher"),
+    ]
+    lifecycle = FakeLifecycle(
+        entries,
+        {
+            "z-research-guide": loaded("z-research-guide", "Z guidance."),
+            "a-research-guide": loaded("a-research-guide", "A guidance."),
+        },
+    )
+    resolver = ApprovedPortableSkillContext(lifecycle)
+    request = TaskRequest(
+        task_id="task-skill-rank-3",
+        task_type="research.web",
+        objective="Research a topic.",
+    )
+
+    result = resolver(request, SimpleNamespace(definition=SimpleNamespace(role="researcher")))
+    assert result.index("A guidance.") < result.index("Z guidance.")
+    assert lifecycle.calls == ["a-research-guide", "z-research-guide"]

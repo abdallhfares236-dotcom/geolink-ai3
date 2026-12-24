@@ -36,3 +36,17 @@ registered worker role (or whose scope includes `general`).
 This opt-in is not a production cutover by itself. It requires a deployed worker
 with the PostgreSQL secrets and migrations configured, followed by end-to-end
 runtime verification.
+
+
+## Task-aware context selection
+
+After the worker-role check, the resolver ranks eligible approved skills against
+the validated task type, requested capabilities, and objective. Task type is the
+strongest signal, declared capabilities are next, and objective wording is a
+lower-weight relevance hint. Skills with no lexical relevance are omitted for
+validated task requests. Ties are resolved by skill name, not catalog recency.
+
+This ranking only selects which already-approved reference instructions are
+included in the prompt. It does not grant tools, change provider approvals,
+execute bundled code, or treat task text as an authorization source. Callers
+that do not supply a task request retain the legacy role-only selection behavior.

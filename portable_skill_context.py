@@ -5,6 +5,7 @@ code, grants tools, or interprets the manifest's allowed-tools field.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -45,6 +46,41 @@ class ApprovedPortableSkillContext:
         roles = frozenset(item.strip().lower() for item in raw.split(",") if item.strip())
         return roles or frozenset({"general"})
 
+    @staticmethod
+    def _tokens(value: Any) -> frozenset[str]:
+        if not isinstance(value, str):
+            return frozenset()
+        return frozenset(re.findall(r"[a-z0-9]{2,64}", value.lower()))
+
+    @classmethod
+    def _relevance_score(cls, request: Any, name: str, manifest: dict[str, Any]) -> int | None:
+        """Rank only already-approved, role-matched skills; never grants authority."""
+        if request is None:
+            return None
+        task_tokens = cls._tokens(getattr(request, "task_type", ""))
+        objective_tokens = cls._tokens(getattr(request, "objective", ""))
+        capabilities = getattr(request, "requested_capabilities", ())
+        if not isinstance(capabilities, (tuple, list)):
+            capabilities = ()
+        capability_tokens = cls._tokens(" ".join(
+            item for item in capabilities if isinstance(item, str)
+        ))
+        description = manifest.get("description", "")
+        metadata = manifest.get("metadata")
+        keywords = metadata.get("geolink.keywords", "") if isinstance(metadata, dict) else ""
+        skill_tokens = (
+            cls._tokens(name)
+            | cls._tokens(description)
+            | cls._tokens(keywords)
+        )
+        # Task type is the strongest signal; declared capabilities outrank free-form
+        # objective wording. Objective text can rank context, never authorize tools.
+        return (
+            4 * len(task_tokens & skill_tokens)
+            + 3 * len(capability_tokens & skill_tokens)
+            + len(objective_tokens & skill_tokens)
+        )
+
     def __call__(self, request: Any, context: Any) -> str | None:
         definition = getattr(context, "definition", None)
         role = getattr(definition, "role", "general")
@@ -56,7 +92,7 @@ class ApprovedPortableSkillContext:
         if not isinstance(entries, list):
             raise ValueError("portable skill catalog returned an invalid list")
 
-        selected: list[tuple[str, dict[str, Any]]] = []
+        ranked: list[tuple[int, str, dict[str, Any]]] = []
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("status") != "approved_for_context":
                 continue
@@ -69,9 +105,17 @@ class ApprovedPortableSkillContext:
             name = entry.get("skill_name")
             if not isinstance(name, str) or not name:
                 raise ValueError("approved portable skill has an invalid name")
-            selected.append((name, entry))
-            if len(selected) >= self.max_skills:
-                break
+            score = self._relevance_score(request, name, metadata)
+            if score is not None and score <= 0:
+                continue
+            ranked.append((score if score is not None else 0, name, entry))
+
+        # Deterministic tie-breaking avoids catalog recency silently deciding which
+        # instruction set enters a model prompt. Legacy callers without a request
+        # retain the previous role-only behavior.
+        if request is not None:
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+        selected = [(name, entry) for _, name, entry in ranked[:self.max_skills]]
 
         sections: list[str] = []
         total = 0
