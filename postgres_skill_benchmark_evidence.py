@@ -222,6 +222,43 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 "automatic_promotion": False,
             }
 
+    def execute_and_record_suite(
+        self,
+        runner: Any,
+        *,
+        skill_id: str,
+        skill_revision: str,
+        benchmark_id: str,
+        benchmark_version: str,
+        tasks: Any,
+    ) -> list[dict[str, Any]]:
+        """Execute a fully prevalidated suite and persist each signed result."""
+        run_suite = getattr(runner, "run_suite", None)
+        if not callable(run_suite):
+            raise TypeError("runner must provide run_suite")
+        outputs = run_suite(
+            skill_id=skill_id,
+            skill_revision=skill_revision,
+            benchmark_id=benchmark_id,
+            benchmark_version=benchmark_version,
+            tasks=tasks,
+        )
+        persisted: list[dict[str, Any]] = []
+        for output in outputs:
+            if not isinstance(output, dict):
+                raise ValueError("runner suite returned an invalid task result")
+            saved = self.record(
+                attestation=output.get("attestation"),
+                result=output.get("result"),
+            )
+            persisted.append({
+                "task_id": output["attestation"]["task_id"],
+                "evidence_id": saved["evidence_id"],
+                "created": saved["created"],
+                "verification_status": saved["verification_status"],
+            })
+        return persisted
+
     def list_benchmark_observations(
         self,
         *,
