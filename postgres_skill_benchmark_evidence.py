@@ -307,12 +307,41 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
         item = dict(row)
         item["attestation"] = json.loads(item.pop("attestation_json"))
         item["result"] = json.loads(item.pop("result_json"))
+        attestation = item["attestation"]
         if not verify_runner_attestation(
-            item["attestation"],
+            attestation,
             public_key_pem=self.public_key_pem,
             expected_key_id=self.expected_key_id,
         ):
             raise PermissionError("persisted evidence signature verification failed")
+        expected_evidence_id = hashlib.sha256(
+            _canonical_bytes(attestation)
+        ).hexdigest()
+        if expected_evidence_id != item["evidence_id"]:
+            raise ValueError("persisted evidence identity does not match its signed attestation")
+        sandbox = attestation.get("sandbox")
+        signed_columns = {
+            "signing_key_id": attestation.get("signing_key_id"),
+            "executor_id": sandbox.get("executor_id") if isinstance(sandbox, dict) else None,
+            "execution_id": sandbox.get("execution_id") if isinstance(sandbox, dict) else None,
+            "task_id": attestation.get("task_id"),
+            "runner_id": attestation.get("runner_id"),
+            "operator_id": attestation.get("operator_id"),
+            "skill_id": attestation.get("skill_id"),
+            "skill_revision": attestation.get("skill_revision"),
+            "benchmark_id": attestation.get("benchmark_id"),
+            "benchmark_version": attestation.get("benchmark_version"),
+            "task_payload_sha256": attestation.get("task_payload_sha256"),
+        }
+        mismatched_columns = [
+            name for name, signed_value in signed_columns.items()
+            if item.get(name) != signed_value
+        ]
+        if mismatched_columns:
+            raise ValueError(
+                "persisted evidence columns differ from signed attestation: "
+                + ", ".join(mismatched_columns)
+            )
         actual_digest = hashlib.sha256(
             _canonical_bytes({"value": item["result"]})
         ).hexdigest()
