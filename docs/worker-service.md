@@ -47,6 +47,8 @@ The UI and worker must use the same backend. For multiple hosts, set `GEOLINK_QU
 | `GEOLINK_DATABASE_URL` | unset | Required for PostgreSQL queue mode |
 | `GEOLINK_DB_PATH` | `data/geolink_jobs.sqlite3` | Persistent local SQLite queue path |
 | `GEOLINK_USAGE_DB_PATH` | `data/geolink_usage.sqlite3` | Usage ledger |
+| `GEOLINK_USAGE_BACKEND` | `sqlite` | `sqlite` or `postgresql`; PostgreSQL shares usage records across workers |
+| `GEOLINK_USAGE_DATABASE_URL` | falls back to `GEOLINK_DATABASE_URL` | PostgreSQL usage-ledger URL; required when the backend is `postgresql` |
 | `GEOLINK_WORKER_ID` | `geolink-model-worker` | Stable runtime worker identity |
 | `GEOLINK_WORKER_CONCURRENCY` | `1` | Number of concurrent worker loops in this process (1-32) |
 | `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker; Compose templates allow an explicit override |
@@ -104,3 +106,10 @@ allowlist. Paid providers additionally require the shared budget ledger plus tru
 quote and settlement resolvers. The PostgreSQL approval backend currently supports
 free-only OpenRouter tasks. The mock provider remains disabled for shared production
 queues.
+
+
+For multiple worker hosts, set `GEOLINK_USAGE_BACKEND=postgresql` and point
+`GEOLINK_USAGE_DATABASE_URL` at the shared PostgreSQL control-plane database
+(or reuse `GEOLINK_DATABASE_URL`). The default remains local SQLite. The shared
+ledger stores token/latency metadata only; monetary cost remains unknown unless
+a trusted pricing source is integrated.

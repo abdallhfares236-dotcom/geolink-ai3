@@ -33,6 +33,7 @@ from provider_approval import TrustedProviderApproval
 from ollama_gateway import OllamaGateway
 from queue_backend_factory import create_queue_from_environment
 from usage_ledger import UsageLedger
+from postgres_usage_ledger import PostgreSQLUsageLedger
 from agent_capability_framework import SkillRegistry
 from research_worker import create_research_task_handler
 from model_knowledge_store import ModelKnowledgeStore
@@ -669,6 +670,17 @@ def build_default_service(
         raise TypeError("each additional worker must contain a WorkerDefinition and trusted callable handler")
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
+    usage_backend = os.getenv("GEOLINK_USAGE_BACKEND", "sqlite").strip().lower()
+    usage_database_url = (
+        os.getenv("GEOLINK_USAGE_DATABASE_URL", "").strip()
+        or os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    )
+    if usage_backend not in {"sqlite", "postgresql"}:
+        raise ValueError("GEOLINK_USAGE_BACKEND must be sqlite or postgresql")
+    if usage_backend == "postgresql" and not usage_database_url:
+        raise ValueError(
+            "GEOLINK_USAGE_DATABASE_URL or GEOLINK_DATABASE_URL is required for PostgreSQL usage mode"
+        )
     worker_id = os.getenv("GEOLINK_WORKER_ID", "geolink-model-worker").strip()
     if os.getenv("GEOLINK_WORKER_ID_SUFFIX_HOSTNAME", "").strip().lower() in {"1", "true", "yes"}:
         worker_id = f"{worker_id}-{socket.gethostname()}"
@@ -820,7 +832,15 @@ def build_default_service(
 
     # Runtime persistence is initialized only after all deployment policy checks pass.
     queue = create_queue_from_environment(database_path=database_path)
-    usage_ledger = UsageLedger(usage_path)
+    try:
+        usage_ledger = (
+            PostgreSQLUsageLedger(usage_database_url)
+            if usage_backend == "postgresql"
+            else UsageLedger(usage_path)
+        )
+    except Exception:
+        queue.close()
+        raise
     evaluation_ledger = None
     if evaluation_enabled:
         from postgres_agent_evaluation import PostgreSQLAgentEvaluationLedger
@@ -980,7 +1000,7 @@ def build_default_service(
 
     closable_resources = tuple(
         resource for resource in (
-            budget_ledger, approval_store, presence_store, portable_approval_store,
+            usage_ledger, budget_ledger, approval_store, presence_store, portable_approval_store,
             evaluation_ledger,
         ) if resource is not None
     )
