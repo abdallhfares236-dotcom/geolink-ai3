@@ -90,3 +90,41 @@ def evaluate_signed_skill_revision(
     report["automatic_promotion"] = False
     report["human_review_required"] = True
     return report
+
+
+
+def evaluate_postgres_signed_skill_revisions(
+    *,
+    evidence_store: Any,
+    expected_signing_key_id: str,
+    benchmark_id: str,
+    benchmark_version: str,
+    baseline_revision: str,
+    candidate_revision: str,
+    baseline_fingerprint: str,
+    candidate_fingerprint: str,
+    minimum_pairs: int = 8,
+    minimum_win_rate_lower_bound: float = 0.5,
+    minimum_mean_score_delta: float = 0.02,
+) -> dict[str, Any]:
+    """Evaluate directly from the PostgreSQL store's signature-verifying read path."""
+    loader = getattr(evidence_store, "list_benchmark_observations", None)
+    if not callable(loader):
+        raise TypeError("evidence_store must expose list_benchmark_observations")
+    actual_key_id = getattr(evidence_store, "expected_key_id", None)
+    if actual_key_id != expected_signing_key_id:
+        raise PermissionError("evidence store is not configured with the expected signing key")
+
+    return evaluate_signed_skill_revision(
+        load_verified_observations=loader,
+        expected_signing_key_id=expected_signing_key_id,
+        benchmark_id=benchmark_id,
+        benchmark_version=benchmark_version,
+        baseline_revision=baseline_revision,
+        candidate_revision=candidate_revision,
+        baseline_fingerprint=baseline_fingerprint,
+        candidate_fingerprint=candidate_fingerprint,
+        minimum_pairs=minimum_pairs,
+        minimum_win_rate_lower_bound=minimum_win_rate_lower_bound,
+        minimum_mean_score_delta=minimum_mean_score_delta,
+    )
