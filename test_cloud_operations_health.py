@@ -26,7 +26,7 @@ def test_scheduled_workflow_health_checks_execution_not_only_run_presence():
     def opener(request, timeout):
         calls.append(request.full_url)
         index = (len(calls) - 1) // 2
-        if "workflow-runs" in request.full_url:
+        if "/workflows/" in request.full_url:
             created = (now - timedelta(hours=(1, 1, 5)[index])).isoformat()
             return Response({"workflow_runs": [{
                 "id": 100 + index, "created_at": created,
