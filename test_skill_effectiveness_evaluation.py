@@ -104,3 +104,18 @@ def test_same_revision_or_fingerprint_is_rejected():
             baseline_fingerprint=BASE, candidate_fingerprint=BASE,
             baseline_runs=before, candidate_runs=after,
         )
+
+
+def test_score_gain_cannot_hide_a_candidate_pass_regression():
+    before = [
+        observation(f"case-{i}", 0.60, passed=True, prefix="baseline")
+        for i in range(8)
+    ]
+    after = [
+        observation(f"case-{i}", 0.95, passed=(i != 0), prefix="candidate")
+        for i in range(8)
+    ]
+    result = compare(before, after)
+    assert result["mean_score_delta"] > 0.02
+    assert result["pass_regressions"] == 1
+    assert result["status"] == "no_measured_improvement"
