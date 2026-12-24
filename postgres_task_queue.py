@@ -457,7 +457,7 @@ class PostgreSQLTaskQueue:
                   AND delivered_at IS NULL AND dead_lettered_at IS NULL
                   AND claimed_until > :now
                 FOR UPDATE
-            """), {"event_id": event_id, "token": claim_token}).mappings().first()
+            """), {"event_id": event_id, "token": claim_token, "now": now}).mappings().first()
             if row is None:
                 return False
             attempts, max_attempts = int(row["attempts"]), int(row["max_attempts"])
