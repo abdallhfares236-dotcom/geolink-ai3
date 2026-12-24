@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
+import os
+import uuid
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -161,3 +163,51 @@ def test_store_persists_independent_rows_for_distinct_execution_ids():
         )).scalar_one()
     assert count == 2
     engine.dispose()
+
+
+
+def test_postgres_evidence_is_durable_and_database_enforced_append_only():
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    private_pem, public_pem = make_keys()
+    schema = "geolink_evidence_" + uuid.uuid4().hex[:12]
+    admin = create_engine(url, future=True)
+    with admin.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    parsed = make_url(url)
+    query = dict(parsed.query)
+    query["options"] = f"-csearch_path={schema}"
+    scoped_url = parsed.set(query=query)
+    engine = create_engine(scoped_url, future=True)
+    try:
+        store = PostgreSQLSkillBenchmarkEvidenceStore(
+            scoped_url.render_as_string(hide_password=False),
+            public_key_pem=public_pem,
+            expected_key_id="bench-key-2026-01",
+            engine=engine,
+        )
+        output = make_run(FakeExecutor(), private_pem)
+        saved = store.record(
+            attestation=output["attestation"], result=output["result"]
+        )
+        assert saved["created"] is True
+        assert store.get(saved["evidence_id"])["result"] == output["result"]
+        with pytest.raises(DBAPIError):
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "UPDATE geolink_skill_benchmark_evidence "
+                    "SET operator_id='tampered' WHERE evidence_id=:id"
+                ), {"id": saved["evidence_id"]})
+        with pytest.raises(DBAPIError):
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "DELETE FROM geolink_skill_benchmark_evidence "
+                    "WHERE evidence_id=:id"
+                ), {"id": saved["evidence_id"]})
+        assert store.get(saved["evidence_id"])["operator_id"] == "geolink-ci"
+    finally:
+        engine.dispose()
+        with admin.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
