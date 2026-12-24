@@ -140,12 +140,13 @@ def test_review_decision_is_human_record_only_and_rejects_other_tools():
 def test_review_requires_persisted_non_promoting_human_review_record():
     class UnsafeEvaluationStore:
         def get(self, evaluation_id):
+            unsafe_evaluation = {
+                "automatic_promotion": True,
+                "human_review_required": True,
+            }
             return {
-                "evaluation": {
-                    "automatic_promotion": True,
-                    "human_review_required": True,
-                },
-                "evaluation_sha256": "a" * 64,
+                "evaluation": unsafe_evaluation,
+                "evaluation_sha256": digest(unsafe_evaluation),
             }
 
     with pytest.raises(PermissionError, match="non-promoting"):
