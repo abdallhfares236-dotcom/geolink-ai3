@@ -88,6 +88,8 @@ def request_evaluation_gated_skill_activation(
     staged = next((item for item in entries if item.get("name") == skill_name.strip()), None)
     if not staged or staged.get("status") != "quarantined":
         return {"ok": False, "status": "skill_not_quarantined"}
+    if staged.get("sha256") != evaluation.get("candidate_fingerprint"):
+        return {"ok": False, "status": "staged_skill_fingerprint_mismatch"}
     if staged.get("tool_permissions") != [] or staged.get("network_access") is not False or staged.get("code_execution") is not False:
         return {"ok": False, "status": "skill_capability_boundary_invalid"}
 
