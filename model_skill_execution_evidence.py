@@ -57,7 +57,35 @@ class ModelSkillExecutionEvidenceStore:
     def _initialize(self) -> None:
         with self.engine.begin() as connection:
             if self.engine.dialect.name == "postgresql":
-                digest_check = " ~ '^[a-f0-9]{64}
+                digest_checks = {
+                    "objective_sha256": "objective_sha256 ~ '^[a-f0-9]{64}$'",
+                    "skill_context_sha256": "skill_context_sha256 ~ '^[a-f0-9]{64}$'",
+                    "result_sha256": "result_sha256 ~ '^[a-f0-9]{64}$'",
+                    "evidence_sha256": "evidence_sha256 ~ '^[a-f0-9]{64}$'",
+                }
+            else:
+                digest_checks = {
+                    name: f"length({name}) = 64 AND {name} NOT GLOB '*[^0-9a-f]*'"
+                    for name in ("objective_sha256", "skill_context_sha256", "result_sha256", "evidence_sha256")
+                }
+            connection.execute(text(f"""
+                CREATE TABLE IF NOT EXISTS geolink_model_skill_execution_evidence (
+                    event_id VARCHAR(200) PRIMARY KEY,
+                    task_id VARCHAR(200) NOT NULL,
+                    worker_id VARCHAR(120) NOT NULL,
+                    provider_id VARCHAR(80) NOT NULL,
+                    model_id VARCHAR(200),
+                    objective_sha256 CHAR(64) NOT NULL CHECK ({digest_checks['objective_sha256']}),
+                    skill_context_sha256 CHAR(64) CHECK (
+                        skill_context_sha256 IS NULL OR ({digest_checks['skill_context_sha256']})
+                    ),
+                    selected_skills_json TEXT NOT NULL,
+                    result_sha256 CHAR(64) NOT NULL CHECK ({digest_checks['result_sha256']}),
+                    outcome VARCHAR(32) NOT NULL CHECK (outcome IN ('completed','failed')),
+                    evidence_sha256 CHAR(64) NOT NULL CHECK ({digest_checks['evidence_sha256']}),
+                    recorded_at VARCHAR(40) NOT NULL
+                )
+            """))
             connection.execute(text("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_model_skill_evidence_task
                 ON geolink_model_skill_execution_evidence(task_id, recorded_at)
@@ -80,7 +108,6 @@ class ModelSkillExecutionEvidenceStore:
                     BEFORE UPDATE OR DELETE ON geolink_model_skill_execution_evidence
                     FOR EACH ROW EXECUTE FUNCTION geolink_reject_model_skill_evidence_mutation()
                 """))
-
     @staticmethod
     def _validate_skills(skills: Any) -> list[dict[str, str]]:
         if not isinstance(skills, (list, tuple)) or len(skills) > 32:
