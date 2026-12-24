@@ -159,6 +159,7 @@ def test_signed_skill_gap_candidate_uses_verified_postgres_evidence_bridge():
                     "benchmark_id": benchmark_id,
                     "benchmark_version": benchmark_version,
                     "skill_revision": skill_revision,
+                    "skill_content_sha256": "a" * 64 if skill_revision == "r1" else "b" * 64,
                     "task_id": f"case-{index}",
                     "quality_score": score,
                     "passed": True,
@@ -229,7 +230,9 @@ def test_signed_skill_gap_evaluation_is_persisted_without_activation():
                 {
                     "signature_verified": True, "signing_key_id": self.expected_key_id,
                     "benchmark_id": benchmark_id, "benchmark_version": benchmark_version,
-                    "skill_revision": skill_revision, "task_id": f"case-{i}",
+                    "skill_revision": skill_revision,
+                    "skill_content_sha256": "a" * 64 if skill_revision == "baseline" else "b" * 64,
+                    "task_id": f"case-{i}",
                     "quality_score": score, "passed": True,
                     "evidence_ref": f"signed://{skill_revision}/{i}",
                 }
@@ -292,7 +295,9 @@ def test_signed_skill_gap_pipeline_persists_and_opens_human_review():
                 {
                     "signature_verified": True, "signing_key_id": self.expected_key_id,
                     "benchmark_id": benchmark_id, "benchmark_version": benchmark_version,
-                    "skill_revision": skill_revision, "task_id": f"case-{i}",
+                    "skill_revision": skill_revision,
+                    "skill_content_sha256": "a" * 64 if skill_revision == "old" else "b" * 64,
+                    "task_id": f"case-{i}",
                     "quality_score": score, "passed": True,
                     "evidence_ref": f"signed://{skill_revision}/{i}",
                 }

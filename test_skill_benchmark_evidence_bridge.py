@@ -19,6 +19,7 @@ class MeasuredExecutor:
     def execute(self, **kwargs):
         self.counter += 1
         return {
+            "skill_content_sha256": "c" * 64,
             "result": {
                 "passed": True,
                 "quality_score": self.quality,
