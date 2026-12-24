@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from typing import Any
 
 from sqlalchemy import create_engine, text
@@ -98,6 +99,24 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 "ON geolink_skill_benchmark_evidence "
                 "(benchmark_id, benchmark_version, skill_revision)"
             ))
+            if self.engine.dialect.name == "postgresql":
+                conn.execute(text("""
+                    CREATE OR REPLACE FUNCTION geolink_reject_skill_evidence_mutation()
+                    RETURNS trigger LANGUAGE plpgsql AS $
+                    BEGIN
+                        RAISE EXCEPTION 'skill benchmark evidence is append-only';
+                    END;
+                    $
+                """))
+                conn.execute(text("""
+                    DROP TRIGGER IF EXISTS trg_geolink_skill_evidence_immutable
+                    ON geolink_skill_benchmark_evidence
+                """))
+                conn.execute(text("""
+                    CREATE TRIGGER trg_geolink_skill_evidence_immutable
+                    BEFORE UPDATE OR DELETE ON geolink_skill_benchmark_evidence
+                    FOR EACH ROW EXECUTE FUNCTION geolink_reject_skill_evidence_mutation()
+                """))
 
     def record(
         self,
@@ -135,6 +154,21 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             raise ValueError("signed sandbox metadata is required")
         fields["executor_id"] = _required_text(sandbox, "executor_id")
         fields["execution_id"] = _required_text(sandbox, "execution_id")
+        if sandbox.get("isolation") != "container":
+            raise PermissionError("evidence requires container isolation")
+        image_digest = sandbox.get("image_digest")
+        if not isinstance(image_digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_digest):
+            raise ValueError("evidence requires a pinned SHA-256 sandbox image")
+        if sandbox.get("network_access") is not False or sandbox.get("read_only_rootfs") is not True:
+            raise PermissionError("evidence sandbox network and filesystem policy is unsafe")
+        cpu_limit = sandbox.get("cpu_limit")
+        memory_limit = sandbox.get("memory_limit_mb")
+        if isinstance(cpu_limit, bool) or not isinstance(cpu_limit, (int, float)) or not 0 < float(cpu_limit) <= 8:
+            raise ValueError("evidence sandbox CPU limit is invalid")
+        if isinstance(memory_limit, bool) or not isinstance(memory_limit, int) or not 64 <= memory_limit <= 4096:
+            raise ValueError("evidence sandbox memory limit is invalid")
+        if not re.fullmatch(r"[a-f0-9]{64}", fields["task_payload_sha256"]):
+            raise ValueError("task payload digest must be a SHA-256 hex digest")
         if fields["signing_key_id"] != self.expected_key_id:
             raise PermissionError("attestation key identity is not trusted")
 
