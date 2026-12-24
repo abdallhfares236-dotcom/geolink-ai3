@@ -199,10 +199,24 @@ class PostgreSQLSchedulerLeaseStore:
                 SET lease_expires_at=clock_timestamp(), updated_at=clock_timestamp()
                 WHERE scheduler_name=:name AND owner_id=:owner
                   AND fencing_generation=:generation
+                  AND lease_expires_at > clock_timestamp()
             """), {
                 "name": name, "owner": owner, "generation": generation,
             })
-        return result.rowcount == 1
+            if result.rowcount == 1:
+                return True
+            # Idempotent release: report success only when this exact owner and
+            # fencing generation already released the lease. A successor's
+            # generation can never be released by a stale owner.
+            already_released = conn.execute(text("""
+                SELECT 1 FROM geolink_scheduler_leases
+                WHERE scheduler_name=:name AND owner_id=:owner
+                  AND fencing_generation=:generation
+                  AND lease_expires_at <= clock_timestamp()
+            """), {
+                "name": name, "owner": owner, "generation": generation,
+            }).first()
+            return already_released is not None
 
     def acquire_scheduler_lease(
         self, *, scheduler_name: str, owner_id: str, lease_seconds: float = 30.0,
