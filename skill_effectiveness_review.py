@@ -32,8 +32,9 @@ def _evaluation_record(evaluation_store: Any, evaluation_id: str) -> dict[str, A
     if not isinstance(row, dict) or not isinstance(row.get("evaluation"), dict):
         raise LookupError("persisted skill evaluation was not found")
     evaluation = row["evaluation"]
-    if row.get("evaluation_sha256") is None:
-        raise ValueError("persisted evaluation is missing its integrity digest")
+    stored_digest = row.get("evaluation_sha256")
+    if not isinstance(stored_digest, str) or stored_digest != _digest(row["evaluation"]):
+        raise ValueError("persisted evaluation integrity digest does not match its payload")
     if evaluation.get("automatic_promotion") is not False:
         raise PermissionError("only non-promoting evaluations may enter human review")
     if evaluation.get("human_review_required") is not True:
