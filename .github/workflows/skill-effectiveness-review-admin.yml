@@ -1,0 +1,116 @@
+name: GeoLink Skill Effectiveness Human Review
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: List pending skill evaluation reviews or decide one
+        required: true
+        type: choice
+        options:
+          - list
+          - decide
+      request_id:
+        description: Exact review request ID (required for decide)
+        required: false
+        type: string
+      decision:
+        description: Human decision
+        required: false
+        type: choice
+        options:
+          - approve
+          - reject
+      reason:
+        description: Short audit reason
+        required: false
+        type: string
+      limit:
+        description: Maximum pending reviews to display
+        required: false
+        type: choice
+        options:
+          - "10"
+          - "20"
+          - "50"
+        default: "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-skill-effectiveness-human-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GEOLINK_APPROVAL_BACKEND: postgresql
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_PORTABLE_SKILL_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PORTABLE_SKILL_APPROVER_ALLOWLIST }}
+      GEOLINK_GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      OPERATION: ${{ inputs.operation }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      DECISION: ${{ inputs.decision }}
+      REASON: ${{ inputs.reason }}
+      LIMIT: ${{ inputs.limit || '20' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Validate trusted review configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GEOLINK_DATABASE_URL" || { echo "::error::GEOLINK_DATABASE_URL is required"; exit 2; }
+          test -n "$GEOLINK_PORTABLE_SKILL_APPROVER_ALLOWLIST" || { echo "::error::Skill reviewer allowlist is empty"; exit 2; }
+          if [[ "$OPERATION" == "decide" ]]; then
+            test -n "$REQUEST_ID" || { echo "::error::request_id is required"; exit 2; }
+            test -n "$DECISION" || { echo "::error::decision is required"; exit 2; }
+          fi
+      - name: List or decide skill effectiveness review
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == "list" ]]; then
+            python -m skill_effectiveness_review_admin list --limit "$LIMIT" | tee "$RUNNER_TEMP/skill-effectiveness-reviews.json"
+          elif [[ "$OPERATION" == "decide" ]]; then
+            python -m skill_effectiveness_review_admin decide --request-id "$REQUEST_ID" --decision "$DECISION" --reason "$REASON" | tee "$RUNNER_TEMP/skill-effectiveness-reviews.json"
+          else
+            echo "::error::Unsupported operation"; exit 2
+          fi
+      - name: Publish safe review summary
+        env:
+          RESULT_FILE: ${{ runner.temp }}/skill-effectiveness-reviews.json
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads(Path(os.environ["RESULT_FILE"]).read_text(encoding="utf-8"))
+          lines = ["## GeoLink skill effectiveness review", ""]
+          if isinstance(result.get("requests"), list):
+              lines.append(f"- Pending review requests: {len(result['requests'])}")
+              if result["requests"]:
+                  lines.extend(["", "| Request ID | Role | Requester | Expires (epoch) |", "|---|---|---|---|"])
+                  for row in result["requests"]:
+                      lines.append(f"| `{row.get('request_id','')}` | {row.get('actor_role','')} | {row.get('requested_by','')} | {row.get('expires_at','')} |")
+              else:
+                  lines.append("- No pending skill effectiveness reviews.")
+          else:
+              lines.append(f"- Decision result: {result.get('status','unknown')}")
+              lines.append("- Skill activation: not performed.")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          PY
