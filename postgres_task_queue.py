@@ -17,6 +17,10 @@ from sqlalchemy.engine import Engine
 from task_queue import LeaseError, TaskQueueError
 
 
+_OUTBOX_ERROR_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,119}$")
+_OUTBOX_REASON_CODE = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
+
+
 class PostgreSQLTaskQueue:
     """Shared queue for multiple worker hosts; claims are serialized per job row."""
 
