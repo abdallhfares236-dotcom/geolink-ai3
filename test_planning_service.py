@@ -53,3 +53,45 @@ def test_planning_service_runs_goal_intake_before_each_planning_cycle():
     assert calls == ["intake", "intake"]
     assert engine.calls == 2
     assert result["cycles"] == 2
+
+
+
+class FailingIntakeEngine(FakePlanningEngine):
+    def advance_all(self, builder, *, max_goals):
+        self.calls += 1
+        return {"processed": 0, "completed": 0, "blocked": 0, "errors": 0}
+
+
+def test_planning_service_reports_intake_error_stage_and_type_without_exception_text():
+    engine = FailingIntakeEngine()
+
+    def fail_intake():
+        raise RuntimeError("database URL contains sensitive connection details")
+
+    service = PlanningService(
+        engine, lambda objective, context: (),
+        interval_seconds=1, before_cycle=fail_intake,
+    )
+    result = service.run_forever(max_cycles=1)
+
+    assert result["errors"] == 1
+    assert result["intake_errors"] == 1
+    assert result["planning_errors"] == 0
+    assert result["last_error_stage"] == "intake"
+    assert result["last_error_type"] == "RuntimeError"
+    assert "sensitive" not in str(result)
+
+
+def test_planning_service_reports_unexpected_planning_exception_type():
+    class BrokenEngine:
+        def advance_all(self, builder, *, max_goals):
+            raise TimeoutError("internal details must not be copied into health output")
+
+    service = PlanningService(BrokenEngine(), lambda objective, context: ())
+    result = service.run_forever(max_cycles=1)
+
+    assert result["errors"] == 1
+    assert result["planning_errors"] == 1
+    assert result["last_error_stage"] == "planning"
+    assert result["last_error_type"] == "TimeoutError"
+    assert "internal details" not in str(result)
