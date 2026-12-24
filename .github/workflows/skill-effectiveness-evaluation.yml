@@ -49,7 +49,7 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Compile evaluation modules
-        run: python -m compileall -q skill_effectiveness_evaluation.py postgres_skill_effectiveness_store.py skill_gap_intelligence.py signed_skill_evidence_evaluation_bridge.py postgres_skill_benchmark_evidence.py skill_benchmark_runner.py skill_effectiveness_review.py skill_effectiveness_review_admin.py skill_effectiveness_review_summary.py
+        run: python -m compileall -q skill_effectiveness_evaluation.py postgres_skill_effectiveness_store.py skill_gap_intelligence.py signed_skill_evidence_evaluation_bridge.py postgres_skill_benchmark_evidence.py skill_benchmark_runner.py skill_effectiveness_review.py skill_effectiveness_review_admin.py skill_effectiveness_review_summary.py skill_effectiveness_activation_gate.py
       - name: Run signed benchmark evidence bridge tests
         run: python -m pytest -q test_signed_skill_evidence_evaluation_bridge.py
       - name: Run paired evaluation and skill-gap tests
@@ -62,5 +62,7 @@ jobs:
         run: python -m pytest -q test_skill_effectiveness_review_admin.py
       - name: Run skill review summary rendering tests
         run: python -m pytest -q test_skill_effectiveness_review_summary.py
+      - name: Run evidence-gated activation request tests
+        run: python -m pytest -q test_skill_effectiveness_activation_gate.py
       - name: Run PostgreSQL append-only ledger tests
         run: python -m pytest -q test_postgres_skill_effectiveness_store.py
