@@ -153,7 +153,7 @@ def test_context_ranks_approved_skills_by_task_type_and_capabilities():
             "manifest": {
                 "name": "documentation-style",
                 "description": "Write concise documentation and changelogs.",
-                "metadata": {"geolink.roles": "researcher"},
+                "metadata": {"geolink.roles": "researcher", "geolink.keywords": "evidence"},
             },
         },
         {
