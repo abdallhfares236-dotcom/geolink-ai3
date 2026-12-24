@@ -1156,6 +1156,9 @@ def test_postgres_usage_backend_falls_back_to_queue_database_url(tmp_path, monke
             self.database_url = database_url
             instances.append(self)
 
+        def record(self, **kwargs):
+            return {"event_id": kwargs.get("event_id")}
+
         def close(self):
             pass
 
