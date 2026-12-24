@@ -31,4 +31,4 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Verify portable skill validation, quarantine, approval, digest fencing, and revocation
-        run: python -m pytest -q test_agent_skill_spec.py test_skill_registry_security.py test_portable_skill_lifecycle.py
+        run: python -m pytest -q test_agent_skill_spec.py test_skill_registry_security.py test_portable_skill_lifecycle.py test_portable_skill_context.py
