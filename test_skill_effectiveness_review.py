@@ -84,6 +84,9 @@ class FakeEvaluationStore:
             "evaluation_sha256": digest(self.evaluation),
         }
 
+    def list_recent(self, *, limit=100):
+        return [self.get("eval-2")]
+
 
 def test_review_request_binds_immutable_evaluation_and_is_idempotent():
     evaluations, approvals = FakeEvaluationStore(), FakeApprovalService()
@@ -110,9 +113,13 @@ def test_review_inbox_filters_only_effectiveness_review_requests():
     approvals.store.rows.append({
         "request_id": "provider-1", "tool_name": "provider.call", "status": "pending"
     })
-    rows = list_skill_effectiveness_reviews(approvals.store)
+    rows = list_skill_effectiveness_reviews(approvals.store, FakeEvaluationStore())
     assert len(rows) == 1
     assert rows[0]["tool_name"] == TOOL_NAME
+    assert rows[0]["evaluation_id"] == "eval-2"
+    assert rows[0]["benchmark_id"] == "coding-v1"
+    assert rows[0]["candidate_revision"] == "r2"
+    assert rows[0]["evaluation_status"] == "candidate_improved"
     assert "arguments_digest" not in rows[0]
 
 
@@ -154,3 +161,13 @@ def test_review_rejects_missing_persisted_record():
 
     with pytest.raises(LookupError, match="not found"):
         request_skill_effectiveness_review(Missing(), FakeApprovalService(), evaluation_id="missing")
+
+
+def test_review_inbox_fails_closed_when_evaluation_cannot_be_resolved():
+    approvals = FakeApprovalService()
+    request_skill_effectiveness_review(FakeEvaluationStore(), approvals, evaluation_id="eval-orphan")
+    class EmptyEvaluationStore:
+        def list_recent(self, *, limit=100):
+            return []
+    rows = list_skill_effectiveness_reviews(approvals.store, EmptyEvaluationStore())
+    assert rows == []
