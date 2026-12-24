@@ -55,6 +55,23 @@ def test_tested_capability_requires_complete_evidence():
         validate_registry(documents)
 
 
+def test_tested_capability_requires_a_well_formed_commit_sha():
+    documents = deepcopy(load_registry(ROOT))
+    documents["capabilities"]["capabilities"][0].update({
+        "state": "tested",
+        "evidence": {
+            "commit_sha": "not-a-commit",
+            "acceptance_criteria": "All acceptance criteria passed",
+            "test_or_assessment_reference": "CI run 123",
+            "environment": "CI / Python 3.12",
+            "result": "passed",
+            "limitations": "CI only",
+        },
+    })
+    with pytest.raises(RegistryError, match="40- or 64-character"):
+        validate_registry(documents)
+
+
 def test_verified_capability_requires_operational_assessment():
     documents = deepcopy(load_registry(ROOT))
     evidence = {

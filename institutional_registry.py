@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -22,6 +23,7 @@ REGISTRY_FILES = {
     "states": "institution/architecture/capability_states.yaml",
     "capabilities": "institution/architecture/capabilities.yaml",
 }
+_COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 EVIDENCE_FIELDS = (
     "commit_sha",
     "acceptance_criteria",
@@ -187,11 +189,19 @@ def validate_registry(documents: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"capability {capability_id}.evidence must be a mapping")
             continue
         if state_id in {"tested", "verified"}:
-            missing = [field for field in EVIDENCE_FIELDS if not evidence.get(field)]
+            missing = [
+                field for field in EVIDENCE_FIELDS
+                if not isinstance(evidence.get(field), str) or not evidence[field].strip()
+            ]
             if missing:
                 errors.append(
                     f"capability {capability_id} cannot be {state_id}; missing evidence: "
                     + ", ".join(missing)
+                )
+            commit_sha = evidence.get("commit_sha")
+            if not isinstance(commit_sha, str) or not _COMMIT_SHA.fullmatch(commit_sha):
+                errors.append(
+                    f"capability {capability_id} evidence commit_sha must be a 40- or 64-character lowercase hexadecimal hash"
                 )
         if state_id == "verified" and not evidence.get("operational_assessment"):
             errors.append(f"capability {capability_id} cannot be verified without operational_assessment")
