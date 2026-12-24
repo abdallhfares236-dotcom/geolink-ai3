@@ -113,3 +113,27 @@ def test_execution_evidence_postgres_table_is_append_only_when_configured():
                 """), {"event_id": saved["event_id"]})
     finally:
         store.engine.dispose()
+
+
+
+def test_runtime_schema_rejects_invalid_digest_even_when_insert_bypasses_python_validation():
+    engine, store = make_store()
+    try:
+        with pytest.raises(Exception):
+            with engine.begin() as connection:
+                connection.execute(text("""
+                    INSERT INTO geolink_model_skill_execution_evidence (
+                        event_id, task_id, worker_id, provider_id, model_id,
+                        objective_sha256, skill_context_sha256, selected_skills_json,
+                        result_sha256, outcome, evidence_sha256, recorded_at
+                    ) VALUES (
+                        'direct-invalid', 'task-1', 'worker-1', 'mock', NULL,
+                        'not-a-sha256', NULL, '[]',
+                        :result_sha256, 'completed', :evidence_sha256, '2026-12-24T00:00:00Z'
+                    )
+                """), {
+                    "result_sha256": digest("result"),
+                    "evidence_sha256": digest("evidence"),
+                })
+    finally:
+        engine.dispose()
