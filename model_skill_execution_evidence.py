@@ -107,7 +107,10 @@ class ModelSkillExecutionEvidenceStore:
             }:
                 raise ValueError("each selected skill must contain only its name, revision, and digest")
             name = _required_text(skill["skill_name"], "skill_name", limit=64)
-            revision = _required_text(str(skill["revision"]), "revision", limit=80)
+            raw_revision = skill["revision"]
+            if isinstance(raw_revision, bool) or not isinstance(raw_revision, (str, int)):
+                raise ValueError("revision must be a bounded string or integer")
+            revision = _required_text(str(raw_revision), "revision", limit=80)
             content_sha256 = _digest(skill["content_sha256"], "content_sha256")
             if name in seen:
                 raise ValueError("selected skill names must be unique")
@@ -159,7 +162,7 @@ class ModelSkillExecutionEvidenceStore:
             "recorded_at": now,
         }
         with self.engine.begin() as connection:
-            connection.execute(text("""
+            inserted = connection.execute(text("""
                 INSERT INTO geolink_model_skill_execution_evidence (
                     event_id,task_id,worker_id,provider_id,model_id,objective_sha256,
                     skill_context_sha256,selected_skills_json,result_sha256,outcome,
@@ -180,19 +183,8 @@ class ModelSkillExecutionEvidenceStore:
         return {
             "event_id": fields["event_id"],
             "evidence_sha256": evidence_sha256,
-            "created": saved["evidence_sha256"] == evidence_sha256
-                and self._was_created(event_id=fields["event_id"], evidence_sha256=evidence_sha256),
+            "created": inserted.rowcount == 1,
         }
-
-    def _was_created(self, *, event_id: str, evidence_sha256: str) -> bool:
-        # The caller's INSERT result is intentionally not used as a trust signal;
-        # this method only reports presence. The idempotent identity is the digest.
-        with self.engine.connect() as connection:
-            row = connection.execute(text("""
-                SELECT evidence_sha256 FROM geolink_model_skill_execution_evidence
-                WHERE event_id=:event_id
-            """), {"event_id": event_id}).scalar_one_or_none()
-        return row == evidence_sha256
 
     def get(self, event_id: str) -> dict[str, Any] | None:
         event_id = _required_text(event_id, "event_id")
