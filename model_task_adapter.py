@@ -186,6 +186,30 @@ def create_model_task_handler(
                         "or tool permissions):\n"
                         + json.dumps(skill_context, ensure_ascii=False)
                     )
+        def record_execution_evidence(outcome: str, fingerprint_material: str) -> None:
+            if execution_evidence_store is None:
+                return
+            worker_id = getattr(definition, "worker_id", None)
+            if not isinstance(worker_id, str) or not worker_id.strip():
+                return
+            try:
+                execution_evidence_store.record(
+                    event_id="model-call:" + request.task_id + ":" + str(uuid4()),
+                    task_id=request.task_id,
+                    worker_id=worker_id,
+                    provider_id=selected.provider_id,
+                    model_id=effective_model_name,
+                    objective_sha256=hashlib.sha256(request.objective.encode("utf-8")).hexdigest(),
+                    skill_context_sha256=hashlib.sha256(skill_context.encode("utf-8")).hexdigest()
+                    if isinstance(skill_context, str) and skill_context else None,
+                    selected_skills=selected_skill_refs,
+                    result_sha256=hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest(),
+                    outcome=outcome,
+                )
+            except Exception:
+                # Evidence failure must never repeat or fail an already-attempted model call.
+                pass
+
         gateway_args = {
             "prompt": request.objective,
             "system_prompt": effective_system_prompt,
@@ -197,8 +221,13 @@ def create_model_task_handler(
             gateway_args["max_retries"] = 1
         if effective_model_name is not None:
             gateway_args["model_name"] = effective_model_name
-        response = selected_gateway.generate(**gateway_args)
+        try:
+            response = selected_gateway.generate(**gateway_args)
+        except Exception as exc:
+            record_execution_evidence("failed", type(exc).__name__)
+            raise
         if not isinstance(response, dict) or response.get("ok") is not True:
+            record_execution_evidence("failed", "provider_failed")
             retryable = isinstance(response, dict) and response.get("retryable") is True
             if selected.requires_credential:
                 retryable = False
@@ -217,27 +246,9 @@ def create_model_task_handler(
                 raise ModelTaskExecutionError("usage.ledger_write_failed") from None
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
+            record_execution_evidence("failed", "empty_response")
             raise ModelTaskExecutionError("model.empty_response")
-        if execution_evidence_store is not None:
-            definition = getattr(context, "definition", None)
-            worker_id = getattr(definition, "worker_id", None)
-            if isinstance(worker_id, str) and worker_id.strip():
-                try:
-                    execution_evidence_store.record(
-                        event_id="model-call:" + request.task_id + ":" + str(uuid4()),
-                        task_id=request.task_id,
-                        worker_id=worker_id,
-                        provider_id=response.get("provider") if isinstance(response.get("provider"), str) else selected.provider_id,
-                        model_id=response.get("model") if isinstance(response.get("model"), str) else effective_model_name,
-                        objective_sha256=hashlib.sha256(request.objective.encode("utf-8")).hexdigest(),
-                        skill_context_sha256=hashlib.sha256(skill_context.encode("utf-8")).hexdigest() if isinstance(skill_context, str) and skill_context else None,
-                        selected_skills=selected_skill_refs,
-                        result_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                        outcome="completed",
-                    )
-                except Exception:
-                    # Evidence storage must never replay a completed or billable model call.
-                    pass
+        record_execution_evidence("completed", text)
         return TaskResult(task_id=request.task_id, status="completed", summary=text[:4000],
                           provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
                           is_mock=response.get("is_mock") is True).to_dict()
