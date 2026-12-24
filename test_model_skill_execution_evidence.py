@@ -117,6 +117,24 @@ def test_execution_evidence_postgres_table_is_append_only_when_configured():
 
 
 
+def test_execution_evidence_postgres_rejects_truncate_when_configured():
+    import os
+    from sqlalchemy.exc import DBAPIError
+
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    store = ModelSkillExecutionEvidenceStore(url)
+    try:
+        with pytest.raises(DBAPIError):
+            with store.engine.begin() as connection:
+                connection.execute(text(
+                    "TRUNCATE TABLE geolink_model_skill_execution_evidence"
+                ))
+    finally:
+        store.engine.dispose()
+
+
 def test_runtime_schema_rejects_invalid_digest_even_when_insert_bypasses_python_validation():
     engine, store = make_store()
     try:
