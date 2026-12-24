@@ -59,7 +59,7 @@ def request_evaluation_gated_skill_activation(
         return {"ok": False, "status": "candidate_not_improved"}
     if evaluation.get("candidate_revision") != expected_candidate_revision.strip():
         return {"ok": False, "status": "candidate_revision_mismatch"}
-    if evaluation.get("verification_status") not in {"verified", "signature_verified"}:
+    if evaluation.get("verification_status") != "trusted_signed_benchmark_loader":
         return {"ok": False, "status": "evidence_not_verified"}
 
     review = review_store.get_request(review_request_id.strip())
