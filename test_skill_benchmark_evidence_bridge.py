@@ -75,22 +75,25 @@ def test_signed_evidence_flows_into_paired_benchmark_without_invented_metrics():
     tasks = [{"task_id": f"task-{i}", "payload": {"question": f"q-{i}"}}
              for i in range(5)]
 
-    baseline_runs = _runner(MeasuredExecutor(0.70), private_pem).run_suite(
+    baseline_saved = store.execute_and_record_suite(
+        _runner(MeasuredExecutor(0.70), private_pem),
         skill_id="research-skill",
         skill_revision="rev-baseline",
         benchmark_id="research-core",
         benchmark_version="1.0.0",
         tasks=tasks,
     )
-    candidate_runs = _runner(MeasuredExecutor(0.90, duration_ms=110.0), private_pem).run_suite(
+    candidate_saved = store.execute_and_record_suite(
+        _runner(MeasuredExecutor(0.90, duration_ms=110.0), private_pem),
         skill_id="research-skill",
         skill_revision="rev-candidate",
         benchmark_id="research-core",
         benchmark_version="1.0.0",
         tasks=tasks,
     )
-    for run in baseline_runs + candidate_runs:
-        store.record(attestation=run["attestation"], result=run["result"])
+    assert len(baseline_saved) == len(candidate_saved) == 5
+    assert all(row["verification_status"] == "signature_verified_and_persisted"
+               for row in baseline_saved + candidate_saved)
 
     baseline = store.list_benchmark_observations(
         benchmark_id="research-core",
