@@ -48,6 +48,7 @@ The UI and worker must use the same backend. For multiple hosts, set `GEOLINK_QU
 | `GEOLINK_DB_PATH` | `data/geolink_jobs.sqlite3` | Persistent local SQLite queue path |
 | `GEOLINK_USAGE_DB_PATH` | `data/geolink_usage.sqlite3` | Usage ledger |
 | `GEOLINK_WORKER_ID` | `geolink-model-worker` | Stable runtime worker identity |
+| `GEOLINK_WORKER_CONCURRENCY` | `1` | Number of concurrent worker loops in this process (1-32) |
 | `GEOLINK_WORKER_PROVIDER` | `mock` | Model provider selected by the trusted worker; Compose templates allow an explicit override |
 | `GEOLINK_ALLOW_FREE_CALLS` | unset | Used only with static environment approval; keep false when using the PostgreSQL approval backend |
 | `GEOLINK_PROVIDER_APPROVAL_BACKEND` | `none` | Set to `postgresql` to resolve task-scoped approvals from the shared PostgreSQL store (currently free-only OpenRouter) |

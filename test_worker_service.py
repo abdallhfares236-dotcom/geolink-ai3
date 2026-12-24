@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 import os
+import threading
+import time
 
 import pytest
 
@@ -12,7 +14,7 @@ from model_gateway import ModelGateway
 from task_queue import SQLiteTaskQueue
 from usage_ledger import UsageLedger
 from worker_runtime import WorkerDefinition, WorkerDispatcher, WorkerRegistry
-from worker_service import WorkerService, build_default_service
+from worker_service import WorkerFleet, WorkerService, build_default_service
 
 
 def make_service(tmp_path, handler, *, idle_poll_seconds=0.01):
@@ -1047,3 +1049,46 @@ def test_worker_service_recovers_failed_evaluation_delivery_from_postgres_outbox
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin.dispose()
+
+
+
+def test_worker_fleet_executes_jobs_concurrently_with_bounded_workers(tmp_path):
+    lock = threading.Lock()
+    barrier = threading.Barrier(2)
+    active = {"count": 0, "peak": 0}
+
+    def handler(payload, context):
+        barrier.wait(timeout=3)
+        with lock:
+            active["count"] += 1
+            active["peak"] = max(active["peak"], active["count"])
+        time.sleep(0.05)
+        with lock:
+            active["count"] -= 1
+        return {"value": payload["value"]}
+
+    queue, service = make_service(tmp_path, handler)
+    queue.enqueue("service.task", {"value": 1})
+    queue.enqueue("service.task", {"value": 2})
+
+    fleet = WorkerFleet(service, concurrency=2)
+    try:
+        stats = fleet.run_forever(max_tasks_per_worker=1)
+        jobs = queue.list_jobs()
+        assert stats["status"] == "stopped"
+        assert stats["concurrency"] == 2
+        assert stats["jobs_completed"] == 2
+        assert stats["processed_tasks"] == 2
+        assert active["peak"] == 2
+        assert len({worker["worker_id"] for worker in stats["workers"]}) == 2
+        assert all(job["status"] == "completed" for job in jobs)
+    finally:
+        fleet.close()
+
+
+def test_worker_fleet_rejects_unbounded_or_invalid_concurrency(tmp_path):
+    _, service = make_service(tmp_path, lambda payload, context: {"ok": True})
+    for invalid in (0, -1, 33, True, 1.5, "2"):
+        with pytest.raises(ValueError, match="concurrency"):
+            WorkerFleet(service, concurrency=invalid)
+    service.close()

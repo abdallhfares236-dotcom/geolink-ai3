@@ -6,6 +6,8 @@ for a worker running on the same host as its loopback Ollama service.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import argparse
 import math
 import os
@@ -462,6 +464,106 @@ class WorkerService:
         return stats
 
 
+
+class WorkerFleet:
+    """Run a bounded set of uniquely identified loops over one trusted dispatcher.
+
+    Queue and application resources remain owned by the original WorkerService and
+    are closed exactly once by close(); per-worker presence identities are distinct.
+    """
+
+    def __init__(self, service: WorkerService, *, concurrency: int = 1) -> None:
+        if not isinstance(service, WorkerService):
+            raise TypeError("service must be a WorkerService")
+        if (
+            not isinstance(concurrency, int)
+            or isinstance(concurrency, bool)
+            or not 1 <= concurrency <= 32
+        ):
+            raise ValueError("concurrency must be an integer between 1 and 32")
+        self.concurrency = concurrency
+        self._resource_owner = service
+        if concurrency == 1:
+            self.services = [service]
+            return
+        if len(service.worker_id) > 116:
+            raise ValueError("base worker_id is too long for unique fleet identities")
+
+        self.services: list[WorkerService] = []
+        for index in range(1, concurrency + 1):
+            worker_id = f"{service.worker_id}-{index:02d}"
+            presence_identity = (
+                dict(service._presence_identity)
+                if service._presence_store is not None else None
+            )
+            if presence_identity is not None:
+                presence_identity["worker_id"] = worker_id
+            self.services.append(WorkerService(
+                service.dispatcher,
+                worker_id,
+                idle_poll_seconds=service.idle_poll_seconds,
+                initial_error_backoff_seconds=service.initial_error_backoff_seconds,
+                max_error_backoff_seconds=service.max_error_backoff_seconds,
+                resources_to_close=(),
+                presence_store=service._presence_store,
+                presence_identity=presence_identity,
+                presence_interval_seconds=service._presence_interval_seconds,
+                presence_lease_seconds=service._presence_lease_seconds,
+                evaluation_ledger=service.evaluation_ledger,
+            ))
+
+    def request_stop(self) -> None:
+        """Request a graceful stop from every worker loop."""
+        for service in self.services:
+            service.request_stop()
+
+    def run_forever(
+        self, *, max_tasks_per_worker: int | None = None,
+        max_runtime_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Run the worker loops concurrently and aggregate their bounded metrics."""
+        with ThreadPoolExecutor(
+            max_workers=self.concurrency,
+            thread_name_prefix="geolink-worker",
+        ) as executor:
+            futures = [
+                executor.submit(
+                    service.run_forever,
+                    max_tasks=max_tasks_per_worker,
+                    max_runtime_seconds=max_runtime_seconds,
+                )
+                for service in self.services
+            ]
+            try:
+                results = [future.result() for future in futures]
+            except BaseException:
+                self.request_stop()
+                raise
+
+        metric_names = (
+            "jobs_completed", "jobs_failed", "jobs_lease_lost", "idle_polls",
+            "dispatch_errors", "evaluation_observations_recorded",
+            "evaluation_observations_failed", "evaluation_observations_skipped",
+            "evaluation_observations_pending", "processed_tasks",
+        )
+        aggregate = {
+            name: sum(int(item.get(name, 0)) for item in results)
+            for name in metric_names
+        }
+        aggregate.update({
+            "status": "stopped",
+            "stop_reason": "all_workers_stopped",
+            "concurrency": self.concurrency,
+            "workers": results,
+        })
+        return aggregate
+
+    def close(self) -> None:
+        """Stop the fleet and close shared resources exactly once."""
+        self.request_stop()
+        self._resource_owner.close()
+
+
 def create_model_worker_handler(
     definition: WorkerDefinition,
     *,
@@ -899,27 +1001,39 @@ def main(argv: list[str] | None = None) -> None:
                         help="Stop after processing this many tasks (default: run continuously).")
     parser.add_argument("--max-runtime-seconds", type=float, default=None,
                         help="Stop after this bounded runtime (1-21600 seconds).")
+    parser.add_argument("--concurrency", type=int, default=None,
+                        help="Number of bounded worker loops (1-32; defaults to GEOLINK_WORKER_CONCURRENCY).")
     args = parser.parse_args(argv)
     service = build_default_service()
+    try:
+        concurrency = (
+            args.concurrency if args.concurrency is not None
+            else int(os.getenv("GEOLINK_WORKER_CONCURRENCY", "1"))
+        )
+    except ValueError as exc:
+        raise ValueError("GEOLINK_WORKER_CONCURRENCY must be an integer from 1 to 32") from exc
+    fleet = WorkerFleet(service, concurrency=concurrency)
 
     def stop_service(_signum: int, _frame: Any) -> None:
-        service.request_stop()
+        fleet.request_stop()
 
     signal.signal(signal.SIGTERM, stop_service)
     signal.signal(signal.SIGINT, stop_service)
     try:
-        stats = service.run_forever(
-            max_tasks=args.max_tasks, max_runtime_seconds=args.max_runtime_seconds,
+        stats = fleet.run_forever(
+            max_tasks_per_worker=args.max_tasks,
+            max_runtime_seconds=args.max_runtime_seconds,
         )
     finally:
-        service.close()
+        fleet.close()
     print(
         "GeoLink worker stopped: "
         f"reason={stats['stop_reason']} "
         f"completed={stats['jobs_completed']} "
         f"failed={stats['jobs_failed']} "
         f"lease_lost={stats['jobs_lease_lost']} "
-        f"dispatch_errors={stats['dispatch_errors']}"
+        f"dispatch_errors={stats['dispatch_errors']} "
+        f"concurrency={stats['concurrency']}"
     )
 
 

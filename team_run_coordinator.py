@@ -103,7 +103,20 @@ class TeamRunCoordinator:
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise TeamRunCoordinatorError("stored team plan is invalid") from exc
 
-    def submit(self, plan: TeamPlan, *, max_attempts: int = 3) -> dict[str, Any]:
+    @staticmethod
+    def _validate_parallelism(max_parallel_steps: int) -> int:
+        if (
+            not isinstance(max_parallel_steps, int)
+            or isinstance(max_parallel_steps, bool)
+            or not 1 <= max_parallel_steps <= 64
+        ):
+            raise ValueError("max_parallel_steps must be an integer between 1 and 64")
+        return max_parallel_steps
+
+    def submit(
+        self, plan: TeamPlan, *, max_attempts: int = 3, max_parallel_steps: int = 4,
+    ) -> dict[str, Any]:
+        max_parallel_steps = self._validate_parallelism(max_parallel_steps)
         if not isinstance(plan, TeamPlan):
             raise TypeError("plan must be a TeamPlan")
         # Revalidate membership, worker routes, dependency order and identifiers.
@@ -126,9 +139,16 @@ class TeamRunCoordinator:
                     (validated.team_id, validated.run_id, serialized, now, now),
                 )
             conn.commit()
-        return self.refresh(validated.team_id, validated.run_id, max_attempts=max_attempts)
+        return self.refresh(
+            validated.team_id, validated.run_id,
+            max_attempts=max_attempts, max_parallel_steps=max_parallel_steps,
+        )
 
-    def refresh(self, team_id: str, run_id: str, *, max_attempts: int = 3) -> dict[str, Any]:
+    def refresh(
+        self, team_id: str, run_id: str, *,
+        max_attempts: int = 3, max_parallel_steps: int = 4,
+    ) -> dict[str, Any]:
+        max_parallel_steps = self._validate_parallelism(max_parallel_steps)
         with self._connect() as conn:
             run = conn.execute(
                 "SELECT plan_json FROM geolink_team_runs WHERE team_id=? AND run_id=?",
@@ -158,10 +178,22 @@ class TeamRunCoordinator:
                 if status == "completed":
                     completed.add(step_id)
 
-        # Only actual completed queue records unlock dependencies.
-        scheduled = self.manager.enqueue_ready_steps(
-            plan, completed_step_ids=completed, max_attempts=max_attempts
+        # Count durable queued/running jobs against this run's bounded capacity.
+        # Existing mappings (including failed/missing jobs) are never resubmitted.
+        active_count = sum(
+            item.get("status") in {"queued", "running"}
+            for item in job_states.values()
         )
+        available_slots = max(0, max_parallel_steps - active_count)
+        scheduled = []
+        if available_slots:
+            scheduled = self.manager.enqueue_ready_steps(
+                plan,
+                completed_step_ids=completed,
+                already_scheduled_step_ids=(set(job_by_step) - completed),
+                max_new_steps=available_slots,
+                max_attempts=max_attempts,
+            )
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
