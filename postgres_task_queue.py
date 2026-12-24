@@ -116,28 +116,15 @@ class PostgreSQLTaskQueue:
                 )
             """))
             conn.execute(text("""
-                CREATE OR REPLACE FUNCTION geolink_reject_evaluation_outbox_audit_mutation()
-                RETURNS trigger LANGUAGE plpgsql AS $
-                BEGIN
-                    RAISE EXCEPTION 'evaluation outbox operator audit is append-only';
-                END;
-                $
+                CREATE OR REPLACE RULE geolink_eval_outbox_audit_no_update AS
+                ON UPDATE TO geolink_evaluation_outbox_operator_events
+                DO INSTEAD NOTHING
             """))
-            conn.execute(text(
-                "DROP TRIGGER IF EXISTS trg_geolink_eval_outbox_audit_immutable "
-                "ON geolink_evaluation_outbox_operator_events"
-            ))
             conn.execute(text("""
-                CREATE OR REPLACE FUNCTION geolink_reject_evaluation_outbox_audit_mutation()
-                RETURNS trigger LANGUAGE plpgsql AS 'BEGIN
-                    RAISE EXCEPTION ''evaluation outbox operator audit is append-only'';
-                END;'
+                CREATE OR REPLACE RULE geolink_eval_outbox_audit_no_delete AS
+                ON DELETE TO geolink_evaluation_outbox_operator_events
+                DO INSTEAD NOTHING
             """))
-            conn.execute(text(
-                "CREATE TRIGGER trg_geolink_eval_outbox_audit_immutable "
-                "BEFORE UPDATE OR DELETE ON geolink_evaluation_outbox_operator_events "
-                "FOR EACH ROW EXECUTE FUNCTION geolink_reject_evaluation_outbox_audit_mutation()"
-            ))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_evaluation_outbox_dead "
                 "ON geolink_agent_evaluation_outbox(dead_lettered_at, created_at)"

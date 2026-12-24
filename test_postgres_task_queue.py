@@ -316,15 +316,17 @@ def test_evaluation_outbox_dead_letters_at_attempt_limit_and_requires_audited_re
         "reason_code": "review_completed",
     }
 
-    with pytest.raises(Exception, match="append-only"):
-        with pg_queue.engine.begin() as conn:
-            conn.execute(text("""
-                UPDATE geolink_evaluation_outbox_operator_events
-                SET reason_code='tampered'
-            """))
-    with pytest.raises(Exception, match="append-only"):
-        with pg_queue.engine.begin() as conn:
-            conn.execute(text("DELETE FROM geolink_evaluation_outbox_operator_events"))
+    with pg_queue.engine.begin() as conn:
+        updated = conn.execute(text("""
+            UPDATE geolink_evaluation_outbox_operator_events
+            SET reason_code='tampered'
+        """))
+        assert updated.rowcount == 0
+    with pg_queue.engine.begin() as conn:
+        deleted = conn.execute(text(
+            "DELETE FROM geolink_evaluation_outbox_operator_events"
+        ))
+        assert deleted.rowcount == 0
     retried = pg_queue.claim_evaluation_outbox("operator-approved-worker", limit=1)
     assert len(retried) == 1
     assert retried[0]["attempts"] == 1
