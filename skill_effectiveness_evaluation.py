@@ -86,14 +86,29 @@ def evaluate_skill_revision(
         raise ValueError("at least one paired benchmark case is required")
 
     deltas = [candidate[key]["score"] - baseline[key]["score"] for key in sorted(baseline)]
-    wins = sum(delta > 0 for delta in deltas)
-    losses = sum(delta < 0 for delta in deltas)
+    # A score gain cannot compensate for a regression in pass/fail outcomes.
+    pass_regressions = sum(
+        baseline[key]["passed"] and not candidate[key]["passed"] for key in baseline
+    )
+    pass_improvements = sum(
+        candidate[key]["passed"] and not baseline[key]["passed"] for key in baseline
+    )
+    wins = sum(
+        candidate[key]["passed"] and not baseline[key]["passed"]
+        or candidate[key]["passed"] == baseline[key]["passed"] and delta > 0
+        for key, delta in zip(sorted(baseline), deltas)
+    )
+    losses = sum(
+        baseline[key]["passed"] and not candidate[key]["passed"]
+        or candidate[key]["passed"] == baseline[key]["passed"] and delta < 0
+        for key, delta in zip(sorted(baseline), deltas)
+    )
     ties = len(deltas) - wins - losses
     decisive = wins + losses
     lower_bound = wilson_lower_bound(wins, decisive)
     mean_delta = fmean(deltas)
     enough_pairs = len(deltas) >= minimum_pairs
-    improved = (enough_pairs and decisive > 0
+    improved = (enough_pairs and decisive > 0 and pass_regressions == 0
                 and lower_bound >= float(minimum_win_rate_lower_bound)
                 and mean_delta >= float(minimum_mean_score_delta))
     return {
@@ -102,6 +117,9 @@ def evaluate_skill_revision(
         "benchmark_id": benchmark_id, "baseline_revision": baseline_revision,
         "candidate_revision": candidate_revision, "paired_cases": len(deltas),
         "candidate_wins": wins, "baseline_wins": losses, "ties": ties,
+        "candidate_passes": sum(item["passed"] for item in candidate.values()),
+        "baseline_passes": sum(item["passed"] for item in baseline.values()),
+        "pass_improvements": pass_improvements, "pass_regressions": pass_regressions,
         "decisive_pairs": decisive, "candidate_win_rate": round(wins / decisive, 6) if decisive else 0.0,
         "candidate_win_rate_wilson_lower_bound_95": lower_bound,
         "mean_score_delta": round(mean_delta, 6),
