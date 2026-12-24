@@ -50,9 +50,9 @@ def test_expired_lease_takeover_increments_fencing_and_rejects_stale_owner(pg_le
     first = pg_lease.acquire("control-plane", "host-a")
     with pg_lease.engine.begin() as conn:
         conn.execute(text("""
-            UPDATE geolink_planner_leases
-            SET expires_at=EXTRACT(EPOCH FROM clock_timestamp()) - 1
-            WHERE lease_name='control-plane'
+            UPDATE geolink_scheduler_leases
+            SET lease_expires_at=clock_timestamp() - INTERVAL '1 second'
+            WHERE scheduler_name='control-plane'
         """))
     second = pg_lease.acquire("control-plane", "host-b")
     assert second["fencing_token"] > first["fencing_token"]
@@ -75,3 +75,13 @@ def test_heartbeat_and_release_require_exact_fencing_token(pg_lease):
 def test_invalid_lease_duration_is_rejected(pg_lease, duration):
     with pytest.raises(ValueError):
         pg_lease.acquire("planner", "host-a", lease_seconds=duration)
+
+
+
+def test_planner_lease_does_not_dispose_injected_shared_engine(pg_lease):
+    shared_engine = pg_lease.engine
+    url = shared_engine.url.render_as_string(hide_password=False)
+    secondary = PostgreSQLPlannerLease(url, engine=shared_engine)
+    secondary.close()
+    with shared_engine.connect() as conn:
+        assert conn.execute(text("SELECT 1")).scalar_one() == 1

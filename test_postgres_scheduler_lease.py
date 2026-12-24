@@ -175,3 +175,11 @@ def test_injected_shared_engine_is_not_disposed_by_store_close(scheduler_leases)
     secondary.close()
     with shared_engine.connect() as conn:
         assert conn.execute(text("SELECT 1")).scalar_one() == 1
+
+
+
+def test_same_owner_cannot_reacquire_an_unexpired_lease(scheduler_leases):
+    first = scheduler_leases.acquire("planner", "same-host", lease_seconds=60)
+    assert first is not None
+    assert scheduler_leases.acquire("planner", "same-host", lease_seconds=60) is None
+    assert scheduler_leases.is_current("planner", "same-host", first["fencing_generation"])
