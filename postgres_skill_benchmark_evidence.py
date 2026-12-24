@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from skill_benchmark_runner import verify_runner_attestation
+from skill_benchmark import BenchmarkPolicy, evaluate_paired_benchmark
 
 
 class EvidenceConflictError(RuntimeError):
@@ -293,6 +294,47 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 "evidence_ref": evidence["evidence_id"],
             })
         return observations
+
+    def evaluate_revisions(
+        self,
+        *,
+        benchmark_id: str,
+        benchmark_version: str,
+        baseline_revision: str,
+        candidate_revision: str,
+        policy: BenchmarkPolicy | None = None,
+    ) -> dict[str, Any]:
+        """Compare two revisions using only evidence verified at retrieval time."""
+        if baseline_revision == candidate_revision:
+            raise ValueError("baseline and candidate revisions must be distinct")
+        baseline = self.list_benchmark_observations(
+            benchmark_id=benchmark_id,
+            benchmark_version=benchmark_version,
+            skill_revision=baseline_revision,
+        )
+        candidate = self.list_benchmark_observations(
+            benchmark_id=benchmark_id,
+            benchmark_version=benchmark_version,
+            skill_revision=candidate_revision,
+        )
+        report = evaluate_paired_benchmark(
+            baseline,
+            candidate,
+            baseline_revision=baseline_revision,
+            candidate_revision=candidate_revision,
+            policy=policy,
+        )
+        # The evaluator itself is deliberately provenance-agnostic. This wrapper
+        # upgrades provenance only because every input was fetched and re-verified
+        # by this store immediately above.
+        report["verification_status"] = "verified_signed_runner_evidence"
+        report["evidence_refs"] = {
+            "baseline": [row["evidence_ref"] for row in baseline],
+            "candidate": [row["evidence_ref"] for row in candidate],
+        }
+        report["automatic_promotion"] = False
+        report["skill_mutated"] = False
+        return report
 
     def get(self, evidence_id: str) -> dict[str, Any] | None:
         if not isinstance(evidence_id, str) or len(evidence_id) != 64:
