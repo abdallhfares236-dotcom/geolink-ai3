@@ -78,6 +78,7 @@ services:
       GEOLINK_DB_PATH: /tmp/geolink-unused.sqlite3
       GEOLINK_USAGE_DB_PATH: /tmp/geolink-worker-usage.sqlite3
       GEOLINK_WORKER_ID: geolink-mock-worker
+      GEOLINK_WORKER_CONCURRENCY: ${GEOLINK_WORKER_CONCURRENCY:-1}
       GEOLINK_WORKER_ID_SUFFIX_HOSTNAME: "true"
       GEOLINK_WORKER_PROVIDER: mock
       GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
