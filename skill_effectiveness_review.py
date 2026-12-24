@@ -102,20 +102,72 @@ def _digest(value: dict[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def list_skill_effectiveness_reviews(store: Any, *, status: str = "pending", limit: int = 20) -> list[dict[str, Any]]:
+def list_skill_effectiveness_reviews(
+    store: Any,
+    evaluation_store: Any,
+    *,
+    status: str = "pending",
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Return review requests enriched with the exact persisted evaluation they bind."""
     if status not in {"pending", "approved", "rejected", "expired", "consumed"}:
         raise ValueError("unsupported review status")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("limit must be between 1 and 100")
-    rows = store.list_requests(status=status, limit=500)
-    return [
-        {
-            key: row.get(key)
-            for key in ("request_id", "tool_name", "actor_role", "requested_by", "status", "requested_at", "expires_at")
+    list_evaluations = getattr(evaluation_store, "list_recent", None)
+    if not callable(list_evaluations):
+        raise TypeError("evaluation_store must expose bounded list_recent")
+    evaluation_by_arguments_digest: dict[str, dict[str, Any]] = {}
+    for row in list_evaluations(limit=500):
+        if not isinstance(row, dict) or not isinstance(row.get("evaluation"), dict):
+            continue
+        evaluation = row["evaluation"]
+        if row.get("evaluation_sha256") != _digest(evaluation):
+            continue
+        arguments = {
+            "evaluation_id": row.get("evaluation_id"),
+            "evaluation_sha256": row.get("evaluation_sha256"),
+            "benchmark_id": evaluation.get("benchmark_id"),
+            "candidate_revision": evaluation.get("candidate_revision"),
+            "evaluation_status": evaluation.get("status"),
         }
-        for row in rows
-        if row.get("tool_name") == TOOL_NAME
-    ][:limit]
+        evaluation_by_arguments_digest[_digest(arguments)] = row
+
+    output: list[dict[str, Any]] = []
+    for row in store.list_requests(status=status, limit=500):
+        if row.get("tool_name") != TOOL_NAME:
+            continue
+        full = store.get_request(row.get("request_id", ""))
+        if not isinstance(full, dict):
+            continue
+        evidence = evaluation_by_arguments_digest.get(full.get("arguments_digest"))
+        if evidence is None:
+            # Do not expose an orphaned request as a reviewable decision.
+            continue
+        evaluation = evidence["evaluation"]
+        output.append({
+            "request_id": row.get("request_id"),
+            "tool_name": TOOL_NAME,
+            "actor_role": row.get("actor_role"),
+            "requested_by": row.get("requested_by"),
+            "status": row.get("status"),
+            "requested_at": row.get("requested_at"),
+            "expires_at": row.get("expires_at"),
+            "evaluation_id": evidence.get("evaluation_id"),
+            "evaluation_sha256": evidence.get("evaluation_sha256"),
+            "benchmark_id": evaluation.get("benchmark_id"),
+            "baseline_revision": evaluation.get("baseline_revision"),
+            "candidate_revision": evaluation.get("candidate_revision"),
+            "evaluation_status": evaluation.get("status"),
+            "paired_cases": evaluation.get("paired_cases"),
+            "candidate_win_rate": evaluation.get("candidate_win_rate"),
+            "mean_score_delta": evaluation.get("mean_score_delta"),
+            "verification_status": evaluation.get("verification_status"),
+            "human_review_required": evaluation.get("human_review_required"),
+        })
+        if len(output) >= limit:
+            break
+    return output
 
 
 def decide_skill_effectiveness_review(
