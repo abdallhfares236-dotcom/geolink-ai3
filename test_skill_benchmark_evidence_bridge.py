@@ -102,9 +102,9 @@ def test_signed_evidence_flows_into_paired_benchmark_without_invented_metrics():
         benchmark_version="1.0.0",
         skill_revision="rev-candidate",
     )
-    report = evaluate_paired_benchmark(
-        baseline,
-        candidate,
+    report = store.evaluate_revisions(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
         baseline_revision="rev-baseline",
         candidate_revision="rev-candidate",
     )
@@ -114,6 +114,9 @@ def test_signed_evidence_flows_into_paired_benchmark_without_invented_metrics():
     assert report["paired_samples"] == 5
     assert report["eligible_for_human_review"] is True
     assert report["automatic_promotion"] is False
+    assert report["verification_status"] == "verified_signed_runner_evidence"
+    assert len(report["evidence_refs"]["baseline"]) == 5
+    assert len(report["evidence_refs"]["candidate"]) == 5
     engine.dispose()
 
 
