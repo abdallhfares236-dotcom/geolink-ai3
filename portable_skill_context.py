@@ -81,7 +81,7 @@ class ApprovedPortableSkillContext:
             + len(objective_tokens & skill_tokens)
         )
 
-    def __call__(self, request: Any, context: Any) -> str | None:
+    def resolve_for_execution(self, request: Any, context: Any) -> dict[str, Any]:
         definition = getattr(context, "definition", None)
         role = getattr(definition, "role", "general")
         if not isinstance(role, str) or not role.strip():
@@ -118,6 +118,7 @@ class ApprovedPortableSkillContext:
         selected = [(name, entry) for _, name, entry in ranked[:self.max_skills]]
 
         sections: list[str] = []
+        selected_skills: list[dict[str, Any]] = []
         total = 0
         for name, entry in selected:
             loaded = self.lifecycle.load_approved_for_context(name)
@@ -144,6 +145,18 @@ class ApprovedPortableSkillContext:
             total += len(section)
             if total > self.max_total_characters:
                 raise ValueError("approved portable skill context exceeds configured size limit")
+            content_sha256 = entry.get("content_sha256")
+            if not isinstance(content_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", content_sha256):
+                raise ValueError("approved portable skill has no valid content digest")
+            selected_skills.append({
+                "skill_name": name,
+                "revision": loaded.get("catalog_version"),
+                "content_sha256": content_sha256,
+            })
             sections.append(section)
 
-        return "\n\n".join(sections) if sections else None
+        instructions = "\n\n".join(sections) if sections else None
+        return {"instructions": instructions, "selected_skills": selected_skills}
+
+    def __call__(self, request: Any, context: Any) -> str | None:
+        return self.resolve_for_execution(request, context)["instructions"]

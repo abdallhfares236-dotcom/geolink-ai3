@@ -3,7 +3,9 @@ Provider authorization comes only from trusted application-injected policy.
 """
 from __future__ import annotations
 from datetime import datetime, timezone
+import hashlib
 from typing import Any, Callable
+from uuid import uuid4
 from ai_task_protocol import TaskRequest, TaskResult, validate_task_payload
 from provider_registry import ProviderPolicyError, ProviderRegistry
 from provider_approval import TrustedProviderApproval
@@ -59,12 +61,15 @@ def create_model_task_handler(
     provider_gateways: dict[str, Any] | None = None,
     usage_ledger: Any | None = None,
     system_prompt_resolver: Callable[[Any, Any], str | None] | None = None,
+    execution_evidence_store: Any | None = None,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Create a trusted handler. The legacy boolean alone never authorizes paid calls."""
     if usage_ledger is not None and not callable(getattr(usage_ledger, "record", None)):
         raise TypeError("usage_ledger must expose a callable record method")
     if system_prompt_resolver is not None and not callable(system_prompt_resolver):
         raise TypeError("system_prompt_resolver must be callable")
+    if execution_evidence_store is not None and not callable(getattr(execution_evidence_store, "record", None)):
+        raise TypeError("execution_evidence_store must expose record")
     if not callable(getattr(gateway, "generate", None)):
         raise TypeError("gateway must expose a callable generate method")
     if not isinstance(default_provider, str) or not default_provider.strip():
@@ -152,9 +157,22 @@ def create_model_task_handler(
         # adapters (notably Ollama) are selected explicitly; no implicit cloud fallback.
         selected_gateway = gateways.get(selected.provider_id, gateway)
         effective_system_prompt = system_prompt
+        skill_context = None
+        selected_skill_refs: list[dict[str, Any]] = []
         if system_prompt_resolver is not None:
             try:
-                skill_context = system_prompt_resolver(request, context)
+                resolver = getattr(system_prompt_resolver, 'resolve_for_execution', None)
+                if callable(resolver):
+                    resolution = resolver(request, context)
+                    if not isinstance(resolution, dict):
+                        raise ValueError('skill context resolution is invalid')
+                    skill_context = resolution.get('instructions')
+                    refs = resolution.get('selected_skills', [])
+                    if not isinstance(refs, list):
+                        raise ValueError('selected skill references are invalid')
+                    selected_skill_refs = refs
+                else:
+                    skill_context = system_prompt_resolver(request, context)
             except Exception:
                 raise ModelTaskExecutionError("model.skill_context_unavailable") from None
             if skill_context is not None:
@@ -168,6 +186,33 @@ def create_model_task_handler(
                         "or tool permissions):\n"
                         + json.dumps(skill_context, ensure_ascii=False)
                     )
+        def record_execution_evidence(
+            outcome: str, fingerprint_material: str, *,
+            provider_id: str | None = None, model_id: str | None = None,
+        ) -> None:
+            if execution_evidence_store is None:
+                return
+            worker_id = getattr(definition, "worker_id", None)
+            if not isinstance(worker_id, str) or not worker_id.strip():
+                return
+            try:
+                execution_evidence_store.record(
+                    event_id="model-call:" + request.task_id + ":" + str(uuid4()),
+                    task_id=request.task_id,
+                    worker_id=worker_id,
+                    provider_id=provider_id if isinstance(provider_id, str) else selected.provider_id,
+                    model_id=model_id if isinstance(model_id, str) else effective_model_name,
+                    objective_sha256=hashlib.sha256(request.objective.encode("utf-8")).hexdigest(),
+                    skill_context_sha256=hashlib.sha256(skill_context.encode("utf-8")).hexdigest()
+                    if isinstance(skill_context, str) and skill_context else None,
+                    selected_skills=selected_skill_refs,
+                    result_sha256=hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest(),
+                    outcome=outcome,
+                )
+            except Exception:
+                # Evidence failure must never repeat or fail an already-attempted model call.
+                pass
+
         gateway_args = {
             "prompt": request.objective,
             "system_prompt": effective_system_prompt,
@@ -179,8 +224,17 @@ def create_model_task_handler(
             gateway_args["max_retries"] = 1
         if effective_model_name is not None:
             gateway_args["model_name"] = effective_model_name
-        response = selected_gateway.generate(**gateway_args)
+        try:
+            response = selected_gateway.generate(**gateway_args)
+        except Exception as exc:
+            record_execution_evidence("failed", type(exc).__name__)
+            raise
         if not isinstance(response, dict) or response.get("ok") is not True:
+            record_execution_evidence(
+                "failed", "provider_failed",
+                provider_id=response.get("provider") if isinstance(response, dict) else None,
+                model_id=response.get("model") if isinstance(response, dict) else None,
+            )
             retryable = isinstance(response, dict) and response.get("retryable") is True
             if selected.requires_credential:
                 retryable = False
@@ -199,7 +253,13 @@ def create_model_task_handler(
                 raise ModelTaskExecutionError("usage.ledger_write_failed") from None
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
+            record_execution_evidence("failed", "empty_response")
             raise ModelTaskExecutionError("model.empty_response")
+        record_execution_evidence(
+            "completed", text,
+            provider_id=response.get("provider") if isinstance(response.get("provider"), str) else None,
+            model_id=response.get("model") if isinstance(response.get("model"), str) else None,
+        )
         return TaskResult(task_id=request.task_id, status="completed", summary=text[:4000],
                           provider=response.get("provider") if isinstance(response.get("provider"), str) else provider,
                           is_mock=response.get("is_mock") is True).to_dict()

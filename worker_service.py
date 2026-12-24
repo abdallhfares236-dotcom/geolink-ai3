@@ -733,6 +733,7 @@ def build_default_service(
     portable_skill_context_resolver = None
     portable_skill_catalog = None
     portable_approval_store = None
+    execution_evidence_store = None
     if portable_context_enabled:
         if not hasattr(queue, "engine"):
             raise ValueError("portable skill context requires a PostgreSQL queue engine")
@@ -748,6 +749,10 @@ def build_default_service(
         )
         portable_skill_context_resolver = ApprovedPortableSkillContext(
             portable_skill_lifecycle,
+        )
+        from model_skill_execution_evidence import ModelSkillExecutionEvidenceStore
+        execution_evidence_store = ModelSkillExecutionEvidenceStore(
+            portable_database_url, engine=queue.engine,
         )
         portable_approval_store = skill_registry.approval_service.store
     else:
@@ -765,6 +770,7 @@ def build_default_service(
         provider_gateways=provider_gateways,
         usage_ledger=usage_ledger,
         system_prompt_resolver=portable_skill_context_resolver,
+        execution_evidence_store=execution_evidence_store,
     )
     if budget_ledger is not None:
         handler = create_budgeted_model_task_handler(
@@ -820,6 +826,7 @@ def build_default_service(
             provider_gateways=provider_gateways,
             usage_ledger=usage_ledger,
             system_prompt_resolver=portable_skill_context_resolver,
+            execution_evidence_store=execution_evidence_store,
         )
         if budget_ledger is not None:
             specialist_handler = create_budgeted_model_task_handler(

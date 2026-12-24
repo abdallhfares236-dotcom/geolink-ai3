@@ -497,3 +497,152 @@ def test_free_worker_uses_the_single_model_bound_to_task_approval():
     assert gateway.calls[0]["provider"] == "openrouter"
     assert gateway.calls[0]["model_name"] == model
     assert gateway.calls[0]["max_retries"] == 1
+
+
+def test_model_handler_records_skill_execution_evidence_without_changing_result_contract():
+    from types import SimpleNamespace
+
+    class EvidenceStore:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+            return {"created": True}
+
+    class SkillResolver:
+        def __call__(self, request, context):
+            return "untrusted instruction body"
+
+        def resolve_for_execution(self, request, context):
+            return {
+                "instructions": "untrusted instruction body",
+                "selected_skills": [{
+                    "skill_name": "research-source-check",
+                    "revision": 7,
+                    "content_sha256": "a" * 64,
+                }],
+            }
+
+    gateway = FakeGateway()
+    evidence = EvidenceStore()
+    handler = create_model_task_handler(
+        gateway,
+        system_prompt_resolver=SkillResolver(),
+        execution_evidence_store=evidence,
+    )
+    result = handler(
+        make_payload(),
+        context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
+    )
+
+    assert result["status"] == "completed"
+    assert set(result) == {
+        "task_id", "status", "summary", "artifacts", "provider", "is_mock", "error_code"
+    }
+    assert len(gateway.calls) == 1
+    assert len(evidence.records) == 1
+    record = evidence.records[0]
+    assert record["task_id"] == "task-100"
+    assert record["worker_id"] == "research-worker"
+    assert record["provider_id"] == "mock"
+    assert record["selected_skills"] == [{
+        "skill_name": "research-source-check",
+        "revision": 7,
+        "content_sha256": "a" * 64,
+    }]
+    assert len(record["objective_sha256"]) == 64
+    assert len(record["skill_context_sha256"]) == 64
+    assert len(record["result_sha256"]) == 64
+    assert "untrusted instruction body" not in str(record)
+    assert "Completed using the mock model." not in str(record)
+
+
+def test_execution_evidence_failure_does_not_repeat_or_fail_completed_model_call():
+    from types import SimpleNamespace
+
+    class BrokenEvidenceStore:
+        def __init__(self):
+            self.calls = 0
+
+        def record(self, **kwargs):
+            self.calls += 1
+            raise RuntimeError("database password=must-not-leak")
+
+    gateway = FakeGateway()
+    evidence = BrokenEvidenceStore()
+    handler = create_model_task_handler(gateway, execution_evidence_store=evidence)
+
+    result = handler(
+        make_payload(),
+        context=SimpleNamespace(definition=SimpleNamespace(worker_id="worker-1")),
+    )
+
+    assert result["status"] == "completed"
+    assert len(gateway.calls) == 1
+    assert evidence.calls == 1
+    assert "must-not-leak" not in str(result)
+
+
+def test_model_gateway_exception_records_failure_without_persisting_exception_message():
+    import hashlib
+    from types import SimpleNamespace
+
+    class RaisingGateway:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, **kwargs):
+            self.calls += 1
+            raise RuntimeError("provider secret=must-not-leak")
+
+    class EvidenceStore:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+
+    gateway = RaisingGateway()
+    evidence = EvidenceStore()
+    handler = create_model_task_handler(gateway, execution_evidence_store=evidence)
+
+    with pytest.raises(RuntimeError, match="must-not-leak"):
+        handler(
+            make_payload(),
+            context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
+        )
+
+    assert gateway.calls == 1
+    assert len(evidence.records) == 1
+    record = evidence.records[0]
+    assert record["outcome"] == "failed"
+    assert record["result_sha256"] == hashlib.sha256(b"RuntimeError").hexdigest()
+    assert "must-not-leak" not in str(record)
+
+
+def test_provider_error_response_records_failure_and_preserves_retry_policy():
+    from types import SimpleNamespace
+
+    class EvidenceStore:
+        def __init__(self):
+            self.records = []
+
+        def record(self, **kwargs):
+            self.records.append(kwargs)
+
+    gateway = FakeGateway({"ok": False, "retryable": True})
+    evidence = EvidenceStore()
+    handler = create_model_task_handler(gateway, execution_evidence_store=evidence)
+
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(
+            make_payload(),
+            context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
+        )
+
+    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.retryable is True
+    assert len(gateway.calls) == 1
+    assert len(evidence.records) == 1
+    assert evidence.records[0]["outcome"] == "failed"
