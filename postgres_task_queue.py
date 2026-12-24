@@ -65,13 +65,35 @@ class PostgreSQLTaskQueue:
             claim_owner VARCHAR(120),
             claimed_until DOUBLE PRECISION,
             attempts INTEGER NOT NULL DEFAULT 0,
-            last_error_type VARCHAR(120)
+            last_error_type VARCHAR(120),
+            available_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 8,
+            dead_lettered_at DOUBLE PRECISION,
+            CHECK (attempts >= 0),
+            CHECK (max_attempts BETWEEN 1 AND 20)
         )
         """
         with self.engine.begin() as conn:
             conn.execute(text(ddl))
             conn.execute(text(outbox_ddl))
             conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS claim_owner VARCHAR(120)"))
+            conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS available_at DOUBLE PRECISION NOT NULL DEFAULT 0"))
+            conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 8"))
+            conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS dead_lettered_at DOUBLE PRECISION"))
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS geolink_evaluation_outbox_operator_events (
+                    event_id BIGSERIAL PRIMARY KEY,
+                    outbox_event_id VARCHAR(200) NOT NULL,
+                    operator_id VARCHAR(120) NOT NULL,
+                    action VARCHAR(24) NOT NULL CHECK (action IN ('requeued')),
+                    reason_code VARCHAR(80) NOT NULL,
+                    created_at DOUBLE PRECISION NOT NULL
+                )
+            """))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_geolink_evaluation_outbox_dead "
+                "ON geolink_agent_evaluation_outbox(dead_lettered_at, created_at)"
+            ))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_evaluation_outbox_pending "
                 "ON geolink_agent_evaluation_outbox(delivered_at, claimed_until, created_at)"
@@ -334,17 +356,29 @@ class PostgreSQLTaskQueue:
         token = uuid4().hex
         with self.engine.begin() as conn:
             now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
+            # If a worker disappeared during its final allowed attempt, expire it
+            # into the dead-letter set rather than reclaiming it forever.
+            conn.execute(text("""
+                UPDATE geolink_agent_evaluation_outbox
+                SET dead_lettered_at=:now, claim_token=NULL, claim_owner=NULL,
+                    claimed_until=NULL
+                WHERE delivered_at IS NULL AND dead_lettered_at IS NULL
+                  AND attempts >= max_attempts
+                  AND (claimed_until IS NULL OR claimed_until <= :now)
+            """), {"now": now})
             rows = conn.execute(text("""
                 WITH pending AS (
                     SELECT event_id FROM geolink_agent_evaluation_outbox
-                    WHERE delivered_at IS NULL
+                    WHERE delivered_at IS NULL AND dead_lettered_at IS NULL
+                      AND available_at <= :now AND attempts < max_attempts
                       AND (claimed_until IS NULL OR claimed_until <= :now)
                     ORDER BY created_at, event_id
                     FOR UPDATE SKIP LOCKED
                     LIMIT :limit
                 )
                 UPDATE geolink_agent_evaluation_outbox AS outbox
-                SET claim_token=:token, claim_owner=:owner, claimed_until=:until, attempts=outbox.attempts+1
+                SET claim_token=:token, claim_owner=:owner,
+                    claimed_until=:until, attempts=outbox.attempts+1
                 FROM pending
                 WHERE outbox.event_id=pending.event_id
                 RETURNING outbox.*
@@ -357,19 +391,99 @@ class PostgreSQLTaskQueue:
                 UPDATE geolink_agent_evaluation_outbox
                 SET delivered_at=EXTRACT(EPOCH FROM clock_timestamp()),
                     claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=NULL
-                WHERE event_id=:event_id AND claim_token=:token AND delivered_at IS NULL
+                WHERE event_id=:event_id AND claim_token=:token
+                  AND delivered_at IS NULL AND dead_lettered_at IS NULL
             """), {"event_id": event_id, "token": claim_token})
             return result.rowcount == 1
 
-    def mark_evaluation_outbox_failed(self, event_id: str, claim_token: str, error_type: str) -> bool:
-        safe_type = str(error_type or "UnknownEvaluationError")[:120]
+    def mark_evaluation_outbox_failed(
+        self, event_id: str, claim_token: str, error_type: str,
+        *, retry_delay_seconds: float | None = None,
+    ) -> bool:
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 200:
+            raise ValueError("event_id must be a non-empty string of at most 200 characters")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 120:
+            raise ValueError("claim_token is required")
+        if not isinstance(error_type, str) or not _OUTBOX_ERROR_TYPE.fullmatch(error_type):
+            raise ValueError("error_type must be a short exception class name")
+        if retry_delay_seconds is not None and (
+            isinstance(retry_delay_seconds, bool)
+            or not isinstance(retry_delay_seconds, (int, float))
+            or not math.isfinite(float(retry_delay_seconds))
+            or not 0 <= float(retry_delay_seconds) <= 3600
+        ):
+            raise ValueError("retry_delay_seconds must be between 0 and 3600")
         with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
+            row = conn.execute(text("""
+                SELECT attempts,max_attempts FROM geolink_agent_evaluation_outbox
+                WHERE event_id=:event_id AND claim_token=:token
+                  AND delivered_at IS NULL AND dead_lettered_at IS NULL
+                FOR UPDATE
+            """), {"event_id": event_id, "token": claim_token}).mappings().first()
+            if row is None:
+                return False
+            attempts, max_attempts = int(row["attempts"]), int(row["max_attempts"])
+            if attempts >= max_attempts:
+                conn.execute(text("""
+                    UPDATE geolink_agent_evaluation_outbox
+                    SET dead_lettered_at=:now, claim_token=NULL, claim_owner=NULL,
+                        claimed_until=NULL, last_error_type=:error_type
+                    WHERE event_id=:event_id AND claim_token=:token
+                """), {"now": now, "error_type": error_type,
+                       "event_id": event_id, "token": claim_token})
+                return True
+            delay = (
+                float(retry_delay_seconds) if retry_delay_seconds is not None
+                else min(3600.0, float(2 ** min(attempts, 11)))
+            )
+            conn.execute(text("""
+                UPDATE geolink_agent_evaluation_outbox
+                SET available_at=:available, claim_token=NULL, claim_owner=NULL,
+                    claimed_until=NULL, last_error_type=:error_type
+                WHERE event_id=:event_id AND claim_token=:token
+            """), {"available": now + delay, "error_type": error_type,
+                   "event_id": event_id, "token": claim_token})
+            return True
+
+    def list_dead_lettered_evaluation_outbox(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT * FROM geolink_agent_evaluation_outbox
+                WHERE dead_lettered_at IS NOT NULL
+                ORDER BY dead_lettered_at, event_id LIMIT :limit
+            """), {"limit": limit}).mappings().all()
+        return [dict(row) for row in rows]
+
+    def requeue_dead_lettered_evaluation_outbox(
+        self, event_id: str, *, operator_id: str, reason_code: str,
+    ) -> bool:
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 200:
+            raise ValueError("event_id must be a non-empty string of at most 200 characters")
+        if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 120:
+            raise ValueError("operator_id must be a non-empty string of at most 120 characters")
+        if not isinstance(reason_code, str) or not _OUTBOX_REASON_CODE.fullmatch(reason_code):
+            raise ValueError("reason_code must be a short lowercase machine-readable code")
+        with self.engine.begin() as conn:
+            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             result = conn.execute(text("""
                 UPDATE geolink_agent_evaluation_outbox
-                SET claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=:error_type
-                WHERE event_id=:event_id AND claim_token=:token AND delivered_at IS NULL
-            """), {"event_id": event_id, "token": claim_token, "error_type": safe_type})
-            return result.rowcount == 1
+                SET dead_lettered_at=NULL, attempts=0, available_at=:now,
+                    last_error_type=NULL, claim_token=NULL, claim_owner=NULL, claimed_until=NULL
+                WHERE event_id=:event_id AND dead_lettered_at IS NOT NULL
+                  AND delivered_at IS NULL
+            """), {"now": now, "event_id": event_id})
+            if result.rowcount != 1:
+                return False
+            conn.execute(text("""
+                INSERT INTO geolink_evaluation_outbox_operator_events
+                    (outbox_event_id,operator_id,action,reason_code,created_at)
+                VALUES (:event_id,:operator,'requeued',:reason,:now)
+            """), {"event_id": event_id, "operator": operator_id.strip(),
+                   "reason": reason_code, "now": now})
+            return True
 
     def list_evaluation_outbox(self, *, limit: int = 100) -> list[dict[str, Any]]:
         safe = max(1, min(int(limit), 500))

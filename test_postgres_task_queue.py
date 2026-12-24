@@ -1,6 +1,7 @@
 """Integration tests run only against a dedicated disposable PostgreSQL database."""
 import os
 import threading
+import time
 import uuid
 
 import pytest
@@ -240,3 +241,99 @@ def test_postgres_outbox_insert_failure_rolls_back_task_completion(pg_queue):
         )
     assert pg_queue.get(job["id"])["status"] == "running"
     assert pg_queue.list_evaluation_outbox() == []
+
+
+
+def _completed_outbox_event(pg_queue, value="outbox-reliability"):
+    job = pg_queue.enqueue("work.task", {"value": value})["job"]
+    claim = pg_queue.claim_next("worker-a", lease_seconds=30)
+    pg_queue.complete_with_outcome(
+        job["id"], "worker-a", {"ok": True},
+        lease_token=claim["lease_token"],
+        outcome={"agent_id": "coding_worker", "source": "mock_simulation"},
+    )
+    return f"worker-outcome:{job['id']}"
+
+
+def test_evaluation_outbox_failure_uses_backoff_and_releases_claim(pg_queue):
+    event_id = _completed_outbox_event(pg_queue)
+    claimed = pg_queue.claim_evaluation_outbox("outbox-worker", limit=1)[0]
+    assert pg_queue.mark_evaluation_outbox_failed(
+        event_id, claimed["claim_token"], "TimeoutError", retry_delay_seconds=3,
+    ) is True
+    row = next(item for item in pg_queue.list_evaluation_outbox() if item["event_id"] == event_id)
+    assert row["attempts"] == 1
+    assert row["available_at"] >= time.time() + 2
+    assert row["dead_lettered_at"] is None
+    assert pg_queue.claim_evaluation_outbox("outbox-worker", limit=1) == []
+
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_agent_evaluation_outbox
+            SET available_at=EXTRACT(EPOCH FROM clock_timestamp())
+            WHERE event_id=:event_id
+        """), {"event_id": event_id})
+    retried = pg_queue.claim_evaluation_outbox("outbox-worker", limit=1)
+    assert len(retried) == 1
+    assert retried[0]["attempts"] == 2
+    assert retried[0]["claim_token"] != claimed["claim_token"]
+
+
+def test_evaluation_outbox_dead_letters_at_attempt_limit_and_requires_audited_requeue(pg_queue):
+    event_id = _completed_outbox_event(pg_queue, "dead-letter")
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_agent_evaluation_outbox SET max_attempts=1
+            WHERE event_id=:event_id
+        """), {"event_id": event_id})
+    claimed = pg_queue.claim_evaluation_outbox("outbox-worker", limit=1)[0]
+    assert pg_queue.mark_evaluation_outbox_failed(
+        event_id, claimed["claim_token"], "PermanentError",
+    ) is True
+    dead = pg_queue.list_dead_lettered_evaluation_outbox()
+    assert len(dead) == 1
+    assert dead[0]["event_id"] == event_id
+    assert pg_queue.claim_evaluation_outbox("another-worker", limit=10) == []
+
+    assert pg_queue.requeue_dead_lettered_evaluation_outbox(
+        event_id, operator_id="ops-admin", reason_code="review_completed",
+    ) is True
+    assert pg_queue.list_dead_lettered_evaluation_outbox() == []
+    with pg_queue.engine.connect() as conn:
+        audit = conn.execute(text("""
+            SELECT outbox_event_id,operator_id,action,reason_code
+            FROM geolink_evaluation_outbox_operator_events
+        """)).mappings().one()
+    assert dict(audit) == {
+        "outbox_event_id": event_id,
+        "operator_id": "ops-admin",
+        "action": "requeued",
+        "reason_code": "review_completed",
+    }
+    retried = pg_queue.claim_evaluation_outbox("operator-approved-worker", limit=1)
+    assert len(retried) == 1
+    assert retried[0]["attempts"] == 1
+
+
+def test_expired_final_evaluation_outbox_claim_is_dead_lettered(pg_queue):
+    event_id = _completed_outbox_event(pg_queue, "expired-final")
+    with pg_queue.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_agent_evaluation_outbox SET max_attempts=1
+            WHERE event_id=:event_id
+        """), {"event_id": event_id})
+    claimed = pg_queue.claim_evaluation_outbox("outbox-worker", limit=1, lease_seconds=1)
+    assert len(claimed) == 1
+    time.sleep(1.1)
+    assert pg_queue.claim_evaluation_outbox("replacement-worker", limit=1) == []
+    dead = pg_queue.list_dead_lettered_evaluation_outbox()
+    assert [row["event_id"] for row in dead] == [event_id]
+
+
+def test_evaluation_outbox_rejects_unbounded_failure_metadata(pg_queue):
+    event_id = _completed_outbox_event(pg_queue, "bad-error")
+    claimed = pg_queue.claim_evaluation_outbox("outbox-worker", limit=1)[0]
+    with pytest.raises(ValueError, match="exception class name"):
+        pg_queue.mark_evaluation_outbox_failed(
+            event_id, claimed["claim_token"], "Timeout: Authorization bearer secret",
+        )
