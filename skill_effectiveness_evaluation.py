@@ -11,7 +11,7 @@ from statistics import fmean
 from typing import Any, Iterable
 from agent_evaluation import wilson_lower_bound
 
-_ALLOWED_SOURCES = frozenset({"production_task", "unit_test", "integration_test", "human_review"})
+_ALLOWED_SOURCES = frozenset({"production_task", "unit_test", "integration_test", "human_review", "signed_benchmark"})
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 
 
