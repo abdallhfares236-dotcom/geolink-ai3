@@ -91,3 +91,20 @@ def test_postgres_store_rejects_update_delete_and_truncate(store):
     with pytest.raises(DBAPIError):
         with store.engine.begin() as connection:
             connection.exec_driver_sql(f"TRUNCATE TABLE {table}")
+
+
+def test_postgres_store_lists_bounded_recent_evaluations_for_review_inbox(store):
+    evaluation_id = "skill-eval-" + str(uuid4())
+    evaluation = make_evaluation()
+    store.record(evaluation_id=evaluation_id, evaluation=evaluation)
+    rows = store.list_recent(limit=10)
+    match = next(row for row in rows if row["evaluation_id"] == evaluation_id)
+    assert match["evaluation"] == evaluation
+    assert match["evaluation_sha256"]
+    assert match["benchmark_id"] == "postgres-store-suite"
+
+
+@pytest.mark.parametrize("limit", [0, 1001, True, "10"])
+def test_postgres_store_recent_listing_rejects_invalid_limit(store, limit):
+    with pytest.raises(ValueError, match="limit"):
+        store.list_recent(limit=limit)

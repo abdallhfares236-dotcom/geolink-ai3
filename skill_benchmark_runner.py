@@ -2,8 +2,9 @@
 
 The adapter is an explicitly trusted deployment boundary. It must execute the
 selected approved skill revision in an isolated container and return measured
-sandbox metadata. This module validates the contract and signs the resulting
-attestation; it does not treat portable skill instructions as executable code.
+sandbox metadata plus `skill_content_sha256`, the digest of the exact skill bytes
+mounted for that execution. This module validates the digest and signs it into
+the attestation; it does not treat portable skill instructions as executable code.
 """
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ class SkillSandboxExecutor(Protocol):
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
 _IMAGE_DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _ATTESTATION_SCHEMA = "geolink.skill-benchmark-attestation.v1"
 
 
@@ -168,6 +170,9 @@ class SkillBenchmarkRunner:
         result = execution.get("result")
         if not isinstance(result, dict):
             raise ValueError("sandbox result must be a JSON object")
+        skill_content_sha256 = execution.get("skill_content_sha256")
+        if not isinstance(skill_content_sha256, str) or not _SHA256.fullmatch(skill_content_sha256):
+            raise ValueError("sandbox executor must attest the exact skill content SHA-256")
         result_digest = _digest(result)
         sandbox = _validate_sandbox_metadata(execution.get("sandbox"))
         attestation = {
@@ -177,6 +182,7 @@ class SkillBenchmarkRunner:
             "signing_key_id": self.signing_key_id,
             "skill_id": skill_id,
             "skill_revision": skill_revision,
+            "skill_content_sha256": skill_content_sha256,
             "benchmark_id": benchmark_id,
             "benchmark_version": benchmark_version,
             "task_id": task_id,
