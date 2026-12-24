@@ -1,0 +1,18 @@
+version: 1
+sectors:
+  - id: research
+    name: AI Research and Advanced Intelligence
+  - id: foundation_models
+    name: Foundation and Specialized Models
+  - id: agents
+    name: Autonomous and Collaborative Agent Systems
+  - id: knowledge
+    name: Institutional Knowledge and Memory
+  - id: engineering
+    name: Software and Systems Engineering
+  - id: science
+    name: Science, Mathematics, and Discovery
+  - id: infrastructure
+    name: Cloud, Compute, and Data Infrastructure
+  - id: governance
+    name: Governance, Safety, Security, and Assurance

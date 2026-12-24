@@ -1,0 +1,15 @@
+version: 1
+states:
+  - {id: planned, meaning: Approved intent; no implementation claim}
+  - {id: designed, meaning: Architecture or contract exists; implementation is unproven}
+  - {id: implemented, meaning: Code exists; tests may be incomplete}
+  - {id: tested, meaning: Relevant automated tests passed on an identified commit}
+  - {id: verified, meaning: Acceptance criteria and operational evidence are satisfied for a stated environment and commit}
+  - {id: deprecated, meaning: Retained only for migration or compatibility}
+required_evidence:
+  - commit_sha
+  - acceptance_criteria
+  - test_or_assessment_reference
+  - environment
+  - result
+  - limitations
