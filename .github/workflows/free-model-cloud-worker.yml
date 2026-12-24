@@ -3,6 +3,11 @@ name: GeoLink Free-Model Cloud Worker
 on:
   schedule:
     - cron: "2-59/5 * * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - ops/one-time-planner-kickoff.txt
   workflow_dispatch:
     inputs:
       max_tasks:
