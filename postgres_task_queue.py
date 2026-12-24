@@ -73,8 +73,8 @@ class PostgreSQLTaskQueue:
             available_at DOUBLE PRECISION NOT NULL DEFAULT 0,
             max_attempts INTEGER NOT NULL DEFAULT 8,
             dead_lettered_at DOUBLE PRECISION,
-            CHECK (attempts >= 0),
-            CHECK (max_attempts BETWEEN 1 AND 20)
+            CONSTRAINT ck_geolink_eval_outbox_attempts_nonnegative CHECK (attempts >= 0),
+            CONSTRAINT ck_geolink_eval_outbox_max_attempts CHECK (max_attempts BETWEEN 1 AND 20)
         )
         """
         with self.engine.begin() as conn:
@@ -85,6 +85,33 @@ class PostgreSQLTaskQueue:
             conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 8"))
             conn.execute(text("ALTER TABLE geolink_agent_evaluation_outbox ADD COLUMN IF NOT EXISTS dead_lettered_at DOUBLE PRECISION"))
             conn.execute(text("""
+                DO $
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint
+                        WHERE conname = 'ck_geolink_eval_outbox_attempts_nonnegative'
+                          AND conrelid = 'geolink_agent_evaluation_outbox'::regclass
+                    ) THEN
+                        ALTER TABLE geolink_agent_evaluation_outbox
+                        ADD CONSTRAINT ck_geolink_eval_outbox_attempts_nonnegative
+                        CHECK (attempts >= 0) NOT VALID;
+                    END IF;
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint
+                        WHERE conname = 'ck_geolink_eval_outbox_max_attempts'
+                          AND conrelid = 'geolink_agent_evaluation_outbox'::regclass
+                    ) THEN
+                        ALTER TABLE geolink_agent_evaluation_outbox
+                        ADD CONSTRAINT ck_geolink_eval_outbox_max_attempts
+                        CHECK (max_attempts BETWEEN 1 AND 20) NOT VALID;
+                    END IF;
+                END $;
+                ALTER TABLE geolink_agent_evaluation_outbox
+                    VALIDATE CONSTRAINT ck_geolink_eval_outbox_attempts_nonnegative;
+                ALTER TABLE geolink_agent_evaluation_outbox
+                    VALIDATE CONSTRAINT ck_geolink_eval_outbox_max_attempts;
+            """))
+            conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_evaluation_outbox_operator_events (
                     event_id BIGSERIAL PRIMARY KEY,
                     outbox_event_id VARCHAR(200) NOT NULL,
@@ -93,6 +120,29 @@ class PostgreSQLTaskQueue:
                     reason_code VARCHAR(80) NOT NULL,
                     created_at DOUBLE PRECISION NOT NULL
                 )
+            """))
+            conn.execute(text("""
+                CREATE OR REPLACE FUNCTION geolink_reject_evaluation_outbox_audit_mutation()
+                RETURNS trigger LANGUAGE plpgsql AS $
+                BEGIN
+                    RAISE EXCEPTION 'evaluation outbox operator audit is append-only';
+                END;
+                $
+            """))
+            conn.execute(text("""
+                DO $
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_trigger
+                        WHERE tgname = 'trg_geolink_eval_outbox_audit_immutable'
+                          AND tgrelid = 'geolink_evaluation_outbox_operator_events'::regclass
+                          AND NOT tgisinternal
+                    ) THEN
+                        CREATE TRIGGER trg_geolink_eval_outbox_audit_immutable
+                        BEFORE UPDATE OR DELETE ON geolink_evaluation_outbox_operator_events
+                        FOR EACH ROW EXECUTE FUNCTION geolink_reject_evaluation_outbox_audit_mutation();
+                    END IF;
+                END $;
             """))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_evaluation_outbox_dead "
