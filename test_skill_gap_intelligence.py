@@ -304,7 +304,9 @@ def test_signed_skill_gap_pipeline_persists_and_opens_human_review():
             self.rows = {}
 
         def record(self, *, evaluation_id, evaluation):
-            digest = "c" * 64
+            import hashlib, json
+            payload = json.dumps(evaluation, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+            digest = hashlib.sha256(payload.encode()).hexdigest()
             existing = self.rows.get(evaluation_id)
             if existing and existing["evaluation_sha256"] != digest:
                 raise ValueError("conflicting replay")
