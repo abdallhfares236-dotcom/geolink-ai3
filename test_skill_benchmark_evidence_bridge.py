@@ -75,26 +75,19 @@ def test_signed_evidence_flows_into_paired_benchmark_without_invented_metrics():
     tasks = [{"task_id": f"task-{i}", "payload": {"question": f"q-{i}"}}
              for i in range(5)]
 
-    baseline_saved = store.execute_and_record_suite(
+    execution = store.execute_and_compare_revisions(
         _runner(MeasuredExecutor(0.70), private_pem),
-        skill_id="research-skill",
-        skill_revision="rev-baseline",
-        benchmark_id="research-core",
-        benchmark_version="1.0.0",
-        tasks=tasks,
-    )
-    candidate_saved = store.execute_and_record_suite(
         _runner(MeasuredExecutor(0.90, duration_ms=110.0), private_pem),
         skill_id="research-skill",
-        skill_revision="rev-candidate",
         benchmark_id="research-core",
         benchmark_version="1.0.0",
+        baseline_revision="rev-baseline",
+        candidate_revision="rev-candidate",
         tasks=tasks,
     )
-    assert len(baseline_saved) == len(candidate_saved) == 5
-    assert all(row["verification_status"] == "signature_verified_and_persisted"
-               for row in baseline_saved + candidate_saved)
-
+    baseline_saved = execution["baseline_evidence"]
+    candidate_saved = execution["candidate_evidence"]
+    report = execution["report"]
     baseline = store.list_benchmark_observations(
         benchmark_id="research-core",
         benchmark_version="1.0.0",
@@ -105,18 +98,16 @@ def test_signed_evidence_flows_into_paired_benchmark_without_invented_metrics():
         benchmark_version="1.0.0",
         skill_revision="rev-candidate",
     )
-    report = store.evaluate_revisions(
-        benchmark_id="research-core",
-        benchmark_version="1.0.0",
-        baseline_revision="rev-baseline",
-        candidate_revision="rev-candidate",
-    )
+    assert len(baseline_saved) == len(candidate_saved) == 5
+    assert all(row["verification_status"] == "signature_verified_and_persisted"
+               for row in baseline_saved + candidate_saved)
 
     assert len(baseline) == len(candidate) == 5
     assert all(row["evidence_ref"] for row in baseline + candidate)
     assert report["paired_samples"] == 5
     assert report["eligible_for_human_review"] is True
     assert report["automatic_promotion"] is False
+    assert execution["automatic_promotion"] is False
     assert report["verification_status"] == "verified_signed_runner_evidence"
     assert len(report["evidence_refs"]["baseline"]) == 5
     assert len(report["evidence_refs"]["candidate"]) == 5
