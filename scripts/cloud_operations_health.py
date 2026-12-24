@@ -1,21 +1,21 @@
 """Read-only observability for GeoLink's scheduled cloud workflows.
 
-This reports GitHub Actions schedule activity; it does not claim that an
-ephemeral scheduled runner is a permanently running 24/7 service.
+Reports both schedule freshness and the actual execution step. Ephemeral
+scheduled sessions are not represented as a permanently running 24/7 service.
 """
 from __future__ import annotations
 
 import json
 import os
-import sys
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 WORKFLOWS = (
-    ("cloud-planner-session.yml", "planner", 3),
-    ("free-model-cloud-worker.yml", "worker", 3),
-    ("executive-supervisor.yml", "executive_supervisor", 14),
+    ("cloud-planner-session.yml", "planner", 3, "Process one bounded planner cycle", None),
+    ("free-model-cloud-worker.yml", "worker", 3, "Process only task-approved free-model work",
+     "Skip idle sessions when no approved task is ready"),
+    ("executive-supervisor.yml", "executive_supervisor", 14, "Run bounded executive supervision", None),
 )
 
 
@@ -24,6 +24,42 @@ def _parse_time(value: str) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError("GitHub timestamp must include a timezone")
     return parsed.astimezone(timezone.utc)
+
+
+def _get_json(url: str, token: str, opener) -> dict:
+    request = Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    with opener(request, timeout=15) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _execution_state(jobs: list, execution_step: str, idle_step: str | None) -> str:
+    steps = {
+        step.get("name"): step
+        for job in jobs
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict)
+    }
+    target = steps.get(execution_step)
+    if target is None:
+        return "unknown"
+    status = target.get("status")
+    conclusion = target.get("conclusion")
+    if status == "in_progress":
+        return "executing"
+    if conclusion == "success":
+        return "executed"
+    if conclusion == "failure":
+        return "execution_failed"
+    if conclusion == "skipped":
+        idle = steps.get(idle_step) if idle_step else None
+        if idle and idle.get("conclusion") == "success":
+            return "idle_no_approved_work"
+        return "not_executed"
+    return "unknown"
 
 
 def inspect_scheduled_workflows(
@@ -37,34 +73,39 @@ def inspect_scheduled_workflows(
         raise ValueError("GITHUB_REPOSITORY and GITHUB_TOKEN are required")
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     results = []
-    for filename, component, max_age_hours in WORKFLOWS:
-        url = (
-            f"https://api.github.com/repos/{repository}/actions/workflows/"
-            f"{filename}/runs?event=schedule&per_page=1"
-        )
-        request = Request(url, headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-            "X-GitHub-Api-Version": "2022-11-28",
-        })
+    for filename, component, max_age_hours, execution_step, idle_step in WORKFLOWS:
+        base = f"https://api.github.com/repos/{repository}/actions"
         try:
-            with opener(request, timeout=15) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            payload = _get_json(
+                f"{base}/workflows/{filename}/runs?event=schedule&per_page=1",
+                token, opener,
+            )
             runs = payload.get("workflow_runs", [])
             if not runs:
                 results.append({
                     "component": component, "workflow": filename,
-                    "status": "never_observed", "last_run_at": None,
-                    "conclusion": None, "age_hours": None,
+                    "status": "never_observed", "execution_state": "unknown",
+                    "last_run_at": None, "conclusion": None, "age_hours": None,
                     "max_age_hours": max_age_hours,
                 })
                 continue
             latest = runs[0]
             timestamp = _parse_time(latest["created_at"])
             age = max(0.0, (current - timestamp).total_seconds() / 3600)
+            jobs_payload = _get_json(
+                f"{base}/runs/{latest['id']}/jobs?per_page=100", token, opener,
+            )
+            execution = _execution_state(
+                jobs_payload.get("jobs", []), execution_step, idle_step,
+            )
+            fresh = age <= max_age_hours
+            acceptable_execution = execution in {"executed", "idle_no_approved_work"}
+            status = "healthy" if fresh and acceptable_execution else (
+                "stale" if not fresh else "not_executing"
+            )
             results.append({
                 "component": component, "workflow": filename,
-                "status": "observed_recently" if age <= max_age_hours else "stale",
+                "status": status, "execution_state": execution,
                 "last_run_at": timestamp.isoformat(),
                 "conclusion": latest.get("conclusion"),
                 "age_hours": round(age, 2),
@@ -74,15 +115,16 @@ def inspect_scheduled_workflows(
         except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
             results.append({
                 "component": component, "workflow": filename,
-                "status": "api_error", "error_type": type(exc).__name__,
+                "status": "api_error", "execution_state": "unknown",
+                "error_type": type(exc).__name__,
                 "last_run_at": None, "conclusion": None,
                 "age_hours": None, "max_age_hours": max_age_hours,
             })
-    healthy = all(item["status"] == "observed_recently" for item in results)
+    healthy = all(item["status"] == "healthy" for item in results)
     return {
         "checked_at": current.isoformat(),
         "status": "healthy" if healthy else "degraded",
-        "scope": "scheduled GitHub Actions activity; not proof of a resident 24/7 daemon",
+        "scope": "scheduled GitHub Actions execution; not proof of a resident 24/7 daemon",
         "components": results,
     }
 
@@ -95,19 +137,20 @@ def render_markdown(report: dict) -> str:
         f"- Checked at: {report['checked_at']}",
         f"- Scope: {report['scope']}",
         "",
-        "| Component | Status | Last scheduled run (UTC) | Age (h) | Conclusion |",
-        "|---|---|---:|---:|---|",
+        "| Component | Status | Execution | Last scheduled run (UTC) | Age (h) | Conclusion |",
+        "|---|---|---|---:|---:|---|",
     ]
     for item in report["components"]:
         lines.append(
-            "| {component} | {status} | {last_run_at} | {age_hours} | {conclusion} |".format(
+            "| {component} | {status} | {execution_state} | {last_run_at} | {age_hours} | {conclusion} |".format(
                 component=item["component"], status=item["status"],
+                execution_state=item["execution_state"],
                 last_run_at=item.get("last_run_at") or "—",
                 age_hours=item.get("age_hours") if item.get("age_hours") is not None else "—",
                 conclusion=item.get("conclusion") or item.get("error_type") or "—",
             )
         )
-    lines.extend(["", "> Scheduled activity is not equivalent to continuous 24/7 service."])
+    lines.extend(["", "> Scheduled sessions are not equivalent to continuous 24/7 service."])
     return "\n".join(lines) + "\n"
 
 
@@ -122,8 +165,6 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(rendered)
-    # Monitoring is informational: API or stale-run findings are surfaced as
-    # degraded telemetry without masking the repository's compile/test checks.
     return 0
 
 
