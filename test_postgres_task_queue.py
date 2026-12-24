@@ -263,7 +263,12 @@ def test_evaluation_outbox_failure_uses_backoff_and_releases_claim(pg_queue):
     ) is True
     row = next(item for item in pg_queue.list_evaluation_outbox() if item["event_id"] == event_id)
     assert row["attempts"] == 1
-    assert row["available_at"] >= time.time() + 2
+    with pg_queue.engine.connect() as conn:
+        remaining = conn.execute(text("""
+            SELECT available_at - EXTRACT(EPOCH FROM clock_timestamp())
+            FROM geolink_agent_evaluation_outbox WHERE event_id=:event_id
+        """), {"event_id": event_id}).scalar_one()
+    assert 2.0 <= remaining <= 3.0
     assert row["dead_lettered_at"] is None
     assert pg_queue.claim_evaluation_outbox("outbox-worker", limit=1) == []
 
@@ -337,3 +342,18 @@ def test_evaluation_outbox_rejects_unbounded_failure_metadata(pg_queue):
         pg_queue.mark_evaluation_outbox_failed(
             event_id, claimed["claim_token"], "Timeout: Authorization bearer secret",
         )
+
+
+
+def test_expired_evaluation_outbox_claim_cannot_acknowledge_or_fail(pg_queue):
+    event_id = _completed_outbox_event(pg_queue, "expired-claim")
+    claimed = pg_queue.claim_evaluation_outbox("old-worker", limit=1, lease_seconds=1)[0]
+    time.sleep(1.1)
+    assert pg_queue.mark_evaluation_outbox_delivered(event_id, claimed["claim_token"]) is False
+    assert pg_queue.mark_evaluation_outbox_failed(
+        event_id, claimed["claim_token"], "TimeoutError",
+    ) is False
+    replacement = pg_queue.claim_evaluation_outbox("new-worker", limit=1)
+    assert len(replacement) == 1
+    assert replacement[0]["attempts"] == 2
+    assert replacement[0]["claim_token"] != claimed["claim_token"]

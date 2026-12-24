@@ -393,6 +393,7 @@ class PostgreSQLTaskQueue:
                     claim_token=NULL, claim_owner=NULL, claimed_until=NULL, last_error_type=NULL
                 WHERE event_id=:event_id AND claim_token=:token
                   AND delivered_at IS NULL AND dead_lettered_at IS NULL
+                  AND claimed_until > EXTRACT(EPOCH FROM clock_timestamp())
             """), {"event_id": event_id, "token": claim_token})
             return result.rowcount == 1
 
@@ -419,6 +420,7 @@ class PostgreSQLTaskQueue:
                 SELECT attempts,max_attempts FROM geolink_agent_evaluation_outbox
                 WHERE event_id=:event_id AND claim_token=:token
                   AND delivered_at IS NULL AND dead_lettered_at IS NULL
+                  AND claimed_until > :now
                 FOR UPDATE
             """), {"event_id": event_id, "token": claim_token}).mappings().first()
             if row is None:
