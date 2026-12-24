@@ -43,11 +43,24 @@ class TeamRunCoordinator:
                     team_id TEXT NOT NULL,
                     run_id TEXT NOT NULL,
                     plan_json TEXT NOT NULL,
+                    max_parallel_steps INTEGER NOT NULL DEFAULT 4
+                        CHECK (max_parallel_steps BETWEEN 1 AND 64),
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
                     PRIMARY KEY (team_id, run_id)
                 )
             """)
+            columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(geolink_team_runs)"
+                ).fetchall()
+            }
+            if "max_parallel_steps" not in columns:
+                conn.execute(
+                    "ALTER TABLE geolink_team_runs ADD COLUMN "
+                    "max_parallel_steps INTEGER NOT NULL DEFAULT 4 "
+                    "CHECK (max_parallel_steps BETWEEN 1 AND 64)"
+                )
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS geolink_team_steps (
                     team_id TEXT NOT NULL,
@@ -135,27 +148,40 @@ class TeamRunCoordinator:
             if existing is None:
                 conn.execute(
                     "INSERT INTO geolink_team_runs "
-                    "(team_id, run_id, plan_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                    (validated.team_id, validated.run_id, serialized, now, now),
+                    "(team_id, run_id, plan_json, max_parallel_steps, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        validated.team_id, validated.run_id, serialized,
+                        max_parallel_steps, now, now,
+                    ),
                 )
             conn.commit()
         return self.refresh(
             validated.team_id, validated.run_id,
-            max_attempts=max_attempts, max_parallel_steps=max_parallel_steps,
+            max_attempts=max_attempts,
         )
 
     def refresh(
         self, team_id: str, run_id: str, *,
-        max_attempts: int = 3, max_parallel_steps: int = 4,
+        max_attempts: int = 3, max_parallel_steps: int | None = None,
     ) -> dict[str, Any]:
-        max_parallel_steps = self._validate_parallelism(max_parallel_steps)
         with self._connect() as conn:
             run = conn.execute(
-                "SELECT plan_json FROM geolink_team_runs WHERE team_id=? AND run_id=?",
+                "SELECT plan_json, max_parallel_steps FROM geolink_team_runs "
+                "WHERE team_id=? AND run_id=?",
                 (team_id, run_id),
             ).fetchone()
             if run is None:
                 raise TeamRunCoordinatorError("team run was not found")
+            if max_parallel_steps is None:
+                max_parallel_steps = int(run["max_parallel_steps"])
+            else:
+                max_parallel_steps = self._validate_parallelism(max_parallel_steps)
+                conn.execute(
+                    "UPDATE geolink_team_runs SET max_parallel_steps=? "
+                    "WHERE team_id=? AND run_id=?",
+                    (max_parallel_steps, team_id, run_id),
+                )
             plan = self._deserialize_plan(run["plan_json"])
             # A restart may rebuild registrations; never trust stale serialized routing.
             plan = self.manager.create_plan(plan.team_id, plan.run_id, plan.steps)
