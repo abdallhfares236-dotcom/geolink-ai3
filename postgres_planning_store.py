@@ -74,9 +74,10 @@ class PostgreSQLPlanningConnection:
         first = statement.lstrip().split(None, 1)[0].upper()
         if first in {"INSERT", "UPDATE", "DELETE"}:
             current = self._connection.execute(text("""
-                SELECT 1 FROM geolink_planner_leases
-                WHERE lease_name=:name AND owner_id=:owner AND fencing_token=:token
-                  AND expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+                SELECT 1 FROM geolink_scheduler_leases
+                WHERE scheduler_name=:name AND owner_id=:owner
+                  AND fencing_generation=:token
+                  AND lease_expires_at > clock_timestamp()
                 FOR SHARE
             """), {"name": self._lease_name, "owner": self._owner_id,
                    "token": self._fencing_token}).first()

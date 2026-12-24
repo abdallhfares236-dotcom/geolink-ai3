@@ -101,7 +101,7 @@ class PostgreSQLSchedulerLeaseStore:
         duration = self._duration(lease_seconds)
         with self.engine.begin() as conn:
             # First acquisition creates a fully valid canonical row.
-            conn.execute(text("""
+            inserted = conn.execute(text("""
                 INSERT INTO geolink_scheduler_leases
                     (scheduler_name, owner_id, fencing_generation, lease_expires_at)
                 VALUES (
@@ -109,7 +109,8 @@ class PostgreSQLSchedulerLeaseStore:
                     clock_timestamp() + (:duration * INTERVAL '1 second')
                 )
                 ON CONFLICT (scheduler_name) DO NOTHING
-            """), {"name": name, "owner": owner, "duration": duration})
+                RETURNING scheduler_name
+            """), {"name": name, "owner": owner, "duration": duration}).first()
             row = conn.execute(text("""
                 SELECT scheduler_name, owner_id, fencing_generation,
                        lease_expires_at, updated_at,
@@ -119,12 +120,16 @@ class PostgreSQLSchedulerLeaseStore:
                 FOR UPDATE
             """), {"name": name}).mappings().one()
 
-            if not row["expired"] and row["owner_id"] != owner:
+            # An unexpired lease is never reacquired, even by the same owner
+            # string: two processes can share a hostname-based identity.
+            if inserted is None and not row["expired"]:
                 return None
 
-            generation = int(row["fencing_generation"])
-            if row["expired"]:
-                generation += 1
+            generation = (
+                int(row["fencing_generation"])
+                if inserted is not None
+                else int(row["fencing_generation"]) + 1
+            )
 
             updated = conn.execute(text("""
                 UPDATE geolink_scheduler_leases
@@ -194,6 +199,7 @@ class PostgreSQLSchedulerLeaseStore:
                 SET lease_expires_at=clock_timestamp(), updated_at=clock_timestamp()
                 WHERE scheduler_name=:name AND owner_id=:owner
                   AND fencing_generation=:generation
+                  AND lease_expires_at > clock_timestamp()
             """), {
                 "name": name, "owner": owner, "generation": generation,
             })
