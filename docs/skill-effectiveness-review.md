@@ -14,3 +14,10 @@ a decision from silently referring to a different evaluation payload.
   skill, alter worker permissions, dispatch work, or approve a provider.
 - Skill activation remains a separate portable-skill lifecycle with its own
   digest-bound approval.
+
+- The review inbox resolves each approval's argument digest against recent persisted
+  evaluations and displays the matched evaluation ID, benchmark, revisions, paired
+  case count, win rate, score delta, and verification status. Orphaned or mismatched
+  approval records are omitted rather than shown as actionable reviews.
+- The GitHub Actions admin workflow is manual-dispatch only, restricted to main,
+  and reuses the trusted first-attempt allowlisted GitHub actor identity.
