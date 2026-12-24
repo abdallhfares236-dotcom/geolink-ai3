@@ -1,6 +1,26 @@
 import pytest
 
-from cloud_planner_service import build_goal_steps, encode_goal, resolve_specialist_task_type
+from cloud_planner_service import (
+    build_goal_steps, encode_goal, normalize_postgres_database_url,
+    resolve_specialist_task_type,
+)
+
+
+def test_cloud_planner_normalizes_postgres_provider_urls_for_psycopg():
+    assert normalize_postgres_database_url(
+        "postgres://user:pass@db.example:5432/geolink"
+    ) == "postgresql+psycopg://user:pass@db.example:5432/geolink"
+    assert normalize_postgres_database_url(
+        "postgresql://user:pass@db.example:5432/geolink"
+    ) == "postgresql+psycopg://user:pass@db.example:5432/geolink"
+    assert normalize_postgres_database_url(
+        "postgresql+psycopg://user:pass@db.example:5432/geolink"
+    ) == "postgresql+psycopg://user:pass@db.example:5432/geolink"
+
+
+def test_cloud_planner_rejects_non_postgres_database_url():
+    with pytest.raises(ValueError, match="PostgreSQL scheme"):
+        normalize_postgres_database_url("sqlite:///local.db")
 
 
 def test_cloud_planner_builds_stable_sequential_task_dag():
