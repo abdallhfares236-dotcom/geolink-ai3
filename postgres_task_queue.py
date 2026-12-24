@@ -113,11 +113,9 @@ class PostgreSQLTaskQueue:
             """))
             conn.execute(text("""
                 CREATE OR REPLACE FUNCTION geolink_reject_evaluation_outbox_audit_mutation()
-                RETURNS trigger LANGUAGE plpgsql AS $
-                BEGIN
-                    RAISE EXCEPTION 'evaluation outbox operator audit is append-only';
-                END;
-                $
+                RETURNS trigger LANGUAGE plpgsql AS 'BEGIN
+                    RAISE EXCEPTION ''evaluation outbox operator audit is append-only'';
+                END;'
             """))
             conn.execute(text(
                 "DROP TRIGGER IF EXISTS trg_geolink_evaluation_outbox_audit_immutable "
