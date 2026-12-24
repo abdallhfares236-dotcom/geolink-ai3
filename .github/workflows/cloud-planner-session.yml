@@ -169,7 +169,7 @@ jobs:
               try:
                   result = json.loads(result_path.read_text(encoding="utf-8"))
                   mode = "OpenRouter free-only" if os.environ.get("PLANNER_FREE_ENABLED") == "true" else "deterministic fallback"
-                  details = "\\n".join([
+                  details = "\n".join([
                       f"- Planning mode: {mode}",
                       f"- Cycles: {result.get('cycles', 0)}",
                       f"- Goals processed: {result.get('processed_goals', 0)}",
