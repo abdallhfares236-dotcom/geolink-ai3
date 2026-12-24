@@ -671,9 +671,10 @@ def build_default_service(
     database_path = os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3").strip()
     usage_path = os.getenv("GEOLINK_USAGE_DB_PATH", "data/geolink_usage.sqlite3").strip()
     usage_backend = os.getenv("GEOLINK_USAGE_BACKEND", "sqlite").strip().lower()
-    usage_database_url = os.getenv(
-        "GEOLINK_USAGE_DATABASE_URL", os.getenv("GEOLINK_DATABASE_URL", "")
-    ).strip()
+    usage_database_url = (
+        os.getenv("GEOLINK_USAGE_DATABASE_URL", "").strip()
+        or os.getenv("GEOLINK_DATABASE_URL", "").strip()
+    )
     if usage_backend not in {"sqlite", "postgresql"}:
         raise ValueError("GEOLINK_USAGE_BACKEND must be sqlite or postgresql")
     if usage_backend == "postgresql" and not usage_database_url:

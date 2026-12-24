@@ -1146,3 +1146,30 @@ def test_unknown_usage_backend_fails_closed_before_opening_queue(tmp_path, monke
     with pytest.raises(ValueError, match="GEOLINK_USAGE_BACKEND"):
         build_default_service()
     assert not jobs_path.exists()
+
+
+def test_postgres_usage_backend_falls_back_to_queue_database_url(tmp_path, monkeypatch):
+    instances = []
+
+    class FakePostgreSQLUsageLedger:
+        def __init__(self, database_url):
+            self.database_url = database_url
+            instances.append(self)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("worker_service.PostgreSQLUsageLedger", FakePostgreSQLUsageLedger)
+    monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("GEOLINK_DB_PATH", str(tmp_path / "jobs.sqlite3"))
+    monkeypatch.setenv("GEOLINK_USAGE_BACKEND", "postgresql")
+    monkeypatch.delenv("GEOLINK_USAGE_DATABASE_URL", raising=False)
+    monkeypatch.setenv("GEOLINK_DATABASE_URL", "postgresql://shared-control-plane/geolink")
+    monkeypatch.setenv("GEOLINK_WORKER_PROVIDER", "mock")
+
+    service = build_default_service()
+    try:
+        assert len(instances) == 1
+        assert instances[0].database_url == "postgresql://shared-control-plane/geolink"
+    finally:
+        service.close()
