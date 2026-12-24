@@ -271,3 +271,88 @@ def test_signed_skill_gap_persistence_rejects_missing_append_only_store():
             baseline_revision="r1", candidate_revision="r2",
             baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
         )
+
+
+def test_signed_skill_gap_pipeline_persists_and_opens_human_review():
+    from skill_gap_intelligence import evaluate_persist_and_request_skill_review
+    from postgres_skill_effectiveness_store import PostgreSQLSkillEffectivenessStore
+
+    proposal = {
+        "worker_id": "coding_worker", "skill_id": "coding",
+        "requires_independent_benchmark": True, "skill_modified": False,
+        "worker_permissions_changed": False,
+    }
+
+    class SignedEvidenceStore:
+        expected_key_id = "pipeline-key"
+
+        def list_benchmark_observations(self, *, benchmark_id, benchmark_version, skill_revision):
+            score = 0.35 if skill_revision == "old" else 0.88
+            return [
+                {
+                    "signature_verified": True, "signing_key_id": self.expected_key_id,
+                    "benchmark_id": benchmark_id, "benchmark_version": benchmark_version,
+                    "skill_revision": skill_revision, "task_id": f"case-{i}",
+                    "quality_score": score, "passed": True,
+                    "evidence_ref": f"signed://{skill_revision}/{i}",
+                }
+                for i in range(8)
+            ]
+
+    class MemoryEvaluationStore:
+        def __init__(self):
+            self.rows = {}
+
+        def record(self, *, evaluation_id, evaluation):
+            digest = "c" * 64
+            existing = self.rows.get(evaluation_id)
+            if existing and existing["evaluation_sha256"] != digest:
+                raise ValueError("conflicting replay")
+            self.rows[evaluation_id] = {
+                "evaluation_id": evaluation_id, "evaluation": evaluation,
+                "evaluation_sha256": digest,
+            }
+            return {"evaluation_id": evaluation_id, "evaluation_sha256": digest, "created": existing is None}
+
+        def get(self, evaluation_id):
+            return self.rows.get(evaluation_id)
+
+    class ApprovalStore:
+        def __init__(self):
+            self.rows = {}
+        def create_request(self, **kwargs):
+            request_id = "review-pipeline-1"
+            self.rows[request_id] = {
+                **kwargs, "request_id": request_id,
+                "arguments_digest": "a" * 64, "definition_digest": "b" * 64,
+                "status": "pending",
+            }
+            return {"request_id": request_id, "status": "pending"}
+        def list_requests(self, *, status, limit):
+            return [x for x in self.rows.values() if x["status"] == status][:limit]
+        def get_request(self, request_id):
+            return self.rows.get(request_id)
+
+    class ApprovalService:
+        def __init__(self):
+            self.store = ApprovalStore()
+        def request(self, **kwargs):
+            return self.store.create_request(**kwargs)
+
+    evaluation_store, approvals = MemoryEvaluationStore(), ApprovalService()
+    result = evaluate_persist_and_request_skill_review(
+        proposal, evaluation_id="pipeline-eval-1",
+        evidence_store=SignedEvidenceStore(), evaluation_store=evaluation_store,
+        approval_service=approvals, expected_signing_key_id="pipeline-key",
+        benchmark_id="coding-v2", benchmark_version="2",
+        baseline_revision="old", candidate_revision="new",
+        baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
+    )
+    assert result["evaluation"]["status"] == "candidate_improved"
+    assert result["durably_recorded"] is True
+    assert result["human_review"]["status"] == "pending"
+    assert result["review_request_created"] is True
+    assert result["activation_performed"] is False
+    assert result["worker_dispatch_performed"] is False
+    assert result["provider_approval_changed"] is False
+    assert approvals.store.rows["review-pipeline-1"]["tool_name"] == "skill.effectiveness.review"
