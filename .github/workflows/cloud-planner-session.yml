@@ -90,7 +90,11 @@ jobs:
           python - <<'PY'
           import os
           from sqlalchemy import create_engine, text
-          engine = create_engine(os.environ["GEOLINK_DATABASE_URL"], pool_pre_ping=True)
+          from cloud_planner_service import normalize_postgres_database_url
+          engine = create_engine(
+              normalize_postgres_database_url(os.environ["GEOLINK_DATABASE_URL"]),
+              pool_pre_ping=True,
+          )
           required = ("geolink_executive_cycles", "geolink_workforce_proposals")
           try:
               with engine.connect() as connection:
@@ -117,7 +121,11 @@ jobs:
           python - <<'PY'
           import os
           from sqlalchemy import create_engine, text
-          engine = create_engine(os.environ["GEOLINK_DATABASE_URL"], pool_pre_ping=True)
+          from cloud_planner_service import normalize_postgres_database_url
+          engine = create_engine(
+              normalize_postgres_database_url(os.environ["GEOLINK_DATABASE_URL"]),
+              pool_pre_ping=True,
+          )
           try:
               with engine.connect() as connection:
                   exists = connection.execute(text("""
