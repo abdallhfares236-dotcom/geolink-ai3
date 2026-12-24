@@ -161,6 +161,7 @@ class PostgreSQLSchedulerLeaseStore:
                     updated_at=clock_timestamp()
                 WHERE scheduler_name=:name AND owner_id=:owner
                   AND fencing_generation=:generation
+                  AND lease_expires_at > clock_timestamp()
                 RETURNING scheduler_name, owner_id, fencing_generation,
                           lease_expires_at, updated_at
             """), {
@@ -198,7 +199,6 @@ class PostgreSQLSchedulerLeaseStore:
                 SET lease_expires_at=clock_timestamp(), updated_at=clock_timestamp()
                 WHERE scheduler_name=:name AND owner_id=:owner
                   AND fencing_generation=:generation
-                  AND lease_expires_at > clock_timestamp()
             """), {
                 "name": name, "owner": owner, "generation": generation,
             })
