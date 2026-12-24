@@ -29,6 +29,8 @@ def test_candidate_revision_requires_repeated_paired_verified_improvement():
 
     assert result["status"] == "candidate_improved"
     assert result["paired_cases"] == 8
+    assert result["baseline_fingerprint"] == BASE
+    assert result["candidate_fingerprint"] == CANDIDATE
     assert result["candidate_wins"] == 8
     assert result["baseline_wins"] == 0
     assert result["mean_score_delta"] == 0.3
