@@ -208,3 +208,66 @@ def test_signed_skill_gap_candidate_rejects_untrusted_key_before_evaluation():
             benchmark_version="1", baseline_revision="r1", candidate_revision="r2",
             baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
         )
+
+
+def test_signed_skill_gap_evaluation_is_persisted_without_activation():
+    from skill_gap_intelligence import evaluate_and_record_signed_skill_gap_candidate
+
+    proposal = {
+        "worker_id": "coding_worker", "skill_id": "coding",
+        "signal_class": "unverified_operational_telemetry",
+        "requires_independent_benchmark": True, "skill_modified": False,
+        "worker_permissions_changed": False,
+    }
+
+    class SignedEvidenceStore:
+        expected_key_id = "approved-key"
+
+        def list_benchmark_observations(self, *, benchmark_id, benchmark_version, skill_revision):
+            score = 0.4 if skill_revision == "baseline" else 0.9
+            return [
+                {
+                    "signature_verified": True, "signing_key_id": self.expected_key_id,
+                    "benchmark_id": benchmark_id, "benchmark_version": benchmark_version,
+                    "skill_revision": skill_revision, "task_id": f"case-{i}",
+                    "quality_score": score, "passed": True,
+                    "evidence_ref": f"signed://{skill_revision}/{i}",
+                }
+                for i in range(8)
+            ]
+
+    class AppendOnlyEvaluationStore:
+        def __init__(self):
+            self.records = []
+
+        def record(self, *, evaluation_id, evaluation):
+            receipt = {"evaluation_id": evaluation_id, "evaluation_sha256": "f" * 64, "created": True}
+            self.records.append((evaluation_id, evaluation))
+            return receipt
+
+    store = AppendOnlyEvaluationStore()
+    result = evaluate_and_record_signed_skill_gap_candidate(
+        proposal, evaluation_id="eval-coding-001",
+        evidence_store=SignedEvidenceStore(), evaluation_store=store,
+        expected_signing_key_id="approved-key", benchmark_id="coding-v1",
+        benchmark_version="1", baseline_revision="baseline", candidate_revision="candidate",
+        baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
+    )
+    assert result["evaluation"]["status"] == "candidate_improved"
+    assert result["durably_recorded"] is True
+    assert result["persistence"]["created"] is True
+    assert store.records[0][0] == "eval-coding-001"
+    assert store.records[0][1]["automatic_promotion"] is False
+    assert result["activation_performed"] is False
+
+
+def test_signed_skill_gap_persistence_rejects_missing_append_only_store():
+    from skill_gap_intelligence import evaluate_and_record_signed_skill_gap_candidate
+
+    with pytest.raises(TypeError, match="append-only record method"):
+        evaluate_and_record_signed_skill_gap_candidate(
+            {}, evaluation_id="eval-1", evidence_store=object(), evaluation_store=object(),
+            expected_signing_key_id="key", benchmark_id="suite", benchmark_version="1",
+            baseline_revision="r1", candidate_revision="r2",
+            baseline_fingerprint="a" * 64, candidate_fingerprint="b" * 64,
+        )
