@@ -108,6 +108,15 @@ class ModelSkillExecutionEvidenceStore:
                     BEFORE UPDATE OR DELETE ON geolink_model_skill_execution_evidence
                     FOR EACH ROW EXECUTE FUNCTION geolink_reject_model_skill_evidence_mutation()
                 """))
+                connection.execute(text("""
+                    DROP TRIGGER IF EXISTS trg_geolink_model_skill_evidence_no_truncate
+                    ON geolink_model_skill_execution_evidence
+                """))
+                connection.execute(text("""
+                    CREATE TRIGGER trg_geolink_model_skill_evidence_no_truncate
+                    BEFORE TRUNCATE ON geolink_model_skill_execution_evidence
+                    FOR EACH STATEMENT EXECUTE FUNCTION geolink_reject_model_skill_evidence_mutation()
+                """))
     @staticmethod
     def _validate_skills(skills: Any) -> list[dict[str, str]]:
         if not isinstance(skills, (list, tuple)) or len(skills) > 32:
