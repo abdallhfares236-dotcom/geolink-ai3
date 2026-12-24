@@ -1,6 +1,6 @@
 """Tests for read-only scheduled cloud workflow observability."""
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from scripts.cloud_operations_health import inspect_scheduled_workflows, render_markdown
 
@@ -19,31 +19,68 @@ class Response:
         return json.dumps(self.payload).encode("utf-8")
 
 
-def test_scheduled_workflow_health_reports_recent_and_stale_runs():
+def test_scheduled_workflow_health_checks_execution_not_only_run_presence():
     now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
     calls = []
 
     def opener(request, timeout):
         calls.append(request.full_url)
-        index = len(calls) - 1
-        hours_ago = (1, 5, 15)[index]
-        from datetime import timedelta
-        created = (now - timedelta(hours=hours_ago)).isoformat()
-        return Response({"workflow_runs": [{
-            "created_at": created, "conclusion": "success",
-            "html_url": "https://github.com/example/run",
-        }]})
+        index = (len(calls) - 1) // 2
+        if "workflow-runs" in request.full_url:
+            created = (now - timedelta(hours=(1, 1, 5)[index])).isoformat()
+            return Response({"workflow_runs": [{
+                "id": 100 + index, "created_at": created,
+                "conclusion": "success", "html_url": "https://github.com/example/run",
+            }]})
+        if index == 1:
+            # The worker ran on schedule but correctly skipped execution because
+            # there was no approved task. This must not be reported as active work.
+            return Response({"jobs": [{"steps": [
+                {"name": "Skip idle sessions when no approved task is ready",
+                 "conclusion": "success", "status": "completed"},
+                {"name": "Process only task-approved free-model work",
+                 "conclusion": "skipped", "status": "completed"},
+            ]}]})
+        return Response({"jobs": [{"steps": [
+            {"name": ("Process one bounded planner cycle" if index == 0
+                      else "Run bounded executive supervision"),
+             "conclusion": "success", "status": "completed"},
+        ]}]})
 
     report = inspect_scheduled_workflows(
         "owner/repo", "test-token", now=now, opener=opener,
     )
-    assert report["status"] == "degraded"
+    assert report["status"] == "healthy"
     assert [item["status"] for item in report["components"]] == [
-        "observed_recently", "stale", "stale",
+        "healthy", "healthy", "healthy",
     ]
-    assert len(calls) == 3
+    assert [item["execution_state"] for item in report["components"]] == [
+        "executed", "idle_no_approved_work", "executed",
+    ]
+    assert len(calls) == 6
     markdown = render_markdown(report)
-    assert "not equivalent to continuous 24/7 service" in markdown
+    assert "not proof of a resident 24/7 daemon" in markdown
+
+
+def test_skipped_supervisor_is_not_mistaken_for_successful_execution():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+
+    def opener(request, timeout):
+        if "workflow-runs" in request.full_url:
+            return Response({"workflow_runs": [{
+                "id": 1, "created_at": now.isoformat(), "conclusion": "success",
+            }]})
+        return Response({"jobs": [{"steps": [{
+            "name": "Run bounded executive supervision",
+            "status": "completed", "conclusion": "skipped",
+        }]}]})
+
+    report = inspect_scheduled_workflows(
+        "owner/repo", "test-token", now=now, opener=opener,
+    )
+    assert report["components"][2]["execution_state"] == "not_executed"
+    assert report["components"][2]["status"] == "not_executing"
+    assert report["status"] == "degraded"
 
 
 def test_missing_schedule_runs_are_reported_not_claimed_healthy():
