@@ -17,8 +17,8 @@ def test_review_summary_includes_bound_evaluation_metrics_and_escapes_cells():
     assert "eval-1" in rendered
     assert "75.0%" in rendered
     assert "+0.1250" in rendered
-    assert r"req\\|1" in rendered
-    assert r"rev\\`x" in rendered
+    assert r"req\|1" in rendered
+    assert r"rev\`x" in rendered
 
 
 def test_review_summary_handles_empty_inbox_and_decision_without_activation():
