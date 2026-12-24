@@ -47,6 +47,9 @@ def evaluate_signed_skill_revision(
         )
         if not isinstance(rows, list) or not rows:
             raise ValueError("trusted evidence loader must return a non-empty list")
+        expected_fingerprint = (
+            baseline_fingerprint if revision == baseline_revision else candidate_fingerprint
+        )
         converted: list[dict[str, Any]] = []
         for row in rows:
             if not isinstance(row, dict):
@@ -61,6 +64,8 @@ def evaluate_signed_skill_revision(
                 raise ValueError("benchmark observation version does not match requested suite")
             if row.get("skill_revision") != revision:
                 raise ValueError("benchmark observation revision does not match requested revision")
+            if row.get("skill_content_sha256") != expected_fingerprint:
+                raise PermissionError("signed benchmark evidence skill content fingerprint does not match requested revision")
             converted.append({
                 "case_id": row.get("task_id"),
                 "score": row.get("quality_score"),

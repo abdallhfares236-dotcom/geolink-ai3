@@ -32,8 +32,10 @@ class FakeExecutor:
             "cost_usd": 0.001,
             "security_passed": True,
         }
+        content_digest = "1" * 64 if kwargs["skill_revision"] == "baseline-rev" else "2" * 64
         return {
             "result": result,
+            "skill_content_sha256": content_digest,
             "sandbox": {
                 "executor_id": "trusted-executor",
                 "execution_id": self.execution_id,
@@ -257,6 +259,7 @@ def test_postgres_store_observations_feed_signed_skill_evaluation_bridge():
     assert len(baseline) == 8
     assert all(row["signature_verified"] is True for row in baseline)
     assert all(row["signing_key_id"] == "bench-key-2026-01" for row in baseline)
+    assert all(row["skill_content_sha256"] == "1" * 64 for row in baseline)
 
     report = evaluate_postgres_signed_skill_revisions(
         evidence_store=store,

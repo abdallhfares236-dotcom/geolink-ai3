@@ -18,6 +18,7 @@ def rows(revision: str, score: float, passed: bool = True):
         "benchmark_id": "core",
         "benchmark_version": "1.0",
         "skill_revision": revision,
+        "skill_content_sha256": BASE if revision == "baseline" else CANDIDATE,
         "evidence_ref": f"sha256:{revision[:8]}-{i}",
         "signature_verified": True,
         "signing_key_id": KEY,
@@ -56,6 +57,15 @@ def test_signed_evidence_bridge_rejects_unverified_observation():
         return data
     with pytest.raises(PermissionError, match="signature provenance"):
         run(loader)
+
+
+def test_signed_evidence_bridge_rejects_content_fingerprint_mismatch():
+    def wrong_content(**kwargs):
+        data = rows(kwargs["skill_revision"], 0.8)
+        data[0]["skill_content_sha256"] = "f" * 64
+        return data
+    with pytest.raises(PermissionError, match="content fingerprint"):
+        run(wrong_content)
 
 
 def test_signed_evidence_bridge_rejects_wrong_signing_key():

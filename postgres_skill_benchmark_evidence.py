@@ -84,6 +84,7 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             operator_id VARCHAR(200) NOT NULL,
             skill_id VARCHAR(200) NOT NULL,
             skill_revision VARCHAR(200) NOT NULL,
+            skill_content_sha256 VARCHAR(64) NOT NULL,
             benchmark_id VARCHAR(200) NOT NULL,
             benchmark_version VARCHAR(200) NOT NULL,
             task_payload_sha256 VARCHAR(64) NOT NULL,
@@ -96,6 +97,11 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
         """
         with self.engine.begin() as conn:
             conn.execute(text(ddl))
+            if self.engine.dialect.name == "postgresql":
+                conn.execute(text(
+                    "ALTER TABLE geolink_skill_benchmark_evidence "
+                    "ADD COLUMN IF NOT EXISTS skill_content_sha256 VARCHAR(64) NOT NULL DEFAULT ''"
+                ))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS idx_geolink_skill_evidence_suite "
                 "ON geolink_skill_benchmark_evidence "
@@ -147,7 +153,7 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             key: _required_text(attestation, key)
             for key in (
                 "signing_key_id", "runner_id", "operator_id", "skill_id",
-                "skill_revision", "benchmark_id", "benchmark_version",
+                "skill_revision", "skill_content_sha256", "benchmark_id", "benchmark_version",
                 "task_id", "task_payload_sha256",
             )
         }
@@ -171,6 +177,8 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             raise ValueError("evidence sandbox memory limit is invalid")
         if not re.fullmatch(r"[a-f0-9]{64}", fields["task_payload_sha256"]):
             raise ValueError("task payload digest must be a SHA-256 hex digest")
+        if not re.fullmatch(r"[a-f0-9]{64}", fields["skill_content_sha256"]):
+            raise ValueError("skill content digest must be a SHA-256 hex digest")
         if fields["signing_key_id"] != self.expected_key_id:
             raise PermissionError("attestation key identity is not trusted")
 
@@ -193,12 +201,12 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 INSERT INTO geolink_skill_benchmark_evidence (
                     evidence_id, signing_key_id, executor_id, execution_id,
                     task_id, runner_id, operator_id, skill_id, skill_revision,
-                    benchmark_id, benchmark_version, task_payload_sha256,
+                    skill_content_sha256, benchmark_id, benchmark_version, task_payload_sha256,
                     result_sha256, attestation_json, result_json, recorded_at
                 ) VALUES (
                     :evidence_id, :signing_key_id, :executor_id, :execution_id,
                     :task_id, :runner_id, :operator_id, :skill_id, :skill_revision,
-                    :benchmark_id, :benchmark_version, :task_payload_sha256,
+                    :skill_content_sha256, :benchmark_id, :benchmark_version, :task_payload_sha256,
                     :result_sha256, :attestation_json, :result_json, :recorded_at
                 ) ON CONFLICT DO NOTHING
             """), values)
@@ -321,6 +329,7 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
                 "benchmark_version": attestation["benchmark_version"],
                 "task_id": attestation["task_id"],
                 "skill_revision": attestation["skill_revision"],
+                "skill_content_sha256": attestation["skill_content_sha256"],
                 "passed": result["passed"],
                 "quality_score": float(quality),
                 "duration_ms": float(duration),
@@ -476,6 +485,7 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             "operator_id": attestation.get("operator_id"),
             "skill_id": attestation.get("skill_id"),
             "skill_revision": attestation.get("skill_revision"),
+            "skill_content_sha256": attestation.get("skill_content_sha256"),
             "benchmark_id": attestation.get("benchmark_id"),
             "benchmark_version": attestation.get("benchmark_version"),
             "task_payload_sha256": attestation.get("task_payload_sha256"),

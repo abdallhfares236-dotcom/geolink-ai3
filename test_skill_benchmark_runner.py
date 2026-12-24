@@ -26,7 +26,7 @@ class FakeSandboxExecutor:
 
     def execute(self, **kwargs):
         self.calls.append(kwargs)
-        return {"result": self.result, "sandbox": self.sandbox}
+        return {"result": self.result, "sandbox": self.sandbox, "skill_content_sha256": "b" * 64}
 
 
 def keys():
@@ -73,6 +73,7 @@ def test_runner_executes_task_and_signs_bound_provenance():
     assert attestation["runner_id"] == "ci-runner-01"
     assert attestation["operator_id"] == "geolink-ci"
     assert attestation["skill_id"] == "research-skill"
+    assert attestation["skill_content_sha256"] == "b" * 64
     assert attestation["benchmark_id"] == "research-core"
     assert attestation["sandbox"]["network_access"] is False
     assert verify_runner_attestation(
