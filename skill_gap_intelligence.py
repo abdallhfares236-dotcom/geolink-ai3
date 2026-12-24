@@ -10,6 +10,7 @@ import math
 from typing import Any, Iterable
 
 from agent_capability_framework import SkillRegistry
+from skill_effectiveness_evaluation import evaluate_skill_revision
 
 
 def detect_skill_gaps(
@@ -115,4 +116,49 @@ def detect_skill_gaps(
         "automatic_training_performed": False,
         "automatic_skill_promotion_performed": False,
         "worker_activation_performed": False,
+    }
+
+
+def evaluate_skill_gap_candidate(
+    proposal: dict[str, Any],
+    *,
+    benchmark_id: str,
+    baseline_revision: str,
+    candidate_revision: str,
+    baseline_fingerprint: str,
+    candidate_fingerprint: str,
+    baseline_runs: Iterable[dict[str, Any]],
+    candidate_runs: Iterable[dict[str, Any]],
+    minimum_pairs: int = 8,
+) -> dict[str, Any]:
+    """Evaluate a reviewed skill-gap proposal without activating or changing it."""
+    if not isinstance(proposal, dict):
+        raise TypeError("proposal must be an object")
+    worker_id = proposal.get("worker_id")
+    skill_id = proposal.get("skill_id")
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("proposal worker_id is required")
+    if not isinstance(skill_id, str) or not skill_id.strip():
+        raise ValueError("proposal skill_id is required")
+    if proposal.get("requires_independent_benchmark") is not True:
+        raise ValueError("proposal must require an independent benchmark")
+    if proposal.get("skill_modified") is not False or proposal.get("worker_permissions_changed") is not False:
+        raise ValueError("proposal must remain non-activating")
+    evaluation = evaluate_skill_revision(
+        benchmark_id=benchmark_id,
+        baseline_revision=baseline_revision,
+        candidate_revision=candidate_revision,
+        baseline_fingerprint=baseline_fingerprint,
+        candidate_fingerprint=candidate_fingerprint,
+        baseline_runs=baseline_runs,
+        candidate_runs=candidate_runs,
+        minimum_pairs=minimum_pairs,
+    )
+    return {
+        "worker_id": worker_id.strip(),
+        "skill_id": skill_id.strip(),
+        "proposal_signal_class": proposal.get("signal_class"),
+        "evaluation": evaluation,
+        "proposal_remains_non_activating": True,
+        "human_review_required": True,
     }
