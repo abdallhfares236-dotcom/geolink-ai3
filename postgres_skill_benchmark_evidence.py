@@ -102,11 +102,11 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             if self.engine.dialect.name == "postgresql":
                 conn.execute(text("""
                     CREATE OR REPLACE FUNCTION geolink_reject_skill_evidence_mutation()
-                    RETURNS trigger LANGUAGE plpgsql AS $
+                    RETURNS trigger LANGUAGE plpgsql AS $geolink$
                     BEGIN
                         RAISE EXCEPTION 'skill benchmark evidence is append-only';
                     END;
-                    $
+                    $geolink$
                 """))
                 conn.execute(text("""
                     DROP TRIGGER IF EXISTS trg_geolink_skill_evidence_immutable
