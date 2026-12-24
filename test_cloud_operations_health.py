@@ -66,7 +66,7 @@ def test_skipped_supervisor_is_not_mistaken_for_successful_execution():
     now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
 
     def opener(request, timeout):
-        if "workflow-runs" in request.full_url:
+        if "/workflows/" in request.full_url:
             return Response({"workflow_runs": [{
                 "id": 1, "created_at": now.isoformat(), "conclusion": "success",
             }]})
