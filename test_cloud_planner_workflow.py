@@ -43,11 +43,14 @@ def test_cloud_planner_aligns_approved_worker_namespace_and_optional_executive_s
     assert "migrations/20261223_executive_management.sql" in workflow
 
 
-def test_cloud_planner_fails_closed_when_enabled_free_worker_is_not_ready():
+def test_cloud_planner_does_not_block_durable_planning_on_worker_presence_migration():
     workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
+    worker = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
     assert "Free-model worker is enabled but OPENROUTER_API_KEY is missing" in workflow
-    assert "Verify worker presence schema for enabled free worker" in workflow
-    assert "migrations/20261222_worker_presence.sql" in workflow
+    assert "Verify worker presence schema for enabled free worker" not in workflow
+    assert "migrations/20261222_worker_presence.sql" not in workflow
+    assert "Verify durable worker presence schema" in worker
+    assert "migrations/20261222_worker_presence.sql" in worker
 
 
 def test_free_model_planner_inherits_task_scoped_approval_route_for_worker():
