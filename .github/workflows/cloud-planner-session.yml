@@ -154,6 +154,7 @@ jobs:
         if: always() && steps.config.outputs.configured == 'true'
         env:
           RESULT_FILE: ${{ runner.temp }}/geolink-planner-cycle.json
+          PLANNER_FREE_ENABLED: ${{ steps.config.outputs.free_enabled }}
         run: |
           python - <<'PY'
           import json
@@ -167,16 +168,22 @@ jobs:
           else:
               try:
                   result = json.loads(result_path.read_text(encoding="utf-8"))
+                  mode = "OpenRouter free-only" if os.environ.get("PLANNER_FREE_ENABLED") == "true" else "deterministic fallback"
                   details = "\\n".join([
+                      f"- Planning mode: {mode}",
                       f"- Cycles: {result.get('cycles', 0)}",
                       f"- Goals processed: {result.get('processed_goals', 0)}",
                       f"- Goals completed: {result.get('completed_goals', 0)}",
                       f"- Goals blocked: {result.get('blocked_goals', 0)}",
                       f"- Errors: {result.get('errors', 0)}",
+                      f"- Intake errors: {result.get('intake_errors', 0)}",
+                      f"- Planning errors: {result.get('planning_errors', 0)}",
+                      f"- Last error stage: {result.get('last_error_stage') or 'none'}",
+                      f"- Last error type: {result.get('last_error_type') or 'none'}",
                   ])
               except (OSError, ValueError, TypeError):
                   details = "Planner result was not valid JSON; inspect the failed step logs."
           with summary_path.open("a", encoding="utf-8") as handle:
-              handle.write("## GeoLink planner cycle\\n\\n")
-              handle.write(details + "\\n")
+              handle.write("## GeoLink planner cycle\n\n")
+              handle.write(details + "\n")
           PY
