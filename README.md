@@ -100,6 +100,20 @@
 `agent_skill_spec.py` validates the open Agent Skills `SKILL.md` format, supports metadata-only discovery and on-demand instruction loading, and keeps skill-declared tools separate from server-side authorization. See [docs/portable-agent-skills.md](docs/portable-agent-skills.md).
 
 
+
+## Institutional architecture blueprint
+
+The institutional strategy and architecture are maintained separately from runtime implementation:
+
+- [Institutional Master Blueprint](docs/institution/MASTER_BLUEPRINT.md)
+- [Architecture and GeoLink Integration Map](docs/institution/ARCHITECTURE.md)
+- [Institutional Roadmap](docs/institution/ROADMAP.md)
+- [Governance and Assurance](docs/institution/GOVERNANCE.md)
+- [Architecture Decision Log](docs/institution/DECISION_LOG.md)
+- Machine-readable registries: [sectors](institution/architecture/sectors.yaml), [systems](institution/architecture/systems.yaml), [layers](institution/architecture/layers.yaml), [dependencies](institution/architecture/dependencies.yaml), [capability states](institution/architecture/capability_states.yaml), and [capability inventory](institution/architecture/capabilities.yaml).
+
+This blueprint is a strategic reference. The current capability inventory marks all 20 systems as designed; it does not claim that every listed capability is implemented, tested, verified, or continuously operational.
+
 ## Durable agent evaluation evidence
 
 `postgres_agent_evaluation.py` provides an append-only PostgreSQL evidence ledger with idempotent inserts and mutation-blocking triggers. The Streamlit runtime uses it only when `GEOLINK_AGENT_EVALUATION_DATABASE_URL` is explicitly configured; otherwise it stays in-memory. See [docs/evidence-based-agent-evaluation.md](docs/evidence-based-agent-evaluation.md).
