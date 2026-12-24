@@ -230,9 +230,10 @@ class SQLiteTaskQueue:
         lease_token: str | None = None,
     ) -> bool:
         self._validate_lease_token(lease_token)
-        now = time.time()
         lease = max(1.0, min(float(lease_seconds), 3600.0))
         with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
             cur = conn.execute(
                 """
                 UPDATE geolink_jobs SET lease_until=?, updated_at=?
@@ -241,6 +242,7 @@ class SQLiteTaskQueue:
                 """,
                 (now + lease, now, job_id, worker_id, lease_token, lease_token, now),
             )
+            conn.commit()
             return cur.rowcount == 1
 
     def complete(
@@ -256,9 +258,9 @@ class SQLiteTaskQueue:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible") from exc
-        now = time.time()
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
             cur = conn.execute(
                 """
                 UPDATE geolink_jobs
@@ -289,9 +291,9 @@ class SQLiteTaskQueue:
         self._validate_lease_token(lease_token)
         if not isinstance(retryable, bool):
             raise ValueError("retryable must be a boolean")
-        now = time.time()
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
             row = conn.execute(
                 """
                 SELECT * FROM geolink_jobs

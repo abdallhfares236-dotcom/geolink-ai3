@@ -263,14 +263,22 @@ class PostgreSQLTaskQueue:
     def heartbeat(self, job_id: str, worker_id: str, lease_seconds: float = 60.0,
                   *, lease_token: str | None = None) -> bool:
         self._validate_token(lease_token)
+        lease = self._lease_seconds(lease_seconds)
         with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             result = conn.execute(text("""
-                UPDATE geolink_jobs SET lease_until=:until, updated_at=:now
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now
-            """), {"until": now + self._lease_seconds(lease_seconds), "now": now,
-                   "id": job_id, "owner": worker_id, "token": lease_token})
+                WITH locked AS MATERIALIZED (
+                    SELECT id FROM geolink_jobs
+                    WHERE id=:id AND status='running' AND lease_owner=:owner
+                      AND lease_token=:token
+                    FOR UPDATE
+                )
+                UPDATE geolink_jobs AS job
+                SET lease_until=EXTRACT(EPOCH FROM clock_timestamp()) + :lease,
+                    updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM locked
+                WHERE job.id=locked.id
+                  AND job.lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+            """), {"lease": lease, "id": job_id, "owner": worker_id, "token": lease_token})
             return result.rowcount == 1
 
     def complete(self, job_id: str, worker_id: str, result: Any = None,
@@ -283,13 +291,23 @@ class PostgreSQLTaskQueue:
         if len(result_json.encode("utf-8")) > self.max_payload_bytes:
             raise ValueError("result exceeds configured size limit")
         with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             row = conn.execute(text("""
-                UPDATE geolink_jobs SET status='completed', result_json=:result,
-                    lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now RETURNING *
-            """), {"result": result_json, "now": now, "id": job_id,
+                WITH locked AS MATERIALIZED (
+                    SELECT id FROM geolink_jobs
+                    WHERE id=:id AND status='running' AND lease_owner=:owner
+                      AND lease_token=:token
+                    FOR UPDATE
+                )
+                UPDATE geolink_jobs AS job
+                SET status='completed', result_json=:result,
+                    lease_owner=NULL, lease_until=NULL, lease_token=NULL,
+                    updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM locked
+                WHERE job.id=locked.id AND job.status='running'
+                  AND job.lease_owner=:owner AND job.lease_token=:token
+                  AND job.lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+                RETURNING job.*
+            """), {"result": result_json, "id": job_id,
                    "owner": worker_id, "token": lease_token}).mappings().first()
             if row is None:
                 raise LeaseError("worker does not own a valid lease for this job")
@@ -336,16 +354,29 @@ class PostgreSQLTaskQueue:
         if len(result_json.encode("utf-8")) > self.max_payload_bytes:
             raise ValueError("result exceeds configured size limit")
         with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
             row = conn.execute(text("""
-                UPDATE geolink_jobs SET status='completed', result_json=:result,
-                    lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now RETURNING *
-            """), {"result": result_json, "now": now, "id": job_id,
+                WITH locked AS MATERIALIZED (
+                    SELECT id FROM geolink_jobs
+                    WHERE id=:id AND status='running' AND lease_owner=:owner
+                      AND lease_token=:token
+                    FOR UPDATE
+                )
+                UPDATE geolink_jobs AS job
+                SET status='completed', result_json=:result,
+                    lease_owner=NULL, lease_until=NULL, lease_token=NULL,
+                    updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM locked
+                WHERE job.id=locked.id AND job.status='running'
+                  AND job.lease_owner=:owner AND job.lease_token=:token
+                  AND job.lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+                RETURNING job.*
+            """), {"result": result_json, "id": job_id,
                    "owner": worker_id, "token": lease_token}).mappings().first()
             if row is None:
                 raise LeaseError("worker does not own a valid lease for this job")
+            now = float(conn.execute(text(
+                "SELECT EXTRACT(EPOCH FROM clock_timestamp())"
+            )).scalar_one())
             self._insert_evaluation_outbox(conn, job_id, outcome, True, now)
             return self._decode(row)
 
@@ -360,24 +391,36 @@ class PostgreSQLTaskQueue:
             raise ValueError("retryable must be a boolean")
         if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or not math.isfinite(float(retry_delay_seconds)):
             raise ValueError("retry_delay_seconds must be finite")
+        delay = max(0.0, float(retry_delay_seconds))
         with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
-            row = conn.execute(text("""
-                SELECT attempts,max_attempts FROM geolink_jobs
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now FOR UPDATE
-            """), {"id": job_id, "owner": worker_id, "token": lease_token, "now": now}).mappings().first()
-            if row is None:
-                raise LeaseError("worker does not own a valid lease for this job")
-            retry = retryable and row["attempts"] < row["max_attempts"]
-            status = "queued" if retry else "failed"
             updated = conn.execute(text("""
-                UPDATE geolink_jobs SET status=:status, available_at=:available,
-                    last_error=:error, lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
-                WHERE id=:id RETURNING *
-            """), {"status": status, "available": now + max(0.0, float(retry_delay_seconds)),
-                   "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
-            if status == "failed":
+                WITH locked AS MATERIALIZED (
+                    SELECT id, attempts, max_attempts FROM geolink_jobs
+                    WHERE id=:id AND status='running' AND lease_owner=:owner
+                      AND lease_token=:token
+                    FOR UPDATE
+                )
+                UPDATE geolink_jobs AS job
+                SET status=CASE
+                        WHEN :retryable AND locked.attempts < locked.max_attempts
+                        THEN 'queued' ELSE 'failed' END,
+                    available_at=EXTRACT(EPOCH FROM clock_timestamp()) + :delay,
+                    last_error=:error, lease_owner=NULL, lease_until=NULL, lease_token=NULL,
+                    updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM locked
+                WHERE job.id=locked.id AND job.status='running'
+                  AND job.lease_owner=:owner AND job.lease_token=:token
+                  AND job.lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+                RETURNING job.*
+            """), {"id": job_id, "owner": worker_id, "token": lease_token,
+                   "retryable": retryable, "delay": delay,
+                   "error": str(error)[:1000]}).mappings().first()
+            if updated is None:
+                raise LeaseError("worker does not own a valid lease for this job")
+            if updated["status"] == "failed":
+                now = float(conn.execute(text(
+                    "SELECT EXTRACT(EPOCH FROM clock_timestamp())"
+                )).scalar_one())
                 self._insert_evaluation_outbox(conn, job_id, outcome, False, now)
             return self._decode(updated)
 
@@ -547,23 +590,32 @@ class PostgreSQLTaskQueue:
             raise ValueError("retryable must be a boolean")
         if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or not math.isfinite(float(retry_delay_seconds)):
             raise ValueError("retry_delay_seconds must be finite")
+        delay = max(0.0, float(retry_delay_seconds))
         with self.engine.begin() as conn:
-            now = float(conn.execute(text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")).scalar_one())
-            row = conn.execute(text("""
-                SELECT attempts,max_attempts FROM geolink_jobs
-                WHERE id=:id AND status='running' AND lease_owner=:owner
-                  AND lease_token=:token AND lease_until > :now FOR UPDATE
-            """), {"id": job_id, "owner": worker_id, "token": lease_token, "now": now}).mappings().first()
-            if row is None:
-                raise LeaseError("worker does not own a valid lease for this job")
-            retry = retryable and row["attempts"] < row["max_attempts"]
-            status = "queued" if retry else "failed"
             updated = conn.execute(text("""
-                UPDATE geolink_jobs SET status=:status, available_at=:available,
-                    last_error=:error, lease_owner=NULL, lease_until=NULL, lease_token=NULL, updated_at=:now
-                WHERE id=:id RETURNING *
-            """), {"status": status, "available": now + max(0.0, float(retry_delay_seconds)),
-                   "error": str(error)[:1000], "now": now, "id": job_id}).mappings().one()
+                WITH locked AS MATERIALIZED (
+                    SELECT id, attempts, max_attempts FROM geolink_jobs
+                    WHERE id=:id AND status='running' AND lease_owner=:owner
+                      AND lease_token=:token
+                    FOR UPDATE
+                )
+                UPDATE geolink_jobs AS job
+                SET status=CASE
+                        WHEN :retryable AND locked.attempts < locked.max_attempts
+                        THEN 'queued' ELSE 'failed' END,
+                    available_at=EXTRACT(EPOCH FROM clock_timestamp()) + :delay,
+                    last_error=:error, lease_owner=NULL, lease_until=NULL, lease_token=NULL,
+                    updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM locked
+                WHERE job.id=locked.id AND job.status='running'
+                  AND job.lease_owner=:owner AND job.lease_token=:token
+                  AND job.lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+                RETURNING job.*
+            """), {"id": job_id, "owner": worker_id, "token": lease_token,
+                   "retryable": retryable, "delay": delay,
+                   "error": str(error)[:1000]}).mappings().first()
+            if updated is None:
+                raise LeaseError("worker does not own a valid lease for this job")
             return self._decode(updated)
 
     def get_by_task_id(self, task_id: str) -> dict[str, Any] | None:
