@@ -7,6 +7,7 @@ import os
 
 from approval_store_factory import create_approval_service_from_environment
 from portable_skill_approval_admin import trusted_admin_principal
+from postgres_skill_effectiveness_store import PostgreSQLSkillEffectivenessStore
 from skill_effectiveness_review import (
     decide_skill_effectiveness_review,
     list_skill_effectiveness_reviews,
@@ -31,12 +32,13 @@ def main(argv: list[str] | None = None) -> int:
     service = create_approval_service_from_environment(
         environ=env, principal_provider=lambda: principal
     )
+    evaluation_store = PostgreSQLSkillEffectivenessStore(str(env.get("GEOLINK_DATABASE_URL", "")).strip())
     try:
         if args.operation == "list":
             output = {
                 "status": "pending",
                 "requests": list_skill_effectiveness_reviews(
-                    service.store, status="pending", limit=args.limit
+                    service.store, evaluation_store, status="pending", limit=args.limit
                 ),
             }
         else:
@@ -46,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(output, sort_keys=True, default=str))
         return 0 if output.get("ok", True) else 1
     finally:
+        evaluation_store.close()
         close = getattr(service.store, "close", None)
         if callable(close):
             close()
