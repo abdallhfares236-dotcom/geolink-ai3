@@ -115,7 +115,10 @@ def evaluate_skill_revision(
         "status": "candidate_improved" if improved else (
             "insufficient_evidence" if not enough_pairs else "no_measured_improvement"),
         "benchmark_id": benchmark_id, "baseline_revision": baseline_revision,
-        "candidate_revision": candidate_revision, "paired_cases": len(deltas),
+        "candidate_revision": candidate_revision,
+        "baseline_fingerprint": baseline_fingerprint,
+        "candidate_fingerprint": candidate_fingerprint,
+        "paired_cases": len(deltas),
         "candidate_wins": wins, "baseline_wins": losses, "ties": ties,
         "candidate_passes": sum(item["passed"] for item in candidate.values()),
         "baseline_passes": sum(item["passed"] for item in baseline.values()),
