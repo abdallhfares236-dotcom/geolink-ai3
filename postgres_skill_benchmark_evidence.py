@@ -332,6 +332,72 @@ class PostgreSQLSkillBenchmarkEvidenceStore:
             })
         return observations
 
+    def execute_and_compare_revisions(
+        self,
+        baseline_runner: Any,
+        candidate_runner: Any,
+        *,
+        skill_id: str,
+        benchmark_id: str,
+        benchmark_version: str,
+        baseline_revision: str,
+        candidate_revision: str,
+        tasks: Any,
+        policy: BenchmarkPolicy | None = None,
+    ) -> dict[str, Any]:
+        """Run both revisions on one materialized task set, persist, then compare."""
+        if baseline_revision == candidate_revision:
+            raise ValueError("baseline and candidate revisions must be distinct")
+        if isinstance(tasks, (str, bytes, dict)):
+            raise TypeError("tasks must be an iterable of task objects")
+        materialized_tasks = list(tasks)
+        if not materialized_tasks:
+            raise ValueError("benchmark suite must contain at least one task")
+        # Preflight the shared task identity and payload shape before either runner
+        # crosses its execution boundary.
+        seen: set[str] = set()
+        for task in materialized_tasks:
+            if not isinstance(task, dict):
+                raise ValueError("each benchmark task must be an object")
+            task_id = task.get("task_id")
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise ValueError("each benchmark task needs a non-empty task_id")
+            if task_id in seen:
+                raise ValueError("benchmark task IDs must be unique strings")
+            seen.add(task_id)
+            if not isinstance(task.get("payload", {}), dict):
+                raise ValueError("benchmark task payload must be a JSON object")
+
+        baseline_evidence = self.execute_and_record_suite(
+            baseline_runner,
+            skill_id=skill_id,
+            skill_revision=baseline_revision,
+            benchmark_id=benchmark_id,
+            benchmark_version=benchmark_version,
+            tasks=materialized_tasks,
+        )
+        candidate_evidence = self.execute_and_record_suite(
+            candidate_runner,
+            skill_id=skill_id,
+            skill_revision=candidate_revision,
+            benchmark_id=benchmark_id,
+            benchmark_version=benchmark_version,
+            tasks=materialized_tasks,
+        )
+        report = self.evaluate_revisions(
+            benchmark_id=benchmark_id,
+            benchmark_version=benchmark_version,
+            baseline_revision=baseline_revision,
+            candidate_revision=candidate_revision,
+            policy=policy,
+        )
+        return {
+            "baseline_evidence": baseline_evidence,
+            "candidate_evidence": candidate_evidence,
+            "report": report,
+            "automatic_promotion": False,
+        }
+
     def evaluate_revisions(
         self,
         *,
