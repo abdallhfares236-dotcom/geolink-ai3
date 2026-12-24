@@ -259,3 +259,47 @@ def test_pipeline_rejects_invalid_late_task_before_any_execution_or_persistence(
         skill_revision="rev-invalid",
     ) == []
     engine.dispose()
+
+
+def test_paired_pipeline_preflights_both_revisions_before_dispatch():
+    private_pem, public_pem = _keys()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    store = PostgreSQLSkillBenchmarkEvidenceStore(
+        "postgresql://unused",
+        public_key_pem=public_pem,
+        expected_key_id="benchmark-key",
+        engine=engine,
+    )
+    baseline_executor = MeasuredExecutor(0.7)
+    candidate_executor = MeasuredExecutor(0.9)
+    tasks = [
+        {"task_id": "task-1", "payload": {"question": "valid"}},
+        {"task_id": "task-1", "payload": {"question": "duplicate"}},
+    ]
+    try:
+        store.execute_and_compare_revisions(
+            _runner(baseline_executor, private_pem),
+            _runner(candidate_executor, private_pem),
+            skill_id="research-skill",
+            benchmark_id="research-core",
+            benchmark_version="1.0.0",
+            baseline_revision="rev-baseline",
+            candidate_revision="rev-candidate",
+            tasks=tasks,
+        )
+    except ValueError as exc:
+        assert "unique" in str(exc)
+    else:
+        raise AssertionError("paired suite with duplicate tasks must be rejected")
+    assert baseline_executor.counter == candidate_executor.counter == 0
+    assert store.list_benchmark_observations(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        skill_revision="rev-baseline",
+    ) == []
+    assert store.list_benchmark_observations(
+        benchmark_id="research-core",
+        benchmark_version="1.0.0",
+        skill_revision="rev-candidate",
+    ) == []
+    engine.dispose()
