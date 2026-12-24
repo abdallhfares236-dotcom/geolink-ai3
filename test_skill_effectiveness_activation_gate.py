@@ -17,6 +17,7 @@ class EvaluationStore:
             "status": "candidate_improved",
             "benchmark_id": "benchmark-1",
             "candidate_revision": "rev-2",
+            "candidate_fingerprint": hashlib.sha256(b"candidate-skill").hexdigest(),
             "automatic_promotion": False,
             "human_review_required": True,
             "verification_status": "trusted_signed_benchmark_loader",
@@ -61,6 +62,7 @@ class Lifecycle:
     def __init__(self):
         self.entries = [{
             "name": "safe-research", "status": "quarantined",
+            "sha256": hashlib.sha256(b"candidate-skill").hexdigest(),
             "tool_permissions": [], "network_access": False, "code_execution": False,
         }]
         self.calls = []
@@ -117,6 +119,20 @@ def test_gate_rejects_revision_mismatch_and_non_improved_evaluation():
     evaluations.evaluation["status"] = "candidate_regressed"
     row = evaluations.get("eval-1")
     assert request_evaluation_gated_skill_activation(**args)["status"] == "candidate_not_improved"
+    assert lifecycle.calls == []
+
+
+def test_gate_rejects_staged_skill_that_does_not_match_evaluated_fingerprint():
+    evaluations, service, lifecycle, review = setup()
+    decide_skill_effectiveness_review(service, review["request_id"], decision="approve")
+    lifecycle.entries[0]["sha256"] = "f" * 64
+    result = request_evaluation_gated_skill_activation(
+        evaluation_id="eval-1", review_request_id=review["request_id"],
+        expected_candidate_revision="rev-2", evaluation_store=evaluations,
+        review_store=service.store, portable_skill_lifecycle=lifecycle,
+        skill_name="safe-research",
+    )
+    assert result["status"] == "staged_skill_fingerprint_mismatch"
     assert lifecycle.calls == []
 
 
