@@ -22,10 +22,16 @@ def test_planning_service_runs_bounded_repeating_cycles():
     )
     result = service.run_forever(max_cycles=2)
     assert engine.calls == 2
-    assert result == {
+    result_without_timestamp = dict(result)
+    error_at = result_without_timestamp.pop("last_error_at")
+    assert result_without_timestamp == {
         "status": "stopped", "cycles": 2, "processed_goals": 4,
         "completed_goals": 2, "blocked_goals": 0, "errors": 2,
+        "intake_errors": 0, "planning_errors": 2,
+        "last_error_stage": "planning",
+        "last_error_type": "PlanningEngineReportedError",
     }
+    assert isinstance(error_at, (int, float)) and error_at > 0
 
 
 @pytest.mark.parametrize("interval", [0, 0.5, 3601, True, "5"])
