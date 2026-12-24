@@ -1,0 +1,39 @@
+name: Institutional Registry Validation
+
+on:
+  push:
+    branches:
+      - feature/institutional-registry-engine-v1
+      - feature/institutional-registry-hardening-v1
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: institutional-registry-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  registry-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install development requirements
+        run: python -m pip install -r requirements-dev.txt
+      - name: Compile registry engine
+        run: python -m py_compile institutional_registry.py
+      - name: Validate institutional registries
+        run: python institutional_registry.py --json
+      - name: Run registry contract tests
+        run: python -m pytest -q tests/test_institutional_registry.py

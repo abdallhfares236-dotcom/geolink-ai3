@@ -1,0 +1,24 @@
+version: 1
+# These entries describe architectural design maturity only.
+# No runtime capability is claimed as implemented, tested, or verified.
+capabilities:
+  - {id: core_engineering, system: core_engineering, state: designed, evidence: {}}
+  - {id: foundation_model_science, system: foundation_model_science, state: designed, evidence: {}}
+  - {id: multimodal, system: multimodal, state: designed, evidence: {}}
+  - {id: reasoning, system: reasoning, state: designed, evidence: {}}
+  - {id: planning, system: planning, state: designed, evidence: {}}
+  - {id: memory_knowledge, system: memory_knowledge, state: designed, evidence: {}}
+  - {id: agent_lifecycle, system: agent_lifecycle, state: designed, evidence: {}}
+  - {id: multi_agent, system: multi_agent, state: designed, evidence: {}}
+  - {id: tool_integration, system: tool_integration, state: designed, evidence: {}}
+  - {id: long_running_execution, system: long_running_execution, state: designed, evidence: {}}
+  - {id: scientific_discovery, system: scientific_discovery, state: designed, evidence: {}}
+  - {id: autonomous_engineering, system: autonomous_engineering, state: designed, evidence: {}}
+  - {id: learning_adaptation, system: learning_adaptation, state: designed, evidence: {}}
+  - {id: governed_evolution, system: governed_evolution, state: designed, evidence: {}}
+  - {id: evaluation_quality, system: evaluation_quality, state: designed, evidence: {}}
+  - {id: security_governance, system: security_governance, state: designed, evidence: {}}
+  - {id: cloud_compute, system: cloud_compute, state: designed, evidence: {}}
+  - {id: model_training_serving, system: model_training_serving, state: designed, evidence: {}}
+  - {id: robotics, system: robotics, state: designed, evidence: {}}
+  - {id: agi_future, system: agi_future, state: designed, evidence: {}}

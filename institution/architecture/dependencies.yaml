@@ -1,0 +1,14 @@
+version: 1
+principles:
+  - Interfaces depend on application contracts, not provider implementations.
+  - Orchestration coordinates model, tool, memory, and execution ports.
+  - Governance and evaluation apply across every layer.
+  - Adapters implement external systems; they do not define institutional policy.
+  - No capability is verified without commit-linked evidence.
+critical_dependencies:
+  - {system: long_running_execution, depends_on: [core_engineering, tool_integration, evaluation_quality, security_governance]}
+  - {system: multi_agent, depends_on: [agent_lifecycle, long_running_execution, memory_knowledge, security_governance]}
+  - {system: autonomous_engineering, depends_on: [tool_integration, long_running_execution, evaluation_quality, security_governance]}
+  - {system: governed_evolution, depends_on: [evaluation_quality, security_governance, long_running_execution]}
+  - {system: scientific_discovery, depends_on: [memory_knowledge, reasoning, evaluation_quality]}
+  - {system: model_training_serving, depends_on: [foundation_model_science, cloud_compute, evaluation_quality, security_governance]}
