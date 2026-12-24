@@ -183,3 +183,27 @@ def test_same_owner_cannot_reacquire_an_unexpired_lease(scheduler_leases):
     assert first is not None
     assert scheduler_leases.acquire("planner", "same-host", lease_seconds=60) is None
     assert scheduler_leases.is_current("planner", "same-host", first["fencing_generation"])
+
+def test_expired_current_generation_release_is_idempotent(scheduler_leases):
+    lease = scheduler_leases.acquire("planner", "host-a", lease_seconds=60)
+    assert lease is not None
+    generation = lease["fencing_generation"]
+    with scheduler_leases.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE geolink_scheduler_leases
+            SET lease_expires_at=clock_timestamp() - INTERVAL '1 second'
+            WHERE scheduler_name='planner'
+              AND owner_id='host-a'
+              AND fencing_generation=:generation
+        """), {"generation": generation})
+
+    # The exact expired generation is already released, so retries succeed.
+    assert scheduler_leases.release("planner", "host-a", generation) is True
+    assert scheduler_leases.release("planner", "host-a", generation) is True
+
+    successor = scheduler_leases.acquire("planner", "host-b", lease_seconds=60)
+    assert successor is not None
+    assert successor["fencing_generation"] == generation + 1
+    # Idempotency must never let the old generation release its successor.
+    assert scheduler_leases.release("planner", "host-a", generation) is False
+    assert scheduler_leases.is_current("planner", "host-b", successor["fencing_generation"])
