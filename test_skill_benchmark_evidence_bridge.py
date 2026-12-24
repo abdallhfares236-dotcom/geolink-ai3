@@ -27,7 +27,7 @@ class MeasuredExecutor:
                 "security_passed": True,
             },
             "sandbox": {
-                "executor_id": "trusted-measured-executor",
+                "executor_id": f"trusted-measured-executor-{self.quality}",
                 "execution_id": f"exec-{self.counter}",
                 "isolation": "container",
                 "image_digest": "sha256:" + "a" * 64,
@@ -126,22 +126,13 @@ def test_signed_evidence_bridge_fails_closed_when_metrics_are_missing():
         expected_key_id="benchmark-key",
         engine=engine,
     )
-    runner = _runner(MeasuredExecutor(0.8), private_pem)
-    output = runner.run_task(
-        skill_id="research-skill",
-        skill_revision="rev-incomplete",
-        benchmark_id="research-core",
-        benchmark_version="1.0.0",
-        task_id="task-1",
-        task_payload={"question": "q"},
-    )
     incomplete = {"passed": True, "quality_score": 0.8}
     # Re-sign through the runner so the incomplete result is still authentic.
     incomplete_executor = MeasuredExecutor(0.8)
     incomplete_executor.execute = lambda **kwargs: {
         "result": incomplete,
         "sandbox": {
-            "executor_id": "trusted-measured-executor",
+            "executor_id": "trusted-measured-executor-incomplete",
             "execution_id": "exec-incomplete",
             "isolation": "container",
             "image_digest": "sha256:" + "a" * 64,
