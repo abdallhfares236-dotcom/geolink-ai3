@@ -269,3 +269,57 @@ def evaluate_and_record_signed_skill_gap_candidate(
         "durably_recorded": True,
         "activation_performed": False,
     }
+
+
+def evaluate_persist_and_request_skill_review(
+    proposal: dict[str, Any],
+    *,
+    evaluation_id: str,
+    evidence_store: Any,
+    evaluation_store: Any,
+    approval_service: Any,
+    expected_signing_key_id: str,
+    benchmark_id: str,
+    benchmark_version: str,
+    baseline_revision: str,
+    candidate_revision: str,
+    baseline_fingerprint: str,
+    candidate_fingerprint: str,
+    minimum_pairs: int = 8,
+    review_ttl_seconds: int = 86400,
+) -> dict[str, Any]:
+    """Run the governed skill-gap pipeline through durable human review.
+
+    This composes signature-verified evidence, paired evaluation, append-only
+    persistence, and a digest-bound approval request. It never activates skills.
+    """
+    result = evaluate_and_record_signed_skill_gap_candidate(
+        proposal,
+        evaluation_id=evaluation_id,
+        evidence_store=evidence_store,
+        evaluation_store=evaluation_store,
+        expected_signing_key_id=expected_signing_key_id,
+        benchmark_id=benchmark_id,
+        benchmark_version=benchmark_version,
+        baseline_revision=baseline_revision,
+        candidate_revision=candidate_revision,
+        baseline_fingerprint=baseline_fingerprint,
+        candidate_fingerprint=candidate_fingerprint,
+        minimum_pairs=minimum_pairs,
+    )
+    from skill_effectiveness_review import request_skill_effectiveness_review
+
+    review = request_skill_effectiveness_review(
+        evaluation_store,
+        approval_service,
+        evaluation_id=evaluation_id,
+        ttl_seconds=review_ttl_seconds,
+    )
+    return {
+        **result,
+        "human_review": review,
+        "review_request_created": review.get("status") == "pending",
+        "activation_performed": False,
+        "worker_dispatch_performed": False,
+        "provider_approval_changed": False,
+    }
