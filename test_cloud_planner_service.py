@@ -822,3 +822,64 @@ def test_goal_request_processor_does_not_ack_or_fail_after_lease_loss(monkeypatc
     assert outcome == {"claimed": 1, "created": 0, "failed": 1}
     assert queue.completed == []
     assert queue.failed == []
+
+
+def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route_change(tmp_path, monkeypatch):
+    from agent_team_manager import AgentTeamManager, TeamDefinition
+    from continuous_planning import ContinuousPlanningEngine
+    from task_queue import SQLiteTaskQueue
+    from worker_runtime import WorkerDefinition, WorkerRegistry
+
+    queue = SQLiteTaskQueue(str(tmp_path / "queue.sqlite3"))
+    plan_path = str(tmp_path / "plans.sqlite3")
+    legacy_workers = WorkerRegistry()
+    legacy_workers.register(
+        WorkerDefinition(
+            "cloud_model_worker", "Legacy planner worker", "general",
+            ("ai.task",), model_provider="mock",
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    legacy_manager = AgentTeamManager(legacy_workers, queue)
+    legacy_manager.register_team(
+        TeamDefinition("cloud_team", "Cloud team", ("cloud_model_worker",))
+    )
+    legacy_engine = ContinuousPlanningEngine(legacy_manager, plan_path)
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
+    encoded = encode_goal("goal_legacy_route", "Recover a durable service", ["Analyze", "Recover"])
+    legacy_engine.create_goal("goal_legacy_route", encoded, "cloud_team", build_goal_steps)
+
+    first = queue.claim_next("legacy-worker", task_types=("ai.task",))
+    assert first is not None
+    queue.complete(first["id"], "legacy-worker", {"verified": True},
+                   lease_token=first["lease_token"])
+    second = queue.claim_next("legacy-worker", task_types=("ai.task",))
+    assert second is not None
+    queue.fail(second["id"], "legacy-worker", "permanent test failure",
+               retryable=False, lease_token=second["lease_token"])
+    legacy_engine.close()
+
+    approved_workers = WorkerRegistry()
+    approved_workers.register(
+        WorkerDefinition(
+            "cloud_model_worker", "Approved planner worker", "general",
+            ("ai.task.approved.openrouter",), model_provider="mock",
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    approved_manager = AgentTeamManager(approved_workers, queue)
+    approved_manager.register_team(
+        TeamDefinition("cloud_team", "Cloud team", ("cloud_model_worker",))
+    )
+    approved_engine = ContinuousPlanningEngine(approved_manager, plan_path)
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+
+    recovered = approved_engine.advance("goal_legacy_route", build_goal_steps)
+
+    assert recovered["revision"] == 2
+    assert [step["status"] for step in recovered["steps"]] == ["completed", "queued"]
+    queued = queue.get(recovered["steps"][1]["job_id"])
+    assert queued["task_type"] == "ai.task.approved.openrouter"
+    assert queued["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter"
+    approved_engine.close()
+    queue.close()
