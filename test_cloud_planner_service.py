@@ -155,8 +155,7 @@ def test_postgres_cloud_planner_dispatches_and_advances_a_multistep_goal(monkeyp
         if engine is not None:
             engine.close()
         if queue is not None:
-            queue.close()
-        with admin.begin() as connection:
+                with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin.dispose()
 
