@@ -24,7 +24,7 @@ _VALUE_ERROR_CODES = {
 def classify_worker_error(value: Any) -> str:
     """Reduce a stored error to an allowlisted machine code; never return raw text."""
     if not isinstance(value, str) or not value.strip():
-        return "worker_error_unavailable"
+        return "no_prior_failure"
     raw = value.strip()
     exception_name, separator, message = raw.partition(":")
     if not separator:
@@ -100,10 +100,17 @@ def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
          "approval_diagnosis": approval, "count": count}
         for (status, task_type, code, approval), count in sorted(counts.items())
     ]
+    pending_approval_count = sum(
+        row.get("status") == "queued"
+        and not str(row.get("task_type") or "").startswith("ai.task.approved.")
+        and diagnose_approval(row) != "approval_eligible"
+        for row in rows
+    )
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "scope": "read-only PostgreSQL worker failure diagnostics; no payloads or raw errors exposed",
+        "scope": "read-only PostgreSQL worker diagnostics; no payloads or raw errors exposed",
         "records_scanned": len(rows),
+        "pending_task_approval_count": pending_approval_count,
         "groups": items[:100],
     }
 
@@ -133,6 +140,7 @@ def main() -> int:
                     LEFT JOIN geolink_provider_approvals AS p
                       ON p.task_id = j.payload_json::jsonb #>> '{task_request,task_id}'
                     WHERE j.last_error IS NOT NULL
+                       OR (j.status = 'queued' AND j.task_type !~ '^ai\\.task\\.approved\\.')
                     ORDER BY j.updated_at DESC
                     LIMIT 100
                 """)).mappings().all()
