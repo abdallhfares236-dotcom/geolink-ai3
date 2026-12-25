@@ -1,0 +1,50 @@
+name: GeoLink Guarded Worker Presence Migration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ops/worker-presence-migration-kickoff.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-worker-presence-schema-migration
+  cancel-in-progress: false
+
+jobs:
+  apply-worker-presence-schema:
+    name: Apply reviewed worker-presence DDL as schema owner
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require PostgreSQL connection
+        env:
+          DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          if [[ -z "$DATABASE_URL" ]]; then
+            echo "::error::GEOLINK_DATABASE_URL is not configured; migration was not attempted."
+            exit 2
+          fi
+
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal PostgreSQL migration dependencies
+        run: python -m pip install 'SQLAlchemy>=2,<3' 'psycopg[binary]>=3,<4'
+
+      - name: Apply and verify the narrowly scoped migration
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: python -m scripts.apply_worker_presence_migration
