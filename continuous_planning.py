@@ -528,13 +528,19 @@ class ContinuousPlanningEngine:
                 state = self.advance(goal["goal_id"], builder)
                 outcomes.append({"goal_id": goal["goal_id"], "status": state["status"]})
             except Exception as exc:
+                # Emit identifiers and exception classes only; never leak exception
+                # text that may contain SQL, credentials, or user-provided content.
                 outcomes.append({"goal_id": goal["goal_id"], "status": "error",
                                  "error_type": type(exc).__name__})
+        failed = [item for item in outcomes if item["status"] == "error"]
         return {
             "processed": len(outcomes),
             "completed": sum(item["status"] == "completed" for item in outcomes),
             "blocked": sum(item["status"] == "blocked" for item in outcomes),
-            "errors": sum(item["status"] == "error" for item in outcomes),
+            "errors": len(failed),
+            "last_error_type": failed[-1]["error_type"] if failed else None,
+            "last_error_goal_id": failed[-1]["goal_id"] if failed else None,
+            "failed_goals": failed,
             "goals": outcomes,
         }
 
