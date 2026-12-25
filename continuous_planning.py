@@ -60,6 +60,7 @@ _SAFE_PLANNING_ERROR_CODES = {
     "previous plan snapshot is invalid": "previous_plan_snapshot_invalid",
     "previous plan step is invalid": "previous_plan_step_invalid",
     "previous plan step is incomplete": "previous_plan_step_incomplete",
+    "previous plan task route has no trusted worker": "previous_plan_worker_route_unresolved",
     "replanned task ID exceeds the queue limit": "replanned_task_id_too_long",
     "replan cannot rewrite a verified completed step": "completed_step_rewrite_rejected",
     "replan must retain every verified completed step id": "completed_step_missing",
