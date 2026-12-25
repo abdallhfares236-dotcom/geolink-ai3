@@ -31,7 +31,11 @@ class PostgreSQLTaskQueue:
             raise ValueError("PostgreSQLTaskQueue requires a PostgreSQL URL")
         self.max_payload_bytes = max(1024, min(int(max_payload_bytes), 1024 * 1024))
         normalized_url = database_url.replace("postgres://", "postgresql+psycopg://", 1).replace("postgresql://", "postgresql+psycopg://", 1)
-        self.engine = engine or create_engine(normalized_url, pool_pre_ping=True, future=True)
+        self._owns_engine = engine is None
+        self.engine = (
+            engine if engine is not None
+            else create_engine(normalized_url, pool_pre_ping=True, future=True)
+        )
         self._initialize()
 
     def _initialize(self) -> None:
@@ -737,8 +741,9 @@ class PostgreSQLTaskQueue:
         return self._decode(row)
 
     def close(self) -> None:
-        """Dispose pooled PostgreSQL connections when the worker process shuts down."""
-        self.engine.dispose()
+        """Dispose only the engine created and owned by this queue instance."""
+        if self._owns_engine:
+            self.engine.dispose()
 
     def list_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not isinstance(limit, int):
