@@ -62,6 +62,7 @@ class PlanningService:
         last_error_stage: str | None = None
         last_error_type: str | None = None
         last_error_at: float | None = None
+        last_error_goal_id: str | None = None
         self._stop_event.clear()
         while not self._stop_event.is_set():
             if self.before_cycle is not None:
@@ -91,6 +92,11 @@ class PlanningService:
                         reported_type if isinstance(reported_type, str) and reported_type
                         else "PlanningEngineReportedError"
                     )
+                    last_error_goal_id = outcome.get("last_error_goal_id")
+                    if isinstance(last_error_goal_id, str) and last_error_goal_id:
+                        last_error_goal_id = last_error_goal_id[:120]
+                    else:
+                        last_error_goal_id = None
                     last_error_at = time.time()
             except Exception as exc:
                 cycles += 1
@@ -113,5 +119,6 @@ class PlanningService:
             "planning_errors": planning_errors,
             "last_error_stage": last_error_stage,
             "last_error_type": last_error_type,
+            "last_error_goal_id": last_error_goal_id,
             "last_error_at": last_error_at,
         }

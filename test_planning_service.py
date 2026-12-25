@@ -30,6 +30,7 @@ def test_planning_service_runs_bounded_repeating_cycles():
         "intake_errors": 0, "planning_errors": 2,
         "last_error_stage": "planning",
         "last_error_type": "PlanningEngineReportedError",
+        "last_error_goal_id": None,
     }
     assert isinstance(error_at, (int, float)) and error_at > 0
 
@@ -101,3 +102,22 @@ def test_planning_service_reports_unexpected_planning_exception_type():
     assert result["last_error_stage"] == "planning"
     assert result["last_error_type"] == "TimeoutError"
     assert "internal details" not in str(result)
+
+
+def test_planning_service_surfaces_safe_goal_error_identity_and_type():
+    class FailedGoalEngine:
+        def advance_all(self, builder, *, max_goals):
+            return {
+                "processed": 1, "completed": 0, "blocked": 0, "errors": 1,
+                "last_error_type": "PlanningError",
+                "last_error_goal_id": "goal_safe_123",
+                "failed_goals": [
+                    {"goal_id": "goal_safe_123", "status": "error", "error_type": "PlanningError"}
+                ],
+            }
+
+    service = PlanningService(FailedGoalEngine(), lambda objective, context: ())
+    result = service.run_forever(max_cycles=1)
+    assert result["last_error_type"] == "PlanningError"
+    assert result["last_error_goal_id"] == "goal_safe_123"
+    assert "exception message" not in str(result)
