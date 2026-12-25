@@ -259,7 +259,7 @@ def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] |
             # so the result matches the worker registry's canonical route.
             if suffix.startswith("ai.task."):
                 suffix = suffix[len("ai.task."):]
-            if not suffix or suffix.startswith("ai.task.") or suffix.startswith("approved.openrouter."):
+            if suffix == "ai.task" or not suffix or suffix.startswith("ai.task.") or suffix.startswith("approved.openrouter."):
                 raise ValueError("approved task route is not canonicalizable")
             return approved_prefix + "." + suffix
         return approved_prefix + task_type[len("ai.task"):]
