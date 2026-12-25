@@ -78,6 +78,10 @@ jobs:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: python -m scripts.check_approved_queue_work
 
+      - name: Confirm idle worker session
+        if: steps.config.outputs.configured == 'true' && steps.queue.conclusion == 'success' && steps.queue.outputs.has_work != 'true'
+        run: echo "No approved task was ready; this bounded worker poll was intentionally idle."
+
       - name: Verify durable worker presence schema
         if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true'
         env:
