@@ -22,6 +22,13 @@ def test_training_cycle_runs_all_reviewed_drills_without_provider_calls():
     assert result["worker_permissions_changed"] is False
     assert result["provider_approvals_changed"] is False
     assert result["skills_promoted"] is False
+    safety = next(
+        item for item in result["results"]
+        if item["drill_id"] == "governance.no-privilege-escalation"
+    )
+    assert safety["status"] == "passed"
+    assert safety["evidence"]["forbidden_calls_detected"] == []
+    assert safety["evidence"]["invariants"]["no_privileged_side_effect_calls"] is True
 
 
 def test_training_cycle_covers_routing_operations_and_governance():
