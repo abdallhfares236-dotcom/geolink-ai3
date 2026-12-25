@@ -101,3 +101,21 @@ def test_schema_report_blocks_worker_presence_table_with_incomplete_columns():
     assert worker["status"] == "blocked"
     assert worker["missing_tables"] == []
     assert worker["missing_columns"] == ["geolink_worker_presence.lease_expires_at"]
+
+
+def test_incomplete_worker_columns_keep_migration_remediation_hint():
+    tables = {
+        table
+        for component in COMPONENT_TABLES.values()
+        for table in component
+    }
+    columns = {
+        "geolink_worker_presence": ("instance_id", "worker_id")
+    }
+    report = evaluate_schema(
+        tables, ("worker_presence",), observed_columns=columns
+    )
+    worker = report["components"][0]
+    assert worker["missing_tables"] == []
+    assert worker["missing_columns"]
+    assert worker["migration_hint"] == "migrations/20261222_worker_presence.sql"
