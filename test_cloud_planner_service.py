@@ -641,6 +641,61 @@ def test_specialist_task_type_matches_openrouter_task_scoped_approval_namespace(
     ) == "ai.task.approved.openrouter.model_intelligence"
 
 
+def test_specialist_task_type_canonicalizes_nested_legacy_approval_routes():
+    env = {"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"}
+    assert resolve_specialist_task_type(
+        "ai.task.approved.openrouter.ai.task.reasoning", environ=env,
+    ) == "ai.task.approved.openrouter.reasoning"
+    assert resolve_specialist_task_type(
+        "ai.task.approved.openrouter.reasoning", environ=env,
+    ) == "ai.task.approved.openrouter.reasoning"
+    assert resolve_specialist_task_type(
+        "ai.task.reasoning", environ=env,
+    ) == "ai.task.approved.openrouter.reasoning"
+
+
+def test_specialist_task_type_rejects_incomplete_nested_approval_route():
+    with pytest.raises(ValueError, match="not canonicalizable"):
+        resolve_specialist_task_type(
+            "ai.task.approved.openrouter.ai.task",
+            environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+        )
+
+
+def test_replan_canonicalizes_nested_legacy_route_and_preserves_completed_payload(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal(
+        "geolink-institution-legacy-nested-route",
+        "Recover a specialist workstream",
+        [{"id": "research", "objective": "Research approved agent protocols", "depends_on": []}],
+    )
+    original = build_goal_steps(encoded, {"revision": 1})
+    step = original[0]
+    legacy_route = "ai.task.approved.openrouter.ai.task.research"
+    previous_payload = {
+        "task_request": {
+            **step.payload["task_request"],
+            "task_type": legacy_route,
+        }
+    }
+    previous = [{
+        "step_id": step.step_id,
+        "worker_id": step.worker_id,
+        "task_type": legacy_route,
+        "payload": previous_payload,
+        "depends_on": list(step.depends_on),
+        "status": "completed",
+    }]
+    revised = build_goal_steps(encoded, {
+        "revision": 2, "replan_reason": "route namespace migration",
+        "previous_steps": previous,
+    })
+    assert revised[0].task_type == "ai.task.approved.openrouter.research"
+    assert revised[0].payload["task_request"]["task_type"] == revised[0].task_type
+    assert revised[0].payload["task_request"]["task_id"] == step.payload["task_request"]["task_id"]
+    assert revised[0].payload["task_request"]["objective"] == step.payload["task_request"]["objective"]
+
+
 def test_specialist_task_type_fails_closed_for_unknown_approval_backend():
     from cloud_planner_service import resolve_specialist_task_type
 

@@ -238,7 +238,7 @@ def encode_goal(goal_id: str, objective: str, steps: list[Any] | None = None,
 
 
 def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] | None = None) -> str:
-    """Keep planner routes aligned with the worker's task-scoped approval namespace."""
+    """Canonicalize legacy and current routes into one task-scoped approval namespace."""
     if not isinstance(task_type, str) or not (
         task_type == "ai.task"
         or (task_type.startswith("ai.task.") and len(task_type) > len("ai.task."))
@@ -250,8 +250,18 @@ def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] |
         return task_type
     if backend == "postgresql":
         approved_prefix = "ai.task.approved.openrouter"
-        if task_type == approved_prefix or task_type.startswith(approved_prefix + "."):
-            return task_type
+        if task_type == approved_prefix:
+            return approved_prefix
+        if task_type.startswith(approved_prefix + "."):
+            suffix = task_type[len(approved_prefix) + 1:]
+            # Older persisted routes could contain the complete ai.task namespace
+            # after the approval prefix. Strip that nested namespace exactly once
+            # so the result matches the worker registry's canonical route.
+            if suffix.startswith("ai.task."):
+                suffix = suffix[len("ai.task."):]
+            if suffix == "ai.task" or not suffix or suffix.startswith("ai.task.") or suffix.startswith("approved.openrouter."):
+                raise ValueError("approved task route is not canonicalizable")
+            return approved_prefix + "." + suffix
         return approved_prefix + task_type[len("ai.task"):]
     raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
 
