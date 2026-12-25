@@ -881,4 +881,3 @@ def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route
     assert queued["task_type"] == "ai.task.approved.openrouter"
     assert queued["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter"
     approved_engine.close()
-    queue.close()
