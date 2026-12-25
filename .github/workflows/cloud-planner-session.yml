@@ -165,12 +165,12 @@ jobs:
                   if not isinstance(failed_goals, list):
                       failed_goals = []
                   safe_failed = [item for item in failed_goals if isinstance(item, dict)]
-                  details += f"\\n- Failed goals captured: {len(safe_failed)}"
+                  details += f"\n- Failed goals captured: {len(safe_failed)}"
                   for item in safe_failed[-20:]:
                       goal_id = str(item.get("goal_id") or "")[:120]
                       error_type = str(item.get("error_type") or "Unknown")[:80]
                       details += (
-                          "\\n  - " + json.dumps(goal_id, ensure_ascii=False)
+                          "\n  - " + json.dumps(goal_id, ensure_ascii=False)
                           + ": " + json.dumps(error_type, ensure_ascii=False)
                       )
               except (OSError, ValueError, TypeError):
