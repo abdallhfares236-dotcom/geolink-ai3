@@ -110,15 +110,15 @@ class PlanningService:
                             error_type = item.get("error_type")
                             if not isinstance(error_type, str) or not error_type:
                                 error_type = "PlanningEngineReportedError"
-                            error_code = item.get("error_code")
-                            if not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code):
-                                error_code = "planning_error_unclassified"
-                            failed_goals.append({
+                            failed_item = {
                                 "goal_id": goal_id[:120],
                                 "status": "error",
                                 "error_type": error_type[:80],
-                                "error_code": error_code,
-                            })
+                            }
+                            error_code = item.get("error_code")
+                            if isinstance(error_code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code):
+                                failed_item["error_code"] = error_code
+                            failed_goals.append(failed_item)
                         if len(failed_goals) > 100:
                             del failed_goals[:-100]
                     last_error_at = time.time()
