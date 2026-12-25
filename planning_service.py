@@ -6,6 +6,7 @@ planner lease serializes state transitions and permits safe ownership handoff.
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Any, Callable
