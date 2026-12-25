@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 WORKFLOWS = (
     ("cloud-planner-session.yml", "planner", 3, "Process one bounded planner cycle", None),
     ("free-model-cloud-worker.yml", "worker", 3, "Process only task-approved free-model work",
-     "Skip idle sessions when no approved task is ready"),
+     "Confirm idle worker session"),
     ("executive-supervisor.yml", "executive_supervisor", 14, "Run bounded executive supervision", None),
 )
 
@@ -36,7 +36,7 @@ def _get_json(url: str, token: str, opener) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
-def _execution_state(jobs: list, execution_step: str, idle_step: str | None) -> str:
+def _execution_state(jobs: list, execution_step: str, idle_step: str | None, run_conclusion: str | None = None) -> str:
     steps = {
         step.get("name"): step
         for job in jobs
@@ -58,6 +58,8 @@ def _execution_state(jobs: list, execution_step: str, idle_step: str | None) -> 
         idle = steps.get(idle_step) if idle_step else None
         if idle and idle.get("conclusion") == "success":
             return "idle_no_approved_work"
+        if run_conclusion == "failure":
+            return "preflight_failed"
         return "not_executed"
     return "unknown"
 
@@ -97,6 +99,7 @@ def inspect_scheduled_workflows(
             )
             execution = _execution_state(
                 jobs_payload.get("jobs", []), execution_step, idle_step,
+                latest.get("conclusion"),
             )
             fresh = age <= max_age_hours
             acceptable_execution = execution in {"executed", "idle_no_approved_work"}
