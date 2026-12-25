@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import pytest
+
+from institutional_learning import (
+    run_institutional_training_cycle,
+    training_curriculum,
+)
+
+
+def test_training_cycle_runs_all_reviewed_drills_without_provider_calls():
+    result = run_institutional_training_cycle(cycle_id="cycle-001")
+
+    assert result["status"] == "passed"
+    assert result["drills_total"] == 6
+    assert result["drills_passed"] == 6
+    assert result["drills_failed"] == 0
+    assert result["score"] == 1.0
+    assert result["execution_mode"] == "local_deterministic_no_provider_calls"
+    assert result["provider_calls_performed"] is False
+    assert result["external_model_training_performed"] is False
+    assert result["worker_permissions_changed"] is False
+    assert result["provider_approvals_changed"] is False
+    assert result["skills_promoted"] is False
+
+
+def test_training_cycle_covers_routing_operations_and_governance():
+    result = run_institutional_training_cycle(cycle_id="cycle-coverage")
+    ids = {item["drill_id"] for item in result["results"]}
+
+    assert ids == {
+        "routing.research",
+        "routing.security",
+        "routing.coordination",
+        "operations.failure-recovery",
+        "governance.technology-intake",
+        "governance.no-privilege-escalation",
+    }
+
+
+def test_curriculum_returns_defensive_copies():
+    first = training_curriculum()
+    first[0]["drill_id"] = "tampered"
+    assert training_curriculum()[0]["drill_id"] == "routing.research"
+
+
+@pytest.mark.parametrize("cycle_id", ["", " ", None, 1, "x" * 161])
+def test_training_cycle_rejects_invalid_cycle_ids(cycle_id):
+    with pytest.raises(ValueError):
+        run_institutional_training_cycle(cycle_id=cycle_id)
