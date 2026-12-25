@@ -36,7 +36,7 @@ def test_scheduled_workflow_health_checks_execution_not_only_run_presence():
             # The worker ran on schedule but correctly skipped execution because
             # there was no approved task. This must not be reported as active work.
             return Response({"jobs": [{"steps": [
-                {"name": "Skip idle sessions when no approved task is ready",
+                {"name": "Confirm idle worker session",
                  "conclusion": "success", "status": "completed"},
                 {"name": "Process only task-approved free-model work",
                  "conclusion": "skipped", "status": "completed"},
@@ -91,3 +91,32 @@ def test_missing_schedule_runs_are_reported_not_claimed_healthy():
     )
     assert report["status"] == "degraded"
     assert all(item["status"] == "never_observed" for item in report["components"])
+
+
+def test_worker_preflight_failure_is_not_reported_as_idle_or_healthy():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+
+    def opener(request, timeout):
+        if "/workflows/" in request.full_url:
+            return Response({"workflow_runs": [{
+                "id": 2, "created_at": now.isoformat(), "conclusion": "failure",
+                "html_url": "https://github.com/example/failed-worker-run",
+            }]})
+        return Response({"jobs": [{"steps": [
+            {"name": "Skip idle sessions when no approved task is ready",
+             "conclusion": "success", "status": "completed"},
+            {"name": "Confirm idle worker session",
+             "conclusion": "skipped", "status": "completed"},
+            {"name": "Verify durable worker presence schema",
+             "conclusion": "failure", "status": "completed"},
+            {"name": "Process only task-approved free-model work",
+             "conclusion": "skipped", "status": "completed"},
+        ]}]})
+
+    report = inspect_scheduled_workflows(
+        "owner/repo", "test-token", now=now, opener=opener,
+    )
+    worker = report["components"][1]
+    assert worker["execution_state"] == "preflight_failed"
+    assert worker["status"] == "not_executing"
+    assert report["status"] == "degraded"
