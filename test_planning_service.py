@@ -31,6 +31,7 @@ def test_planning_service_runs_bounded_repeating_cycles():
         "last_error_stage": "planning",
         "last_error_type": "PlanningEngineReportedError",
         "last_error_goal_id": None,
+        "failed_goals": [],
     }
     assert isinstance(error_at, (int, float)) and error_at > 0
 
@@ -120,4 +121,30 @@ def test_planning_service_surfaces_safe_goal_error_identity_and_type():
     result = service.run_forever(max_cycles=1)
     assert result["last_error_type"] == "PlanningError"
     assert result["last_error_goal_id"] == "goal_safe_123"
+    assert result["failed_goals"] == [{
+        "goal_id": "goal_safe_123", "status": "error", "error_type": "PlanningError",
+    }]
     assert "exception message" not in str(result)
+
+
+def test_planning_service_bounds_and_sanitizes_failed_goal_diagnostics():
+    class ManyFailedGoalsEngine:
+        def advance_all(self, builder, *, max_goals):
+            return {
+                "processed": 150, "completed": 0, "blocked": 0, "errors": 150,
+                "failed_goals": [
+                    {"goal_id": f"goal-{index}", "status": "error",
+                     "error_type": "E" * 100, "exception": "must not escape"}
+                    for index in range(150)
+                ],
+            }
+
+    result = PlanningService(
+        ManyFailedGoalsEngine(), lambda objective, context: (),
+    ).run_forever(max_cycles=1)
+
+    assert len(result["failed_goals"]) == 100
+    assert result["failed_goals"][0]["goal_id"] == "goal-50"
+    assert len(result["failed_goals"][-1]["error_type"]) == 80
+    assert all(set(item) == {"goal_id", "status", "error_type"} for item in result["failed_goals"])
+    assert "must not escape" not in str(result)

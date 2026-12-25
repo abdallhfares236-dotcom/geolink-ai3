@@ -63,6 +63,7 @@ class PlanningService:
         last_error_type: str | None = None
         last_error_at: float | None = None
         last_error_goal_id: str | None = None
+        failed_goals: list[dict[str, str]] = []
         self._stop_event.clear()
         while not self._stop_event.is_set():
             if self.before_cycle is not None:
@@ -97,6 +98,24 @@ class PlanningService:
                         last_error_goal_id = last_error_goal_id[:120]
                     else:
                         last_error_goal_id = None
+                    reported_failed = outcome.get("failed_goals")
+                    if isinstance(reported_failed, list):
+                        for item in reported_failed:
+                            if not isinstance(item, dict) or item.get("status") != "error":
+                                continue
+                            goal_id = item.get("goal_id")
+                            if not isinstance(goal_id, str) or not goal_id:
+                                continue
+                            error_type = item.get("error_type")
+                            if not isinstance(error_type, str) or not error_type:
+                                error_type = "PlanningEngineReportedError"
+                            failed_goals.append({
+                                "goal_id": goal_id[:120],
+                                "status": "error",
+                                "error_type": error_type[:80],
+                            })
+                        if len(failed_goals) > 100:
+                            del failed_goals[:-100]
                     last_error_at = time.time()
             except Exception as exc:
                 cycles += 1
@@ -120,5 +139,6 @@ class PlanningService:
             "last_error_stage": last_error_stage,
             "last_error_type": last_error_type,
             "last_error_goal_id": last_error_goal_id,
+            "failed_goals": failed_goals,
             "last_error_at": last_error_at,
         }
