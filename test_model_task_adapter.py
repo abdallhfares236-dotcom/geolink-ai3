@@ -273,7 +273,7 @@ def test_trusted_approval_must_allow_exact_provider_and_credentials():
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
         handler(make_payload(preferred_provider="gemini"), context=None)
-    assert exc.value.error_code == "model.paid_provider_not_authorized"
+    assert exc.value.error_code == "model.paid_provider_not_allowlisted"
     assert gateway.calls == []
 
     missing_key_handler = create_model_task_handler(
@@ -286,7 +286,7 @@ def test_trusted_approval_must_allow_exact_provider_and_credentials():
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
         missing_key_handler(make_payload(preferred_provider="gemini"), context=None)
-    assert exc.value.error_code == "model.provider_policy_denied"
+    assert exc.value.error_code == "model.provider_credentials_missing"
     assert gateway.calls == []
 
 
@@ -646,3 +646,52 @@ def test_provider_error_response_records_failure_and_preserves_retry_policy():
     assert len(gateway.calls) == 1
     assert len(evidence.records) == 1
     assert evidence.records[0]["outcome"] == "failed"
+
+
+
+def test_free_provider_requires_task_scoped_free_call_approval():
+    gateway = FakeGateway()
+    handler = create_model_task_handler(
+        gateway, default_provider="openrouter",
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.error_code == "model.free_provider_not_authorized"
+    assert gateway.calls == []
+
+
+def test_free_provider_requires_explicit_openrouter_allowlist():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-free-provider", "task-100", "operator-1",
+        frozenset({"openai"}), False,
+        allowed_models=frozenset({"openai/gpt-oss-20b:free"}),
+        allow_free_calls=True,
+    )
+    handler = create_model_task_handler(
+        gateway, default_provider="openrouter", trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.error_code == "model.free_provider_not_allowlisted"
+    assert gateway.calls == []
+
+
+def test_free_provider_rejects_placeholder_model_identifier():
+    gateway = FakeGateway()
+    approval = TrustedProviderApproval(
+        "approval-free-model", "task-100", "operator-1",
+        frozenset({"openrouter"}), False,
+        allowed_models=frozenset({"explicit-model:free"}),
+        allow_free_calls=True,
+    )
+    handler = create_model_task_handler(
+        gateway, default_provider="openrouter", trusted_approval=approval,
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(), context=None)
+    assert exc.value.error_code == "model.free_model_not_explicit"
+    assert gateway.calls == []

@@ -22,3 +22,46 @@ def test_diagnostic_report_never_contains_raw_error_or_task_payload():
     assert secret not in serialized
     assert "last_error" not in serialized
     assert report["groups"][0]["error_code"] == "worker_runtimeerror"
+
+
+
+def test_diagnostic_distinguishes_missing_and_ineligible_provider_approvals():
+    missing = build_report([{
+        "status": "failed", "task_type": "ai.task.approved.openrouter",
+        "last_error": "ModelTaskExecutionError: model.provider_policy_denied",
+    }])
+    assert missing["groups"][0]["approval_diagnosis"] == "approval_missing"
+
+    denied = build_report([{
+        "status": "failed", "task_type": "ai.task.approved.openrouter",
+        "last_error": "ModelTaskExecutionError: model.provider_policy_denied",
+        "approval_status": "approved", "allow_free_calls": False,
+        "allowed_providers_json": '["openrouter"]',
+        "allowed_models_json": '["openai/gpt-oss-20b:free"]',
+        "approval_expires_at": 9999999999,
+    }])
+    assert denied["groups"][0]["approval_diagnosis"] == "free_calls_not_authorized"
+
+
+def test_diagnostic_checks_exact_free_model_and_allowlist_without_exposing_it():
+    report = build_report([{
+        "status": "failed", "task_type": "ai.task.approved.openrouter",
+        "last_error": "ModelTaskExecutionError: model.provider_policy_denied",
+        "approval_status": "approved", "allow_free_calls": True,
+        "allowed_providers_json": '["openrouter"]',
+        "allowed_models_json": '["openai/gpt-oss-20b:free"]',
+        "approval_expires_at": 9999999999,
+        "task_model": None,
+    }])
+    assert report["groups"][0]["approval_diagnosis"] == "approval_eligible"
+    assert "openai/gpt-oss-20b:free" not in str(report)
+
+
+
+def test_diagnostic_includes_queued_unapproved_tasks_without_failure_records():
+    report = build_report([{
+        "status": "queued", "task_type": "ai.task.research", "last_error": None,
+    }])
+    assert report["pending_task_approval_count"] == 1
+    assert report["groups"][0]["error_code"] == "no_prior_failure"
+    assert report["groups"][0]["approval_diagnosis"] == "approval_missing"

@@ -144,11 +144,20 @@ def create_model_task_handler(
             )
         except ProviderPolicyError as exc:
             message = str(exc)
-            code = ("model.paid_provider_not_authorized"
-                    if "paid provider calls are not authorized" in message
-                    or "paid provider must be explicitly allowlisted" in message
-                    else "model.provider_policy_denied")
-            raise ModelTaskExecutionError(code) from None
+            policy_codes = {
+                "paid provider calls are not authorized": "model.paid_provider_not_authorized",
+                "paid provider must be explicitly allowlisted for this task": "model.paid_provider_not_allowlisted",
+                "free provider calls are not authorized": "model.free_provider_not_authorized",
+                "free provider must be explicitly allowlisted for this task": "model.free_provider_not_allowlisted",
+                "free provider requires an explicit :free model id": "model.free_model_not_explicit",
+                "provider credentials are not configured": "model.provider_credentials_missing",
+                "provider is not allowlisted for this task": "model.provider_not_allowlisted",
+                "model identifier is invalid": "model.model_identifier_invalid",
+                "provider is not registered": "model.provider_unregistered",
+            }
+            raise ModelTaskExecutionError(
+                policy_codes.get(message, "model.provider_policy_denied")
+            ) from None
         if selected.requires_credential:
             if approval is None or effective_model_name is None or effective_model_name not in approval.allowed_models:
                 raise ModelTaskExecutionError("model.model_not_approved")
