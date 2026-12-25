@@ -654,6 +654,14 @@ def test_specialist_task_type_canonicalizes_nested_legacy_approval_routes():
     ) == "ai.task.approved.openrouter.reasoning"
 
 
+def test_specialist_task_type_rejects_incomplete_nested_approval_route():
+    with pytest.raises(ValueError, match="not canonicalizable"):
+        resolve_specialist_task_type(
+            "ai.task.approved.openrouter.ai.task",
+            environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+        )
+
+
 def test_replan_canonicalizes_nested_legacy_route_and_preserves_completed_payload(monkeypatch):
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
     encoded = encode_goal(
