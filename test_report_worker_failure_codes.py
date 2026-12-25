@@ -1,0 +1,24 @@
+from scripts.report_worker_failure_codes import build_report, classify_worker_error
+
+
+def test_classifies_task_scoped_provider_approval_failure_without_raw_message():
+    raw = "ModelTaskExecutionError: model.provider_approval_unavailable"
+    assert classify_worker_error(raw) == "model.provider_approval_unavailable"
+
+
+def test_classifies_free_model_configuration_failure():
+    raw = "ValueError: OpenRouter requires an explicit free-only model ID ending in :free."
+    assert classify_worker_error(raw) == "openrouter_model_id_invalid"
+
+
+def test_diagnostic_report_never_contains_raw_error_or_task_payload():
+    secret = "api_key=must-not-appear"
+    report = build_report([{
+        "status": "failed",
+        "task_type": "ai.task.approved.openrouter.research",
+        "last_error": "RuntimeError: " + secret,
+    }])
+    serialized = str(report)
+    assert secret not in serialized
+    assert "last_error" not in serialized
+    assert report["groups"][0]["error_code"] == "worker_runtimeerror"
