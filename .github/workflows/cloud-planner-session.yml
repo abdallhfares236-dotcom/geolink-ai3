@@ -169,9 +169,11 @@ jobs:
                   for item in safe_failed[-20:]:
                       goal_id = str(item.get("goal_id") or "")[:120]
                       error_type = str(item.get("error_type") or "Unknown")[:80]
+                      error_code = str(item.get("error_code") or "planning_error_unclassified")[:64]
                       details += (
                           "\n  - " + json.dumps(goal_id, ensure_ascii=False)
                           + ": " + json.dumps(error_type, ensure_ascii=False)
+                          + " [" + json.dumps(error_code, ensure_ascii=False) + "]"
                       )
               except (OSError, ValueError, TypeError):
                   details = "Planner result was not valid JSON; inspect the failed step logs."
