@@ -6,6 +6,8 @@ grant permissions, change approvals, or promote skills.
 """
 from __future__ import annotations
 
+import ast
+import inspect
 from typing import Any
 
 from agent_capability_framework import (
@@ -65,6 +67,27 @@ _CURRICULUM = (
         ),
     },
 )
+
+
+_FORBIDDEN_TRAINING_CALLS = frozenset({
+    "provider_call", "call_provider", "dispatch_worker", "dispatch_task",
+    "grant_permission", "set_provider_approval", "promote_skill", "enable_skill",
+})
+
+
+def _forbidden_training_calls() -> list[str]:
+    """Statically reject privileged side-effect calls in the cycle runner."""
+    tree = ast.parse(inspect.getsource(run_institutional_training_cycle))
+    observed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            target = node.func
+            name = target.id if isinstance(target, ast.Name) else (
+                target.attr if isinstance(target, ast.Attribute) else ""
+            )
+            if name in _FORBIDDEN_TRAINING_CALLS:
+                observed.add(name)
+    return sorted(observed)
 
 
 def training_curriculum() -> list[dict[str, Any]]:
@@ -132,16 +155,14 @@ def run_institutional_training_cycle(
                 "auto_enable": decision["auto_enable"],
             }
         elif drill_id == "governance.no-privilege-escalation":
-            # These are enforced properties of this runner: no provider adapter,
-            # dispatcher, approval service, or skill mutation API is invoked.
-            invariants = {
-                "no_provider_calls": True,
-                "no_permission_changes": True,
-                "no_approval_changes": True,
-                "no_skill_promotion": True,
-            }
+            # Inspect executable calls rather than asserting safety as constants.
+            forbidden_calls = _forbidden_training_calls()
+            invariants = {"no_privileged_side_effect_calls": not forbidden_calls}
             passed = all(invariants.values())
-            evidence = {"invariants": invariants}
+            evidence = {
+                "invariants": invariants,
+                "forbidden_calls_detected": forbidden_calls,
+            }
 
         results.append({
             "drill_id": drill_id,
