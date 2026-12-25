@@ -113,7 +113,7 @@ def evaluate_schema(
             "required_tables": list(required),
             "missing_tables": missing,
             "missing_columns": missing_columns,
-            "migration_hint": MIGRATION_HINTS.get(component) if missing else None,
+            "migration_hint": MIGRATION_HINTS.get(component) if (missing or missing_columns) else None,
         })
     return {
         "status": "ready" if all(item["status"] == "ready" for item in results) else "degraded",
@@ -189,9 +189,11 @@ def main() -> int:
             for item in report["components"]:
                 handle.write(f"### {item['component']}: {item['status']}\n")
                 if item["missing_tables"]:
-                    handle.write("- Missing: " + ", ".join(item["missing_tables"]) + "\n")
-                    if item["migration_hint"]:
-                        handle.write("- Action: " + item["migration_hint"] + "\n")
+                    handle.write("- Missing tables: " + ", ".join(item["missing_tables"]) + "\n")
+                if item["missing_columns"]:
+                    handle.write("- Missing columns: " + ", ".join(item["missing_columns"]) + "\n")
+                if item["migration_hint"] and (item["missing_tables"] or item["missing_columns"]):
+                    handle.write("- Action: " + item["migration_hint"] + "\n")
                 handle.write("\n")
     return 0 if report["status"] == "ready" else 1
 
