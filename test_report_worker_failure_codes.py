@@ -55,3 +55,13 @@ def test_diagnostic_checks_exact_free_model_and_allowlist_without_exposing_it():
     }])
     assert report["groups"][0]["approval_diagnosis"] == "approval_eligible"
     assert "openai/gpt-oss-20b:free" not in str(report)
+
+
+
+def test_diagnostic_includes_queued_unapproved_tasks_without_failure_records():
+    report = build_report([{
+        "status": "queued", "task_type": "ai.task.research", "last_error": None,
+    }])
+    assert report["pending_task_approval_count"] == 1
+    assert report["groups"][0]["error_code"] == "no_prior_failure"
+    assert report["groups"][0]["approval_diagnosis"] == "approval_missing"
