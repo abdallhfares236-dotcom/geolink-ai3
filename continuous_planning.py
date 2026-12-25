@@ -63,6 +63,18 @@ _SAFE_PLANNING_ERROR_CODES = {
     "replanned task ID exceeds the queue limit": "replanned_task_id_too_long",
     "replan cannot rewrite a verified completed step": "completed_step_rewrite_rejected",
     "replan must retain every verified completed step id": "completed_step_missing",
+    "team is not registered": "planner_team_unregistered",
+    "invalid run_id": "planner_run_id_invalid",
+    "a team plan must contain at least one step": "empty_team_plan",
+    "invalid step_id": "plan_step_id_invalid",
+    "duplicate step_id": "plan_step_id_duplicate",
+    "step payload must be a JSON object": "plan_step_payload_invalid",
+    "worker_id is required": "plan_worker_id_missing",
+    "step worker is not a member of this team": "plan_worker_not_in_team",
+    "worker is not registered for the requested task type": "plan_worker_task_route_mismatch",
+    "task_type is required": "plan_task_type_missing",
+    "dependencies must be valid step id strings": "plan_dependency_invalid",
+    "dependencies must refer to earlier steps in this plan": "plan_dependency_order_invalid",
 }
 
 
