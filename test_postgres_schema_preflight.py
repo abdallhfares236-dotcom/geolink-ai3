@@ -1,0 +1,74 @@
+import pytest
+
+from scripts.postgres_schema_preflight import (
+    COMPONENT_TABLES,
+    enabled_components,
+    evaluate_schema,
+    normalize_postgres_url,
+)
+
+
+def test_normalize_postgres_urls_without_changing_credentials():
+    assert normalize_postgres_url("postgres://u:p@db.example/geolink") == (
+        "postgresql+psycopg://u:p@db.example/geolink"
+    )
+    assert normalize_postgres_url("postgresql://u:p@db.example/geolink") == (
+        "postgresql+psycopg://u:p@db.example/geolink"
+    )
+    original = "postgresql+psycopg://u:p@db.example/geolink"
+    assert normalize_postgres_url(original) == original
+
+
+@pytest.mark.parametrize("value", ["", "sqlite:///tmp.db", "mysql://db/geolink"])
+def test_reject_non_postgres_urls(value):
+    with pytest.raises(ValueError):
+        normalize_postgres_url(value)
+
+
+def test_enabled_components_are_explicit_and_default_to_planner_only():
+    assert enabled_components({}) == ("planner",)
+    assert enabled_components({
+        "GEOLINK_ENABLE_FREE_MODEL_WORKER": "true",
+        "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR": "TRUE",
+        "GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql",
+        "GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT": "true",
+    }) == (
+        "planner", "worker_presence", "executive_supervisor",
+        "provider_approvals", "portable_skills",
+    )
+    assert enabled_components({
+        "GEOLINK_ENABLE_FREE_MODEL_WORKER": "false",
+        "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR": "false",
+        "GEOLINK_PROVIDER_APPROVAL_BACKEND": "sqlite",
+    }) == ("planner",)
+
+
+def test_schema_report_identifies_worker_presence_migration_without_writes():
+    report = evaluate_schema(
+        COMPONENT_TABLES["planner"],
+        ("planner", "worker_presence"),
+        schema="geolink",
+    )
+    assert report["status"] == "degraded"
+    assert report["read_only"] is True
+    assert report["migration_execution"] == "not_performed"
+    worker = report["components"][1]
+    assert worker["status"] == "blocked"
+    assert worker["missing_tables"] == ["geolink_worker_presence"]
+    assert worker["migration_hint"] == "migrations/20261222_worker_presence.sql"
+
+
+def test_schema_report_is_ready_only_when_every_enabled_component_exists():
+    tables = {
+        table
+        for component in COMPONENT_TABLES.values()
+        for table in component
+    }
+    report = evaluate_schema(tables, COMPONENT_TABLES.keys())
+    assert report["status"] == "ready"
+    assert all(item["status"] == "ready" for item in report["components"])
+
+
+def test_unknown_components_fail_closed():
+    with pytest.raises(ValueError, match="unknown schema component"):
+        evaluate_schema([], ("planner", "arbitrary_feature"))
