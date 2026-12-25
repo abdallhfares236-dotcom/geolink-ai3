@@ -60,3 +60,8 @@ authorized schema-owner role must apply
 window. The approval-admin workflow checks the column width and fails closed with the
 migration path when an existing schema has not been upgraded. A missing table is created
 by the existing store initialization path using the new width.
+
+
+## Planner and approval boundary
+
+The continuous planner always emits generic `ai.task[.<specialist>]` routes, even when the PostgreSQL provider-approval backend is enabled. It must never add the `ai.task.approved.openrouter` prefix itself. The task-scoped approval admin flow is the sole promotion path: it creates an unexpired approval bound to the exact task ID, verifies the selected explicit `:free` model, and only then promotes that one queued task to the approved OpenRouter route. The worker claims only approved routes. Replanning a failed task creates a new task ID and therefore requires a new approval; old approvals are never copied to replacement tasks.
