@@ -852,7 +852,7 @@ def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route
     queue.complete(first["id"], "legacy-worker", {"verified": True},
                    lease_token=first["lease_token"])
     legacy_engine.advance("goal_legacy_route", build_goal_steps)
-    second = queue.claim_next("legacy-worker", task_types=("ai.task",))
+    second = queue.claim_next("legacy-worker")
     assert second is not None
     queue.fail(second["id"], "legacy-worker", "permanent test failure",
                retryable=False, lease_token=second["lease_token"])
