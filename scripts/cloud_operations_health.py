@@ -12,10 +12,12 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 WORKFLOWS = (
-    ("cloud-planner-session.yml", "planner", 3, "Process one bounded planner cycle", None),
-    ("free-model-cloud-worker.yml", "worker", 3, "Process only task-approved free-model work",
+    # Planner and worker run every five minutes; three missed intervals degrade health.
+    ("cloud-planner-session.yml", "planner", 0.25, "Process one bounded planner cycle", None),
+    ("free-model-cloud-worker.yml", "worker", 0.25, "Process only task-approved free-model work",
      "Confirm idle worker session"),
-    ("executive-supervisor.yml", "executive_supervisor", 14, "Run bounded executive supervision", None),
+    # The executive supervisor is scheduled every six hours; allow two hours of slack.
+    ("executive-supervisor.yml", "executive_supervisor", 8, "Run bounded executive supervision", None),
 )
 
 
