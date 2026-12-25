@@ -44,6 +44,33 @@ def test_cloud_planner_builds_stable_sequential_task_dag():
     assert first[0].task_type == "ai.task"
 
 
+def test_replan_migrates_legacy_task_routes_to_current_approval_namespace(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
+    encoded = encode_goal("goal_legacy_route", "Recover a durable service", ["Analyze", "Recover"])
+    original = build_goal_steps(encoded, {"revision": 1})
+    previous = [
+        {"step_id": step.step_id, "worker_id": step.worker_id, "task_type": step.task_type,
+         "payload": step.payload, "depends_on": list(step.depends_on),
+         "status": ["completed", "failed"][index]}
+        for index, step in enumerate(original)
+    ]
+
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    revised = build_goal_steps(encoded, {
+        "revision": 2, "replan_reason": "worker recovery", "previous_steps": previous,
+    })
+
+    assert [step.task_type for step in revised] == [
+        "ai.task.approved.openrouter", "ai.task.approved.openrouter",
+    ]
+    assert all(
+        step.payload["task_request"]["task_type"] == step.task_type
+        for step in revised
+    )
+    assert revised[0].payload["task_request"]["task_id"] == original[0].payload["task_request"]["task_id"]
+    assert revised[1].payload["task_request"]["task_id"] != original[1].payload["task_request"]["task_id"]
+
+
 def test_cloud_planner_defaults_to_one_task_when_no_steps_are_supplied():
     encoded = encode_goal("goal_cloud_02", "Do one bounded task", ["Do one bounded task"])
     plan = build_goal_steps(encoded, {"revision": 1})
