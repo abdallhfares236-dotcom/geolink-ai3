@@ -292,3 +292,24 @@ def test_get_goal_includes_persisted_objective_for_replay_validation(tmp_path):
     assert state["goal_id"] == "goal_replay_objective"
     assert state["objective"] == objective
     engine.close()
+
+def test_completed_step_approval_route_migration_requires_matching_legacy_payload_type():
+    from continuous_planning import _is_approval_route_migration_only
+
+    old = TeamPlanStep(
+        "step_a", "worker_a", "ai.task",
+        {"task_request": {"task_type": "ai.task", "task_id": "stable-task"}},
+    )
+    migrated = TeamPlanStep(
+        "step_a", "worker_a", "ai.task.approved.openrouter",
+        {"task_request": {
+            "task_type": "ai.task.approved.openrouter", "task_id": "stable-task",
+        }},
+    )
+    assert _is_approval_route_migration_only(old, migrated)
+
+    mismatched_legacy = TeamPlanStep(
+        "step_a", "worker_a", "ai.task",
+        {"task_request": {"task_type": "ai.task.untrusted", "task_id": "stable-task"}},
+    )
+    assert not _is_approval_route_migration_only(mismatched_legacy, migrated)
