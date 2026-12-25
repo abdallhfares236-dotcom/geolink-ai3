@@ -44,7 +44,7 @@ def test_cloud_planner_builds_stable_sequential_task_dag():
     assert first[0].task_type == "ai.task"
 
 
-def test_replan_migrates_legacy_task_routes_to_current_approval_namespace(monkeypatch):
+def test_replan_migrates_legacy_task_routes_to_generic_unapproved_namespace(monkeypatch):
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "none")
     encoded = encode_goal("goal_legacy_route", "Recover a durable service", ["Analyze", "Recover"])
     original = build_goal_steps(encoded, {"revision": 1})
@@ -61,7 +61,7 @@ def test_replan_migrates_legacy_task_routes_to_current_approval_namespace(monkey
     })
 
     assert [step.task_type for step in revised] == [
-        "ai.task.approved.openrouter", "ai.task.approved.openrouter",
+        "ai.task", "ai.task",
     ]
     assert all(
         step.payload["task_request"]["task_type"] == step.task_type
@@ -586,7 +586,7 @@ def test_institutional_mission_routes_workstreams_to_distinct_specialist_workers
     assert {step.worker_id for step in plan if step.worker_id != "cloud_model_worker"}.issubset(registered)
 
 
-def test_institutional_planner_uses_task_scoped_approval_namespace(monkeypatch):
+def test_institutional_planner_keeps_tasks_unapproved_until_explicit_grant(monkeypatch):
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
     encoded = encode_goal(
         "geolink-institution-protocol-research",
@@ -598,7 +598,7 @@ def test_institutional_planner_uses_task_scoped_approval_namespace(monkeypatch):
         }],
     )
     plan = build_goal_steps(encoded, {"revision": 1})
-    assert plan[0].task_type.startswith("ai.task.approved.openrouter.")
+    assert plan[0].task_type == "ai.task.research"
     assert plan[0].payload["task_request"]["task_type"] == plan[0].task_type
 
 
@@ -632,26 +632,26 @@ def test_specialist_task_type_uses_plain_namespace_without_postgres_approval_bac
     ) == "ai.task.model_intelligence"
 
 
-def test_specialist_task_type_matches_openrouter_task_scoped_approval_namespace():
+def test_specialist_task_type_keeps_generic_route_until_task_scoped_approval():
     from cloud_planner_service import resolve_specialist_task_type
 
     assert resolve_specialist_task_type(
         "ai.task.model_intelligence",
         environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
-    ) == "ai.task.approved.openrouter.model_intelligence"
+    ) == "ai.task.model_intelligence"
 
 
 def test_specialist_task_type_canonicalizes_nested_legacy_approval_routes():
     env = {"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"}
     assert resolve_specialist_task_type(
         "ai.task.approved.openrouter.ai.task.reasoning", environ=env,
-    ) == "ai.task.approved.openrouter.reasoning"
+    ) == "ai.task.reasoning"
     assert resolve_specialist_task_type(
         "ai.task.approved.openrouter.reasoning", environ=env,
-    ) == "ai.task.approved.openrouter.reasoning"
+    ) == "ai.task.reasoning"
     assert resolve_specialist_task_type(
         "ai.task.reasoning", environ=env,
-    ) == "ai.task.approved.openrouter.reasoning"
+    ) == "ai.task.reasoning"
 
 
 def test_specialist_task_type_rejects_incomplete_nested_approval_route():
@@ -690,7 +690,7 @@ def test_replan_canonicalizes_nested_legacy_route_and_preserves_completed_payloa
         "revision": 2, "replan_reason": "route namespace migration",
         "previous_steps": previous,
     })
-    assert revised[0].task_type == "ai.task.approved.openrouter.research"
+    assert revised[0].task_type == "ai.task.research"
     assert revised[0].payload["task_request"]["task_type"] == revised[0].task_type
     assert revised[0].payload["task_request"]["task_id"] == step.payload["task_request"]["task_id"]
     assert revised[0].payload["task_request"]["objective"] == step.payload["task_request"]["objective"]
@@ -713,7 +713,7 @@ def test_specialist_task_type_rejects_invalid_task_namespace(task_type):
         resolve_specialist_task_type(task_type, environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "none"})
 
 
-def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(monkeypatch):
+def test_cloud_planner_team_registry_matches_postgres_generic_worker_routes(monkeypatch):
     import cloud_planner_service
     from agent_capability_framework import SkillRegistry
 
@@ -738,7 +738,7 @@ def test_cloud_planner_team_registry_matches_postgres_approved_worker_routes(mon
     try:
         generic = engine.manager.workers.get(cloud_planner_service.PLANNER_WORKER_ID)
         assert generic is not None
-        assert generic.definition.task_types == ("ai.task.approved.openrouter",)
+        assert generic.definition.task_types == ("ai.task",)
         for skill in SkillRegistry().list_skills():
             worker = engine.manager.workers.get(skill["worker_id"])
             assert worker is not None
@@ -766,7 +766,7 @@ def test_institutional_goal_honors_explicit_allowlisted_skill_assignment(monkeyp
     )
     plan = build_goal_steps(encoded, {"revision": 1})
     assert plan[0].worker_id == "operations_worker"
-    assert plan[0].task_type == "ai.task.approved.openrouter.operations"
+    assert plan[0].task_type == "ai.task.operations"
     assert plan[0].payload["task_request"]["metadata"]["skill_id"] == "operations"
 
 
@@ -784,12 +784,12 @@ def test_institutional_goal_rejects_unregistered_explicit_skill_assignment():
         )
 
 
-def test_generic_planner_tasks_use_approved_namespace_when_enabled(monkeypatch):
+def test_generic_planner_tasks_remain_unapproved_until_task_scoped_grant(monkeypatch):
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
     encoded = encode_goal("goal_generic_approved", "Run a general task", ["Run a general task"])
     plan = build_goal_steps(encoded, {"revision": 1})
-    assert plan[0].task_type == "ai.task.approved.openrouter"
-    assert plan[0].payload["task_request"]["task_type"] == "ai.task.approved.openrouter"
+    assert plan[0].task_type == "ai.task"
+    assert plan[0].payload["task_request"]["task_type"] == "ai.task"
 
 
 def test_goal_request_processor_renews_lease_during_slow_planning(monkeypatch):
@@ -877,7 +877,7 @@ def test_goal_request_processor_does_not_ack_or_fail_after_lease_loss(monkeypatc
     assert queue.failed == []
 
 
-def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route_change(tmp_path, monkeypatch):
+def test_postgres_approval_backend_keeps_replanned_tasks_generic_until_grant(tmp_path, monkeypatch):
     from agent_team_manager import AgentTeamManager, TeamDefinition
     from continuous_planning import ContinuousPlanningEngine
     from task_queue import SQLiteTaskQueue
@@ -917,7 +917,7 @@ def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route
     approved_workers.register(
         WorkerDefinition(
             "cloud_model_worker", "Approved planner worker", "general",
-            ("ai.task.approved.openrouter",), model_provider="mock",
+            ("ai.task",), model_provider="mock",
         ),
         lambda payload, context: {"ok": True},
     )
@@ -933,8 +933,8 @@ def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route
     assert recovered["revision"] == 2
     assert [step["status"] for step in recovered["steps"]] == ["completed", "queued"]
     queued = queue.get(recovered["steps"][1]["job_id"])
-    assert queued["task_type"] == "ai.task.approved.openrouter"
-    assert queued["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter"
+    assert queued["task_type"] == "ai.task"
+    assert queued["payload"]["task_request"]["task_type"] == "ai.task"
     approved_engine.close()
 
 
@@ -966,7 +966,7 @@ def test_replan_rebinds_legacy_specialist_worker_to_current_trusted_route(monkey
     })
 
     assert revised[0].worker_id == "research_worker"
-    assert revised[0].task_type == "ai.task.approved.openrouter.research"
+    assert revised[0].task_type == "ai.task.research"
     if previous_status == "completed":
         assert revised[0].step_id == step.step_id
         assert revised[0].payload["task_request"]["task_id"] == step.payload["task_request"]["task_id"]
@@ -998,3 +998,12 @@ def test_replan_rejects_unknown_persisted_worker_route(monkeypatch):
             "revision": 2, "replan_reason": "unknown route",
             "previous_steps": previous,
         })
+
+
+
+def test_specialist_task_type_rejects_unrecognized_approved_namespaces():
+    with pytest.raises(ValueError, match="not canonicalizable"):
+        resolve_specialist_task_type(
+            "ai.task.approved.gemini.research",
+            environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+        )
