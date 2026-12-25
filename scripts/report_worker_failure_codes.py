@@ -50,8 +50,40 @@ def classify_worker_error(value: Any) -> str:
     return "worker_failure_unclassified"
 
 
+def diagnose_approval(row: dict[str, Any]) -> str:
+    approval_status = row.get("approval_status")
+    if not approval_status:
+        return "approval_missing"
+    if approval_status != "approved":
+        return "approval_not_active"
+    try:
+        if float(row.get("approval_expires_at") or 0) <= datetime.now(timezone.utc).timestamp():
+            return "approval_expired"
+    except (TypeError, ValueError):
+        return "approval_expiry_invalid"
+    if not bool(row.get("allow_free_calls")):
+        return "free_calls_not_authorized"
+    try:
+        providers = json.loads(row.get("allowed_providers_json") or "[]")
+        models = json.loads(row.get("allowed_models_json") or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return "approval_allowlist_invalid"
+    if not isinstance(providers, list) or "openrouter" not in providers:
+        return "openrouter_not_allowlisted"
+    if not isinstance(models, list) or not models:
+        return "approved_model_missing"
+    requested_model = row.get("task_model")
+    if requested_model is None and len(models) == 1:
+        requested_model = models[0]
+    if not isinstance(requested_model, str) or requested_model not in models:
+        return "model_not_approved_or_ambiguous"
+    if not requested_model.endswith(":free") or requested_model == "explicit-model:free":
+        return "approved_model_not_explicit_free"
+    return "approval_eligible"
+
+
 def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    counts: Counter[tuple[str, str, str]] = Counter()
+    counts: Counter[tuple[str, str, str, str]] = Counter()
     for row in rows:
         status = row.get("status")
         task_type = row.get("task_type")
@@ -59,10 +91,14 @@ def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
         task_type = task_type if isinstance(task_type, str) and re.fullmatch(
             r"[a-z][a-z0-9_.-]{0,119}", task_type
         ) else "unrecognized_task_type"
-        counts[(status, task_type, classify_worker_error(row.get("last_error")))] += 1
+        counts[(
+            status, task_type, classify_worker_error(row.get("last_error")),
+            diagnose_approval(row),
+        )] += 1
     items = [
-        {"status": status, "task_type": task_type, "error_code": code, "count": count}
-        for (status, task_type, code), count in sorted(counts.items())
+        {"status": status, "task_type": task_type, "error_code": code,
+         "approval_diagnosis": approval, "count": count}
+        for (status, task_type, code, approval), count in sorted(counts.items())
     ]
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -88,10 +124,16 @@ def main() -> int:
             with connection.begin():
                 connection.execute(text("SET TRANSACTION READ ONLY"))
                 rows = connection.execute(text("""
-                    SELECT status, task_type, last_error
-                    FROM geolink_jobs
-                    WHERE last_error IS NOT NULL
-                    ORDER BY updated_at DESC
+                    SELECT j.status, j.task_type, j.last_error,
+                           p.status AS approval_status,
+                           p.allowed_providers_json, p.allowed_models_json,
+                           p.allow_free_calls, p.expires_at AS approval_expires_at,
+                           j.payload_json::jsonb #>> '{task_request,model_name}' AS task_model
+                    FROM geolink_jobs AS j
+                    LEFT JOIN geolink_provider_approvals AS p
+                      ON p.task_id = j.payload_json::jsonb #>> '{task_request,task_id}'
+                    WHERE j.last_error IS NOT NULL
+                    ORDER BY j.updated_at DESC
                     LIMIT 100
                 """)).mappings().all()
                 report = build_report([dict(row) for row in rows])
