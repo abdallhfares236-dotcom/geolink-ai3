@@ -313,3 +313,15 @@ def test_completed_step_approval_route_migration_requires_matching_legacy_payloa
         {"task_request": {"task_type": "ai.task.untrusted", "task_id": "stable-task"}},
     )
     assert not _is_approval_route_migration_only(mismatched_legacy, migrated)
+
+
+
+def test_safe_planning_error_codes_are_allowlisted_and_do_not_leak_messages():
+    from continuous_planning import _safe_planning_error_code
+
+    assert _safe_planning_error_code(ValueError(
+        "persisted specialist skill_id is not in the trusted skill registry"
+    )) == "specialist_skill_untrusted"
+    secret_like = "password=do-not-persist"
+    assert _safe_planning_error_code(ValueError(secret_like)) == "value_error_unclassified"
+    assert secret_like not in _safe_planning_error_code(ValueError(secret_like))
