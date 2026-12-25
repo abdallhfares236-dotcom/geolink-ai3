@@ -249,7 +249,10 @@ def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] |
     if backend == "none":
         return task_type
     if backend == "postgresql":
-        return "ai.task.approved.openrouter" + task_type[len("ai.task"):]
+        approved_prefix = "ai.task.approved.openrouter"
+        if task_type == approved_prefix or task_type.startswith(approved_prefix + "."):
+            return task_type
+        return approved_prefix + task_type[len("ai.task"):]
     raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
 
 
@@ -286,6 +289,9 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                     or not isinstance(payload, dict) or not isinstance(payload.get("task_request"), dict)):
                 raise ValueError("previous plan step is incomplete")
             preserved_payload = json.loads(json.dumps(payload, ensure_ascii=False))
+            resolved_task_type = resolve_specialist_task_type(task_type)
+            request = preserved_payload["task_request"]
+            request["task_type"] = resolved_task_type
             if status in {"failed", "missing", "blocked"}:
                 request = preserved_payload["task_request"]
                 old_task_id = request.get("task_id")
@@ -301,7 +307,7 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                                  "replan_reason": reason})
                 request["metadata"] = metadata
             revised.append(TeamPlanStep(
-                step_id=step_id, worker_id=worker_id, task_type=task_type,
+                step_id=step_id, worker_id=worker_id, task_type=resolved_task_type,
                 payload=preserved_payload, depends_on=tuple(depends_on),
             ))
         return tuple(revised)

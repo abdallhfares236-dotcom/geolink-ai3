@@ -43,6 +43,34 @@ class PlanningError(RuntimeError):
     """Invalid goal, plan, or inconsistent persisted planning state."""
 
 
+def _is_approval_route_migration_only(old_step: TeamPlanStep, new_step: TeamPlanStep) -> bool:
+    """Allow a completed step's legacy task namespace to migrate without changing its work."""
+    prefix = "ai.task.approved.openrouter"
+    old_type = old_step.task_type
+    if not (old_type == "ai.task" or old_type.startswith("ai.task.")):
+        return False
+    if old_type == prefix or old_type.startswith(prefix + "."):
+        return False
+    expected_type = prefix + old_type[len("ai.task"):]
+    if (new_step.step_id, new_step.worker_id, new_step.task_type, new_step.depends_on) != (
+        old_step.step_id, old_step.worker_id, expected_type, old_step.depends_on
+    ):
+        return False
+    try:
+        old_payload = json.loads(json.dumps(old_step.payload, ensure_ascii=False))
+        new_payload = json.loads(json.dumps(new_step.payload, ensure_ascii=False))
+        old_request = old_payload.get("task_request")
+        new_request = new_payload.get("task_request")
+        if not isinstance(old_request, dict) or not isinstance(new_request, dict):
+            return False
+        if old_request.get("task_type") != old_type:
+            return False
+        old_request["task_type"] = expected_type
+        return old_payload == new_payload and new_request.get("task_type") == expected_type
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 PlanBuilder = Callable[[str, dict[str, Any]], Iterable[TeamPlanStep]]
 _SECRET_KEY = re.compile(r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret|authorization|private[_-]?key)", re.IGNORECASE)
 
@@ -433,9 +461,12 @@ class ContinuousPlanningEngine:
                 raise PlanningError("replan must retain every verified completed step id")
             for step_id in completed:
                 old_step, new_step = old_by_id[step_id], new_by_id[step_id]
-                if (old_step.worker_id, old_step.task_type, old_step.payload, old_step.depends_on) != (
+                unchanged = (
+                    old_step.worker_id, old_step.task_type, old_step.payload, old_step.depends_on
+                ) == (
                     new_step.worker_id, new_step.task_type, new_step.payload, new_step.depends_on
-                ):
+                )
+                if not unchanged and not _is_approval_route_migration_only(old_step, new_step):
                     raise PlanningError("replan cannot rewrite a verified completed step")
             serialized = self._serialize(plan)
         except Exception as exc:
