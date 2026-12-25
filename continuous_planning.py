@@ -63,6 +63,8 @@ def _is_approval_route_migration_only(old_step: TeamPlanStep, new_step: TeamPlan
         new_request = new_payload.get("task_request")
         if not isinstance(old_request, dict) or not isinstance(new_request, dict):
             return False
+        if old_request.get("task_type") != old_type:
+            return False
         old_request["task_type"] = expected_type
         return old_payload == new_payload and new_request.get("task_type") == expected_type
     except (TypeError, ValueError, AttributeError):
