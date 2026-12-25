@@ -2,3 +2,4 @@ One-time bounded planner kickoff marker. Do not modify or reuse for routine runs
 Controlled one-time kickoff: run only explicitly enabled, bounded PostgreSQL cloud sessions after this marker is merged to main.
 One-time main revalidation: verify planner recovery and worker preflight after route and PostgreSQL fixes; no paid provider calls authorized.
 One-time post-migration revalidation: rerun bounded planner and free-model worker after verified worker-presence schema rollout; paid calls remain disabled.
+One-time worker diagnostics revalidation after safe error reporter is merged; task execution remains approval-gated and paid calls remain disabled.
