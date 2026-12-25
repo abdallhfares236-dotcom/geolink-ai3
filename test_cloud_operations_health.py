@@ -27,7 +27,7 @@ def test_scheduled_workflow_health_checks_execution_not_only_run_presence():
         calls.append(request.full_url)
         index = (len(calls) - 1) // 2
         if "/workflows/" in request.full_url:
-            created = (now - timedelta(hours=(1, 1, 5)[index])).isoformat()
+            created = (now - timedelta(hours=(0.1, 0.1, 7)[index])).isoformat()
             return Response({"workflow_runs": [{
                 "id": 100 + index, "created_at": created,
                 "conclusion": "success", "html_url": "https://github.com/example/run",
@@ -60,6 +60,43 @@ def test_scheduled_workflow_health_checks_execution_not_only_run_presence():
     assert len(calls) == 6
     markdown = render_markdown(report)
     assert "not proof of a resident 24/7 daemon" in markdown
+
+
+def test_five_minute_services_degrade_after_three_missed_intervals():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+    calls = []
+
+    def opener(request, timeout):
+        index = (len(calls)) // 2
+        calls.append(request.full_url)
+        if "/workflows/" in request.full_url:
+            age_hours = (16 / 60, 16 / 60, 7)[index]
+            return Response({"workflow_runs": [{
+                "id": 200 + index,
+                "created_at": (now - timedelta(hours=age_hours)).isoformat(),
+                "conclusion": "success",
+            }]})
+        step_name = (
+            "Process one bounded planner cycle" if index == 0 else
+            "Process only task-approved free-model work" if index == 1 else
+            "Run bounded executive supervision"
+        )
+        if index == 1:
+            return Response({"jobs": [{"steps": [
+                {"name": "Confirm idle worker session", "status": "completed", "conclusion": "success"},
+                {"name": step_name, "status": "completed", "conclusion": "skipped"},
+            ]}]})
+        return Response({"jobs": [{"steps": [
+            {"name": step_name, "status": "completed", "conclusion": "success"},
+        ]}]})
+
+    report = inspect_scheduled_workflows(
+        "owner/repo", "test-token", now=now, opener=opener,
+    )
+
+    assert [item["max_age_hours"] for item in report["components"]] == [0.25, 0.25, 8]
+    assert [item["status"] for item in report["components"]] == ["stale", "stale", "healthy"]
+    assert report["status"] == "degraded"
 
 
 def test_skipped_supervisor_is_not_mistaken_for_successful_execution():
