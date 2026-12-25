@@ -936,3 +936,65 @@ def test_postgres_approval_route_migration_allows_safe_replan_after_worker_route
     assert queued["task_type"] == "ai.task.approved.openrouter"
     assert queued["payload"]["task_request"]["task_type"] == "ai.task.approved.openrouter"
     approved_engine.close()
+
+
+
+@pytest.mark.parametrize("previous_status", ["completed", "failed"])
+def test_replan_rebinds_legacy_specialist_worker_to_current_trusted_route(monkeypatch, previous_status):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal(
+        "geolink-institution-legacy-worker-route",
+        "Recover a specialist research workstream",
+        [{"id": "research", "objective": "Research trusted agent protocols", "depends_on": [], "skill_id": "research"}],
+    )
+    original = build_goal_steps(encoded, {"revision": 1})
+    step = original[0]
+    legacy_payload = {"task_request": dict(step.payload["task_request"])}
+    previous = [{
+        "step_id": step.step_id,
+        "worker_id": "legacy_research_agent",
+        "task_type": step.task_type,
+        "payload": legacy_payload,
+        "depends_on": list(step.depends_on),
+        "status": previous_status,
+    }]
+
+    revised = build_goal_steps(encoded, {
+        "revision": 2,
+        "replan_reason": "worker registry migration",
+        "previous_steps": previous,
+    })
+
+    assert revised[0].worker_id == "research_worker"
+    assert revised[0].task_type == "ai.task.approved.openrouter.research"
+    if previous_status == "completed":
+        assert revised[0].step_id == step.step_id
+        assert revised[0].payload["task_request"]["task_id"] == step.payload["task_request"]["task_id"]
+        assert revised[0].payload["task_request"]["objective"] == step.payload["task_request"]["objective"]
+    else:
+        assert revised[0].payload["task_request"]["task_id"] != step.payload["task_request"]["task_id"]
+        assert "worker registry migration" in revised[0].payload["task_request"]["objective"]
+
+
+def test_replan_rejects_unknown_persisted_worker_route(monkeypatch):
+    monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
+    encoded = encode_goal(
+        "geolink-institution-unknown-worker-route",
+        "Recover a stale workstream",
+        [{"id": "stale", "objective": "Perform unknown legacy work", "depends_on": []}],
+    )
+    original = build_goal_steps(encoded, {"revision": 1})
+    step = original[0]
+    previous = [{
+        "step_id": step.step_id,
+        "worker_id": "legacy_unknown_agent",
+        "task_type": "ai.task.approved.openrouter.unknown_specialist",
+        "payload": {"task_request": dict(step.payload["task_request"])},
+        "depends_on": [],
+        "status": "failed",
+    }]
+    with pytest.raises(ValueError, match="no trusted worker"):
+        build_goal_steps(encoded, {
+            "revision": 2, "replan_reason": "unknown route",
+            "previous_steps": previous,
+        })
