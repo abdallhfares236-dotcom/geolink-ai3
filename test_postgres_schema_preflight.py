@@ -2,6 +2,7 @@ import pytest
 
 from scripts.postgres_schema_preflight import (
     COMPONENT_TABLES,
+    COMPONENT_REQUIRED_COLUMNS,
     enabled_components,
     evaluate_schema,
     normalize_postgres_url,
@@ -64,7 +65,12 @@ def test_schema_report_is_ready_only_when_every_enabled_component_exists():
         for component in COMPONENT_TABLES.values()
         for table in component
     }
-    report = evaluate_schema(tables, COMPONENT_TABLES.keys())
+    worker_columns = {
+        "geolink_worker_presence": COMPONENT_REQUIRED_COLUMNS["worker_presence"]["geolink_worker_presence"]
+    }
+    report = evaluate_schema(
+        tables, COMPONENT_TABLES.keys(), observed_columns=worker_columns
+    )
     assert report["status"] == "ready"
     assert all(item["status"] == "ready" for item in report["components"])
 
@@ -72,3 +78,26 @@ def test_schema_report_is_ready_only_when_every_enabled_component_exists():
 def test_unknown_components_fail_closed():
     with pytest.raises(ValueError, match="unknown schema component"):
         evaluate_schema([], ("planner", "arbitrary_feature"))
+
+
+def test_schema_report_blocks_worker_presence_table_with_incomplete_columns():
+    tables = {
+        table
+        for component in COMPONENT_TABLES.values()
+        for table in component
+    }
+    columns = {
+        "geolink_worker_presence": (
+            "instance_id", "worker_id", "hostname", "role", "model_provider",
+            "task_types_json", "capabilities_json", "status", "started_at",
+            "last_seen_at",
+        )
+    }
+    report = evaluate_schema(
+        tables, ("worker_presence",), observed_columns=columns
+    )
+    worker = report["components"][0]
+    assert report["status"] == "degraded"
+    assert worker["status"] == "blocked"
+    assert worker["missing_tables"] == []
+    assert worker["missing_columns"] == ["geolink_worker_presence.lease_expires_at"]

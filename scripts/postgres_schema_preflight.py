@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from sqlalchemy import create_engine, text
 
@@ -32,6 +32,17 @@ COMPONENT_TABLES = {
     ),
     "provider_approvals": ("geolink_provider_approvals",),
     "portable_skills": ("geolink_portable_skills",),
+}
+
+COMPONENT_REQUIRED_COLUMNS = {
+    # Keep this contract aligned with migrations/20261222_worker_presence.sql.
+    "worker_presence": {
+        "geolink_worker_presence": (
+            "instance_id", "worker_id", "hostname", "role", "model_provider",
+            "task_types_json", "capabilities_json", "status", "started_at",
+            "last_seen_at", "lease_expires_at",
+        ),
+    },
 }
 
 MIGRATION_HINTS = {
@@ -75,6 +86,7 @@ def evaluate_schema(
     components: Iterable[str],
     *,
     schema: str = "public",
+    observed_columns: Mapping[str, Iterable[str]] | None = None,
 ) -> dict[str, Any]:
     """Build a deterministic report from observed table names; no DB writes."""
     observed = set(observed_tables)
@@ -86,11 +98,21 @@ def evaluate_schema(
     for component in selected:
         required = COMPONENT_TABLES[component]
         missing = [table for table in required if table not in observed]
+        missing_columns: list[str] = []
+        if observed_columns is not None:
+            for table, required_columns in COMPONENT_REQUIRED_COLUMNS.get(component, {}).items():
+                actual_columns = set(observed_columns.get(table, ()))
+                missing_columns.extend(
+                    f"{table}.{column}"
+                    for column in required_columns
+                    if table in observed and column not in actual_columns
+                )
         results.append({
             "component": component,
-            "status": "ready" if not missing else "blocked",
+            "status": "ready" if not missing and not missing_columns else "blocked",
             "required_tables": list(required),
             "missing_tables": missing,
+            "missing_columns": missing_columns,
             "migration_hint": MIGRATION_HINTS.get(component) if missing else None,
         })
     return {
@@ -118,12 +140,22 @@ def inspect_database(database_url: str, components: Iterable[str]) -> dict[str, 
                 connection.execute(text("SET LOCAL statement_timeout = '5s'"))
                 schema = connection.execute(text("SELECT current_schema()")).scalar_one()
                 rows = connection.execute(text("""
-                    SELECT table_name
-                    FROM information_schema.tables
-                    WHERE table_schema = current_schema()
-                      AND table_type = 'BASE TABLE'
-                """)).scalars().all()
-        return evaluate_schema(rows, components, schema=str(schema))
+                    SELECT t.table_name, c.column_name
+                    FROM information_schema.tables AS t
+                    JOIN information_schema.columns AS c
+                      ON c.table_schema = t.table_schema
+                     AND c.table_name = t.table_name
+                    WHERE t.table_schema = current_schema()
+                      AND t.table_type = 'BASE TABLE'
+                """)).mappings().all()
+        observed_tables = {row["table_name"] for row in rows}
+        observed_columns: dict[str, set[str]] = {}
+        for row in rows:
+            observed_columns.setdefault(row["table_name"], set()).add(row["column_name"])
+        return evaluate_schema(
+            observed_tables, components, schema=str(schema),
+            observed_columns=observed_columns,
+        )
     finally:
         engine.dispose()
 
