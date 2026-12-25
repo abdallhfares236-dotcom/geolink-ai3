@@ -1,0 +1,38 @@
+name: GeoLink PostgreSQL Production Schema Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-postgres-schema-preflight
+  cancel-in-progress: false
+
+jobs:
+  inspect-production-schema:
+    name: Read-only production schema inspection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL inspection dependencies
+        run: python -m pip install 'SQLAlchemy>=2,<3' 'psycopg[binary]>=3,<4'
+
+      - name: Inspect enabled GeoLink schemas (read-only)
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_ENABLE_FREE_MODEL_WORKER: ${{ vars.GEOLINK_ENABLE_FREE_MODEL_WORKER }}
+          GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
+          GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND }}
+          GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT: ${{ vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT }}
+        run: python -m scripts.postgres_schema_preflight
