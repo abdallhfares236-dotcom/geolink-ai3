@@ -95,7 +95,6 @@ def main() -> int:
                     LIMIT 100
                 """)).mappings().all()
                 report = build_report([dict(row) for row in rows])
-                connection.rollback()
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     finally:
         engine.dispose()
