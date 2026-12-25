@@ -42,6 +42,54 @@ def _serialize_transition(method: Callable[..., Any]) -> Callable[..., Any]:
 class PlanningError(RuntimeError):
     """Invalid goal, plan, or inconsistent persisted planning state."""
 
+    def __init__(self, message: str, *, error_code: str = "planning_error") -> None:
+        super().__init__(message)
+        self.error_code = error_code if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code) else "planning_error"
+
+
+_SAFE_PLANNING_ERROR_CODES = {
+    "persisted cloud goal payload is invalid": "goal_payload_invalid",
+    "persisted cloud goal payload has an invalid schema": "goal_payload_schema_invalid",
+    "persisted cloud goal step is invalid": "goal_step_invalid",
+    "persisted goal step is invalid": "goal_step_invalid",
+    "persisted goal step ID or objective is invalid": "goal_step_fields_invalid",
+    "DAG dependencies must reference earlier steps": "goal_dependency_order_invalid",
+    "persisted specialist skill_id is not in the trusted skill registry": "specialist_skill_untrusted",
+    "explicit specialist routing is reserved for institutional goals": "specialist_route_not_allowed",
+    "approved task route is not canonicalizable": "approved_route_invalid",
+    "previous plan snapshot is invalid": "previous_plan_snapshot_invalid",
+    "previous plan step is invalid": "previous_plan_step_invalid",
+    "previous plan step is incomplete": "previous_plan_step_incomplete",
+    "replanned task ID exceeds the queue limit": "replanned_task_id_too_long",
+    "replan cannot rewrite a verified completed step": "completed_step_rewrite_rejected",
+    "replan must retain every verified completed step id": "completed_step_missing",
+    "team is not registered": "planner_team_unregistered",
+    "invalid run_id": "planner_run_id_invalid",
+    "a team plan must contain at least one step": "empty_team_plan",
+    "invalid step_id": "plan_step_id_invalid",
+    "duplicate step_id": "plan_step_id_duplicate",
+    "step payload must be a JSON object": "plan_step_payload_invalid",
+    "worker_id is required": "plan_worker_id_missing",
+    "step worker is not a member of this team": "plan_worker_not_in_team",
+    "worker is not registered for the requested task type": "plan_worker_task_route_mismatch",
+    "task_type is required": "plan_task_type_missing",
+    "dependencies must be valid step id strings": "plan_dependency_invalid",
+    "dependencies must refer to earlier steps in this plan": "plan_dependency_order_invalid",
+}
+
+
+def _safe_planning_error_code(exc: BaseException) -> str:
+    """Return an allowlisted diagnostic code; never persist exception text."""
+    message = str(exc).strip()
+    known = _SAFE_PLANNING_ERROR_CODES.get(message)
+    if known:
+        return known
+    if isinstance(exc, ValueError):
+        return "value_error_unclassified"
+    if isinstance(exc, TypeError):
+        return "type_error_unclassified"
+    return "planning_error_unclassified"
+
 
 def _is_approval_route_migration_only(old_step: TeamPlanStep, new_step: TeamPlanStep) -> bool:
     """Allow a completed step's legacy task namespace to migrate without changing its work."""
@@ -311,7 +359,10 @@ class ContinuousPlanningEngine:
         except PlanningError:
             raise
         except Exception as exc:
-            raise PlanningError(f"initial plan rejected: {type(exc).__name__}") from None
+            raise PlanningError(
+                f"initial plan rejected: {type(exc).__name__}",
+                error_code=_safe_planning_error_code(exc),
+            ) from None
         now = time.time()
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -472,7 +523,10 @@ class ContinuousPlanningEngine:
         except Exception as exc:
             if isinstance(exc, PlanningError):
                 raise
-            raise PlanningError(f"replan rejected: {type(exc).__name__}") from None
+            raise PlanningError(
+                f"replan rejected: {type(exc).__name__}",
+                error_code=_safe_planning_error_code(exc),
+            ) from None
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -561,8 +615,12 @@ class ContinuousPlanningEngine:
             except Exception as exc:
                 # Emit identifiers and exception classes only; never leak exception
                 # text that may contain SQL, credentials, or user-provided content.
-                outcomes.append({"goal_id": goal["goal_id"], "status": "error",
-                                 "error_type": type(exc).__name__})
+                outcomes.append({
+                    "goal_id": goal["goal_id"],
+                    "status": "error",
+                    "error_type": type(exc).__name__,
+                    "error_code": getattr(exc, "error_code", _safe_planning_error_code(exc)),
+                })
         failed = [item for item in outcomes if item["status"] == "error"]
         return {
             "processed": len(outcomes),
