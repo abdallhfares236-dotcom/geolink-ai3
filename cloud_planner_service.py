@@ -266,6 +266,19 @@ def resolve_specialist_task_type(task_type: str, *, environ: Mapping[str, str] |
     raise ValueError("GEOLINK_PROVIDER_APPROVAL_BACKEND must be none or postgresql")
 
 
+def resolve_registered_worker_id(task_type: str, registry: SkillRegistry | None = None) -> str:
+    """Rebind persisted routes to the current trusted worker registry."""
+    if not isinstance(task_type, str) or not task_type.strip():
+        raise ValueError("task_type is required for worker resolution")
+    if task_type == resolve_specialist_task_type("ai.task"):
+        return PLANNER_WORKER_ID
+    catalog = registry or SkillRegistry()
+    for skill in catalog.list_skills():
+        if resolve_specialist_task_type(skill["task_type"]) == task_type:
+            return skill["worker_id"]
+    raise ValueError("previous plan task route has no trusted worker")
+
+
 def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[TeamPlanStep, ...]:
     """Build a bounded sequential DAG; the planner never trusts model-generated routes."""
     try:
@@ -283,6 +296,7 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
         if not isinstance(previous_steps, list) or not 1 <= len(previous_steps) <= 20:
             raise ValueError("previous plan snapshot is invalid")
         revised: list[TeamPlanStep] = []
+        current_skill_registry = SkillRegistry()
         revision = context.get("revision", 1)
         reason = str(context.get("replan_reason", "blocked work"))[:300]
         for previous in previous_steps:
@@ -300,6 +314,9 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                 raise ValueError("previous plan step is incomplete")
             preserved_payload = json.loads(json.dumps(payload, ensure_ascii=False))
             resolved_task_type = resolve_specialist_task_type(task_type)
+            resolved_worker_id = resolve_registered_worker_id(
+                resolved_task_type, current_skill_registry,
+            )
             request = preserved_payload["task_request"]
             request["task_type"] = resolved_task_type
             if status in {"failed", "missing", "blocked"}:
@@ -317,7 +334,7 @@ def build_goal_steps(encoded_objective: str, context: dict[str, Any]) -> tuple[T
                                  "replan_reason": reason})
                 request["metadata"] = metadata
             revised.append(TeamPlanStep(
-                step_id=step_id, worker_id=worker_id, task_type=resolved_task_type,
+                step_id=step_id, worker_id=resolved_worker_id, task_type=resolved_task_type,
                 payload=preserved_payload, depends_on=tuple(depends_on),
             ))
         return tuple(revised)
