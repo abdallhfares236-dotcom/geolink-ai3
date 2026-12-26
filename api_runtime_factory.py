@@ -79,13 +79,20 @@ def _attach_schema_signature(handler: Any, schema: Mapping[str, Any]) -> None:
     required_value = schema.get("required", [])
     if not isinstance(properties, Mapping) or not isinstance(required_value, (list, tuple)):
         raise ValueError("reviewed API input schema is invalid")
+    if any(not isinstance(name, str) for name in required_value):
+        raise ValueError("reviewed API schema required fields must be strings")
     required = set(required_value)
+    if required - set(properties):
+        raise ValueError("reviewed API schema requires an undeclared parameter")
     annotations = {
         "string": str, "integer": int, "number": float,
         "boolean": bool, "array": list, "object": dict,
     }
     parameters = []
-    for name, rule in properties.items():
+    ordered_names = [name for name in properties if name in required]
+    ordered_names.extend(name for name in properties if name not in required)
+    for name in ordered_names:
+        rule = properties[name]
         if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", name)
                 or not isinstance(rule, Mapping)):
             raise ValueError("reviewed API schema contains an invalid parameter")
@@ -97,8 +104,6 @@ def _attach_schema_signature(handler: Any, schema: Mapping[str, Any]) -> None:
             default=inspect.Parameter.empty if name in required else None,
             annotation=annotation,
         ))
-    if required - set(properties):
-        raise ValueError("reviewed API schema requires an undeclared parameter")
     handler.__signature__ = inspect.Signature(parameters=parameters)
 
 
