@@ -1,7 +1,15 @@
 import os
+import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 from google import genai
 from google.genai import types
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject provider redirects so credentials never follow a changed destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class GeminiGateway:
@@ -212,7 +220,8 @@ class ModelGateway:
         )
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=timeout) as response:
                 try:
                     raw = response.read(self.max_response_bytes + 1)
                 except TypeError:
