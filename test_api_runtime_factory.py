@@ -2,7 +2,7 @@ import json
 import inspect
 import pytest
 
-from api_runtime_factory import (EnvironmentSecretResolver, bind_reviewed_api_operations, build_governed_api_runtime)
+from api_runtime_factory import (EnvironmentSecretResolver, bind_reviewed_api_operations, build_governed_api_runtime, _attach_schema_signature)
 from safe_api_executor import ApiExecutionDenied, ApprovedApiOperation
 from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 from api_integration_engine import ApiIntegrationEngine
@@ -153,3 +153,21 @@ def test_governed_api_runtime_uses_discovered_registry_and_durable_controls():
     assert len(tools) == 1
     assert tools[0] is registry.get("inventory.lookup").handler
     assert list(inspect.signature(tools[0]).parameters) == ["path_item_id"]
+
+
+def test_schema_signature_orders_required_arguments_before_optional_arguments():
+    def handler(**kwargs):
+        return kwargs
+
+    _attach_schema_signature(handler, {
+        "type": "object",
+        "properties": {
+            "optional_limit": {"type": "integer"},
+            "required_name": {"type": "string"},
+        },
+        "required": ("required_name",),
+    })
+    signature = inspect.signature(handler)
+    assert list(signature.parameters) == ["required_name", "optional_limit"]
+    assert signature.parameters["required_name"].default is inspect.Parameter.empty
+    assert signature.parameters["optional_limit"].default is None
