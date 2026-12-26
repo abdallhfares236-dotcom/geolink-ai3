@@ -125,3 +125,23 @@ must authenticate the caller before allowing `decide` and must protect the
 SQLite database and its host. The `admin` role check is an application-level
 guard, not proof of identity. SQLite is single-host; this is not a distributed
 approval service. Mock mode remains non-effectful and does not consume approvals.
+
+
+## Shared PostgreSQL audit storage
+
+The optional `PostgreSQLToolAuditStore` implements the same `record` and
+`list_events` contract as the local SQLite store. It supports shared audit
+history across processes, validates the full JSON payload before storage,
+redacts sensitive metadata, and installs PostgreSQL triggers rejecting UPDATE,
+DELETE, and TRUNCATE operations.
+
+Select a backend with `GEOLINK_AUDIT_BACKEND=auto|sqlite|postgresql`.
+In `auto` mode, a PostgreSQL `GEOLINK_DATABASE_URL` selects PostgreSQL;
+otherwise the durable SQLite file remains the default. Explicit PostgreSQL
+mode fails closed when the URL is missing or not PostgreSQL.
+
+The factory does not enable live tool execution or change the orchestrator's
+mock-first default. Trusted application code must explicitly inject the
+selected store into `ToolExecutionEngine(audit_store=...)`. The store disposes
+only engines it created itself. Use a least-privilege runtime database role;
+a database owner can still alter schema or remove triggers.
