@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, text
 
 from postgres_tool_audit_store import PostgreSQLToolAuditStore
 from tool_audit_backend_factory import create_tool_audit_store
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 
 
 def test_postgres_store_contract_and_redaction_with_sqlite_compatible_engine():
@@ -111,3 +112,32 @@ def test_postgres_audit_store_concurrent_append_and_immutability():
                 connection.execute(text("TRUNCATE TABLE geolink_tool_audit_events"))
     finally:
         store.close()
+
+
+def test_live_tool_execution_uses_postgres_audit_store_contract():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    audit = PostgreSQLToolAuditStore(
+        "postgresql://unused", engine=engine, initialize_schema=True
+    )
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="demo.echo",
+            description="A harmless audit integration test",
+            input_schema={
+                "type": "object",
+                "properties": {"message": {"type": "string", "maxLength": 40}},
+                "required": ["message"],
+                "additionalProperties": False,
+            },
+            permission="execute_safe",
+        ),
+        handler=lambda **kwargs: {"echo": kwargs["message"]},
+    )
+    runtime = ToolExecutionEngine(registry, mode="live", audit_store=audit)
+    result = runtime.execute("demo.echo", {"message": "hello"})
+    assert result["status"] == "completed"
+    assert result["audit_persisted"] is True
+    assert {event["status"] for event in audit.list_events()} == {"started", "completed"}
+    assert all(event["tool"] == "demo.echo" for event in audit.list_events())
+    engine.dispose()
