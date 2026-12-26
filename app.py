@@ -15,6 +15,8 @@ from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_fil
 from queue_backend_factory import create_queue_from_environment
 from institutional_continuity import InstitutionalContinuity
 from postgres_agent_evaluation import create_agent_evaluation_ledger_from_environment
+from approval_store_factory import create_approval_service_from_environment
+from streamlit_approval_identity import resolve_streamlit_approver
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -71,6 +73,18 @@ background_queue = create_queue_from_environment(
 )
 continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
 evaluation_ledger = create_agent_evaluation_ledger_from_environment()
+
+
+def _tool_approver_principal():
+    user = getattr(st, "user", None)
+    allowlist = os.getenv("GEOLINK_TOOL_APPROVER_ALLOWLIST", "").split(",")
+    return resolve_streamlit_approver(user, allowlist)
+
+
+tool_approval_service = create_approval_service_from_environment(
+    sqlite_path=os.getenv("GEOLINK_APPROVAL_SQLITE_PATH", "workspace_data/approvals.sqlite3"),
+    principal_provider=_tool_approver_principal,
+)
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
@@ -361,6 +375,63 @@ with st.sidebar:
                 "طلبات الاعتماد محفوظة في SQLite، لكن قرارات الاعتماد متوقفة "
                 "حتى ربط مزود هوية موثوق. لا توجد أزرار اعتماد وهمية."
             )
+
+    # Durable tool approvals are separate from portable-skill promotion requests.
+    tool_pending = tool_approval_service.list_requests(status="pending", limit=25)
+    principal_ready = _tool_approver_principal().get("authenticated") is True
+    with st.expander(f"موافقات تنفيذ الأدوات ({len(tool_pending)})", expanded=bool(tool_pending)):
+        if not tool_pending:
+            st.caption("لا توجد طلبات موافقة على تنفيذ أدوات حالياً.")
+        else:
+            st.caption(
+                "تُعرض بيانات تعريفية فقط؛ لا تُعرض وسائط التنفيذ الحساسة. "
+                "قرارات الموافقة متاحة حصراً لهوية OIDC مسجلة في قائمة السماح."
+            )
+            if not principal_ready:
+                st.warning(
+                    "المراجعة متاحة للقراءة فقط. أضف subject أو البريد الموثق إلى "
+                    "GEOLINK_TOOL_APPROVER_ALLOWLIST بعد إعداد تسجيل الدخول OIDC."
+                )
+            for request in tool_pending:
+                st.markdown(f"**`{request.get('tool_name', 'unknown')}`**")
+                st.caption(
+                    f"الطلب: `{request.get('request_id')}` | "
+                    f"المنفذ: `{request.get('requested_by', '-')}` | "
+                    f"انتهاء الصلاحية: `{request.get('expires_at', '-')}`"
+                )
+                approve_col, reject_col = st.columns(2)
+                with approve_col:
+                    if st.button(
+                        "اعتماد الطلب",
+                        key=f"tool_approve_{request.get('request_id')}",
+                        disabled=not principal_ready,
+                        use_container_width=True,
+                    ):
+                        outcome = tool_approval_service.decide(
+                            request["request_id"], decision="approve",
+                            reason="Approved through authenticated GeoLink OIDC inbox",
+                        )
+                        if outcome.get("ok"):
+                            st.success("تم اعتماد الطلب؛ لم تُنفذ الأداة تلقائياً.")
+                        else:
+                            st.error(f"تعذر الاعتماد: {outcome.get('status', 'unknown')}")
+                        st.rerun()
+                with reject_col:
+                    if st.button(
+                        "رفض الطلب",
+                        key=f"tool_reject_{request.get('request_id')}",
+                        disabled=not principal_ready,
+                        use_container_width=True,
+                    ):
+                        outcome = tool_approval_service.decide(
+                            request["request_id"], decision="reject",
+                            reason="Rejected through authenticated GeoLink OIDC inbox",
+                        )
+                        if outcome.get("ok"):
+                            st.success("تم رفض الطلب.")
+                        else:
+                            st.error(f"تعذر الرفض: {outcome.get('status', 'unknown')}")
+                        st.rerun()
 
     with st.expander("سجل التدقيق (Audit Log)", expanded=False):
         for ev in governance.list_audit_events(limit=12):
