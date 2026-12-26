@@ -234,7 +234,7 @@ def test_executive_work_items_are_enqueued_through_existing_planner_without_mode
     assert callable(builder)
 
 
-def test_executive_dispatch_is_idempotently_named_from_cycle_id():
+def test_executive_dispatch_is_idempotent_within_cycle_but_fresh_across_cycles():
     cycle = {
         "directive": "Resolve operational gaps",
         "work_items": [{
@@ -243,30 +243,39 @@ def test_executive_dispatch_is_idempotently_named_from_cycle_id():
         }],
     }
     ids = []
+
     class Queue:
         def close(self):
             pass
+
     class Planner:
         def create_goal(self, goal_id, encoded, team_id, builder):
             ids.append(goal_id)
             return {"status": "existing"}
+
         def close(self):
             pass
+
     factory = lambda _url: (Queue(), Planner())
     first = dispatch_cycle_work_items(
         "same-cycle", cycle,
         database_url="postgresql+psycopg://user:pass@localhost/geolink",
         runtime_factory=factory,
     )
-    second = dispatch_cycle_work_items(
-        "same-cycle-rerun", cycle,
+    replay = dispatch_cycle_work_items(
+        "same-cycle", cycle,
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=factory,
+    )
+    next_cycle = dispatch_cycle_work_items(
+        "next-cycle", cycle,
         database_url="postgresql+psycopg://user:pass@localhost/geolink",
         runtime_factory=factory,
     )
     assert ids[0] == ids[1]
-    assert first["goal_id"] == second["goal_id"]
-
-
+    assert first["goal_id"] == replay["goal_id"]
+    assert ids[2] != ids[0]
+    assert next_cycle["goal_id"] != first["goal_id"]
 def test_executive_dispatch_does_not_open_runtime_when_there_are_no_work_items():
     def fail_factory(_url):
         raise AssertionError("runtime must not be opened for an empty plan")
