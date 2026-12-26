@@ -51,6 +51,15 @@ def test_postgresql_backend_selects_shared_store_without_creating_schema(monkeyp
         def create_request(self, **kwargs):
             return {}
 
+        def get_or_create_pending_request(self, **kwargs):
+            return {"request_id": "test-request", "created": True}
+
+        def find_pending_request(self, **kwargs):
+            return None
+
+        def find_approved_request(self, **kwargs):
+            return None
+
         def decide(self, *args, **kwargs):
             return {}
 
