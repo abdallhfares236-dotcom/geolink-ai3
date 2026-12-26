@@ -30,7 +30,7 @@ class FakeOpener:
         return self.callback(request, timeout)
 
 
-def _patch_urlopen(monkeypatch, callback):
+def _patch_opener(monkeypatch, callback):
     monkeypatch.setattr(
         urllib.request, "build_opener", lambda *_handlers: FakeOpener(callback)
     )
@@ -57,7 +57,7 @@ def test_gateway_retries_transient_503(monkeypatch):
             {"candidates": [{"content": {"parts": [{"text": "OK_AFTER_RETRY"}]}}]}
         )
 
-    _patch_urlopen(monkeypatch, fake_urlopen)
+    _patch_opener(monkeypatch, fake_urlopen)
     gateway = ModelGateway(default_timeout=5, default_max_retries=3, backoff_base=0)
     result = gateway.generate(
         prompt="ping", provider="gemini", api_key="TEST_KEY", timeout=5
@@ -77,7 +77,7 @@ def test_gateway_never_falls_back_across_providers_without_task_approval(monkeyp
         calls.append(request.full_url)
         _http_503(request)
 
-    _patch_urlopen(monkeypatch, fake_urlopen)
+    _patch_opener(monkeypatch, fake_urlopen)
     gateway = ModelGateway(default_timeout=5, default_max_retries=2, backoff_base=0)
     result = gateway.generate(
         prompt="ping", provider="gemini", api_key="GEMINI_TEST_KEY", timeout=5
@@ -106,7 +106,7 @@ def test_gateway_rejects_provider_redirect_without_contacting_redirect_target(mo
             fp=io.BytesIO(b""),
         )
 
-    _patch_urlopen(monkeypatch, fake_redirect)
+    _patch_opener(monkeypatch, fake_redirect)
     gateway = ModelGateway(default_timeout=5, default_max_retries=3, backoff_base=0)
     result = gateway.generate(
         prompt="ping", provider="openai", api_key="TEST_PROVIDER_KEY", timeout=5
@@ -136,7 +136,7 @@ def test_gateway_rejects_noncanonical_base_url_without_network(monkeypatch):
         calls["count"] += 1
         raise AssertionError("network must not be called for an untrusted base_url")
 
-    _patch_urlopen(monkeypatch, forbidden_urlopen)
+    _patch_opener(monkeypatch, forbidden_urlopen)
     result = ModelGateway().generate(
         prompt="ping",
         provider="gemini",
@@ -150,7 +150,7 @@ def test_gateway_rejects_noncanonical_base_url_without_network(monkeypatch):
 
 
 def test_gateway_accepts_only_canonical_provider_origin(monkeypatch):
-    _patch_urlopen(
+    _patch_opener(
         monkeypatch,
         lambda request, timeout=25.0: FakeResponse(
             {"candidates": [{"content": {"parts": [{"text": "SAFE"}]}}]}
@@ -175,7 +175,7 @@ def test_gateway_rejects_invalid_request_contract_without_network(monkeypatch):
         calls["count"] += 1
         raise AssertionError("invalid requests must be rejected before network access")
 
-    _patch_urlopen(monkeypatch, forbidden_urlopen)
+    _patch_opener(monkeypatch, forbidden_urlopen)
     gateway = ModelGateway()
     invalid_calls = [
         {"prompt": ""},
@@ -199,7 +199,7 @@ def test_gateway_rejects_invalid_request_contract_without_network(monkeypatch):
 
 
 def test_gateway_clamps_valid_numeric_ranges(monkeypatch):
-    _patch_urlopen(
+    _patch_opener(
         monkeypatch,
         lambda request, timeout=25.0: FakeResponse(
             {"candidates": [{"content": {"parts": [{"text": "VALID"}]}}]}
