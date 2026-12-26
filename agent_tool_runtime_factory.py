@@ -14,7 +14,7 @@ from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 
 
 def register_governed_math_tools(registry: ToolRegistry) -> list[Any]:
-    """Register the approved pure-math contracts and handlers in a shared registry."""
+    """Register approved pure-math handlers; safely reuse exact registrations."""
     if not isinstance(registry, ToolRegistry):
         raise TypeError("registry must be a ToolRegistry")
     definitions = (
@@ -66,7 +66,26 @@ def register_governed_math_tools(registry: ToolRegistry) -> list[Any]:
     )
     handlers = []
     for definition, handler in definitions:
-        registry.register(definition, handler)
+        existing = registry.get(definition.name)
+        if existing is not None:
+            current = existing.definition
+            same_contract = (
+                current.name == definition.name
+                and current.description == definition.description
+                and current.input_schema == definition.input_schema
+                and current.permission == definition.permission
+                and current.requires_approval == definition.requires_approval
+                and current.idempotent == definition.idempotent
+            )
+            if not same_contract or existing.handler is not handler:
+                raise ValueError(
+                    f"existing tool registration conflicts with governed math tool: {definition.name}"
+                )
+            # Streamlit may construct a fresh chat engine while reusing the
+            # process-wide ApiIntegrationEngine registry. Exact re-registration
+            # is therefore a no-op, never a duplicate registration.
+        else:
+            registry.register(definition, handler)
         handlers.append(handler)
     return handlers
 
