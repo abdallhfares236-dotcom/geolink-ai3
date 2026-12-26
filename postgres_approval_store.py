@@ -297,6 +297,47 @@ class PostgreSQLApprovalStore:
             result["tool_permissions"] = json.loads(result.pop("tool_permissions_json"))
         return {"ok": True, "status": result["status"], "entry": result}
 
+    def find_matching_request(
+        self, *, tool_name: str, actor_role: str, actor_id: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+        status: str = "approved", now: float | None = None,
+    ) -> str | None:
+        """Find a live exact-bound approval shared across independent workers."""
+        if status not in {"pending", "approved"}:
+            raise ValueError("status must be pending or approved")
+        if (not isinstance(tool_name, str) or not _TOOL.fullmatch(tool_name)
+                or not isinstance(actor_role, str) or not actor_role.strip()
+                or not isinstance(actor_id, str) or not _ID.fullmatch(actor_id)
+                or not isinstance(arguments, Mapping) or not isinstance(definition, Mapping)):
+            return None
+        try:
+            args_digest = _canonical_digest(dict(arguments))
+            definition_digest = _canonical_digest(dict(definition))
+        except (TypeError, ValueError):
+            return None
+        if isinstance(now, bool):
+            return None
+        timestamp = float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):
+            return None
+        with self.engine.connect() as connection:
+            row = connection.execute(text("""SELECT request_id FROM geolink_tool_approvals
+                WHERE tool_name=:tool AND actor_role=:role AND requested_by=:actor
+                  AND arguments_digest=:args AND definition_digest=:definition
+                  AND status=:status AND expires_at>:now
+                ORDER BY requested_at DESC, request_id DESC LIMIT 1"""), {
+                    "tool": tool_name, "role": actor_role, "actor": actor_id,
+                    "args": args_digest, "definition": definition_digest,
+                    "status": status, "now": timestamp,
+                }).first()
+        return str(row[0]) if row else None
+
+    def find_pending_request(self, **kwargs: Any) -> str | None:
+        return self.find_matching_request(**kwargs, status="pending")
+
+    def find_approved_request(self, **kwargs: Any) -> str | None:
+        return self.find_matching_request(**kwargs, status="approved")
+
     def list_requests(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         allowed = {"pending", "approved", "rejected", "expired", "consumed"}
         if status is not None and status not in allowed:
