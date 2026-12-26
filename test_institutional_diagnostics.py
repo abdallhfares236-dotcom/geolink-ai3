@@ -1,6 +1,7 @@
 import json
 
 from scripts.diagnose_institution import collect_snapshot
+from agent_capability_framework import diagnose_runtime
 
 
 class Queue:
@@ -44,6 +45,24 @@ def test_collect_snapshot_counts_failed_runs_and_expired_leases(monkeypatch):
     assert snapshot["running_tasks"] == 2
     assert snapshot["expired_leases"] == 1
 
+
+
+def test_worker_idle_diagnostic_requires_ready_approved_work():
+    base = {
+        "workers_online": 0,
+        "queued_tasks": 10,
+        "ready_approved_openrouter_tasks": 0,
+        "worker_presence_observed": True,
+    }
+    findings = diagnose_runtime(base)
+    codes = {item["code"] for item in findings}
+    assert "workers.idle" not in codes
+    assert "workers.awaiting_eligible_work" in codes
+
+    ready = {**base, "ready_approved_openrouter_tasks": 1}
+    ready_codes = {item["code"] for item in diagnose_runtime(ready)}
+    assert "workers.idle" in ready_codes
+    assert "workers.awaiting_eligible_work" not in ready_codes
 
 
 def test_diagnostics_redirect_handler_rejects_cross_host_redirects():
@@ -120,7 +139,21 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
                          available_at, last_error, created_at, updated_at)
                     VALUES (:id, 'ai.task', '{}', 'failed', 1, 1, :now, :error, :now, :now)
                 """), {"id": f"{marker}-{index}", "now": now, "error": error})
+        with engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO geolink_jobs
+                    (id, task_type, payload_json, status, attempts, max_attempts,
+                     available_at, last_error, created_at, updated_at)
+                VALUES
+                    (:approved_id, 'ai.task.approved.openrouter.coding', '{}', 'queued', 0, 3, :now, NULL, :now, :now),
+                    (:intake_id, 'planner.goal.request', '{}', 'queued', 0, 3, :now, NULL, :now, :now)
+            """), {
+                "approved_id": f"{marker}-a", "intake_id": f"{marker}-i", "now": now,
+            })
         snapshot = collect_snapshot(repository="", token="", queue=engine)
+        assert snapshot["queued_approved_openrouter_tasks"] >= 1
+        assert snapshot["ready_approved_openrouter_tasks"] >= 1
+        assert snapshot["queued_unapproved_tasks"] >= 1
         categories = snapshot["failed_queue_error_categories"]
         assert categories["provider_policy_denied"] >= 1
         assert categories["route_mismatch"] >= 1
