@@ -77,7 +77,7 @@ def _attach_schema_signature(handler: Any, schema: Mapping[str, Any]) -> None:
     """Expose reviewed JSON Schema as a concrete callable signature for model SDKs."""
     properties = schema.get("properties", {})
     required_value = schema.get("required", [])
-    if not isinstance(properties, Mapping) or not isinstance(required_value, list):
+    if not isinstance(properties, Mapping) or not isinstance(required_value, (list, tuple)):
         raise ValueError("reviewed API input schema is invalid")
     required = set(required_value)
     annotations = {
