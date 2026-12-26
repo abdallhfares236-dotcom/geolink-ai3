@@ -23,6 +23,40 @@ def test_cloud_planner_rejects_non_postgres_database_url():
         normalize_postgres_database_url("sqlite:///local.db")
 
 
+
+def test_planner_training_cycle_emits_run_scoped_local_evidence(monkeypatch, capsys):
+    import institutional_learning
+    from cloud_planner_service import run_institutional_training_cycle_for_planner
+
+    observed = {}
+
+    def fake_training_cycle(*, cycle_id):
+        observed["cycle_id"] = cycle_id
+        return {"cycle_id": cycle_id, "status": "passed", "drills_total": 6}
+
+    monkeypatch.setattr(
+        institutional_learning, "run_institutional_training_cycle", fake_training_cycle
+    )
+    monkeypatch.setenv("GITHUB_RUN_ID", "run-123")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+
+    report = run_institutional_training_cycle_for_planner(3)
+
+    assert observed["cycle_id"] == "planner-run-123-2-3"
+    assert report["status"] == "passed"
+    output = capsys.readouterr().out
+    assert '"event": "institutional_training_cycle"' in output
+    assert '"cycle_id": "planner-run-123-2-3"' in output
+
+
+@pytest.mark.parametrize("cycle_number", [0, -1, True, "1"])
+def test_planner_training_cycle_rejects_invalid_cycle_number(cycle_number):
+    from cloud_planner_service import run_institutional_training_cycle_for_planner
+
+    with pytest.raises(ValueError, match="cycle_number"):
+        run_institutional_training_cycle_for_planner(cycle_number)
+
+
 def test_cloud_planner_builds_stable_sequential_task_dag():
     encoded = encode_goal(
         "goal_cloud_01",
