@@ -24,6 +24,15 @@ def sqlite_schema(engine):
                 verified_at TEXT, created_at TEXT NOT NULL
             )
         """))
+        connection.execute(text("""
+            CREATE TABLE geolink_schema_migrations (
+                version TEXT PRIMARY KEY, applied_at TEXT NOT NULL
+            )
+        """))
+        connection.execute(text("""
+            INSERT INTO geolink_schema_migrations(version, applied_at)
+            VALUES ('20261226_institutional_continuity', '2026-12-26T00:00:00+00:00')
+        """))
 
 
 def test_runtime_adapter_requires_migration_and_never_creates_schema():
@@ -145,3 +154,13 @@ def test_factory_defaults_to_sqlite_even_if_queue_database_url_exists(tmp_path):
         "GEOLINK_CONTINUITY_DB": str(tmp_path / "local.sqlite3"),
     })
     assert selected.__class__.__name__ == "InstitutionalContinuity"
+
+
+def test_runtime_adapter_rejects_unrecorded_migration_version():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    sqlite_schema(engine)
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM geolink_schema_migrations"))
+    with pytest.raises(RuntimeError, match="migration version is not recorded"):
+        PostgreSQLInstitutionalContinuity("postgresql://unused", engine=engine)
+    engine.dispose()
