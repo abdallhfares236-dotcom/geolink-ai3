@@ -16,6 +16,8 @@ def create_institutional_continuity(environ: Mapping[str, str] | None = None) ->
     is_postgres = database_url.startswith((
         "postgresql://", "postgresql+psycopg://", "postgres://"
     ))
+    if backend == "auto" and database_url and not is_postgres:
+        raise ValueError("GEOLINK_DATABASE_URL must be a supported PostgreSQL URL for institutional continuity")
     use_postgres = backend == "postgresql" or (backend == "auto" and is_postgres)
     if use_postgres:
         if not is_postgres:
