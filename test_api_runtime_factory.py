@@ -128,6 +128,8 @@ def test_governed_api_runtime_uses_discovered_registry_and_durable_controls():
     integration.preview_and_register(spec)
 
     class ApprovalStore:
+        def create_request(self, **kwargs):
+            return {"request_id": "created"}
         def get_or_create_pending_request(self, **kwargs):
             return {"request_id": "pending", "created": True}
         def find_approved_request(self, **kwargs):
@@ -193,6 +195,8 @@ def test_governed_write_api_waits_for_exact_approval_before_handler_execution():
     class ApprovalStore:
         def __init__(self):
             self.pending = []
+        def create_request(self, **kwargs):
+            return {"request_id": "created"}
         def get_or_create_pending_request(self, **kwargs):
             self.pending.append(kwargs)
             return {"request_id": "approval-pending-1", "created": True}
