@@ -297,6 +297,71 @@ class PostgreSQLApprovalStore:
             result["tool_permissions"] = json.loads(result.pop("tool_permissions_json"))
         return {"ok": True, "status": result["status"], "entry": result}
 
+    def get_or_create_pending_request(
+        self, *, tool_name: str, actor_role: str, requested_by: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+        ttl_seconds: int = 900, now: float | None = None,
+    ) -> dict[str, Any]:
+        """Atomically reuse/create one exact pending request across PostgreSQL workers."""
+        if not isinstance(tool_name, str) or not _TOOL.fullmatch(tool_name):
+            raise ValueError("invalid tool name")
+        if not isinstance(actor_role, str) or not actor_role.strip() or len(actor_role) > 128:
+            raise ValueError("actor_role is required")
+        if not isinstance(requested_by, str) or not _ID.fullmatch(requested_by):
+            raise ValueError("requested_by must be a trusted identity identifier")
+        if not isinstance(arguments, Mapping) or not isinstance(definition, Mapping):
+            raise ValueError("arguments and definition must be objects")
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 1 <= ttl_seconds <= _MAX_TTL_SECONDS:
+            raise ValueError("ttl_seconds must be between 1 second and 7 days")
+        timestamp = self._timestamp(now)
+        args_digest = _canonical_digest(dict(arguments))
+        definition_digest = _canonical_digest(dict(definition))
+        expires_at = timestamp + ttl_seconds
+        lock_digest = _canonical_digest({
+            "tool": tool_name, "role": actor_role, "actor": requested_by,
+            "arguments": args_digest, "definition": definition_digest,
+        })
+        lock_key = int.from_bytes(bytes.fromhex(lock_digest)[:8], "big", signed=True)
+        with self.engine.begin() as connection:
+            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+            params = {
+                "tool": tool_name, "role": actor_role, "actor": requested_by,
+                "args": args_digest, "definition": definition_digest, "now": timestamp,
+            }
+            connection.execute(text("""
+                UPDATE geolink_tool_approvals SET status='expired'
+                WHERE tool_name=:tool AND actor_role=:role AND requested_by=:actor
+                  AND arguments_digest=:args AND definition_digest=:definition
+                  AND status='pending' AND expires_at<=:now
+            """), params)
+            row = connection.execute(text("""
+                SELECT request_id,requested_at,expires_at FROM geolink_tool_approvals
+                WHERE tool_name=:tool AND actor_role=:role AND requested_by=:actor
+                  AND arguments_digest=:args AND definition_digest=:definition
+                  AND status='pending' AND expires_at>:now
+                ORDER BY requested_at DESC,request_id DESC LIMIT 1
+            """), params).mappings().first()
+            created = False
+            if row is None:
+                request_id = str(uuid4())
+                connection.execute(text("""
+                    INSERT INTO geolink_tool_approvals
+                    (request_id,tool_name,actor_role,requested_by,arguments_digest,
+                     definition_digest,status,requested_at,expires_at)
+                    VALUES (:id,:tool,:role,:actor,:args,:definition,
+                            'pending',:requested,:expires)
+                """), {
+                    **params, "id": request_id, "requested": timestamp, "expires": expires_at,
+                })
+                row = {"request_id": request_id, "requested_at": timestamp, "expires_at": expires_at}
+                created = True
+        return {
+            "request_id": str(row["request_id"]), "tool_name": tool_name,
+            "actor_role": actor_role, "requested_by": requested_by,
+            "status": "pending", "requested_at": float(row["requested_at"]),
+            "expires_at": float(row["expires_at"]), "created": created,
+        }
+
     def find_matching_request(
         self, *, tool_name: str, actor_role: str, actor_id: str,
         arguments: Mapping[str, Any], definition: Mapping[str, Any],
