@@ -350,6 +350,8 @@ class ToolExecutionEngine:
             )
         except (TypeError, ValueError):
             return {"ok": False, "status": "invalid"}
+        except Exception:
+            return {"ok": False, "status": "approval_unavailable"}
         return {"ok": True, **request}
 
     def execute(
