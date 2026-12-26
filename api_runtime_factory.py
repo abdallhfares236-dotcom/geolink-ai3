@@ -116,7 +116,7 @@ def build_governed_api_runtime(
     if not isinstance(registry, ToolRegistry):
         raise TypeError("api_integration must expose a ToolRegistry")
     if approval_store is None or not all(callable(getattr(approval_store, name, None))
-            for name in ("get_or_create_pending_request", "find_approved_request", "consume")):
+            for name in ("create_request", "get_or_create_pending_request", "find_approved_request", "consume")):
         raise TypeError("a durable approval store is required for governed API tools")
     if audit_store is None:
         from tool_audit_backend_factory import create_tool_audit_store
