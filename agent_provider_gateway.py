@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -45,13 +46,19 @@ class OpenRouterFreeAgentGateway:
             r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}:free", model_name
         ) or model_name == "explicit-model:free":
             raise AgentProviderError("OpenRouter requires an explicit :free model identifier")
-        env = dict(environ or {})
+        env = os.environ if environ is None else dict(environ)
         self.registry = ProviderRegistry(environ=env)
+        allowed = {
+            item.strip().lower()
+            for item in str(env.get("GEOLINK_ALLOWED_PROVIDERS", "")).split(",")
+            if item.strip()
+        }
+        allow_free = str(env.get("GEOLINK_ALLOW_FREE_CALLS", "")).strip().lower() == "true"
         try:
             self.registry.select(
                 "openrouter",
-                allowed_providers=("openrouter",),
-                allow_free_calls=True,
+                allowed_providers=allowed,
+                allow_free_calls=allow_free,
                 model_name=model_name,
             )
         except ProviderPolicyError as exc:
