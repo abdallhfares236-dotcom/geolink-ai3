@@ -10,7 +10,7 @@ from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from math_engine import MATH_TOOLS
 from agent_gateway_factory import (
-    GEMINI_DEFAULT_MODEL, OPENROUTER_FREE_PREFIX, available_agent_models, create_agent_gateway,
+    OPENROUTER_FREE_PREFIX, available_agent_models, create_agent_gateway,
 )
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
