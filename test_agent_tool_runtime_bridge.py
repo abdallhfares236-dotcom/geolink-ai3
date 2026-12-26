@@ -92,3 +92,13 @@ def test_legacy_direct_execution_remains_only_when_runtime_is_not_injected():
     assert ok is True
     assert result == {"ok": True, "value": 9}
     assert called == {"value": 9}
+
+
+
+def test_ui_builder_has_only_its_declared_least_privilege_runtime_permissions():
+    from tool_runtime import ToolExecutionEngine
+
+    assert ToolExecutionEngine._has_permission("ui_builder", "read") is True
+    assert ToolExecutionEngine._has_permission("ui_builder", "propose_change") is True
+    assert ToolExecutionEngine._has_permission("ui_builder", "approve_sensitive") is False
+    assert ToolExecutionEngine._has_permission("ui_builder", "run_sandbox") is False
