@@ -393,3 +393,58 @@ def test_postgres_queue_distributes_jobs_across_independent_worker_processes(pos
         results.close()
         engine.close()
         queue.close()
+
+
+
+def test_postgres_dispatch_metadata_and_outbox_commit_atomically_after_queue_enqueue(
+    postgres_planning, monkeypatch,
+):
+    """A rollback leaves the idempotent queue job; retry commits one metadata/outbox unit."""
+    queue, engine = postgres_planning("planner-atomic-dispatch")
+    original_record_event = engine._record_event
+
+    def fail_dispatch_event(conn, goal_id, revision, event_type, detail):
+        if event_type == "plan_refreshed":
+            raise RuntimeError("simulated planner metadata interruption")
+        return original_record_event(conn, goal_id, revision, event_type, detail)
+
+    monkeypatch.setattr(engine, "_record_event", fail_dispatch_event)
+    try:
+        with pytest.raises(RuntimeError, match="simulated planner metadata interruption"):
+            engine.create_goal(
+                "goal_atomic_dispatch", "Verify atomic planner metadata and outbox",
+                "core_team", _builder,
+            )
+        assert len(queue.list_jobs()) == 1
+        with engine._pg_engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT COUNT(*) FROM geolink_plan_jobs WHERE goal_id=:goal"
+            ), {"goal": "goal_atomic_dispatch"}).scalar_one() == 0
+            assert conn.execute(text(
+                "SELECT COUNT(*) FROM geolink_plan_outbox WHERE goal_id=:goal"
+            ), {"goal": "goal_atomic_dispatch"}).scalar_one() == 0
+            assert conn.execute(text(
+                "SELECT status FROM geolink_plan_revisions WHERE goal_id=:goal AND revision=1"
+            ), {"goal": "goal_atomic_dispatch"}).scalar_one() == "pending"
+
+        monkeypatch.setattr(engine, "_record_event", original_record_event)
+        recovered = engine.dispatch_ready("goal_atomic_dispatch")
+        assert recovered["status"] == "queued"
+        assert len(queue.list_jobs()) == 1
+        with engine._pg_engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT COUNT(*) FROM geolink_plan_jobs WHERE goal_id=:goal"
+            ), {"goal": "goal_atomic_dispatch"}).scalar_one() == 1
+            assert conn.execute(text(
+                "SELECT COUNT(*) FROM geolink_plan_outbox WHERE goal_id=:goal"
+            ), {"goal": "goal_atomic_dispatch"}).scalar_one() == 1
+            row = conn.execute(text(
+                "SELECT event_type,payload_json FROM geolink_plan_outbox WHERE goal_id=:goal"
+            ), {"goal": "goal_atomic_dispatch"}).mappings().one()
+            assert row["event_type"] == "plan_dispatch_recorded"
+            payload = json.loads(row["payload_json"])
+            assert payload["status"] == "queued"
+            assert len(payload["jobs"]) == 1
+    finally:
+        engine.close()
+        queue.close()
