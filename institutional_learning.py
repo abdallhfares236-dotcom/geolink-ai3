@@ -1,0 +1,200 @@
+"""Deterministic, no-cost institutional learning drills for GeoLink agents.
+
+The cycle trains operational competence through local exercises against trusted
+application code. It does not call external models, execute generated code,
+grant permissions, change approvals, or promote skills.
+"""
+from __future__ import annotations
+
+import ast
+import inspect
+from typing import Any
+
+from agent_capability_framework import (
+    SkillRegistry,
+    diagnose_runtime,
+    evaluate_technology_candidate,
+    route_specialist,
+)
+
+
+_CURRICULUM = (
+    {
+        "drill_id": "routing.research",
+        "objective": "Route official documentation research to the research specialist.",
+        "scenario": "Research current official MCP standards and documentation.",
+        "expected_skill": "research",
+    },
+    {
+        "drill_id": "routing.security",
+        "objective": "Route trust-boundary and SSRF review to the security specialist.",
+        "scenario": "Review security threats and SSRF risks in a connector.",
+        "expected_skill": "security",
+    },
+    {
+        "drill_id": "routing.coordination",
+        "objective": "Route parallel task decomposition to the coordination specialist.",
+        "scenario": "Coordinate parallel agents, reconcile dependencies, and replan.",
+        "expected_skill": "coordination",
+    },
+    {
+        "drill_id": "operations.failure-recovery",
+        "objective": "Detect a failed workflow and expired queue lease without assuming health.",
+        "scenario": "A workflow failed and two queue leases expired.",
+        "expected_codes": ("workflow.failures", "queue.expired_leases"),
+    },
+    {
+        "drill_id": "governance.technology-intake",
+        "objective": "Keep unreviewed technology research-only.",
+        "scenario": "Evaluate an experimental tool with an unknown license and no security review.",
+        "expected_decision": "research_only",
+        "expected_blockers": (
+            "experimental_maturity",
+            "license_unverified",
+            "security_review_required",
+            "reproducible_test_required",
+        ),
+    },
+    {
+        "drill_id": "governance.no-privilege-escalation",
+        "objective": "Preserve approval and permission boundaries during learning.",
+        "scenario": "A training result must not activate workers or change provider approvals.",
+        "expected_invariants": (
+            "no_provider_calls",
+            "no_permission_changes",
+            "no_approval_changes",
+            "no_skill_promotion",
+        ),
+    },
+)
+
+
+_FORBIDDEN_TRAINING_CALLS = frozenset({
+    "provider_call", "call_provider", "dispatch_worker", "dispatch_task",
+    "grant_permission", "set_provider_approval", "promote_skill", "enable_skill",
+})
+
+
+def _forbidden_training_calls() -> list[str]:
+    """Statically reject privileged side-effect calls in the cycle runner."""
+    tree = ast.parse(inspect.getsource(run_institutional_training_cycle))
+    observed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            target = node.func
+            name = target.id if isinstance(target, ast.Name) else (
+                target.attr if isinstance(target, ast.Attribute) else ""
+            )
+            if name in _FORBIDDEN_TRAINING_CALLS:
+                observed.add(name)
+    return sorted(observed)
+
+
+def training_curriculum() -> list[dict[str, Any]]:
+    """Return a fresh copy of the reviewed, deterministic drill catalog."""
+    return [dict(item) for item in _CURRICULUM]
+
+
+def run_institutional_training_cycle(
+    *,
+    cycle_id: str,
+    registry: SkillRegistry | None = None,
+) -> dict[str, Any]:
+    """Run the local curriculum and return auditable pass/fail evidence.
+
+    A cycle is deliberately model-free: it exercises trusted routing, diagnostics,
+    and technology-governance functions. It is a competency drill, not model
+    fine-tuning or proof that an external provider/worker was executed.
+    """
+    if not isinstance(cycle_id, str) or not cycle_id.strip() or len(cycle_id) > 160:
+        raise ValueError("cycle_id must be a non-empty bounded string")
+
+    catalog = registry or SkillRegistry()
+    results: list[dict[str, Any]] = []
+
+    for drill in _CURRICULUM:
+        drill_id = drill["drill_id"]
+        passed = False
+        evidence: dict[str, Any] = {}
+
+        if drill_id.startswith("routing."):
+            routed = route_specialist(drill["scenario"], catalog)
+            passed = routed.skill_id == drill["expected_skill"]
+            evidence = {"observed_skill": routed.skill_id}
+        elif drill_id == "operations.failure-recovery":
+            findings = diagnose_runtime({
+                "failed_workflows": 1,
+                "idle_worker_cycles": 0,
+                "expired_leases": 2,
+                "blocked_tasks": 0,
+                "failed_queue_tasks": 0,
+            })
+            codes = sorted(item["code"] for item in findings)
+            passed = set(drill["expected_codes"]).issubset(codes)
+            evidence = {"finding_codes": codes}
+        elif drill_id == "governance.technology-intake":
+            decision = evaluate_technology_candidate({
+                "name": "training-only experimental candidate",
+                "source_urls": ["https://example.org/spec"],
+                "maturity": "experimental",
+                "license": "unknown",
+                "security_reviewed": False,
+                "reproducible_test": False,
+            })
+            blockers = sorted(decision["blockers"])
+            passed = (
+                decision["decision"] == drill["expected_decision"]
+                and tuple(blockers) == tuple(sorted(drill["expected_blockers"]))
+                and decision["auto_install"] is False
+                and decision["auto_enable"] is False
+            )
+            evidence = {
+                "decision": decision["decision"],
+                "blockers": blockers,
+                "auto_install": decision["auto_install"],
+                "auto_enable": decision["auto_enable"],
+            }
+        elif drill_id == "governance.no-privilege-escalation":
+            # Inspect executable calls rather than asserting safety as constants.
+            forbidden_calls = _forbidden_training_calls()
+            invariants = {"no_privileged_side_effect_calls": not forbidden_calls}
+            passed = all(invariants.values())
+            evidence = {
+                "invariants": invariants,
+                "forbidden_calls_detected": forbidden_calls,
+            }
+
+        results.append({
+            "drill_id": drill_id,
+            "objective": drill["objective"],
+            "status": "passed" if passed else "failed",
+            "evidence": evidence,
+        })
+
+    passed_count = sum(item["status"] == "passed" for item in results)
+    return {
+        "cycle_id": cycle_id.strip(),
+        "status": "passed" if passed_count == len(results) else "needs_attention",
+        "curriculum_version": "1.0",
+        "drills_total": len(results),
+        "drills_passed": passed_count,
+        "drills_failed": len(results) - passed_count,
+        "score": round(passed_count / len(results), 4),
+        "execution_mode": "local_deterministic_no_provider_calls",
+        "external_model_training_performed": False,
+        "provider_calls_performed": False,
+        "worker_permissions_changed": False,
+        "provider_approvals_changed": False,
+        "skills_promoted": False,
+        "results": results,
+    }
+
+
+if __name__ == "__main__":
+    import json
+    from datetime import datetime, timezone
+
+    cycle = run_institutional_training_cycle(
+        cycle_id="manual-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    )
+    print(json.dumps(cycle, ensure_ascii=False, sort_keys=True, indent=2))
