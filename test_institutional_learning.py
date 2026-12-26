@@ -12,8 +12,8 @@ def test_training_cycle_runs_all_reviewed_drills_without_provider_calls():
     result = run_institutional_training_cycle(cycle_id="cycle-001")
 
     assert result["status"] == "passed"
-    assert result["drills_total"] == 6
-    assert result["drills_passed"] == 6
+    assert result["drills_total"] == 7
+    assert result["drills_passed"] == 7
     assert result["drills_failed"] == 0
     assert result["score"] == 1.0
     assert result["execution_mode"] == "local_deterministic_no_provider_calls"
@@ -41,6 +41,7 @@ def test_training_cycle_covers_routing_operations_and_governance():
         "routing.coordination",
         "operations.failure-recovery",
         "governance.technology-intake",
+        "providers.approval-boundaries",
         "governance.no-privilege-escalation",
     }
 
@@ -55,3 +56,20 @@ def test_curriculum_returns_defensive_copies():
 def test_training_cycle_rejects_invalid_cycle_ids(cycle_id):
     with pytest.raises(ValueError):
         run_institutional_training_cycle(cycle_id=cycle_id)
+
+
+
+def test_provider_training_drill_enforces_approval_boundaries_without_network_calls():
+    result = run_institutional_training_cycle(cycle_id="provider-policy-training")
+    drill = next(
+        item for item in result["results"]
+        if item["drill_id"] == "providers.approval-boundaries"
+    )
+
+    assert drill["status"] == "passed"
+    assert drill["evidence"] == {
+        "approved_free_route_allowed": True,
+        "unapproved_paid_route_blocked": True,
+        "unlisted_free_route_blocked": True,
+        "provider_calls_performed": False,
+    }
