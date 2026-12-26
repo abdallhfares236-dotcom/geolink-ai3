@@ -113,3 +113,8 @@ def test_postgres_continuity_persists_across_independent_connections():
     assert any(item["item_id"] == marker for item in second.list_strategy())
     first.close()
     second.close()
+
+
+def test_factory_auto_mode_rejects_non_postgres_database_url():
+    with pytest.raises(ValueError, match="supported PostgreSQL URL"):
+        create_institutional_continuity({"GEOLINK_DATABASE_URL": "mysql://db/geolink"})
