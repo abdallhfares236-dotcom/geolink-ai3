@@ -20,6 +20,7 @@ from streamlit_approval_identity import resolve_streamlit_approver
 from continuity_backend_factory import create_institutional_continuity
 from api_integration_engine import ApiIntegrationEngine
 from api_chat_commands import handle_api_chat_command
+from governed_chat_runtime_factory import build_governed_chat_tool_runtime
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -134,27 +135,29 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         agent_tools = base_tools
         agent_skill_registry = registry
         runtime_kwargs = {}
-        governed_math_enabled = os.getenv(
-            "GEOLINK_ENABLE_GOVERNED_MATH_TOOLS", "false"
-        ).strip().lower() in {"1", "true", "yes", "on"}
-        if governed_math_enabled:
-            from agent_tool_runtime_factory import build_governed_math_runtime
-
-            tool_execution_engine, agent_tools, audit_store = build_governed_math_runtime(
+        try:
+            governed_runtime = build_governed_chat_tool_runtime(
+                api_integration=api_integration,
                 approval_store=tool_approval_service,
-                audit_store_path=os.getenv(
-                    "GEOLINK_TOOL_AUDIT_SQLITE_PATH",
-                    "workspace_data/tool_audit.sqlite3",
-                ),
+                environ=os.environ,
             )
-            st.session_state.agent_tool_audit_store = audit_store
-            # Skills and connectors remain unavailable until each has its own
-            # declarative contract and reviewed handler in the governed registry.
+        except Exception as exc:
+            # A failed governed runtime must never fall back to legacy live tools.
+            st.error(f"تعذر تفعيل محرك الأدوات المحكوم؛ عُطّلت الأدوات لهذه الجلسة ({type(exc).__name__}).")
+            agent_tools = []
             agent_skill_registry = None
-            runtime_kwargs = {
-                "tool_execution_engine": tool_execution_engine,
-                "actor_context_provider": lambda: _tool_actor_principal(chat_id),
-            }
+        else:
+            if governed_runtime is not None:
+                tool_execution_engine, agent_tools, audit_store, runtime_meta = governed_runtime
+                st.session_state.agent_tool_audit_store = audit_store
+                st.session_state.agent_tool_runtime_meta = runtime_meta
+                # Skills and connectors remain unavailable until each has its own
+                # declarative contract and reviewed handler in the governed registry.
+                agent_skill_registry = None
+                runtime_kwargs = {
+                    "tool_execution_engine": tool_execution_engine,
+                    "actor_context_provider": lambda: _tool_actor_principal(chat_id),
+                }
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
             tools=agent_tools,
@@ -790,6 +793,11 @@ if user_prompt:
     goal_command, _, goal_objective = user_prompt.strip().partition(" ")
     api_command_reply = handle_api_chat_command(user_prompt, api_integration)
     if api_command_reply is not None:
+        if user_prompt.strip().lower().startswith("/openapi-preview"):
+            # Rebuild the chat engine on the next turn so newly discovered contracts
+            # can be rebound only through deployment-reviewed API configuration.
+            st.session_state.pop("agent", None)
+            st.session_state.pop("agent_chat_id", None)
         assistant_msg = {"role": "assistant", "content": api_command_reply}
         with st.chat_message("assistant"):
             st.markdown(api_command_reply)
