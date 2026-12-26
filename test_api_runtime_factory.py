@@ -337,3 +337,86 @@ def test_approved_write_api_executes_through_runtime_context_and_audit(monkeypat
     assert [event["status"] for event in audit.events if event["tool_name"] == "inventory.create"] == [
         "started", "completed"
     ]
+
+
+def test_reviewed_read_api_uses_deployment_secret_and_never_requests_approval(monkeypatch):
+    from safe_api_executor import SafeApiExecutor
+
+    calls = []
+    monkeypatch.setattr(
+        SafeApiExecutor, "_resolve_dns",
+        staticmethod(lambda host, port: ("93.184.216.34",)),
+    )
+    monkeypatch.setattr(
+        SafeApiExecutor, "_https_transport",
+        staticmethod(lambda **kwargs: (
+            calls.append(kwargs) or {"status": 200, "body": b'{"available":7}'}
+        )),
+    )
+
+    registry = ToolRegistry()
+    registry.register(ToolDefinition(
+        name="inventory.lookup",
+        description="Read inventory",
+        input_schema={
+            "type": "object",
+            "properties": {"path_item_id": {"type": "string", "maxLength": 100}},
+            "required": ["path_item_id"],
+            "additionalProperties": False,
+        },
+        permission="read",
+        requires_approval=False,
+        idempotent=True,
+    ))
+    integration = ApiIntegrationEngine(registry=registry)
+
+    class ApprovalStore:
+        def create_request(self, **kwargs):
+            raise AssertionError("read-only operation must not create approval requests")
+        def get_or_create_pending_request(self, **kwargs):
+            raise AssertionError("read-only operation must not create approval requests")
+        def find_approved_request(self, **kwargs):
+            raise AssertionError("read-only operation must not look for approvals")
+        def consume(self, *args, **kwargs):
+            raise AssertionError("read-only operation must not consume approvals")
+
+    class AuditStore:
+        def record(self, event):
+            return True
+
+    binding = {
+        "operation_id": "inventory.lookup",
+        "base_url": "https://api.example.com/v1",
+        "method": "GET",
+        "path_template": "/items/{item_id}",
+        "allowed_hosts": ["api.example.com"],
+        "path_parameters": ["item_id"],
+        "query_parameters": [],
+        "header_parameters": [],
+        "requires_approval": False,
+        "idempotent": True,
+        "secret_ref": "inventory/read",
+        "credential_header": "Authorization",
+    }
+    env = {
+        "GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([binding]),
+        "GEOLINK_SECRET_BINDINGS_JSON": json.dumps({"inventory/read": "INVENTORY_API_TOKEN"}),
+        "INVENTORY_API_TOKEN": "test-secret-token",
+    }
+    executor, tools, _, _ = build_governed_api_runtime(
+        api_integration=integration,
+        approval_store=ApprovalStore(),
+        environ=env,
+        audit_store=AuditStore(),
+    )
+    outcome = executor.execute(
+        tool_name="inventory.lookup",
+        arguments={"path_item_id": "item-42"},
+        actor_role="researcher",
+        actor_id="chat-scoped-researcher",
+    )
+    assert outcome["ok"] is True
+    assert outcome["result"]["result"] == {"available": 7}
+    assert len(calls) == 1
+    assert calls[0]["url"] == "https://api.example.com/v1/items/item-42"
+    assert calls[0]["headers"]["Authorization"] == "test-secret-token"
