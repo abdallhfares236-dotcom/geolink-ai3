@@ -154,6 +154,7 @@ def test_diagnose_runtime_escalates_queued_work_when_no_worker_is_online():
         "blocked_tasks": 0,
         "failed_queue_tasks": 0,
         "queued_tasks": 3,
+        "ready_approved_openrouter_tasks": 3,
         "worker_presence_observed": True,
         "worker_instances_observed": 0,
         "workers_online": 0,
@@ -161,7 +162,7 @@ def test_diagnose_runtime_escalates_queued_work_when_no_worker_is_online():
     })
     finding = next(item for item in findings if item["code"] == "workers.idle")
     assert finding["severity"] == "high"
-    assert "no worker has a live presence lease" in finding["cause"]
+    assert "Approved OpenRouter tasks are ready" in finding["cause"]
 
 
 def test_diagnose_runtime_escalates_explicitly_unobserved_worker_presence():

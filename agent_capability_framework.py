@@ -149,13 +149,19 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
                          "cause": "One or more worker process presence leases have expired.",
                          "action": "Inspect process heartbeat failures and shutdown/restart state before dispatching new work."})
     online_workers = snapshot.get("workers_online")
+    ready_approved_work = snapshot.get("ready_approved_openrouter_tasks")
     queued_tasks = snapshot.get("queued_tasks", 0)
     if (isinstance(online_workers, int) and online_workers == 0
-            and isinstance(queued_tasks, int) and queued_tasks > 0
+            and isinstance(ready_approved_work, int) and ready_approved_work > 0
             and snapshot.get("worker_presence_observed") is True):
         findings.append({"code": "workers.idle", "severity": "high",
-                         "cause": "Durable tasks are queued but no worker has a live presence lease.",
-                         "action": "Check worker deployment, database connectivity, presence migration, and approved task routing before replaying work."})
+                         "cause": "Approved OpenRouter tasks are ready, but no worker has a live presence lease.",
+                         "action": "Check worker deployment, database connectivity, presence migration, and the approved OpenRouter route before replaying work."})
+    elif (isinstance(queued_tasks, int) and queued_tasks > 0
+            and isinstance(ready_approved_work, int) and ready_approved_work == 0):
+        findings.append({"code": "workers.awaiting_eligible_work", "severity": "info",
+                         "cause": "Queued tasks exist, but none is currently ready for the approved OpenRouter worker route.",
+                         "action": "Inspect planner intake, task type, availability time, and task-scoped provider approval; keep the worker idle until eligible work exists."})
     failed_tasks = snapshot.get("failed_queue_tasks", 0)
     if isinstance(failed_tasks, int) and failed_tasks > 0:
         findings.append({"code": "queue.failed_tasks", "severity": "high",
