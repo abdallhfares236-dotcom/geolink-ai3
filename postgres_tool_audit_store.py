@@ -14,7 +14,7 @@ from tool_audit_store import _MAX_DETAILS_BYTES, _TOOL_NAME, _redact
 class PostgreSQLToolAuditStore:
     """PostgreSQL implementation of the ToolAuditStore record/list contract."""
 
-    def __init__(self, database_url: str, *, engine: Engine | None = None) -> None:
+    def __init__(self, database_url: str, *, engine: Engine | None = None, initialize_schema: bool = False) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("PostgreSQL audit database URL is required")
         if not database_url.startswith((
@@ -25,7 +25,13 @@ class PostgreSQLToolAuditStore:
         normalized = normalized.replace("postgresql://", "postgresql+psycopg://", 1)
         self.engine = engine or create_engine(normalized, pool_pre_ping=True, future=True)
         self._owns_engine = engine is None
-        with self.engine.begin() as connection:
+        if initialize_schema:
+            self.initialize_schema(self.engine)
+
+    @staticmethod
+    def initialize_schema(engine: Engine) -> None:
+        """Provision the audit table and immutability triggers during migration/setup."""
+        with engine.begin() as connection:
             connection.execute(text("""
                 CREATE TABLE IF NOT EXISTS geolink_tool_audit_events (
                     event_id VARCHAR(36) PRIMARY KEY,
@@ -44,7 +50,7 @@ class PostgreSQLToolAuditStore:
                 CREATE INDEX IF NOT EXISTS idx_tool_audit_tool
                 ON geolink_tool_audit_events(tool, timestamp)
             """))
-            if self.engine.dialect.name == "postgresql":
+            if engine.dialect.name == "postgresql":
                 connection.execute(text("""
                     CREATE OR REPLACE FUNCTION geolink_reject_tool_audit_mutation()
                     RETURNS trigger LANGUAGE plpgsql AS $geolink$
