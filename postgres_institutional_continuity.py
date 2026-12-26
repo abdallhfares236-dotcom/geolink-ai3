@@ -22,7 +22,7 @@ from institutional_continuity import (
 class PostgreSQLInstitutionalContinuity:
     """Shared strategy register and work ledger for independent GeoLink workers."""
 
-    REQUIRED_TABLES = {"continuity_strategy", "continuity_events"}
+    REQUIRED_TABLES = {"continuity_strategy", "continuity_events", "geolink_schema_migrations"}
 
     def __init__(self, database_url: str, *, engine: Engine | None = None):
         if not isinstance(database_url, str) or not database_url.strip():
@@ -40,6 +40,16 @@ class PostgreSQLInstitutionalContinuity:
                 raise RuntimeError(
                     "Institutional continuity schema is not provisioned; apply "
                     "migrations/20261226_institutional_continuity.sql before runtime startup"
+                )
+            with self.engine.connect() as connection:
+                applied = connection.execute(text("""
+                    SELECT 1 FROM geolink_schema_migrations
+                    WHERE version = '20261226_institutional_continuity'
+                """)).first()
+            if applied is None:
+                raise RuntimeError(
+                    "Institutional continuity migration version is not recorded; "
+                    "apply migrations/20261226_institutional_continuity.sql before runtime startup"
                 )
             self._seed_baseline()
         except Exception:
