@@ -5,9 +5,19 @@ import time
 import urllib.error
 from unittest.mock import patch
 
-from model_gateway import ModelGateway
+from model_gateway import ModelGateway, _NoRedirectHandler
 
 gw = ModelGateway(default_timeout=25.0, default_max_retries=3, backoff_base=0.1)
+
+
+def _fake_opener(handlers, callback):
+    assert any(isinstance(handler, _NoRedirectHandler) for handler in handlers)
+
+    class FakeOpener:
+        def open(self, request, timeout=25.0):
+            return callback(request, timeout)
+
+    return FakeOpener()
 
 # 1. اختبار إعادة المحاولة عند HTTP 503 ثم النجاح في المحاولة الثالثة
 call_counter = {"n": 0}
@@ -39,7 +49,7 @@ def fake_urlopen_retry(req, timeout=25.0):
     return FakeResp()
 
 
-with patch("urllib.request.urlopen", side_effect=fake_urlopen_retry):
+with patch("urllib.request.build_opener", side_effect=lambda *handlers: _fake_opener(handlers, fake_urlopen_retry)):
     out = gw.generate(prompt="ping", provider="gemini", api_key="TEST_KEY", timeout=25.0)
     assert out["ok"] is True and out["text"] == "OK_AFTER_RETRY" and out["attempts"] == 3
 
@@ -75,7 +85,7 @@ def fake_urlopen_fallback(req, timeout=25.0):
 
 
 with patch.dict(os.environ, {"GROQ_API_KEY": "GROQ_TEST_KEY"}, clear=False):
-    with patch("urllib.request.urlopen", side_effect=fake_urlopen_fallback):
+    with patch("urllib.request.build_opener", side_effect=lambda *handlers: _fake_opener(handlers, fake_urlopen_fallback)):
         out_fb = gw.generate(
             prompt="ping", provider="gemini", api_key="GEMINI_TEST_KEY", timeout=25.0
         )
