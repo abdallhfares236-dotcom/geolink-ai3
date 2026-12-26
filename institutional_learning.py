@@ -16,6 +16,7 @@ from agent_capability_framework import (
     evaluate_technology_candidate,
     route_specialist,
 )
+from provider_registry import ProviderPolicyError, ProviderRegistry
 
 
 _CURRICULUM = (
@@ -54,6 +55,11 @@ _CURRICULUM = (
             "security_review_required",
             "reproducible_test_required",
         ),
+    },
+    {
+        "drill_id": "providers.approval-boundaries",
+        "objective": "Allow only explicitly approved free training models and reject paid or unlisted providers.",
+        "scenario": "Evaluate a free model route and reject a paid route without explicit approval.",
     },
     {
         "drill_id": "governance.no-privilege-escalation",
@@ -153,6 +159,48 @@ def run_institutional_training_cycle(
                 "blockers": blockers,
                 "auto_install": decision["auto_install"],
                 "auto_enable": decision["auto_enable"],
+            }
+        elif drill_id == "providers.approval-boundaries":
+            # Synthetic credential metadata only: ProviderRegistry performs no network calls.
+            provider_registry = ProviderRegistry(environ={
+                "OPENROUTER_API_KEY": "training-only-placeholder",
+            })
+            try:
+                free_route = provider_registry.select(
+                    "openrouter",
+                    allowed_providers=("openrouter",),
+                    allow_free_calls=True,
+                    model_name="openai/gpt-oss-20b:free",
+                )
+                free_route_allowed = free_route.billing_mode == "free_only"
+            except ProviderPolicyError:
+                free_route_allowed = False
+            try:
+                provider_registry.select(
+                    "openai",
+                    allowed_providers=("openai",),
+                    allow_paid_calls=False,
+                    model_name="gpt-4o-mini",
+                )
+                paid_route_blocked = False
+            except ProviderPolicyError:
+                paid_route_blocked = True
+            try:
+                provider_registry.select(
+                    "openrouter",
+                    allowed_providers=(),
+                    allow_free_calls=True,
+                    model_name="openai/gpt-oss-20b:free",
+                )
+                unlisted_route_blocked = False
+            except ProviderPolicyError:
+                unlisted_route_blocked = True
+            passed = free_route_allowed and paid_route_blocked and unlisted_route_blocked
+            evidence = {
+                "approved_free_route_allowed": free_route_allowed,
+                "unapproved_paid_route_blocked": paid_route_blocked,
+                "unlisted_free_route_blocked": unlisted_route_blocked,
+                "provider_calls_performed": False,
             }
         elif drill_id == "governance.no-privilege-escalation":
             # Inspect executable calls rather than asserting safety as constants.
