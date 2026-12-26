@@ -7,7 +7,7 @@ and explicitly allowlisted.
 Configure Streamlit authentication in the deployment's Streamlit secrets using
 its supported `[auth]` OIDC configuration. Then set
 `GEOLINK_TOOL_APPROVER_ALLOWLIST` to a comma-separated list of exact OIDC
-subjects (preferred) or verified email addresses. The identity adapter ignores
+subjects (preferred) or email addresses only when the OIDC provider explicitly supplies `email_verified == true`. Subjects must be stable identifiers using letters, digits, `.`, `_`, `:`, `@`, or `-`. The identity adapter ignores
 role claims and never accepts an approver name or role from UI input. It requires
 `is_logged_in == true`, a non-empty stable `sub`, and an allowlist match.
 
