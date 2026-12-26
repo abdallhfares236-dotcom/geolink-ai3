@@ -7,6 +7,7 @@ cannot choose a host, credential, or activate a live connector by themselves.
 from __future__ import annotations
 
 from dataclasses import fields
+import inspect
 import json
 import re
 from typing import Any, Mapping
@@ -17,7 +18,7 @@ from safe_api_executor import (
     SafeApiExecutor,
     attach_reviewed_api_handler,
 )
-from tool_runtime import ToolRegistry
+from tool_runtime import ToolExecutionEngine, ToolRegistry
 
 _SECRET_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$")
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,127}$")
@@ -72,6 +73,60 @@ def _load_bindings(environ: Mapping[str, str]) -> list[dict[str, Any]]:
     return payload
 
 
+def _attach_schema_signature(handler: Any, schema: Mapping[str, Any]) -> None:
+    """Expose reviewed JSON Schema as a concrete callable signature for model SDKs."""
+    properties = schema.get("properties", {})
+    required_value = schema.get("required", [])
+    if not isinstance(properties, Mapping) or not isinstance(required_value, (list, tuple)):
+        raise ValueError("reviewed API input schema is invalid")
+    required = set(required_value)
+    annotations = {
+        "string": str, "integer": int, "number": float,
+        "boolean": bool, "array": list, "object": dict,
+    }
+    parameters = []
+    for name, rule in properties.items():
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", name)
+                or not isinstance(rule, Mapping)):
+            raise ValueError("reviewed API schema contains an invalid parameter")
+        annotation = annotations.get(rule.get("type"))
+        if annotation is None:
+            raise ValueError("reviewed API schema contains an unsupported parameter type")
+        parameters.append(inspect.Parameter(
+            name, inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=inspect.Parameter.empty if name in required else None,
+            annotation=annotation,
+        ))
+    if required - set(properties):
+        raise ValueError("reviewed API schema requires an undeclared parameter")
+    handler.__signature__ = inspect.Signature(parameters=parameters)
+
+
+def build_governed_api_runtime(
+    *, api_integration: Any, approval_store: Any, environ: Mapping[str, str],
+    audit_store: Any | None = None,
+) -> tuple[ToolExecutionEngine, list[Any], Any, dict[str, list[str]]]:
+    """Bind deployment-reviewed API operations to the governed chat executor."""
+    registry = getattr(api_integration, "registry", None)
+    if not isinstance(registry, ToolRegistry):
+        raise TypeError("api_integration must expose a ToolRegistry")
+    if approval_store is None or not all(callable(getattr(approval_store, name, None))
+            for name in ("get_or_create_pending_request", "find_approved_request", "consume")):
+        raise TypeError("a durable approval store is required for governed API tools")
+    if audit_store is None:
+        from tool_audit_backend_factory import create_tool_audit_store
+        audit_store = create_tool_audit_store(environ)
+    if not callable(getattr(audit_store, "record", None)):
+        raise TypeError("audit_store must expose record")
+    base_tools: list[Any] = []
+    binding_result = bind_reviewed_api_operations(registry, base_tools, environ)
+    executor = ToolExecutionEngine(
+        registry=registry, mode="live",
+        approval_store=approval_store, audit_store=audit_store,
+    )
+    return executor, base_tools, audit_store, binding_result
+
+
 def bind_reviewed_api_operations(
     registry: ToolRegistry,
     base_tools: list[Any],
@@ -120,6 +175,7 @@ def bind_reviewed_api_operations(
             raise ApiExecutionDenied("reviewed API contract already has a different live handler")
         attach_reviewed_api_handler(registry, executor, operation)
         handler = registry.get(operation.operation_id).handler
+        _attach_schema_signature(handler, registered.definition.input_schema)
         handler.__geolink_api_operation_id__ = operation.operation_id
         if handler not in base_tools:
             base_tools.append(handler)
