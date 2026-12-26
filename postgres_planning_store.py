@@ -179,6 +179,18 @@ def initialize_postgres_planning_schema(engine: Engine) -> None:
             created_at DOUBLE PRECISION NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS geolink_plan_outbox (
+            event_id VARCHAR(80) PRIMARY KEY,
+            goal_id VARCHAR(64) NOT NULL,
+            revision INTEGER NOT NULL,
+            event_type VARCHAR(80) NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at DOUBLE PRECISION NOT NULL,
+            delivered_at DOUBLE PRECISION
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_geolink_plan_outbox_pending ON geolink_plan_outbox(delivered_at, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_geolink_plan_events_goal ON geolink_plan_events(goal_id, event_id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_geolink_goals_updated ON geolink_goals(updated_at)",
     )
