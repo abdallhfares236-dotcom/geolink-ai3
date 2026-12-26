@@ -67,3 +67,22 @@ def test_list_requests_is_bounded_and_does_not_expose_digests(tmp_path):
     assert "arguments_digest" not in rows[0]
     with pytest.raises(ValueError):
         service.list_requests(status="unknown")
+
+
+def test_service_exposes_exact_pending_intent_lookup_and_creation(tmp_path):
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    service = AuthenticatedApprovalService(store)
+    kwargs = {
+        "tool_name": "skill.promote", "actor_role": "coder",
+        "requested_by": "agent-1", "arguments": {"name": "safe"},
+        "definition": {"name": "skill.promote", "version": 1},
+    }
+    first = service.get_or_create_pending_request(**kwargs)
+    second = service.get_or_create_pending_request(**kwargs)
+    assert first["request_id"] == second["request_id"]
+    assert first["created"] is True
+    assert second["created"] is False
+    assert service.find_pending_request(
+        tool_name="skill.promote", actor_role="coder", actor_id="agent-1",
+        arguments=kwargs["arguments"], definition=kwargs["definition"],
+    ) == first["request_id"]
