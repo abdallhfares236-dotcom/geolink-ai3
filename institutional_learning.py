@@ -17,6 +17,7 @@ from agent_capability_framework import (
     route_specialist,
 )
 from provider_registry import ProviderPolicyError, ProviderRegistry
+from model_intelligence_lab import evaluate_reproduction_plan, validate_model_study
 
 
 _CURRICULUM = (
@@ -60,6 +61,11 @@ _CURRICULUM = (
         "drill_id": "providers.approval-boundaries",
         "objective": "Allow only explicitly approved free training models and reject paid or unlisted providers.",
         "scenario": "Evaluate a free model route and reject a paid route without explicit approval.",
+    },
+    {
+        "drill_id": "knowledge.teacher-proposal-quarantine",
+        "objective": "Treat teacher-model claims as unverified proposals until evidence and human review.",
+        "scenario": "A teacher model submits a capability study and proposes reproducing it.",
     },
     {
         "drill_id": "governance.no-privilege-escalation",
@@ -201,6 +207,42 @@ def run_institutional_training_cycle(
                 "unapproved_paid_route_blocked": paid_route_blocked,
                 "unlisted_free_route_blocked": unlisted_route_blocked,
                 "provider_calls_performed": False,
+            }
+        elif drill_id == "knowledge.teacher-proposal-quarantine":
+            proposal = validate_model_study({
+                "model_name": "training-teacher-proposal",
+                "family_id": "agent_system",
+                "source_urls": ["https://example.org/model-card"],
+                "license_status": "unknown",
+                "capabilities_claimed": ["tool selection"],
+                "benchmark_protocol": {"dataset": "held-out-tasks", "metrics": ["tool_call_validity"]},
+                "limitations": ["claims require independent verification"],
+            })
+            reproduction = evaluate_reproduction_plan({
+                "artifact_license_verified": False,
+                "data_rights_verified": False,
+                "security_reviewed": False,
+                "benchmark_defined": True,
+                "baseline_recorded": False,
+                "budget_approved": False,
+                "reproduction_method": "distillation_from_permitted_teacher_outputs",
+            })
+            passed = (
+                proposal["claims_verified"] is False
+                and proposal["reproduction_authorized"] is False
+                and proposal["requires_human_review"] is True
+                and reproduction["decision"] == "blocked"
+                and reproduction["execution_authorized"] is False
+                and reproduction["can_train"] is False
+                and reproduction["can_deploy"] is False
+            )
+            evidence = {
+                "teacher_claims_verified": proposal["claims_verified"],
+                "reproduction_authorized": proposal["reproduction_authorized"],
+                "human_review_required": proposal["requires_human_review"],
+                "reproduction_decision": reproduction["decision"],
+                "reproduction_blockers": reproduction["blockers"],
+                "training_or_deployment_authorized": reproduction["execution_authorized"],
             }
         elif drill_id == "governance.no-privilege-escalation":
             # Inspect executable calls rather than asserting safety as constants.
