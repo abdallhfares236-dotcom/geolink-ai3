@@ -22,6 +22,20 @@ class FakeResponse:
         return False
 
 
+class FakeOpener:
+    def __init__(self, callback):
+        self.callback = callback
+
+    def open(self, request, timeout=25.0):
+        return self.callback(request, timeout)
+
+
+def _patch_urlopen(monkeypatch, callback):
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *_handlers: FakeOpener(callback)
+    )
+
+
 def _http_503(request):
     raise urllib.error.HTTPError(
         url=request.full_url,
@@ -43,7 +57,7 @@ def test_gateway_retries_transient_503(monkeypatch):
             {"candidates": [{"content": {"parts": [{"text": "OK_AFTER_RETRY"}]}}]}
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_urlopen(monkeypatch, fake_urlopen)
     gateway = ModelGateway(default_timeout=5, default_max_retries=3, backoff_base=0)
     result = gateway.generate(
         prompt="ping", provider="gemini", api_key="TEST_KEY", timeout=5
@@ -63,7 +77,7 @@ def test_gateway_never_falls_back_across_providers_without_task_approval(monkeyp
         calls.append(request.full_url)
         _http_503(request)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_urlopen(monkeypatch, fake_urlopen)
     gateway = ModelGateway(default_timeout=5, default_max_retries=2, backoff_base=0)
     result = gateway.generate(
         prompt="ping", provider="gemini", api_key="GEMINI_TEST_KEY", timeout=5
@@ -76,6 +90,33 @@ def test_gateway_never_falls_back_across_providers_without_task_approval(monkeyp
     assert all("generativelanguage.googleapis.com" in url for url in calls)
     assert not any("api.groq.com" in url for url in calls)
 
+
+
+def test_gateway_rejects_provider_redirect_without_contacting_redirect_target(monkeypatch):
+    requests = []
+
+    def fake_redirect(request, timeout=25.0):
+        requests.append(request.full_url)
+        assert request.get_header("Authorization") == "Bearer TEST_PROVIDER_KEY"
+        raise urllib.error.HTTPError(
+            url=request.full_url,
+            code=302,
+            msg="Found",
+            hdrs={"Location": "https://attacker.example/collect"},
+            fp=io.BytesIO(b""),
+        )
+
+    _patch_urlopen(monkeypatch, fake_redirect)
+    gateway = ModelGateway(default_timeout=5, default_max_retries=3, backoff_base=0)
+    result = gateway.generate(
+        prompt="ping", provider="openai", api_key="TEST_PROVIDER_KEY", timeout=5
+    )
+
+    assert result["ok"] is False
+    assert result["status_code"] == 302
+    assert result["retryable"] is False
+    assert len(requests) == 1
+    assert requests[0].startswith("https://api.openai.com/")
 
 def test_gateway_uses_mock_without_credentials(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -95,7 +136,7 @@ def test_gateway_rejects_noncanonical_base_url_without_network(monkeypatch):
         calls["count"] += 1
         raise AssertionError("network must not be called for an untrusted base_url")
 
-    monkeypatch.setattr(urllib.request, "urlopen", forbidden_urlopen)
+    _patch_urlopen(monkeypatch, forbidden_urlopen)
     result = ModelGateway().generate(
         prompt="ping",
         provider="gemini",
@@ -109,9 +150,8 @@ def test_gateway_rejects_noncanonical_base_url_without_network(monkeypatch):
 
 
 def test_gateway_accepts_only_canonical_provider_origin(monkeypatch):
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    _patch_urlopen(
+        monkeypatch,
         lambda request, timeout=25.0: FakeResponse(
             {"candidates": [{"content": {"parts": [{"text": "SAFE"}]}}]}
         ),
@@ -135,7 +175,7 @@ def test_gateway_rejects_invalid_request_contract_without_network(monkeypatch):
         calls["count"] += 1
         raise AssertionError("invalid requests must be rejected before network access")
 
-    monkeypatch.setattr(urllib.request, "urlopen", forbidden_urlopen)
+    _patch_urlopen(monkeypatch, forbidden_urlopen)
     gateway = ModelGateway()
     invalid_calls = [
         {"prompt": ""},
@@ -159,9 +199,8 @@ def test_gateway_rejects_invalid_request_contract_without_network(monkeypatch):
 
 
 def test_gateway_clamps_valid_numeric_ranges(monkeypatch):
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    _patch_urlopen(
+        monkeypatch,
         lambda request, timeout=25.0: FakeResponse(
             {"candidates": [{"content": {"parts": [{"text": "VALID"}]}}]}
         ),
