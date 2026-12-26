@@ -24,7 +24,7 @@ from geolink_math_and_hypotheses import (
     run_all_hypotheses_verification,
     select_optimal_provider_ucb1,
 )
-from memory_store import GeoLinkMemoryStore
+from memory_store_backend_factory import create_memory_store
 from model_gateway import ModelGateway
 
 
@@ -39,7 +39,7 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     except ValueError:
         cycles = 3
 
-    store = GeoLinkMemoryStore()
+    store = create_memory_store(os.environ)
     state = store.load(prefer_remote=False)
 
     dry_run = os.getenv("EVOLUTION_DRY_RUN", "false").strip().lower() in {
