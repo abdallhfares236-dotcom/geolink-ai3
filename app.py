@@ -14,7 +14,6 @@ from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
-from institutional_continuity import InstitutionalContinuity
 from postgres_agent_evaluation import create_agent_evaluation_ledger_from_environment
 from approval_store_factory import create_approval_service_from_environment
 from streamlit_approval_identity import resolve_streamlit_approver
