@@ -339,14 +339,18 @@ class ToolExecutionEngine:
         if not self._has_permission(actor_role, definition.permission):
             return {"ok": False, "status": "denied"}
         from approval_store import ApprovalStore
+        if not callable(getattr(self.approval_store, "get_or_create_pending_request", None)):
+            return {"ok": False, "status": "approval_store_contract_unsupported"}
         try:
-            request = self.approval_store.create_request(
+            request = self.approval_store.get_or_create_pending_request(
                 tool_name=tool_name, actor_role=actor_role, requested_by=requested_by,
                 arguments=args, definition=ApprovalStore.definition_payload(definition),
                 ttl_seconds=ttl_seconds,
             )
         except (TypeError, ValueError):
             return {"ok": False, "status": "invalid"}
+        except Exception:
+            return {"ok": False, "status": "approval_unavailable"}
         return {"ok": True, **request}
 
     def execute(
@@ -390,10 +394,47 @@ class ToolExecutionEngine:
             if self.approval_store is None:
                 return {"ok": False, "status": "approval_unavailable",
                         "error": "مخزن الموافقات غير مهيأ؛ رُفض التنفيذ."}
-            if not approval_request_id or not actor_id:
-                self._record(actor_role, tool_name, "approval_required", {"reason": "approval_record_missing"})
-                return {"ok": False, "status": "approval_required",
-                        "error": "يلزم طلب موافقة دائم وهوية منفذ موثوقة."}
+            if not actor_id:
+                self._record(actor_role, tool_name, "approval_required", {"reason": "trusted_actor_missing"})
+                return {"ok": False, "status": "approval_identity_required",
+                        "error": "يلزم معرف منفذ موثوق لإنشاء أو استهلاك الموافقة."}
+            if not approval_request_id:
+                if not all(callable(getattr(self.approval_store, method, None))
+                           for method in ("get_or_create_pending_request", "find_approved_request")):
+                    return {"ok": False, "status": "approval_store_contract_unsupported",
+                            "error": "مخزن الموافقات لا يدعم إنشاء الطلبات والبحث الدقيق؛ رُفض التنفيذ."}
+                from approval_store import ApprovalStore
+                binding = {
+                    "tool_name": tool_name,
+                    "actor_role": actor_role,
+                    "actor_id": actor_id,
+                    "arguments": args,
+                    "definition": ApprovalStore.definition_payload(definition),
+                }
+                try:
+                    approved_id = self.approval_store.find_approved_request(**binding)
+                    if approved_id:
+                        approval_request_id = approved_id
+                    else:
+                        pending = self.approval_store.get_or_create_pending_request(
+                            tool_name=tool_name, actor_role=actor_role,
+                            requested_by=actor_id, arguments=args,
+                            definition=binding["definition"],
+                        )
+                        self._record(actor_role, tool_name, "approval_pending", {
+                            "request_id": pending["request_id"],
+                            "created": pending.get("created", False),
+                        })
+                        return {
+                            "ok": False, "status": "approval_pending",
+                            "approval_request_id": pending["request_id"],
+                            "created": pending.get("created", False),
+                            "error": "تم حفظ طلب الموافقة؛ لا يحدث أي أثر خارجي قبل الاعتماد.",
+                        }
+                except Exception:
+                    self._record(actor_role, tool_name, "approval_unavailable", {"reason": "request_persistence_failed"})
+                    return {"ok": False, "status": "approval_unavailable",
+                            "error": "تعذر إنشاء طلب موافقة دائم؛ رُفض التنفيذ."}
 
         key = None
         if idempotency_key is not None:

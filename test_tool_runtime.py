@@ -441,5 +441,55 @@ def test_legacy_boolean_cannot_bypass_configured_approval_store(tmp_path):
     result = engine.execute(
         "demo.echo", {"message": "hello"}, approved=True, actor_id="agent-1",
     )
-    assert result["status"] == "approval_required"
+    assert result["status"] == "approval_pending"
+    assert result["approval_request_id"]
     assert calls == []
+
+
+
+def test_live_sensitive_call_creates_one_pending_request_then_retries_after_approval(tmp_path):
+    from approval_store import ApprovalStore
+
+    calls = []
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    registry = ToolRegistry()
+    registry.register(
+        definition(requires_approval=True),
+        handler=lambda **kwargs: calls.append(kwargs) or {"done": True},
+    )
+    engine = ToolExecutionEngine(registry, mode="live", approval_store=store)
+
+    first = engine.execute("demo.echo", {"message": "hello"}, actor_role="general", actor_id="agent-7")
+    second = engine.execute("demo.echo", {"message": "hello"}, actor_role="general", actor_id="agent-7")
+    assert first["status"] == "approval_pending"
+    assert second["status"] == "approval_pending"
+    assert second["approval_request_id"] == first["approval_request_id"]
+    assert first["created"] is True
+    assert second["created"] is False
+    assert calls == []
+
+    assert store.decide(
+        first["approval_request_id"], decision="approve",
+        decided_by="human-admin", decided_role="admin",
+    )["status"] == "approved"
+    completed = engine.execute(
+        "demo.echo", {"message": "hello"}, actor_role="general", actor_id="agent-7"
+    )
+    assert completed["status"] == "completed"
+    assert calls == [{"message": "hello"}]
+
+
+def test_sqlite_pending_intent_creation_is_serialized_across_threads(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from approval_store import ApprovalStore
+
+    store = ApprovalStore(str(tmp_path / "approvals.sqlite3"))
+    kwargs = {
+        "tool_name": "demo.echo", "actor_role": "general", "requested_by": "agent-7",
+        "arguments": {"message": "same-intent"},
+        "definition": {"name": "demo.echo", "version": 1},
+    }
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: store.get_or_create_pending_request(**kwargs), range(16)))
+    assert len({item["request_id"] for item in results}) == 1
+    assert sum(item["created"] for item in results) == 1

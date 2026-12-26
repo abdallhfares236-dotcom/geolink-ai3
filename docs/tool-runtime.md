@@ -34,7 +34,7 @@ Idempotency results are cached in process memory only. They do not survive resta
 - There is no subprocess/container sandbox, OS-level isolation, or network policy enforcement.
 - `max_runtime_sec` is checked only after a handler returns. It cannot interrupt or kill a stuck handler and is not a hard timeout.
 - The role map is not yet connected to authenticated user identities or the existing governance manager.
-- Approval is a boolean API argument, not a signed approval record or approval workflow.
+- The legacy `approved=True` argument is ignored as an authorization credential. Live sensitive execution requires an exact-bound durable approval record.
 - The runtime does not yet provide durable queues, retries, distributed locks, or persistent execution state.
 
 Never register model-generated code, arbitrary plugins, shell commands, or untrusted callbacks as live handlers. Before enabling untrusted or long-running execution, implement isolated workers (for example, short-lived containers or a separately managed worker service), enforce resource and network limits outside the Python process, and persist approvals, idempotency, and audit records.
@@ -105,27 +105,39 @@ single-host store, not a distributed audit service.
 
 ## Durable human approval workflow
 
-Sensitive live tools require an `ApprovalStore` configured on the execution
-engine. A caller creates a pending request with `engine.request_approval(...,
-requested_by=<trusted-identity-id>)`. A trusted application service then
-calls `approval_store.decide(request_id, decision="approve"|"reject",
-decided_by=<authenticated-human-id>, decided_role="admin")`. The requester
-cannot approve their own request.
+Sensitive live tools require an approval store implementing exact-binding
+request lookup, atomic pending-intent creation, and single-use consumption.
+Callers must supply a trusted `actor_id`; this must come from the authenticated
+application/session context, never from model-generated arguments.
 
-Execution supplies the same `actor_id` and `approval_request_id`. The store
-checks the exact tool name, actor role, requester identity, canonical argument
-digest, and canonical tool-definition/schema digest. Approval expires (default
-15 minutes; maximum seven days), and consumption is an atomic single-use
-SQLite transaction. Changed arguments or tool contracts fail closed. The
-legacy `approved=True` argument is not an authorization credential.
+When `execute(..., actor_id=<trusted-id>)` is called for a sensitive tool
+without an approval request ID, the engine first looks for a still-valid
+approved request bound to that exact actor, role, tool, arguments, and
+tool-definition/schema. If found, it consumes the approval atomically and may
+invoke the reviewed handler. Otherwise it atomically creates or reuses one
+pending request and returns `status="approval_pending"` with the request ID.
+No handler is invoked while the request is pending. Repeated identical proposals
+reuse the same pending request; changed arguments or a changed tool contract
+produce a different approval intent.
 
-**Authentication boundary:** this module does not authenticate humans, issue
-sessions, provide a UI, or verify identity-provider tokens. The deployment
-must authenticate the caller before allowing `decide` and must protect the
-SQLite database and its host. The `admin` role check is an application-level
-guard, not proof of identity. SQLite is single-host; this is not a distributed
-approval service. Mock mode remains non-effectful and does not consume approvals.
+A trusted application service then calls
+`AuthenticatedApprovalService.decide(request_id, decision="approve"|"reject")`.
+The service resolves the approver only through an injected trusted identity
+provider and requires an authenticated admin principal. The requester cannot
+approve their own request. The legacy `approved=True` argument is never proof
+of human consent.
 
+Approval expires (default 15 minutes; maximum seven days), and consumption is
+an atomic single-use transaction. SQLite uses an immediate write transaction
+for single-host intent deduplication. PostgreSQL uses a transaction-scoped
+advisory lock to serialize identical pending intents across independent worker
+processes. Apply `migrations/20261223_postgres_tool_approvals.sql` before
+selecting the PostgreSQL backend. Runtime startup does not run DDL.
+
+The approval store persists digests, not raw tool arguments. The approval inbox
+must not expose raw arguments or secrets. Mock mode remains non-effectful and
+does not consume approvals. These mechanisms do not themselves authenticate
+the requester; the application must supply a trusted actor identity.
 
 ## Shared PostgreSQL audit storage
 
