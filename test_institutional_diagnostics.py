@@ -104,7 +104,7 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
                 )
             """))
         import uuid
-        marker = "diagnostic-" + uuid.uuid4().hex
+        marker = uuid.uuid4().hex[:24]
         now = 1_798_000_000.0
         samples = [
             ("model.provider_policy_denied: token=DO_NOT_EMIT", "provider_policy_denied"),
