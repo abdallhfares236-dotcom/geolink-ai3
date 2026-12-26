@@ -220,12 +220,9 @@ class ToolExecutionEngine:
         self.audit_store = audit_store
         if approval_store is not None and not all(
             callable(getattr(approval_store, method, None))
-            for method in (
-                "create_request", "consume", "get_or_create_pending_request",
-                "find_pending_request", "find_approved_request",
-            )
+            for method in ("create_request", "consume")
         ):
-            raise TypeError("approval_store must expose durable exact-binding approval methods")
+            raise TypeError("approval_store must expose create_request and consume methods")
         self.approval_store = approval_store
         self._idempotency: Dict[str, Dict[str, Any]] = {}
         self._audit: List[Dict[str, Any]] = []
@@ -342,6 +339,8 @@ class ToolExecutionEngine:
         if not self._has_permission(actor_role, definition.permission):
             return {"ok": False, "status": "denied"}
         from approval_store import ApprovalStore
+        if not callable(getattr(self.approval_store, "get_or_create_pending_request", None)):
+            return {"ok": False, "status": "approval_store_contract_unsupported"}
         try:
             request = self.approval_store.get_or_create_pending_request(
                 tool_name=tool_name, actor_role=actor_role, requested_by=requested_by,
@@ -400,6 +399,10 @@ class ToolExecutionEngine:
                 return {"ok": False, "status": "approval_identity_required",
                         "error": "يلزم معرف منفذ موثوق لإنشاء أو استهلاك الموافقة."}
             if not approval_request_id:
+                if not all(callable(getattr(self.approval_store, method, None))
+                           for method in ("get_or_create_pending_request", "find_approved_request")):
+                    return {"ok": False, "status": "approval_store_contract_unsupported",
+                            "error": "مخزن الموافقات لا يدعم إنشاء الطلبات والبحث الدقيق؛ رُفض التنفيذ."}
                 from approval_store import ApprovalStore
                 binding = {
                     "tool_name": tool_name,
