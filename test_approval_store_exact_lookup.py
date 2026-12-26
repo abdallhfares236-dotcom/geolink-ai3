@@ -57,7 +57,7 @@ def test_exact_lookup_returns_approved_request_until_consumed(tmp_path):
     request = _request(store)
     decision = store.decide(
         request["request_id"], decision="approve",
-        decided_by="trusted-admin", decided_role="admin",
+        decided_by="trusted-admin", decided_role="admin", now=1011,
     )
     assert decision["ok"] is True
     lookup = _lookup()
