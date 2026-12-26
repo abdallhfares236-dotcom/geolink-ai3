@@ -1,7 +1,7 @@
 import inspect
 import math
 import re
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from google.genai import types
 
 from agent_evaluation import AgentEvaluationLedger
@@ -59,6 +59,8 @@ class GeoLinkAgentEngine:
         min_quality_score: float = 65.0,
         max_self_corrections: int = 1,
         evaluation_ledger: Any = None,
+        tool_execution_engine: Any = None,
+        actor_context_provider: Optional[Callable[[], Mapping[str, Any]]] = None,
     ):
         self.gateway = gateway
         self.base_tools: List[Callable[..., Any]] = list(tools or [])
@@ -68,6 +70,73 @@ class GeoLinkAgentEngine:
         self.min_quality_score = float(min_quality_score)
         self.max_self_corrections = max(0, int(max_self_corrections))
         self.evaluation_ledger = evaluation_ledger if evaluation_ledger is not None else AgentEvaluationLedger()
+        self.tool_execution_engine = tool_execution_engine
+        self.actor_context_provider = actor_context_provider
+
+    def _execute_tool_call(
+        self,
+        *,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        actor_role: str,
+        legacy_handler: Callable[..., Any],
+    ) -> Tuple[Dict[str, Any], bool]:
+        """Execute through the governed runtime when injected; never trust model identity."""
+        if self.tool_execution_engine is not None:
+            if not callable(self.actor_context_provider):
+                return {
+                    "ok": False,
+                    "status": "approval_identity_required",
+                    "error": "لا توجد هوية جلسة موثوقة؛ رُفض تنفيذ الأداة.",
+                }, False
+            try:
+                principal = self.actor_context_provider()
+            except Exception:
+                return {
+                    "ok": False,
+                    "status": "approval_identity_unavailable",
+                    "error": "تعذر التحقق من هوية الجلسة؛ رُفض تنفيذ الأداة.",
+                }, False
+            if (
+                not isinstance(principal, Mapping)
+                or principal.get("authenticated") is not True
+                or not isinstance(principal.get("subject"), str)
+                or not principal.get("subject", "").strip()
+            ):
+                return {
+                    "ok": False,
+                    "status": "approval_identity_required",
+                    "error": "هوية الجلسة غير موثقة؛ رُفض تنفيذ الأداة.",
+                }, False
+            try:
+                result = self.tool_execution_engine.execute(
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    actor_role=actor_role,
+                    actor_id=principal["subject"],
+                )
+            except Exception:
+                return {
+                    "ok": False,
+                    "status": "tool_runtime_unavailable",
+                    "error": "تعذر تشغيل محرك الأدوات المحكوم؛ رُفض التنفيذ.",
+                }, False
+            if isinstance(result, dict):
+                return result, result.get("ok") is True
+            return {"ok": False, "status": "invalid_runtime_result"}, False
+
+        # Backward-compatible legacy mode. Deployments must inject the governed
+        # runtime to enforce registry, RBAC, approval and audit controls.
+        try:
+            result = legacy_handler(**arguments)
+            if isinstance(result, dict):
+                return result, result.get("ok", True) is not False
+            return {"ok": True, "result": result}, True
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"خطأ أثناء تنفيذ '{tool_name}': {exc}",
+            }, False
 
     def record_verified_github_run(
         self,
@@ -434,17 +503,12 @@ class GeoLinkAgentEngine:
                         ok_flag = False
                     else:
                         call_args = self._coerce_arg_types(target_fn, raw_args)
-                        try:
-                            out = target_fn(**call_args)
-                            if isinstance(out, dict):
-                                exec_result = out
-                                ok_flag = out.get("ok", True) is not False
-                            else:
-                                exec_result = {"ok": True, "result": out}
-                                ok_flag = True
-                        except Exception as exc:
-                            exec_result = {"ok": False, "error": f"خطأ أثناء تنفيذ '{tool_name}': {exc}"}
-                            ok_flag = False
+                        exec_result, ok_flag = self._execute_tool_call(
+                            tool_name=tool_name,
+                            arguments=call_args,
+                            actor_role=active_role,
+                            legacy_handler=target_fn,
+                        )
 
                     trace.append(
                         {
