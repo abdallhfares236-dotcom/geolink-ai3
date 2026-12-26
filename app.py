@@ -4,6 +4,7 @@ from pathlib import Path
 import streamlit as st
 
 from agent_engine import GeoLinkAgentEngine
+from chat_actor_identity import chat_actor_id
 from background_task_service import recent_background_jobs, submit_background_task, submit_background_goal
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
@@ -86,15 +87,16 @@ tool_approval_service = create_approval_service_from_environment(
     principal_provider=_tool_approver_principal,
 )
 
-def _tool_actor_principal():
-    """Resolve the chat actor only from an authenticated Streamlit OIDC subject."""
+def _tool_actor_principal(chat_id: str):
+    """Derive an opaque actor identity from the authenticated user and this chat."""
     user = getattr(st, "user", None)
     if getattr(user, "is_logged_in", False) is not True:
         return {"authenticated": False}
     subject = getattr(user, "sub", None)
-    if not isinstance(subject, str) or not subject.strip() or len(subject.strip()) > 128:
+    actor_id = chat_actor_id(subject, chat_id)
+    if actor_id is None:
         return {"authenticated": False}
-    return {"authenticated": True, "subject": subject.strip()}
+    return {"authenticated": True, "subject": actor_id}
 
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
@@ -147,7 +149,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
             agent_skill_registry = None
             runtime_kwargs = {
                 "tool_execution_engine": tool_execution_engine,
-                "actor_context_provider": _tool_actor_principal,
+                "actor_context_provider": lambda: _tool_actor_principal(chat_id),
             }
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
