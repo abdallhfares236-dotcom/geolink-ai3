@@ -45,6 +45,37 @@ def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
                     "failed_queue_tasks", "queued_tasks", "running_tasks",
                     "expired_leases", "queue_jobs_observed",
                 )}
+                # Classify failures with fixed labels inside PostgreSQL. Raw last_error
+                # strings are never selected or emitted because they may contain details.
+                failure_rows = connection.execute(text("""
+                    SELECT
+                        CASE
+                            WHEN last_error ILIKE '%model.provider_policy_denied%'
+                                THEN 'provider_policy_denied'
+                            WHEN last_error ILIKE '%route_mismatch%'
+                                 OR last_error ILIKE '%task route%'
+                                THEN 'route_mismatch'
+                            WHEN last_error ILIKE '%approval%'
+                                THEN 'approval_required'
+                            WHEN last_error ILIKE '%timeout%'
+                                THEN 'timeout'
+                            WHEN last_error ILIKE '%lease%'
+                                THEN 'lease_error'
+                            WHEN last_error ILIKE '%provider%'
+                                 OR last_error ILIKE '%connection%'
+                                THEN 'provider_error'
+                            ELSE 'other'
+                        END AS category,
+                        COUNT(*) AS task_count
+                    FROM geolink_jobs
+                    WHERE status='failed'
+                    GROUP BY 1
+                    ORDER BY 1
+                """)).mappings().all()
+                snapshot["failed_queue_error_categories"] = {
+                    str(item["category"]): int(item["task_count"])
+                    for item in failure_rows
+                }
                 presence_exists = connection.execute(text("""
                     SELECT EXISTS (
                         SELECT 1 FROM information_schema.tables
