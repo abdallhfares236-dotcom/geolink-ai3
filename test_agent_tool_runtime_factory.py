@@ -46,3 +46,18 @@ def test_governed_math_runtime_rejects_unregistered_side_effecting_tools(tmp_pat
     assert result["ok"] is False
     assert result["status"] == "denied"
     assert audit.list_events(limit=1)[0]["status"] == "denied"
+
+def test_governed_runtime_propagates_handler_level_validation_failure(tmp_path):
+    runtime, _tools, audit = build_governed_math_runtime(
+        approval_store=_ApprovalStore(),
+        audit_store_path=str(tmp_path / "tool-audit.sqlite3"),
+    )
+    result = runtime.execute(
+        tool_name="describe_numeric_series",
+        arguments={"values": []},
+        actor_role="general",
+        actor_id="oidc-subject-1",
+    )
+    assert result["ok"] is False
+    assert result["status"] == "handler_rejected"
+    assert audit.list_events(limit=1)[0]["status"] == "handler_rejected"
