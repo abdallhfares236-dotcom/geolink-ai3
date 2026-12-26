@@ -441,7 +441,8 @@ def test_legacy_boolean_cannot_bypass_configured_approval_store(tmp_path):
     result = engine.execute(
         "demo.echo", {"message": "hello"}, approved=True, actor_id="agent-1",
     )
-    assert result["status"] == "approval_required"
+    assert result["status"] == "approval_pending"
+    assert result["approval_request_id"]
     assert calls == []
 
 
