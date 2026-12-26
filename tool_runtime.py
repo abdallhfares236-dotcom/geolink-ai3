@@ -209,6 +209,7 @@ class ToolExecutionEngine:
         max_runtime_sec: float = 30.0,
         audit_store: Any | None = None,
         approval_store: Any | None = None,
+        idempotency_store: Any | None = None,
     ) -> None:
         if mode not in {"mock", "live"}:
             raise ValueError("mode must be 'mock' or 'live'")
@@ -225,6 +226,12 @@ class ToolExecutionEngine:
         ):
             raise TypeError("approval_store must expose create_request and consume methods")
         self.approval_store = approval_store
+        if idempotency_store is not None and not all(
+            callable(getattr(idempotency_store, method, None))
+            for method in ("reserve", "complete", "fail", "release")
+        ):
+            raise TypeError("idempotency_store must expose reserve, complete, fail and release")
+        self.idempotency_store = idempotency_store
         self._idempotency: Dict[str, Dict[str, Any]] = {}
         self._audit: List[Dict[str, Any]] = []
 
@@ -437,16 +444,69 @@ class ToolExecutionEngine:
                     return {"ok": False, "status": "approval_unavailable",
                             "error": "تعذر إنشاء طلب موافقة دائم؛ رُفض التنفيذ."}
 
+        if self.mode == "live" and registered.handler is None:
+            self._record(actor_role, tool_name, "unavailable", {"reason": "no_handler"})
+            return {"ok": False, "status": "unavailable", "error": "لا يوجد منفذ موثوق مسجل لهذه الأداة."}
+
         key = None
+        durable_reserved = False
         if idempotency_key is not None:
             if not isinstance(idempotency_key, str) or not (1 <= len(idempotency_key) <= 128):
                 return {"ok": False, "status": "invalid", "error": "مفتاح idempotency غير صالح."}
             if not definition.idempotent:
                 return {"ok": False, "status": "invalid", "error": "الأداة لا تعلن دعم idempotency."}
             key = hashlib.sha256(f"{tool_name}:{idempotency_key}".encode()).hexdigest()
-            if key in self._idempotency:
+            if self.idempotency_store is not None and self.mode == "live":
+                if not isinstance(actor_id, str) or not actor_id.strip():
+                    return {"ok": False, "status": "idempotency_identity_required",
+                            "error": "يلزم معرف منفذ موثوق لاستخدام idempotency المشترك."}
+                definition_payload = {
+                    "name": definition.name,
+                    "description": definition.description,
+                    "input_schema": _thaw_schema(definition.input_schema),
+                    "permission": definition.permission,
+                    "requires_approval": definition.requires_approval,
+                    "idempotent": definition.idempotent,
+                }
+                try:
+                    reservation = self.idempotency_store.reserve(
+                        key=key, tool_name=tool_name, actor_id=actor_id,
+                        actor_role=actor_role, arguments=args, definition=definition_payload,
+                    )
+                except Exception:
+                    self._record(actor_role, tool_name, "idempotency_unavailable", {})
+                    return {"ok": False, "status": "idempotency_unavailable",
+                            "error": "تعذر حجز مفتاح التنفيذ الدائم؛ لم يبدأ التنفيذ."}
+                reservation_status = reservation.get("status") if isinstance(reservation, Mapping) else None
+                if reservation_status == "replay":
+                    replay = reservation.get("result")
+                    if not isinstance(replay, dict):
+                        return {"ok": False, "status": "idempotency_corrupt",
+                                "error": "نتيجة التنفيذ المحفوظة غير صالحة؛ يلزم فحص المشغل."}
+                    self._record(actor_role, tool_name, "replayed", {"idempotency": True, "durable": True})
+                    return dict(replay)
+                if reservation_status != "acquired":
+                    self._record(actor_role, tool_name, "idempotency_blocked",
+                                 {"reservation_status": str(reservation_status or "invalid")})
+                    status = {
+                        "running": "idempotency_in_progress",
+                        "failed": "idempotency_failed_requires_reconciliation",
+                        "conflict": "idempotency_conflict",
+                    }.get(reservation_status, "idempotency_unavailable")
+                    return {"ok": False, "status": status,
+                            "error": "مفتاح التنفيذ محجوز أو متعارض؛ لن نكرر أثراً خارجياً تلقائياً."}
+                durable_reserved = True
+            elif key in self._idempotency:
                 self._record(actor_role, tool_name, "replayed", {"idempotency": True})
                 return dict(self._idempotency[key])
+
+        def release_durable_reservation() -> None:
+            if durable_reserved and key:
+                self.idempotency_store.release(key)
+
+        def fail_durable_reservation(status: str) -> None:
+            if durable_reserved and key:
+                self.idempotency_store.fail(key, {"ok": False, "status": status})
 
         if self.mode == "mock":
             result = {
@@ -460,13 +520,10 @@ class ToolExecutionEngine:
                 self._idempotency[key] = dict(result)
             return result
 
-        if registered.handler is None:
-            self._record(actor_role, tool_name, "unavailable", {"reason": "no_handler"})
-            return {"ok": False, "status": "unavailable", "error": "لا يوجد منفذ موثوق مسجل لهذه الأداة."}
-
         # Persist the intent before a live side effect. If durable audit is
         # configured but unavailable, fail closed and do not invoke the handler.
         if not self._record(actor_role, tool_name, "started", {"argument_keys": list(args)}):
+            release_durable_reservation()
             return {"ok": False, "status": "audit_unavailable",
                     "error": "تعذر حفظ سجل التدقيق؛ لم يبدأ تنفيذ الأداة."}
 
@@ -481,6 +538,7 @@ class ToolExecutionEngine:
                 "ok": False, "status": "approval_required"
             }
             if not decision.get("ok"):
+                release_durable_reservation()
                 self._record(actor_role, tool_name, "approval_denied", {"reason": decision.get("status", "denied")})
                 return {"ok": False, "status": "approval_" + str(decision.get("status", "denied")),
                         "error": "الموافقة غير صالحة لهذه العملية أو سبق استخدامها."}
@@ -498,10 +556,12 @@ class ToolExecutionEngine:
             else:
                 result_value = registered.handler(**args)
         except Exception as exc:
+            fail_durable_reservation("failed")
             self._record(actor_role, tool_name, "failed", {"exception_type": type(exc).__name__})
-            return {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة."}
+            return {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة؛ لا تعاد المحاولة تلقائياً."}
 
         if isinstance(result_value, Mapping) and result_value.get("ok") is False:
+            fail_durable_reservation("handler_rejected")
             self._record(actor_role, tool_name, "handler_rejected", {
                 "reason": "handler_reported_failure",
             })
@@ -513,20 +573,30 @@ class ToolExecutionEngine:
 
         elapsed = time.monotonic() - started
         if elapsed > self.max_runtime_sec:
+            fail_durable_reservation("timeout_exceeded")
             self._record(actor_role, tool_name, "timeout_exceeded", {"elapsed_sec": round(elapsed, 3)})
             return {"ok": False, "status": "timeout_exceeded", "error": "تجاوز التنفيذ حد الزمن بعد عودة المنفذ."}
 
         try:
             result_bytes = json.dumps(result_value, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (TypeError, ValueError):
+            fail_durable_reservation("non_json_result")
             self._record(actor_role, tool_name, "failed", {"reason": "non_json_result"})
             return {"ok": False, "status": "failed", "error": "أعاد المنفذ نتيجة غير قابلة للتسلسل."}
         if len(result_bytes) > _MAX_RESULT_BYTES:
+            fail_durable_reservation("result_too_large")
             self._record(actor_role, tool_name, "failed", {"reason": "result_too_large"})
             return {"ok": False, "status": "failed", "error": "تجاوزت نتيجة الأداة الحد الأقصى للحجم."}
 
         result = {"ok": True, "status": "completed", "result": result_value}
-        if key:
+        if durable_reserved and key:
+            try:
+                self.idempotency_store.complete(key, result)
+            except Exception:
+                self._record(actor_role, tool_name, "idempotency_persist_failed", {})
+                return {"ok": False, "status": "idempotency_persist_failed",
+                        "error": "اكتمل المنفذ لكن تعذر تثبيت نتيجة التنفيذ؛ المفتاح محجوز لمنع التكرار."}
+        elif key:
             self._idempotency[key] = dict(result)
         if not self._record(actor_role, tool_name, "completed", {"elapsed_sec": round(elapsed, 3)}):
             # The handler has already returned successfully; report that fact
