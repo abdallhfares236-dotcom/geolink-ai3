@@ -36,7 +36,6 @@ def test_governed_chat_runtime_selects_math_runtime(monkeypatch):
 
 def test_governed_chat_runtime_unifies_api_and_math_in_one_registry(monkeypatch, tmp_path):
     import api_runtime_factory
-    from tool_runtime import ToolExecutionEngine
 
     integration = ApiIntegrationEngine(registry_path=tmp_path / "api-contracts.json")
     expected_executor = object()
