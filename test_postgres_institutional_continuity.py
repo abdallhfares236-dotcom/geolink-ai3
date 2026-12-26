@@ -118,3 +118,30 @@ def test_postgres_continuity_persists_across_independent_connections():
 def test_factory_auto_mode_rejects_non_postgres_database_url():
     with pytest.raises(ValueError, match="supported PostgreSQL URL"):
         create_institutional_continuity({"GEOLINK_DATABASE_URL": "mysql://db/geolink"})
+
+
+def test_factory_auto_selects_postgres_only_when_explicitly_requested():
+    import postgres_institutional_continuity
+
+    class FakeStore:
+        def __init__(self, url):
+            self.url = url
+
+    original = postgres_institutional_continuity.PostgreSQLInstitutionalContinuity
+    postgres_institutional_continuity.PostgreSQLInstitutionalContinuity = FakeStore
+    try:
+        selected = create_institutional_continuity({
+            "GEOLINK_CONTINUITY_BACKEND": "auto",
+            "GEOLINK_DATABASE_URL": "postgresql+psycopg://db/geolink",
+        })
+        assert isinstance(selected, FakeStore)
+    finally:
+        postgres_institutional_continuity.PostgreSQLInstitutionalContinuity = original
+
+
+def test_factory_defaults_to_sqlite_even_if_queue_database_url_exists(tmp_path):
+    selected = create_institutional_continuity({
+        "GEOLINK_DATABASE_URL": "postgresql+psycopg://db/geolink",
+        "GEOLINK_CONTINUITY_DB": str(tmp_path / "local.sqlite3"),
+    })
+    assert selected.__class__.__name__ == "InstitutionalContinuity"
