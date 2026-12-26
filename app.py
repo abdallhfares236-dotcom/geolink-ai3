@@ -14,10 +14,10 @@ from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
 from queue_backend_factory import create_queue_from_environment
-from institutional_continuity import InstitutionalContinuity
 from postgres_agent_evaluation import create_agent_evaluation_ledger_from_environment
 from approval_store_factory import create_approval_service_from_environment
 from streamlit_approval_identity import resolve_streamlit_approver
+from continuity_backend_factory import create_institutional_continuity
 from api_integration_engine import ApiIntegrationEngine
 from api_chat_commands import handle_api_chat_command
 
@@ -74,7 +74,7 @@ evolution = EvolutionManager(registry=registry, governance=governance)
 background_queue = create_queue_from_environment(
     database_path=os.getenv("GEOLINK_DB_PATH", "data/geolink_jobs.sqlite3")
 )
-continuity_store = InstitutionalContinuity(os.getenv("GEOLINK_CONTINUITY_DB", "state/institutional_continuity.sqlite3"))
+continuity_store = create_institutional_continuity(os.environ)
 evaluation_ledger = create_agent_evaluation_ledger_from_environment()
 
 
