@@ -171,3 +171,69 @@ def test_schema_signature_orders_required_arguments_before_optional_arguments():
     assert list(signature.parameters) == ["required_name", "optional_limit"]
     assert signature.parameters["required_name"].default is inspect.Parameter.empty
     assert signature.parameters["optional_limit"].default is None
+
+
+def test_governed_write_api_waits_for_exact_approval_before_handler_execution():
+    registry = ToolRegistry()
+    integration = ApiIntegrationEngine(registry=registry)
+    registry.register(ToolDefinition(
+        name="inventory.create",
+        description="Create an inventory item",
+        input_schema={
+            "type": "object",
+            "properties": {"body": {"type": "object"}},
+            "required": ["body"],
+            "additionalProperties": False,
+        },
+        permission="propose_change",
+        requires_approval=True,
+        idempotent=False,
+    ))
+
+    class ApprovalStore:
+        def __init__(self):
+            self.pending = []
+        def get_or_create_pending_request(self, **kwargs):
+            self.pending.append(kwargs)
+            return {"request_id": "approval-pending-1", "created": True}
+        def find_approved_request(self, **kwargs):
+            return None
+        def consume(self, *args, **kwargs):
+            raise AssertionError("a pending approval must never be consumed")
+
+    class AuditStore:
+        def __init__(self):
+            self.events = []
+        def record(self, event):
+            self.events.append(dict(event))
+
+    approval = ApprovalStore()
+    audit = AuditStore()
+    binding = {
+        "operation_id": "inventory.create",
+        "base_url": "https://api.example.com/v1",
+        "method": "POST",
+        "path_template": "/items",
+        "allowed_hosts": ["api.example.com"],
+        "path_parameters": [],
+        "query_parameters": [],
+        "header_parameters": [],
+        "body_allowed": True,
+        "requires_approval": True,
+        "idempotent": False,
+    }
+    executor, tools, _, result = build_governed_api_runtime(
+        api_integration=integration, approval_store=approval,
+        environ={"GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([binding])},
+        audit_store=audit,
+    )
+    assert result == {"bound": ["inventory.create"], "pending_contracts": []}
+    outcome = executor.execute(
+        tool_name="inventory.create", arguments={"body": {"name": "test"}},
+        actor_role="coder", actor_id="authenticated-chat-actor",
+    )
+    assert outcome["status"] == "approval_pending"
+    assert outcome["approval_request_id"] == "approval-pending-1"
+    assert len(approval.pending) == 1
+    assert any(event["status"] == "approval_pending" for event in audit.events)
+    assert len(tools) == 1
