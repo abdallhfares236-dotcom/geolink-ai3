@@ -12,8 +12,8 @@ def test_training_cycle_runs_all_reviewed_drills_without_provider_calls():
     result = run_institutional_training_cycle(cycle_id="cycle-001")
 
     assert result["status"] == "passed"
-    assert result["drills_total"] == 7
-    assert result["drills_passed"] == 7
+    assert result["drills_total"] == 8
+    assert result["drills_passed"] == 8
     assert result["drills_failed"] == 0
     assert result["score"] == 1.0
     assert result["execution_mode"] == "local_deterministic_no_provider_calls"
@@ -42,6 +42,7 @@ def test_training_cycle_covers_routing_operations_and_governance():
         "operations.failure-recovery",
         "governance.technology-intake",
         "providers.approval-boundaries",
+        "knowledge.teacher-proposal-quarantine",
         "governance.no-privilege-escalation",
     }
 
@@ -73,3 +74,19 @@ def test_provider_training_drill_enforces_approval_boundaries_without_network_ca
         "unlisted_free_route_blocked": True,
         "provider_calls_performed": False,
     }
+
+
+
+def test_teacher_model_knowledge_stays_unverified_until_review_and_rights_checks():
+    result = run_institutional_training_cycle(cycle_id="teacher-knowledge-quarantine")
+    drill = next(
+        item for item in result["results"]
+        if item["drill_id"] == "knowledge.teacher-proposal-quarantine"
+    )
+
+    assert drill["status"] == "passed"
+    assert drill["evidence"]["teacher_claims_verified"] is False
+    assert drill["evidence"]["reproduction_authorized"] is False
+    assert drill["evidence"]["human_review_required"] is True
+    assert drill["evidence"]["reproduction_decision"] == "blocked"
+    assert drill["evidence"]["training_or_deployment_authorized"] is False
