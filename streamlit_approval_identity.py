@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from typing import Any
+import re
+
+_SUBJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$")
 
 
 def _claim(user: Any, name: str) -> Any:
@@ -26,7 +29,7 @@ def resolve_streamlit_approver(
         return {"authenticated": False}
     subject = _claim(user, "sub")
     email = _claim(user, "email")
-    if not isinstance(subject, str) or not subject.strip():
+    if not isinstance(subject, str) or not _SUBJECT.fullmatch(subject):
         return {"authenticated": False}
     allowed = {
         item.strip() for item in allowlisted_subjects
@@ -34,7 +37,11 @@ def resolve_streamlit_approver(
     }
     email_key = email.strip().lower() if isinstance(email, str) else ""
     subject_allowed = subject in allowed
-    email_allowed = bool(email_key) and email_key in {item.lower() for item in allowed}
+    email_allowed = (
+        _claim(user, "email_verified") is True
+        and bool(email_key)
+        and email_key in {item.lower() for item in allowed}
+    )
     if not (subject_allowed or email_allowed):
         return {"authenticated": False}
     return {"authenticated": True, "subject": subject, "role": "admin"}
