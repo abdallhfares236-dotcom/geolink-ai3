@@ -241,3 +241,99 @@ def test_governed_write_api_waits_for_exact_approval_before_handler_execution():
     assert len(approval.pending) == 1
     assert any(event["status"] == "approval_pending" for event in audit.events)
     assert len(tools) == 1
+
+
+def test_approved_write_api_executes_through_runtime_context_and_audit(monkeypatch):
+    from safe_api_executor import SafeApiExecutor
+
+    transport_calls = []
+
+    def fake_transport(**kwargs):
+        transport_calls.append(kwargs)
+        return {"status": 201, "body": b'{"id":"item-42","created":true}'}
+
+    monkeypatch.setattr(
+        SafeApiExecutor, "_resolve_dns",
+        staticmethod(lambda host, port: ("93.184.216.34",)),
+    )
+    monkeypatch.setattr(
+        SafeApiExecutor, "_https_transport", staticmethod(fake_transport),
+    )
+
+    registry = ToolRegistry()
+    registry.register(ToolDefinition(
+        name="inventory.create",
+        description="Create an inventory item",
+        input_schema={
+            "type": "object",
+            "properties": {"body": {"type": "object"}},
+            "required": ["body"],
+            "additionalProperties": False,
+        },
+        permission="propose_change",
+        requires_approval=True,
+        idempotent=False,
+    ))
+    integration = ApiIntegrationEngine(registry=registry)
+
+    class ApprovalStore:
+        def create_request(self, **kwargs):
+            return {"request_id": "created"}
+        def get_or_create_pending_request(self, **kwargs):
+            return {"request_id": "pending", "created": True}
+        def find_approved_request(self, **kwargs):
+            assert kwargs["actor_id"] == "chat-scoped-actor"
+            assert kwargs["tool_name"] == "inventory.create"
+            return "approved-request-42"
+        def consume(self, request_id, **kwargs):
+            assert request_id == "approved-request-42"
+            assert kwargs["actor_id"] == "chat-scoped-actor"
+            assert kwargs["arguments"] == {"body": {"name": "widget"}}
+            return {"ok": True, "status": "consumed"}
+
+    class AuditStore:
+        def __init__(self):
+            self.events = []
+        def record(self, event):
+            self.events.append(dict(event))
+            return True
+
+    binding = {
+        "operation_id": "inventory.create",
+        "base_url": "https://api.example.com/v1",
+        "method": "POST",
+        "path_template": "/items",
+        "allowed_hosts": ["api.example.com"],
+        "path_parameters": [],
+        "query_parameters": [],
+        "header_parameters": [],
+        "body_allowed": True,
+        "requires_approval": True,
+        "idempotent": False,
+    }
+    audit = AuditStore()
+    executor, tools, _, result = build_governed_api_runtime(
+        api_integration=integration,
+        approval_store=ApprovalStore(),
+        environ={"GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([binding])},
+        audit_store=audit,
+    )
+    assert result == {"bound": ["inventory.create"], "pending_contracts": []}
+    outcome = executor.execute(
+        tool_name="inventory.create",
+        arguments={"body": {"name": "widget"}},
+        actor_role="coder",
+        actor_id="chat-scoped-actor",
+    )
+
+    assert outcome["ok"] is True
+    assert outcome["status"] == "completed"
+    assert outcome["result"]["http_status"] == 201
+    assert outcome["result"]["result"] == {"id": "item-42", "created": True}
+    assert len(transport_calls) == 1
+    assert transport_calls[0]["method"] == "POST"
+    assert transport_calls[0]["url"] == "https://api.example.com/v1/items"
+    assert json.loads(transport_calls[0]["body"]) == {"name": "widget"}
+    assert [event["status"] for event in audit.events if event["tool_name"] == "inventory.create"] == [
+        "started", "completed"
+    ]
