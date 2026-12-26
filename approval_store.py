@@ -236,6 +236,62 @@ class ApprovalStore:
                 return {"ok": False, "status": "replayed"}
         return {"ok": True, "status": "consumed", "request_id": request_id}
 
+    def get_or_create_pending_request(
+        self, *, tool_name: str, actor_role: str, requested_by: str,
+        arguments: Mapping[str, Any], definition: Mapping[str, Any],
+        ttl_seconds: int = 900, now: float | None = None,
+    ) -> dict[str, Any]:
+        """Atomically reuse or create one pending request for an exact tool intent."""
+        if not isinstance(tool_name, str) or not _TOOL.fullmatch(tool_name):
+            raise ValueError("invalid tool name")
+        if not isinstance(actor_role, str) or not actor_role.strip():
+            raise ValueError("actor_role is required")
+        if not isinstance(requested_by, str) or not _ID.fullmatch(requested_by):
+            raise ValueError("requested_by must be a trusted identity identifier")
+        if not isinstance(arguments, Mapping) or not isinstance(definition, Mapping):
+            raise ValueError("arguments and definition must be objects")
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 1 <= ttl_seconds <= _MAX_TTL_SECONDS:
+            raise ValueError("ttl_seconds must be between 1 second and 7 days")
+        timestamp = float(now if now is not None else time.time())
+        if not math.isfinite(timestamp):
+            raise ValueError("now must be finite")
+        args_digest = _canonical_digest(dict(arguments))
+        definition_digest = _canonical_digest(dict(definition))
+        expires_at = timestamp + ttl_seconds
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                UPDATE geolink_tool_approvals SET status='expired'
+                WHERE tool_name=? AND actor_role=? AND requested_by=?
+                  AND arguments_digest=? AND definition_digest=?
+                  AND status='pending' AND expires_at<=?
+            """, (tool_name, actor_role, requested_by, args_digest, definition_digest, timestamp))
+            row = conn.execute("""
+                SELECT request_id,requested_at,expires_at FROM geolink_tool_approvals
+                WHERE tool_name=? AND actor_role=? AND requested_by=?
+                  AND arguments_digest=? AND definition_digest=?
+                  AND status='pending' AND expires_at>?
+                ORDER BY requested_at DESC,request_id DESC LIMIT 1
+            """, (tool_name, actor_role, requested_by, args_digest, definition_digest, timestamp)).fetchone()
+            created = False
+            if row is None:
+                request_id = str(uuid4())
+                conn.execute("""
+                    INSERT INTO geolink_tool_approvals
+                    (request_id,tool_name,actor_role,requested_by,arguments_digest,
+                     definition_digest,status,requested_at,expires_at)
+                    VALUES (?,?,?,?,?,?,'pending',?,?)
+                """, (request_id, tool_name, actor_role, requested_by,
+                      args_digest, definition_digest, timestamp, expires_at))
+                row = {"request_id": request_id, "requested_at": timestamp, "expires_at": expires_at}
+                created = True
+        return {
+            "request_id": str(row["request_id"]), "tool_name": tool_name,
+            "actor_role": actor_role, "requested_by": requested_by,
+            "status": "pending", "requested_at": float(row["requested_at"]),
+            "expires_at": float(row["expires_at"]), "created": created,
+        }
+
     def find_matching_request(
         self, *, tool_name: str, actor_role: str, actor_id: str,
         arguments: Mapping[str, Any], definition: Mapping[str, Any],
