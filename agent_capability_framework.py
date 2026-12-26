@@ -169,7 +169,7 @@ def diagnose_runtime(snapshot: dict[str, Any]) -> list[dict[str, str]]:
                          "action": "Inspect each task's sanitized failure reason and attempt history; fix the cause before replaying idempotent work."})
     missing_metrics = [name for name in (
         "failed_workflows", "idle_worker_cycles", "expired_leases",
-        "blocked_tasks", "failed_queue_tasks",
+        "blocked_tasks", "failed_queue_tasks", "ready_approved_openrouter_tasks",
     ) if name not in snapshot]
     if missing_metrics or snapshot.get("workflow_telemetry_error") or worker_presence_missing:
         missing_signals = list(missing_metrics)
