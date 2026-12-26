@@ -9,7 +9,9 @@ from background_task_service import recent_background_jobs, submit_background_ta
 from evolution_manager import EvolutionManager
 from governance import GovernanceManager
 from math_engine import MATH_TOOLS
-from model_gateway import GeminiGateway
+from agent_gateway_factory import (
+    OPENROUTER_FREE_PREFIX, available_agent_models, create_agent_gateway,
+)
 from skill_registry import AGENT_ROLES, SkillRegistry
 from task_and_chat_manager import WorkspaceStore
 from tools import CONNECTOR_TOOLS, generate_image_file, read_tabular_or_json_file
@@ -31,7 +33,7 @@ ROLE_LABELS = {
 }
 
 TEAM_ROLES_DEFAULT = ["researcher", "coder", "ui_builder", "tester"]
-MODEL_OPTIONS = ["gemini-3.5-flash-lite", "بدون Gemini (وضع محلي)"]
+MODEL_OPTIONS = available_agent_models(os.environ)
 
 st.set_page_config(
     page_title="GeoLink AI",
@@ -131,7 +133,7 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         or st.session_state.get("agent_chat_id") != chat_id
         or st.session_state.get("agent_model") != model
     ):
-        gateway = GeminiGateway(model_name=model)
+        gateway = create_agent_gateway(model, environ=os.environ)
         agent_tools = base_tools
         agent_skill_registry = registry
         runtime_kwargs = {}
@@ -313,6 +315,8 @@ with st.sidebar:
 
     if no_gemini_mode:
         st.caption("● وضع بدون Gemini (محلي / أدوات مباشرة)")
+    elif model_name.startswith(OPENROUTER_FREE_PREFIX):
+        st.caption("● مسار OpenRouter المجاني — مفعل بسياسة النشر والمفتاح")
     elif api_key_ready:
         st.caption("● متصل بـ Gemini API")
     else:

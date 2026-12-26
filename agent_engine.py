@@ -1,13 +1,13 @@
 import inspect
+import json
 import math
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
-from google.genai import types
+from agent_protocol import AgentMessage, AgentModelGateway, AgentToolSpec
 
 from agent_evaluation import AgentEvaluationLedger
 from evidence_verifier import verify_github_actions_run_identity
 from governance import GovernanceManager
-from model_gateway import GeminiGateway
 from skill_registry import AGENT_ROLES, SkillRegistry
 
 
@@ -51,7 +51,7 @@ class GeoLinkAgentEngine:
 
     def __init__(
         self,
-        gateway: GeminiGateway,
+        gateway: AgentModelGateway,
         tools: Optional[List[Callable[..., Any]]] = None,
         skill_registry: Optional[SkillRegistry] = None,
         governance: Optional[GovernanceManager] = None,
@@ -237,6 +237,38 @@ class GeoLinkAgentEngine:
                     ordered_tools.append(skill_fn)
 
         return ordered_tools, tool_map
+
+    @staticmethod
+    def _plain_schema(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {str(key): GeoLinkAgentEngine._plain_schema(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [GeoLinkAgentEngine._plain_schema(item) for item in value]
+        return value
+
+    def _tool_specs_for_role(self, role_tools: List[Callable[..., Any]]) -> List[AgentToolSpec]:
+        """Expose only schemas resolved from the injected governed runtime."""
+        specs: List[AgentToolSpec] = []
+        if self.tool_execution_engine is None:
+            return specs
+        router = getattr(self.tool_execution_engine, "router", None)
+        resolve = getattr(router, "resolve", None)
+        if not callable(resolve):
+            return specs
+        for fn in role_tools:
+            name = getattr(fn, "__name__", None)
+            if not name:
+                continue
+            try:
+                definition = resolve(name).definition
+            except (KeyError, AttributeError):
+                continue
+            specs.append(AgentToolSpec(
+                name=definition.name,
+                description=definition.description,
+                input_schema=self._plain_schema(definition.input_schema),
+            ))
+        return specs
 
     @staticmethod
     def _extract_function_calls(response: Any) -> List[Any]:
@@ -458,41 +490,34 @@ class GeoLinkAgentEngine:
                     f"[ملاحظات التحقق الذاتي والمنطق الرمزي — أعد الصياغة وحسّن النتيجة لمعالجة الآتي:]\n{feedback}"
                 )
 
-            contents: List[types.Content] = [
-                types.Content(
-                    role="user",
-                    parts=[types.Part.from_text(text=attempt_prompt)],
-                )
+            messages: List[AgentMessage] = [
+                AgentMessage(role="user", content=attempt_prompt)
             ]
+            tool_specs = self._tool_specs_for_role(role_tools)
 
             attempt_answer = ""
             for turn in range(1, self.max_turns + 1):
-                response = self.gateway.generate_step(
-                    contents=contents,
-                    tools=role_tools if role_tools else None,
+                response = self.gateway.generate_agent_step(
+                    messages=messages,
+                    tools=tool_specs if tool_specs else None,
                     mode=effective_mode,
                 )
 
-                fn_calls = self._extract_function_calls(response)
+                fn_calls = list(getattr(response, "tool_calls", ()) or ())
                 if not fn_calls:
-                    attempt_answer = self._extract_text(response)
+                    attempt_answer = str(getattr(response, "content", "") or "").strip()
                     break
 
-                model_parts: List[types.Part] = []
-                candidates = getattr(response, "candidates", None) or []
-                if candidates and getattr(candidates[0], "content", None):
-                    for part in getattr(candidates[0].content, "parts", None) or []:
-                        model_parts.append(part)
-                else:
-                    for fc in fn_calls:
-                        model_parts.append(types.Part.from_function_call(name=fc.name, args=dict(fc.args or {})))
+                messages.append(AgentMessage(
+                    role="assistant",
+                    content=str(getattr(response, "content", "") or ""),
+                    tool_calls=tuple(fn_calls),
+                    provider_payload=getattr(response, "provider_payload", None),
+                ))
 
-                contents.append(types.Content(role="model", parts=model_parts))
-
-                tool_response_parts: List[types.Part] = []
                 for fc in fn_calls:
                     tool_name = getattr(fc, "name", "")
-                    raw_args = dict(getattr(fc, "args", None) or {})
+                    raw_args = dict(getattr(fc, "arguments", None) or {})
                     target_fn = tool_map.get(tool_name)
 
                     if target_fn is None:
@@ -521,15 +546,13 @@ class GeoLinkAgentEngine:
                             "ok": ok_flag,
                         }
                     )
-
-                    tool_response_parts.append(
-                        types.Part.from_function_response(
-                            name=tool_name,
-                            response={"output": exec_result},
-                        )
-                    )
-
-                contents.append(types.Content(role="user", parts=tool_response_parts))
+                    messages.append(AgentMessage(
+                        role="tool",
+                        content=json.dumps(exec_result, ensure_ascii=False, allow_nan=False, default=str),
+                        tool_call_id=getattr(fc, "id", None),
+                        name=tool_name,
+                        is_error=not ok_flag,
+                    ))
 
             if not attempt_answer:
                 attempt_answer = "تم تنفيذ الخطوات المتاحة؛ راجع سجل الأدوات للتفاصيل الدقيقة."
