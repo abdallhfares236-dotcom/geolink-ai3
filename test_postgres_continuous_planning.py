@@ -1,4 +1,5 @@
 """PostgreSQL integration tests for shared continuous-planning metadata and fenced writes."""
+import json
 import os
 import uuid
 
