@@ -18,6 +18,8 @@ from institutional_continuity import InstitutionalContinuity
 from postgres_agent_evaluation import create_agent_evaluation_ledger_from_environment
 from approval_store_factory import create_approval_service_from_environment
 from streamlit_approval_identity import resolve_streamlit_approver
+from api_integration_engine import ApiIntegrationEngine
+from api_chat_commands import handle_api_chat_command
 
 ROLE_LABELS = {
     "general": "عام / منسّق (general)",
@@ -100,6 +102,8 @@ def _tool_actor_principal(chat_id: str):
 
 
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
+# OpenAPI specs submitted in chat are parsed and stored as declarative contracts only.
+api_integration = ApiIntegrationEngine(registry_path="workspace_data/api_tool_contracts.json")
 api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
 
 if "active_chat_id" not in st.session_state:
@@ -784,7 +788,14 @@ if user_prompt:
         _render_images_from_message(user_msg)
 
     goal_command, _, goal_objective = user_prompt.strip().partition(" ")
-    if goal_command.lower() == "/goal":
+    api_command_reply = handle_api_chat_command(user_prompt, api_integration)
+    if api_command_reply is not None:
+        assistant_msg = {"role": "assistant", "content": api_command_reply}
+        with st.chat_message("assistant"):
+            st.markdown(api_command_reply)
+        current_chat["messages"].append(assistant_msg)
+        store.save_chat(current_chat)
+    elif goal_command.lower() == "/goal":
         if not goal_objective.strip():
             answer = "اكتب الهدف بعد الأمر /goal."
         elif temp_file_path:
