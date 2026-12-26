@@ -13,7 +13,7 @@ import urllib.request
 
 from geolink_learning_engine import ExperienceRecord, GeoLinkLearningEngine
 from github_self_evolver import GitHubSelfEvolver
-from memory_store import GeoLinkMemoryStore
+from memory_store_backend_factory import create_memory_store
 from model_gateway import ModelGateway
 from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
 from task_queue import SQLiteTaskQueue
@@ -780,7 +780,7 @@ class GeoLinkOrchestrator:
         worker_dispatcher: WorkerDispatcher | None = None,
     ) -> None:
         self.gateway = gateway or ModelGateway()
-        self.memory = memory or GeoLinkMemoryStore()
+        self.memory = memory or create_memory_store(os.environ)
         self.evolver = evolver or GitHubSelfEvolver()
         self.learning_engine = learning_engine or GeoLinkLearningEngine(
             evolver=self.evolver,
