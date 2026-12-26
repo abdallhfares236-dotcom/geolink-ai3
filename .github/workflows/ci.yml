@@ -16,6 +16,7 @@ on:
       - feature/approved-task-queue-routing-v2
       - feature/postgres-project-memory-store-v1
       - feat/postgres-shared-memory-mainline-v1
+      - feat/tool-approval-exact-retry-contract-v1
   pull_request:
     branches:
       - main
