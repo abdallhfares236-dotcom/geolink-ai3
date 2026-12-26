@@ -1,9 +1,11 @@
 import json
+import inspect
 import pytest
 
-from api_runtime_factory import EnvironmentSecretResolver, bind_reviewed_api_operations
+from api_runtime_factory import (EnvironmentSecretResolver, bind_reviewed_api_operations, build_governed_api_runtime)
 from safe_api_executor import ApiExecutionDenied, ApprovedApiOperation
-from tool_runtime import ToolDefinition, ToolRegistry
+from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+from api_integration_engine import ApiIntegrationEngine
 
 
 def reviewed_binding():
@@ -89,3 +91,65 @@ def test_reviewed_api_binding_rejects_unknown_configuration_fields():
     env = {"GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([{**reviewed_binding(), "token": "do-not-accept"}])}
     with pytest.raises(ValueError, match="unknown fields"):
         bind_reviewed_api_operations(registry, [], env)
+
+
+def test_reviewed_handler_signature_matches_discovered_schema():
+    registry = ToolRegistry()
+    registry.register(contract())
+    tools = []
+    bind_reviewed_api_operations(registry, tools, {
+        "GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([reviewed_binding()])
+    })
+    signature = inspect.signature(tools[0])
+    assert list(signature.parameters) == ["path_item_id"]
+    assert signature.parameters["path_item_id"].annotation is str
+    assert signature.parameters["path_item_id"].default is inspect.Parameter.empty
+
+
+def test_governed_api_runtime_uses_discovered_registry_and_durable_controls():
+    registry = ToolRegistry()
+    integration = ApiIntegrationEngine(registry=registry)
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "Inventory", "version": "1"},
+        "servers": [{"url": "https://api.example.com"}],
+        "paths": {
+            "/items/{item_id}": {
+                "get": {
+                    "operationId": "inventory.lookup",
+                    "parameters": [{
+                        "name": "item_id", "in": "path", "required": True,
+                        "schema": {"type": "string"},
+                    }],
+                }
+            }
+        },
+    }
+    integration.preview_and_register(spec)
+
+    class ApprovalStore:
+        def get_or_create_pending_request(self, **kwargs):
+            return {"request_id": "pending", "created": True}
+        def find_approved_request(self, **kwargs):
+            return None
+        def consume(self, *args, **kwargs):
+            return {"ok": False, "status": "not_approved"}
+
+    class AuditStore:
+        def __init__(self):
+            self.events = []
+        def record(self, event):
+            self.events.append(dict(event))
+
+    audit = AuditStore()
+    executor, tools, selected_audit, binding = build_governed_api_runtime(
+        api_integration=integration, approval_store=ApprovalStore(),
+        environ={"GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([reviewed_binding()])},
+        audit_store=audit,
+    )
+    assert isinstance(executor, ToolExecutionEngine)
+    assert selected_audit is audit
+    assert binding == {"bound": ["inventory.lookup"], "pending_contracts": []}
+    assert len(tools) == 1
+    assert tools[0] is registry.get("inventory.lookup").handler
+    assert list(inspect.signature(tools[0]).parameters) == ["path_item_id"]
