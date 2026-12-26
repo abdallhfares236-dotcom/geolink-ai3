@@ -126,7 +126,10 @@ def test_postgres_continuity_persists_across_independent_connections():
 
 def test_factory_auto_mode_rejects_non_postgres_database_url():
     with pytest.raises(ValueError, match="supported PostgreSQL URL"):
-        create_institutional_continuity({"GEOLINK_DATABASE_URL": "mysql://db/geolink"})
+        create_institutional_continuity({
+            "GEOLINK_CONTINUITY_BACKEND": "auto",
+            "GEOLINK_DATABASE_URL": "mysql://db/geolink",
+        })
 
 
 def test_factory_auto_selects_postgres_only_when_explicitly_requested():
