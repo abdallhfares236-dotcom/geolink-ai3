@@ -117,10 +117,10 @@ def test_main_writes_boolean_and_aggregate_outputs_for_github_actions(monkeypatc
 
     assert probe.main() == 0
     assert output.read_text(encoding="utf-8") == (
-        "has_work=true\\n"
-        "queued_total=5\\n"
-        "queued_unapproved=4\\n"
-        "queued_approved_openrouter=1\\n"
-        "ready_approved_openrouter=1\\n"
+        "has_work=true\n"
+        "queued_total=5\n"
+        "queued_unapproved=4\n"
+        "queued_approved_openrouter=1\n"
+        "ready_approved_openrouter=1\n"
     )
     assert '"event": "queue_readiness"' in capsys.readouterr().out
