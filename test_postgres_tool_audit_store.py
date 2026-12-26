@@ -13,7 +13,7 @@ from tool_audit_backend_factory import create_tool_audit_store
 
 def test_postgres_store_contract_and_redaction_with_sqlite_compatible_engine():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-    store = PostgreSQLToolAuditStore("postgresql://unused", engine=engine)
+    store = PostgreSQLToolAuditStore("postgresql://unused", engine=engine, initialize_schema=True)
     event_id = store.record({
         "timestamp": 123.5, "actor_role": "general",
         "tool": "safe_echo", "status": "completed",
@@ -72,7 +72,7 @@ def test_postgres_audit_store_concurrent_append_and_immutability():
     database_url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
     if not database_url:
         pytest.skip("PostgreSQL integration URL is not configured")
-    store = PostgreSQLToolAuditStore(database_url)
+    store = PostgreSQLToolAuditStore(database_url, initialize_schema=True)
     marker = "audit-" + uuid.uuid4().hex
 
     def write(index):
