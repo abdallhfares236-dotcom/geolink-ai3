@@ -176,6 +176,13 @@ def bind_reviewed_api_operations(
             continue
         if registered.handler is not None:
             if getattr(registered.handler, "__geolink_api_operation_id__", None) == operation.operation_id:
+                # The registry can outlive a chat engine (for example, Streamlit
+                # creates a fresh engine when the user switches conversations).
+                # Re-expose the already-reviewed handler to this engine instead
+                # of silently omitting the API tool from subsequent chats.
+                if registered.handler not in base_tools:
+                    base_tools.append(registered.handler)
+                bound.append(operation.operation_id)
                 continue
             raise ApiExecutionDenied("reviewed API contract already has a different live handler")
         attach_reviewed_api_handler(registry, executor, operation)

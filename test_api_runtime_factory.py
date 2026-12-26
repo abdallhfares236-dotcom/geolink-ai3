@@ -420,3 +420,22 @@ def test_reviewed_read_api_uses_deployment_secret_and_never_requests_approval(mo
     assert len(calls) == 1
     assert calls[0]["url"] == "https://api.example.com/v1/items/item-42"
     assert calls[0]["headers"]["Authorization"] == "test-secret-token"
+
+
+def test_existing_reviewed_api_handler_is_reexposed_to_each_new_chat_tool_list():
+    registry = ToolRegistry()
+    registry.register(contract())
+    env = {"GEOLINK_REVIEWED_API_BINDINGS_JSON": json.dumps([reviewed_binding()])}
+
+    first_chat_tools = []
+    first_result = bind_reviewed_api_operations(registry, first_chat_tools, env)
+    handler = registry.get("inventory.lookup").handler
+    assert first_result == {"bound": ["inventory.lookup"], "pending_contracts": []}
+    assert first_chat_tools == [handler]
+
+    # A new chat gets a fresh exposed-tool list but shares the persistent
+    # process-level registry and its already attached reviewed handler.
+    second_chat_tools = []
+    second_result = bind_reviewed_api_operations(registry, second_chat_tools, env)
+    assert second_result == {"bound": ["inventory.lookup"], "pending_contracts": []}
+    assert second_chat_tools == [handler]
