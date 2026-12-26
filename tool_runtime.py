@@ -501,6 +501,16 @@ class ToolExecutionEngine:
             self._record(actor_role, tool_name, "failed", {"exception_type": type(exc).__name__})
             return {"ok": False, "status": "failed", "error": "فشل تنفيذ الأداة."}
 
+        if isinstance(result_value, Mapping) and result_value.get("ok") is False:
+            self._record(actor_role, tool_name, "handler_rejected", {
+                "reason": "handler_reported_failure",
+            })
+            return {
+                "ok": False,
+                "status": "handler_rejected",
+                "error": "The registered handler reported that the operation was unsuccessful.",
+            }
+
         elapsed = time.monotonic() - started
         if elapsed > self.max_runtime_sec:
             self._record(actor_role, tool_name, "timeout_exceeded", {"elapsed_sec": round(elapsed, 3)})

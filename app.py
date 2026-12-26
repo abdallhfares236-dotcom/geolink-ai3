@@ -86,6 +86,17 @@ tool_approval_service = create_approval_service_from_environment(
     principal_provider=_tool_approver_principal,
 )
 
+def _tool_actor_principal():
+    """Resolve the chat actor only from an authenticated Streamlit OIDC subject."""
+    user = getattr(st, "user", None)
+    if getattr(user, "is_logged_in", False) is not True:
+        return {"authenticated": False}
+    subject = getattr(user, "sub", None)
+    if not isinstance(subject, str) or not subject.strip() or len(subject.strip()) > 128:
+        return {"authenticated": False}
+    return {"authenticated": True, "subject": subject.strip()}
+
+
 base_tools = [*CONNECTOR_TOOLS, *MATH_TOOLS]
 api_key_ready = bool(os.getenv("GEMINI_API_KEY"))
 
@@ -114,13 +125,38 @@ def _get_or_create_engine(model: str, chat_id: str) -> GeoLinkAgentEngine:
         or st.session_state.get("agent_model") != model
     ):
         gateway = GeminiGateway(model_name=model)
+        agent_tools = base_tools
+        agent_skill_registry = registry
+        runtime_kwargs = {}
+        governed_math_enabled = os.getenv(
+            "GEOLINK_ENABLE_GOVERNED_MATH_TOOLS", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        if governed_math_enabled:
+            from agent_tool_runtime_factory import build_governed_math_runtime
+
+            tool_execution_engine, agent_tools, audit_store = build_governed_math_runtime(
+                approval_store=tool_approval_service,
+                audit_store_path=os.getenv(
+                    "GEOLINK_TOOL_AUDIT_SQLITE_PATH",
+                    "workspace_data/tool_audit.sqlite3",
+                ),
+            )
+            st.session_state.agent_tool_audit_store = audit_store
+            # Skills and connectors remain unavailable until each has its own
+            # declarative contract and reviewed handler in the governed registry.
+            agent_skill_registry = None
+            runtime_kwargs = {
+                "tool_execution_engine": tool_execution_engine,
+                "actor_context_provider": _tool_actor_principal,
+            }
         st.session_state.agent = GeoLinkAgentEngine(
             gateway=gateway,
-            tools=base_tools,
-            skill_registry=registry,
+            tools=agent_tools,
+            skill_registry=agent_skill_registry,
             governance=governance,
             max_turns=8,
             evaluation_ledger=evaluation_ledger,
+            **runtime_kwargs,
         )
         st.session_state.agent_chat_id = chat_id
         st.session_state.agent_model = model

@@ -1,0 +1,63 @@
+from agent_tool_runtime_factory import build_governed_math_runtime
+
+
+class _ApprovalStore:
+    def create_request(self, **kwargs):
+        raise AssertionError("pure math tools must not request approval")
+
+    def consume(self, request_id, **kwargs):
+        raise AssertionError("pure math tools must not consume approval")
+
+
+def test_governed_math_runtime_executes_only_explicit_pure_tools_and_persists_audit(tmp_path):
+    runtime, tools, audit = build_governed_math_runtime(
+        approval_store=_ApprovalStore(),
+        audit_store_path=str(tmp_path / "tool-audit.sqlite3"),
+    )
+    assert {tool.__name__ for tool in tools} == {
+        "describe_numeric_series",
+        "compute_slope_factor_of_safety",
+    }
+
+    result = runtime.execute(
+        tool_name="describe_numeric_series",
+        arguments={"values": [1, 2, 3]},
+        actor_role="general",
+        actor_id="oidc-subject-1",
+    )
+    assert result["ok"] is True
+    assert result["status"] == "completed"
+    assert result["result"]["mean"] == 2.0
+    events = audit.list_events(limit=10)
+    assert [event["status"] for event in events][:2] == ["completed", "started"]
+
+
+def test_governed_math_runtime_rejects_unregistered_side_effecting_tools(tmp_path):
+    runtime, _tools, audit = build_governed_math_runtime(
+        approval_store=_ApprovalStore(),
+        audit_store_path=str(tmp_path / "tool-audit.sqlite3"),
+    )
+    result = runtime.execute(
+        tool_name="call_rest_api",
+        arguments={"url": "https://example.com"},
+        actor_role="general",
+        actor_id="oidc-subject-1",
+    )
+    assert result["ok"] is False
+    assert result["status"] == "denied"
+    assert audit.list_events(limit=1)[0]["status"] == "denied"
+
+def test_governed_runtime_propagates_handler_level_validation_failure(tmp_path):
+    runtime, _tools, audit = build_governed_math_runtime(
+        approval_store=_ApprovalStore(),
+        audit_store_path=str(tmp_path / "tool-audit.sqlite3"),
+    )
+    result = runtime.execute(
+        tool_name="describe_numeric_series",
+        arguments={"values": []},
+        actor_role="general",
+        actor_id="oidc-subject-1",
+    )
+    assert result["ok"] is False
+    assert result["status"] == "handler_rejected"
+    assert audit.list_events(limit=1)[0]["status"] == "handler_rejected"
