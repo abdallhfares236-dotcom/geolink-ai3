@@ -377,7 +377,10 @@ with st.sidebar:
             )
 
     # Durable tool approvals are separate from portable-skill promotion requests.
-    tool_pending = tool_approval_service.list_requests(status="pending", limit=25)
+    tool_pending = [
+        request for request in tool_approval_service.list_requests(status="pending", limit=200)
+        if not str(request.get("tool_name", "")).startswith("skill.")
+    ][:25]
     principal_ready = _tool_approver_principal().get("authenticated") is True
     with st.expander(f"موافقات تنفيذ الأدوات ({len(tool_pending)})", expanded=bool(tool_pending)):
         if not tool_pending:
