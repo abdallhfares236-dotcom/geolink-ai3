@@ -83,3 +83,31 @@ def test_factory_fails_closed_when_postgres_is_explicit_without_url():
 def test_factory_rejects_in_memory_sqlite():
     with pytest.raises(ValueError, match="durable file path"):
         create_memory_store({"GEOLINK_MEMORY_BACKEND": "sqlite", "GEOLINK_MEMORY_DB": ":memory:"})
+
+def test_real_postgres_stale_snapshot_is_rejected_when_configured():
+    import os
+
+    url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
+    engine_one = create_engine(url, future=True, pool_pre_ping=True)
+    engine_two = create_engine(url, future=True, pool_pre_ping=True)
+    try:
+        PostgreSQLGeoLinkMemoryStore.initialize_schema(engine_one)
+        with engine_one.begin() as connection:
+            connection.execute(text("DELETE FROM geolink_memory_state WHERE state_id = 1"))
+        first = PostgreSQLGeoLinkMemoryStore(url, engine=engine_one)
+        second = PostgreSQLGeoLinkMemoryStore(url, engine=engine_two)
+        state_a = first.load()
+        state_b = second.load()
+        state_a["episodic_notes"].append({"content": "writer-a"})
+        first.save(state_a)
+        state_b["episodic_notes"].append({"content": "stale-writer-b"})
+        with pytest.raises(ConcurrentMemoryUpdateError):
+            second.save(state_b)
+        assert [n["content"] for n in second.load()["episodic_notes"]] == ["writer-a"]
+    finally:
+        with engine_one.begin() as connection:
+            connection.execute(text("DELETE FROM geolink_memory_state WHERE state_id = 1"))
+        engine_one.dispose()
+        engine_two.dispose()
