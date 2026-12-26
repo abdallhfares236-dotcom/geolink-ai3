@@ -45,6 +45,32 @@ def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
                     "failed_queue_tasks", "queued_tasks", "running_tasks",
                     "expired_leases", "queue_jobs_observed",
                 )}
+                eligibility = connection.execute(text("""
+                    SELECT
+                        COUNT(*) FILTER (
+                            WHERE status='queued'
+                              AND task_type LIKE 'ai.task.approved.openrouter%'
+                        ) AS queued_approved_openrouter_tasks,
+                        COUNT(*) FILTER (
+                            WHERE status='queued'
+                              AND task_type LIKE 'ai.task.approved.openrouter%'
+                              AND available_at <= EXTRACT(EPOCH FROM clock_timestamp())
+                        ) AS ready_approved_openrouter_tasks,
+                        COUNT(*) FILTER (
+                            WHERE status='queued'
+                              AND task_type LIKE 'ai.task.approved.%'
+                              AND task_type NOT LIKE 'ai.task.approved.openrouter%'
+                        ) AS queued_approved_other_tasks,
+                        COUNT(*) FILTER (
+                            WHERE status='queued'
+                              AND task_type NOT LIKE 'ai.task.approved.%'
+                        ) AS queued_unapproved_tasks
+                    FROM geolink_jobs
+                """)).mappings().one()
+                snapshot.update({key: int(eligibility[key]) for key in (
+                    "queued_approved_openrouter_tasks", "ready_approved_openrouter_tasks",
+                    "queued_approved_other_tasks", "queued_unapproved_tasks",
+                )})
                 # Classify failures with fixed labels inside PostgreSQL. Raw last_error
                 # strings are never selected or emitted because they may contain details.
                 failure_rows = connection.execute(text("""
