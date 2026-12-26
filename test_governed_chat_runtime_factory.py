@@ -80,3 +80,58 @@ def test_governed_chat_runtime_unifies_api_and_math_across_repeated_chat_session
         }
     assert len(build_calls) == 2
     assert len(integration.registry.list_tools()) == 2
+
+
+def test_unified_runtime_executes_math_through_the_shared_governed_executor(monkeypatch, tmp_path):
+    import api_runtime_factory
+    from tool_audit_store import ToolAuditStore
+    from tool_runtime import ToolExecutionEngine
+
+    integration = ApiIntegrationEngine(registry_path=tmp_path / "api-contracts.json")
+
+    class ApprovalStore:
+        def create_request(self, **kwargs):
+            raise AssertionError("pure math operation must not request approval")
+
+        def consume(self, request_id, **kwargs):
+            raise AssertionError("pure math operation must not consume approval")
+
+    approval_store = ApprovalStore()
+    audit = ToolAuditStore(str(tmp_path / "unified-audit.sqlite3"))
+
+    def build_api(**kwargs):
+        assert kwargs["api_integration"] is integration
+        executor = ToolExecutionEngine(
+            registry=integration.registry,
+            mode="live",
+            approval_store=approval_store,
+            audit_store=audit,
+        )
+        return executor, [], audit, {"bound": []}
+
+    monkeypatch.setattr(api_runtime_factory, "build_governed_api_runtime", build_api)
+    executor, exposed_tools, selected_audit, metadata = build_governed_chat_tool_runtime(
+        api_integration=integration,
+        approval_store=approval_store,
+        environ={
+            "GEOLINK_ENABLE_GOVERNED_API_TOOLS": "true",
+            "GEOLINK_ENABLE_GOVERNED_MATH_TOOLS": "true",
+        },
+    )
+
+    outcome = executor.execute(
+        tool_name="describe_numeric_series",
+        arguments={"values": [2, 4, 6]},
+        actor_role="general",
+        actor_id="authenticated-chat-actor",
+    )
+
+    assert outcome["ok"] is True
+    assert outcome["status"] == "completed"
+    assert outcome["result"]["mean"] == 4.0
+    assert selected_audit is audit
+    assert metadata["mode"] == "api+math"
+    assert len(exposed_tools) == 2
+    assert [event["status"] for event in audit.list_events(limit=5)][:2] == [
+        "completed", "started"
+    ]
