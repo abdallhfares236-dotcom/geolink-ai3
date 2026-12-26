@@ -103,7 +103,37 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
                     lease_expires_at DOUBLE PRECISION NOT NULL
                 )
             """))
+        import uuid
+        marker = uuid.uuid4().hex[:24]
+        now = 1_798_000_000.0
+        samples = [
+            ("model.provider_policy_denied: token=DO_NOT_EMIT", "provider_policy_denied"),
+            ("task_route_mismatch", "route_mismatch"),
+            ("approval is required", "approval_required"),
+            ("unclassified failure with secret=DO_NOT_EMIT", "other"),
+        ]
+        with engine.begin() as connection:
+            for index, (error, _category) in enumerate(samples):
+                connection.execute(text("""
+                    INSERT INTO geolink_jobs
+                        (id, task_type, payload_json, status, attempts, max_attempts,
+                         available_at, last_error, created_at, updated_at)
+                    VALUES (:id, 'ai.task', '{}', 'failed', 1, 1, :now, :error, :now, :now)
+                """), {"id": f"{marker}-{index}", "now": now, "error": error})
         snapshot = collect_snapshot(repository="", token="", queue=engine)
+        categories = snapshot["failed_queue_error_categories"]
+        assert categories["provider_policy_denied"] >= 1
+        assert categories["route_mismatch"] >= 1
+        assert categories["approval_required"] >= 1
+        assert categories["other"] >= 1
+        serialized = json.dumps(snapshot)
+        assert "DO_NOT_EMIT" not in serialized
+        assert "provider_policy_denied" in serialized
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM geolink_jobs WHERE id LIKE :prefix"),
+                {"prefix": marker + "%"},
+            )
         assert isinstance(snapshot.get("queue_jobs_observed"), int)
         assert isinstance(snapshot.get("worker_instances_observed"), int)
         assert isinstance(snapshot.get("workers_online"), int)
