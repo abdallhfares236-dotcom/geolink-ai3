@@ -19,7 +19,7 @@ class AuthenticatedApprovalService:
         store: ApprovalStore,
         principal_provider: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
-        required_store_methods = ("create_request", "decide", "consume", "get_request", "list_requests")
+        required_store_methods = ("create_request", "decide", "consume", "get_request", "list_requests", "get_or_create_pending_request", "find_pending_request", "find_approved_request")
         if not all(callable(getattr(store, name, None)) for name in required_store_methods):
             raise TypeError("store must implement the durable approval store contract")
         if principal_provider is not None and not callable(principal_provider):
@@ -38,6 +38,18 @@ class AuthenticatedApprovalService:
 
     def request(self, **kwargs: Any) -> dict[str, Any]:
         return self.store.create_request(**kwargs)
+
+    def create_request(self, **kwargs: Any) -> dict[str, Any]:
+        return self.store.create_request(**kwargs)
+
+    def get_or_create_pending_request(self, **kwargs: Any) -> dict[str, Any]:
+        return self.store.get_or_create_pending_request(**kwargs)
+
+    def find_pending_request(self, **kwargs: Any) -> str | None:
+        return self.store.find_pending_request(**kwargs)
+
+    def find_approved_request(self, **kwargs: Any) -> str | None:
+        return self.store.find_approved_request(**kwargs)
 
     def decide(
         self, request_id: str, *, decision: str, reason: str = "",
