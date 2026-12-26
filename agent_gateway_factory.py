@@ -1,6 +1,7 @@
 """Trusted deployment-gated model choices for GeoLink's single chat surface."""
 from __future__ import annotations
 
+import os
 from typing import Mapping
 
 from agent_provider_gateway import AgentProviderError, OpenRouterFreeAgentGateway
@@ -16,7 +17,7 @@ def available_agent_models(
     environ: Mapping[str, str] | None = None,
     registry: ProviderRegistry | None = None,
 ) -> list[str]:
-    env = environ if environ is not None else __import__("os").environ
+    env = environ if environ is not None else os.environ
     resolved = registry or ProviderRegistry(environ=env)
     options = [GEMINI_DEFAULT_MODEL, LOCAL_MODEL_LABEL]
     enabled = str(env.get("GEOLINK_ALLOW_FREE_CALLS", "")).strip().lower() == "true"
