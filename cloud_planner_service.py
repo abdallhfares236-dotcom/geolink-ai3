@@ -595,6 +595,21 @@ def _print_json(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
 
 
+
+def run_institutional_training_cycle_for_planner(cycle_number: int) -> dict[str, Any]:
+    """Run and emit one local competency report for each planner cycle."""
+    if isinstance(cycle_number, bool) or not isinstance(cycle_number, int) or cycle_number < 1:
+        raise ValueError("cycle_number must be a positive integer")
+    from institutional_learning import run_institutional_training_cycle
+
+    run_id = os.getenv("GITHUB_RUN_ID", "local")
+    run_attempt = os.getenv("GITHUB_RUN_ATTEMPT", "1")
+    cycle_id = f"planner-{run_id}-{run_attempt}-{cycle_number}"
+    report = run_institutional_training_cycle(cycle_id=cycle_id)
+    _print_json({"event": "institutional_training_cycle", "report": report})
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="GeoLink PostgreSQL continuous planner")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -633,12 +648,30 @@ def main(argv: list[str] | None = None) -> int:
                 normalize_postgres_database_url(database_url), pool_pre_ping=True, future=True,
             )
             executive_store = ExecutiveManagementStore(executive_engine)
-        service = PlanningService(
-            engine, build_goal_steps, interval_seconds=interval,
-            before_cycle=lambda: process_goal_intake_or_raise(
+        training_cycle_number = 0
+
+        def before_planning_cycle() -> None:
+            nonlocal training_cycle_number
+            training_cycle_number += 1
+            try:
+                run_institutional_training_cycle_for_planner(training_cycle_number)
+            except Exception as exc:
+                # Training evidence is visible, but a local drill failure must not
+                # silently prevent durable goal intake or planner progress.
+                _print_json({
+                    "event": "institutional_training_cycle",
+                    "status": "needs_attention",
+                    "cycle_number": training_cycle_number,
+                    "error_type": type(exc).__name__,
+                })
+            process_goal_intake_or_raise(
                 queue, engine, builder=build_goal_steps, limit=1,
                 executive_store=executive_store,
-            ),
+            )
+
+        service = PlanningService(
+            engine, build_goal_steps, interval_seconds=interval,
+            before_cycle=before_planning_cycle,
         )
         def stop_service(_signum: int, _frame: Any) -> None:
             service.request_stop()
