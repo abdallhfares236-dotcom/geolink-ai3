@@ -156,3 +156,24 @@ def test_postgres_skill_admin_inbox_and_decision_use_authenticated_facade(store)
     )
     assert result["status"] == "approved"
     assert store.get_request(request["request_id"])["decided_by"] == "github:approved-admin"
+
+
+def test_postgres_exact_lookup_reuses_only_live_matching_request(store):
+    request = create_request(store)
+    lookup = binding()
+    assert store.find_pending_request(**lookup) == request["request_id"]
+    assert store.find_approved_request(**lookup) is None
+
+    changed = dict(lookup)
+    changed["arguments"] = {"skill_name": "changed", "sha256": "b" * 64}
+    assert store.find_pending_request(**changed) is None
+    assert store.find_pending_request(**{**lookup, "actor_id": "another-worker"}) is None
+
+    assert decide_as_admin(store).decide(
+        request["request_id"], decision="approve"
+    )["status"] == "approved"
+    assert store.find_pending_request(**lookup) is None
+    assert store.find_approved_request(**lookup) == request["request_id"]
+
+    assert store.consume(request["request_id"], **lookup)["status"] == "consumed"
+    assert store.find_approved_request(**lookup) is None
