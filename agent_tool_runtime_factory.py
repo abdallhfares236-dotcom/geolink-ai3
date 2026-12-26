@@ -6,11 +6,21 @@ excluded until they receive individual reviewed contracts.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from math_engine import compute_slope_factor_of_safety, describe_numeric_series
 from tool_audit_store import ToolAuditStore
 from tool_runtime import ToolDefinition, ToolExecutionEngine, ToolRegistry
+
+
+def _plain_schema(value: Any) -> Any:
+    """Normalize frozen mapping/tuple schemas before comparing exact contracts."""
+    if isinstance(value, Mapping):
+        return {key: _plain_schema(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_schema(item) for item in value]
+    return value
 
 
 def register_governed_math_tools(registry: ToolRegistry) -> list[Any]:
@@ -72,7 +82,7 @@ def register_governed_math_tools(registry: ToolRegistry) -> list[Any]:
             same_contract = (
                 current.name == definition.name
                 and current.description == definition.description
-                and current.input_schema == definition.input_schema
+                and _plain_schema(current.input_schema) == _plain_schema(definition.input_schema)
                 and current.permission == definition.permission
                 and current.requires_approval == definition.requires_approval
                 and current.idempotent == definition.idempotent
