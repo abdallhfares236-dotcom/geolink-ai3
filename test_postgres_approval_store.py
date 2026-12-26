@@ -177,3 +177,22 @@ def test_postgres_exact_lookup_reuses_only_live_matching_request(store):
 
     assert store.consume(request["request_id"], **lookup)["status"] == "consumed"
     assert store.find_approved_request(**lookup) is None
+
+
+def test_postgres_pending_intent_creation_is_serialized_across_workers(store):
+    kwargs = {
+        "tool_name": "skill.portable.activate",
+        "actor_role": "admin",
+        "requested_by": "worker:portable-skill",
+        "arguments": {"skill_name": "safe-research", "sha256": "a" * 64},
+        "definition": {
+            "name": "skill.portable.activate", "version": 1,
+            "activation_mode": "instruction_context_only",
+            "tool_grants": [], "network_access": False, "code_execution": False,
+        },
+        "ttl_seconds": 300,
+    }
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: store.get_or_create_pending_request(**kwargs), range(16)))
+    assert len({item["request_id"] for item in results}) == 1
+    assert sum(item["created"] for item in results) == 1
