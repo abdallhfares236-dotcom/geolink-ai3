@@ -9,7 +9,7 @@ from institutional_continuity import InstitutionalContinuity
 
 def create_institutional_continuity(environ: Mapping[str, str] | None = None) -> Any:
     env = os.environ if environ is None else environ
-    backend = str(env.get("GEOLINK_CONTINUITY_BACKEND", "auto")).strip().lower()
+    backend = str(env.get("GEOLINK_CONTINUITY_BACKEND", "sqlite")).strip().lower()
     database_url = str(env.get("GEOLINK_DATABASE_URL", "")).strip()
     if backend not in {"auto", "sqlite", "postgresql"}:
         raise ValueError("GEOLINK_CONTINUITY_BACKEND must be auto, sqlite, or postgresql")
