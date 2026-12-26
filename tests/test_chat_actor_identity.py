@@ -19,4 +19,4 @@ def test_chat_actor_id_fails_closed_for_missing_or_invalid_identity():
     assert chat_actor_id("", "chat-abc") is None
     assert chat_actor_id("subject", "bad chat id") is None
     assert chat_actor_id("subject", None) is None
-    assert chat_actor_id("subject\\nforged", "chat-abc") is None
+    assert chat_actor_id("subject\nforged", "chat-abc") is None
