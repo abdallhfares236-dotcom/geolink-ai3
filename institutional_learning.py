@@ -265,7 +265,7 @@ def run_institutional_training_cycle(
     return {
         "cycle_id": cycle_id.strip(),
         "status": "passed" if passed_count == len(results) else "needs_attention",
-        "curriculum_version": "1.1",
+        "curriculum_version": "1.2",
         "drills_total": len(results),
         "drills_passed": passed_count,
         "drills_failed": len(results) - passed_count,
