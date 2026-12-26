@@ -7,6 +7,7 @@ truth. Replans create a new immutable revision and carry forward verified comple
 from __future__ import annotations
 
 import json
+import hashlib
 from contextlib import closing, contextmanager
 import re
 import sqlite3
@@ -299,6 +300,13 @@ class ContinuousPlanningEngine:
                     created_at REAL NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS geolink_plan_outbox (
+                    event_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    event_type TEXT NOT NULL, payload_json TEXT NOT NULL,
+                    created_at REAL NOT NULL, delivered_at REAL
+                )
+            """)
 
     @staticmethod
     def _serialize(plan: TeamPlan) -> str:
@@ -459,29 +467,78 @@ class ContinuousPlanningEngine:
             already_scheduled_step_ids=already_scheduled,
             max_new_steps=available_slots,
         ) if available_slots else []
+
+        # Queue insertion is a separate idempotent transaction. Planner metadata,
+        # event and outbox are committed in one fenced PostgreSQL transaction.
+        states = {item["step_id"]: item["status"] for item in snapshot["steps"]}
+        for item in scheduled:
+            states[item["step_id"]] = item["job"].get("status", "queued")
+        values = [states.get(step.step_id, "pending") for step in plan.steps]
+        if values and all(value == "completed" for value in values):
+            dispatch_status = "completed"
+        elif any(value in {"failed", "missing", "blocked"} for value in values):
+            dispatch_status = "blocked"
+        elif any(value == "running" for value in values):
+            dispatch_status = "running"
+        elif any(value == "queued" for value in values):
+            dispatch_status = "queued"
+        else:
+            dispatch_status = "pending"
+
+        mappings = [
+            {"step_id": item["step_id"], "job_id": item["job"]["id"]}
+            for item in scheduled
+        ]
+        details = {
+            "status": dispatch_status,
+            "enqueued_count": len(scheduled),
+            "step_ids": sorted(item["step_id"] for item in scheduled),
+        }
+        event_payload = {
+            "goal_id": goal_id, "revision": revision,
+            "event_type": "plan_dispatch_recorded", "status": dispatch_status,
+            "jobs": sorted(mappings, key=lambda item: item["step_id"]),
+            "details": details,
+        }
+        canonical_payload = json.dumps(
+            event_payload, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        )
+        event_id = "dispatch-" + hashlib.sha256(
+            canonical_payload.encode("utf-8")
+        ).hexdigest()[:48]
         now = time.time()
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            for item in scheduled:
+            for item in mappings:
                 conn.execute(
                     "INSERT OR IGNORE INTO geolink_plan_jobs VALUES(?,?,?,?,?)",
-                    (goal_id, revision, item["step_id"], item["job"]["id"], now),
+                    (goal_id, revision, item["step_id"], item["job_id"], now),
                 )
-            conn.commit()
-        # Read queue mappings only after their transaction is committed; a second
-        # connection cannot observe the uncommitted inserts above.
-        refreshed = self._snapshot(goal_id, plan, revision)
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+                existing = conn.execute(
+                    "SELECT job_id FROM geolink_plan_jobs WHERE goal_id=? AND revision=? AND step_id=?",
+                    (goal_id, revision, item["step_id"]),
+                ).fetchone()
+                if existing is None or existing["job_id"] != item["job_id"]:
+                    raise PlanningError("plan step is already mapped to a different queue job")
             conn.execute(
                 "UPDATE geolink_plan_revisions SET status=? WHERE goal_id=? AND revision=?",
-                (refreshed["status"], goal_id, revision),
+                (dispatch_status, goal_id, revision),
             )
-            conn.execute("UPDATE geolink_goals SET updated_at=? WHERE goal_id=?", (now, goal_id))
-            self._record_event(conn, goal_id, revision, "plan_refreshed",
-                               {"status": refreshed["status"], "enqueued_count": len(scheduled)})
-            conn.commit()
-        return refreshed
+            conn.execute(
+                "UPDATE geolink_goals SET updated_at=? WHERE goal_id=?",
+                (now, goal_id),
+            )
+            self._record_event(
+                conn, goal_id, revision, "plan_refreshed",
+                {"status": dispatch_status, "enqueued_count": len(scheduled)},
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO geolink_plan_outbox "
+                "(event_id,goal_id,revision,event_type,payload_json,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (event_id, goal_id, revision, "plan_dispatch_recorded", canonical_payload, now),
+            )
+        return self._snapshot(goal_id, plan, revision)
 
     @_serialize_transition
     def replan(self, goal_id: str, builder: PlanBuilder, *, reason: str) -> dict[str, Any]:
