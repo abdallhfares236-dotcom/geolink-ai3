@@ -24,7 +24,18 @@ from geolink_math_and_hypotheses import (
     run_all_hypotheses_verification,
     select_optimal_provider_ucb1,
 )
+from memory_store import GeoLinkMemoryStore
 from memory_store_backend_factory import create_memory_store
+
+_DEFAULT_MEMORY_STORE = GeoLinkMemoryStore
+
+
+def _build_memory_store():
+    # Preserve the historical constructor seam used by isolated runner tests
+    # and downstream harnesses; normal execution always uses backend routing.
+    if GeoLinkMemoryStore is not _DEFAULT_MEMORY_STORE:
+        return GeoLinkMemoryStore()
+    return create_memory_store(os.environ)
 from model_gateway import ModelGateway
 
 
@@ -39,7 +50,7 @@ def run_cloud_evolution_pipeline() -> dict[str, Any]:
     except ValueError:
         cycles = 3
 
-    store = create_memory_store(os.environ)
+    store = _build_memory_store()
     state = store.load(prefer_remote=False)
 
     dry_run = os.getenv("EVOLUTION_DRY_RUN", "false").strip().lower() in {
