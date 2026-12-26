@@ -89,11 +89,11 @@ def main() -> int:
     output = os.getenv("GITHUB_OUTPUT", "").strip()
     if output:
         with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"has_work={'true' if ready else 'false'}\\n")
-            handle.write(f"queued_total={snapshot['queued_total']}\\n")
-            handle.write(f"queued_unapproved={snapshot['queued_unapproved']}\\n")
-            handle.write(f"queued_approved_openrouter={snapshot['queued_approved_openrouter']}\\n")
-            handle.write(f"ready_approved_openrouter={snapshot['ready_approved_openrouter']}\\n")
+            handle.write(f"has_work={'true' if ready else 'false'}\n")
+            handle.write(f"queued_total={snapshot['queued_total']}\n")
+            handle.write(f"queued_unapproved={snapshot['queued_unapproved']}\n")
+            handle.write(f"queued_approved_openrouter={snapshot['queued_approved_openrouter']}\n")
+            handle.write(f"ready_approved_openrouter={snapshot['ready_approved_openrouter']}\n")
     print(json.dumps({"event": "queue_readiness", "snapshot": snapshot}, sort_keys=True))
     print(
         "Approved OpenRouter work is ready."
