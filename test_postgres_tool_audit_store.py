@@ -30,7 +30,7 @@ def test_postgres_store_contract_and_redaction_with_sqlite_compatible_engine():
 
 def test_postgres_store_rejects_invalid_or_oversized_events():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-    store = PostgreSQLToolAuditStore("postgresql://unused", engine=engine)
+    store = PostgreSQLToolAuditStore("postgresql://unused", engine=engine, initialize_schema=True)
     with pytest.raises(ValueError, match="timestamp"):
         store.record({"timestamp": float("nan"), "actor_role": "general",
                       "tool": "safe_echo", "status": "ok"})
