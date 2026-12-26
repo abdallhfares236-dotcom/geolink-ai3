@@ -334,7 +334,7 @@ def test_approved_write_api_executes_through_runtime_context_and_audit(monkeypat
     assert transport_calls[0]["method"] == "POST"
     assert transport_calls[0]["url"] == "https://api.example.com/v1/items"
     assert json.loads(transport_calls[0]["body"]) == {"name": "widget"}
-    assert [event["status"] for event in audit.events if event["tool_name"] == "inventory.create"] == [
+    assert [event["status"] for event in audit.events if event["tool"] == "inventory.create"] == [
         "started", "completed"
     ]
 
