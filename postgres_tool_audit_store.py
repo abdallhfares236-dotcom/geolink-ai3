@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -87,7 +88,7 @@ class PostgreSQLToolAuditStore:
         status = event.get("status")
         details = event.get("details", {})
         if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
-                or not __import__("math").isfinite(float(timestamp))):
+                or not math.isfinite(float(timestamp))):
             raise ValueError("event timestamp must be finite")
         if not isinstance(actor_role, str) or not actor_role or len(actor_role) > 64:
             raise ValueError("event actor_role is invalid")
