@@ -131,9 +131,10 @@ approval service. Mock mode remains non-effectful and does not consume approvals
 
 The optional `PostgreSQLToolAuditStore` implements the same `record` and
 `list_events` contract as the local SQLite store. It supports shared audit
-history across processes, validates the full JSON payload before storage,
-redacts sensitive metadata, and installs PostgreSQL triggers rejecting UPDATE,
-DELETE, and TRUNCATE operations.
+history across processes and validates and redacts event metadata. Provision
+the schema and immutability triggers with `migrations/postgres_tool_audit_store.sql`
+before configuring the runtime store. Application startup does not attempt DDL;
+PostgreSQL runtime credentials therefore need only the required table privileges.
 
 Select a backend with `GEOLINK_AUDIT_BACKEND=auto|sqlite|postgresql`.
 In `auto` mode, a PostgreSQL `GEOLINK_DATABASE_URL` selects PostgreSQL;
@@ -142,6 +143,6 @@ mode fails closed when the URL is missing or not PostgreSQL.
 
 The factory does not enable live tool execution or change the orchestrator's
 mock-first default. Trusted application code must explicitly inject the
-selected store into `ToolExecutionEngine(audit_store=...)`. The store disposes
-only engines it created itself. Use a least-privilege runtime database role;
-a database owner can still alter schema or remove triggers.
+selected store into `ToolExecutionEngine(audit_store=...)`. The store disposes only engines it created itself. Schema initialization is
+available as an explicit setup helper for tests and controlled migrations. Use
+a least-privilege runtime role; a database owner can still alter schema or remove triggers.
