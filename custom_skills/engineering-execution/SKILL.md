@@ -91,6 +91,33 @@ Distribute the lesson by responsibility:
 
 Do not activate or promote this skill automatically. It must be discovered, quarantined, digest-bound to human approval, and separately activated under GeoLink's existing portable-skill lifecycle.
 
+## Regression drill library
+
+Use these repeatable drills as starting templates; adapt them to the real contract and keep all fixtures disposable.
+
+### Schema migration compatibility
+- Start with one empty schema and one supported legacy schema.
+- Apply the operator migration twice to each.
+- Assert required columns, exact widths, constraints, and indexes.
+- Verify runtime/worker constructors with schema initialization disabled issue no DDL.
+- Expected invariant: migration is explicit and idempotent; workers fail closed on missing or incompatible schema.
+
+### Shell and workflow interpolation
+- Supply a generated identifier containing punctuation and Markdown-sensitive characters.
+- Render it as data with a format-safe command such as `printf -- '- Goal: \`%s\`\\n' "$GOAL_ID"`.
+- Assert the identifier appears literally and is never interpreted as a shell command or substitution.
+- Expected invariant: untrusted/generated values remain data, not executable shell syntax.
+
+### Expired lease and competing recovery workers
+- Let worker A claim a durable task, then simulate a crash by expiring its lease in an isolated database.
+- Start workers B and C together against the same task.
+- Assert exactly one replacement claim succeeds, attempts advance once, and the fencing token changes.
+- Assert worker A cannot heartbeat or complete after losing ownership; the winning worker can complete.
+- Repeat with the attempt limit reached and assert the task becomes terminal rather than retrying forever.
+- Expected invariant: recovery is durable, single-owner, bounded, and stale workers are fenced out.
+
+Each drill must record its fixture boundaries, expected invariant, observed result, and the exact test/CI evidence. Passing a drill teaches a reusable test pattern; it does not itself grant runtime permissions or prove production operation.
+
 ## Completion checklist
 
 A task is complete only when its requested acceptance criteria are met and evidence is recorded. Use explicit labels:
