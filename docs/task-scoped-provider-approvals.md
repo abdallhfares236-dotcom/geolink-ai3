@@ -57,9 +57,13 @@ The store does not widen this column automatically at worker startup or during a
 administration. Before approving task IDs up to 128 characters, an operator with an
 authorized schema-owner role must apply
 `migrations/20261222_provider_approval_task_id_128.sql` during a controlled maintenance
-window. The approval-admin workflow checks the column width and fails closed with the
-migration path when an existing schema has not been upgraded. A missing table is created
-by the existing store initialization path using the new width.
+window. The approval-admin workflow checks that the table and task ID column exist and
+that the column width is at least 128; it fails closed with the migration path when
+the schema is missing or incompatible. The operator-applied migration provisions a
+missing table, adds the compatibility column, widens the task ID column, and creates
+the lookup index. Worker and approval-admin runtime constructors are schema-read-only:
+they do not create or alter tables. Apply the migration with an authorized schema-owner
+role during a controlled maintenance window before enabling grant/revoke operations.
 
 
 ## Planner and approval boundary
