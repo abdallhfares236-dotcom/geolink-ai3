@@ -36,7 +36,8 @@ class PostgreSQLTaskQueue:
             engine if engine is not None
             else create_engine(normalized_url, pool_pre_ping=True, future=True)
         )
-        self._initialize()
+        if initialize:
+            self._initialize()
 
     def _initialize(self) -> None:
         ddl = """
