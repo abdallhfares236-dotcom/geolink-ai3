@@ -21,6 +21,13 @@ def test_engineering_execution_skill_is_valid_and_non_privileged():
     assert "Schema migration compatibility" in manifest.instructions
     assert "Shell and workflow interpolation" in manifest.instructions
     assert "Expired lease and competing recovery workers" in manifest.instructions
+    assert "Permanent continuous-learning obligation" in manifest.instructions
+    charter = Path(__file__).resolve().parent / "docs" / "institution" / "CONTINUOUS_LEARNING_CHARTER.md"
+    charter_text = charter.read_text(encoding="utf-8")
+    assert "Permanent operating principle" in charter_text
+    assert "Every engineering round" in charter_text
+    assert "effectiveness" in charter_text.lower()
+    assert "digest-bind" in charter_text
 
     discovered = discover_agent_skills(root)
     assert discovered["errors"] == []
