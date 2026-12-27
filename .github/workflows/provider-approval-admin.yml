@@ -107,7 +107,10 @@ jobs:
           python - <<'PY'
           import os
           from sqlalchemy import create_engine, text
-          engine = create_engine(os.environ["GEOLINK_DATABASE_URL"])
+          database_url = os.environ["GEOLINK_DATABASE_URL"].strip()
+          database_url = database_url.replace("postgres://", "postgresql+psycopg://", 1)
+          database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+          engine = create_engine(database_url)
           try:
               with engine.connect() as connection:
                   width = connection.execute(text("""
