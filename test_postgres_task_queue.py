@@ -95,6 +95,61 @@ def test_postgres_expired_worker_lease_is_reclaimed_with_new_fencing_token(pg_qu
     assert completed["result"] == {"recovered": True}
 
 
+def test_postgres_expired_lease_is_reclaimed_by_only_one_concurrent_worker(pg_queue):
+    job = pg_queue.enqueue("work.task", {"v": "single-reclaimer"})["job"]
+    crashed_claim = pg_queue.claim_next("crashed-worker", lease_seconds=30)
+    assert crashed_claim["id"] == job["id"]
+
+    # Expire the lease without allowing the original worker to report an outcome.
+    with pg_queue.engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until=EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id=:job_id AND status='running'
+        """), {"job_id": job["id"]})
+
+    start = threading.Barrier(3)
+    outcomes = []
+    errors = []
+    outcomes_lock = threading.Lock()
+
+    def reclaim(worker_id):
+        try:
+            start.wait(timeout=5)
+            claim = pg_queue.claim_next(worker_id, lease_seconds=30)
+            with outcomes_lock:
+                outcomes.append((worker_id, claim))
+        except Exception as exc:  # surface thread failures in the test thread
+            with outcomes_lock:
+                errors.append(exc)
+
+    workers = [
+        threading.Thread(target=reclaim, args=("replacement-a",)),
+        threading.Thread(target=reclaim, args=("replacement-b",)),
+    ]
+    for worker in workers:
+        worker.start()
+    start.wait(timeout=5)
+    for worker in workers:
+        worker.join(timeout=10)
+        assert not worker.is_alive(), "concurrent lease-recovery worker did not finish"
+
+    assert errors == []
+    assert len(outcomes) == 2
+    winners = [(worker_id, claim) for worker_id, claim in outcomes if claim is not None]
+    assert len(winners) == 1
+    winner_id, winner_claim = winners[0]
+    assert winner_claim["id"] == job["id"]
+    assert winner_claim["attempts"] == 2
+    assert winner_claim["lease_token"] != crashed_claim["lease_token"]
+    assert sum(claim is None for _, claim in outcomes) == 1
+
+    persisted = pg_queue.get(job["id"])
+    assert persisted["status"] == "running"
+    assert persisted["attempts"] == 2
+    assert persisted["lease_owner"] == winner_id
+
+
 def test_postgres_expired_lease_at_attempt_limit_becomes_terminal(pg_queue):
     job = pg_queue.enqueue(
         "work.task", {"v": "do-not-retry-forever"}, max_attempts=1,
