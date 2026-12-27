@@ -35,6 +35,88 @@ def pg_queue():
         admin.dispose()
 
 
+def _apply_provider_approval_migration(pg_queue):
+    from pathlib import Path
+
+    migration = Path(
+        "migrations/20261222_provider_approval_task_id_128.sql"
+    ).read_text(encoding="utf-8")
+    without_comments = "\\n".join(
+        line for line in migration.splitlines()
+        if not line.lstrip().startswith("--")
+    )
+    statements = [part.strip() for part in without_comments.split(";") if part.strip()]
+    with pg_queue.engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+
+
+def test_provider_approval_migration_provisions_missing_schema_idempotently(pg_queue):
+    _apply_provider_approval_migration(pg_queue)
+    _apply_provider_approval_migration(pg_queue)
+
+    with pg_queue.engine.connect() as connection:
+        columns = connection.execute(text("""
+            SELECT column_name, character_maximum_length
+            FROM information_schema.columns
+            WHERE table_schema=current_schema()
+              AND table_name='geolink_provider_approvals'
+        """)).mappings().all()
+        indexes = connection.execute(text("""
+            SELECT indexname FROM pg_indexes
+            WHERE schemaname=current_schema()
+              AND tablename='geolink_provider_approvals'
+        """)).scalars().all()
+
+    column_map = {row["column_name"]: row["character_maximum_length"] for row in columns}
+    assert column_map["task_id"] == 128
+    assert column_map["revoked_by"] == 120
+    assert {"approval_id", "approved_by", "status", "expires_at"} <= set(column_map)
+    assert "idx_geolink_provider_approvals_status_expiry" in indexes
+
+
+def test_provider_approval_migration_upgrades_legacy_table_idempotently(pg_queue):
+    with pg_queue.engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE geolink_provider_approvals (
+                task_id VARCHAR(120) PRIMARY KEY,
+                approval_id VARCHAR(120) NOT NULL UNIQUE,
+                approved_by VARCHAR(120) NOT NULL,
+                allowed_providers_json TEXT NOT NULL,
+                allowed_models_json TEXT NOT NULL,
+                allow_paid_calls BOOLEAN NOT NULL DEFAULT FALSE,
+                allow_free_calls BOOLEAN NOT NULL DEFAULT FALSE,
+                status VARCHAR(16) NOT NULL
+                    CHECK (status IN ('approved','revoked','expired')),
+                reason VARCHAR(500) NOT NULL DEFAULT '',
+                created_at DOUBLE PRECISION NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL,
+                revoked_at DOUBLE PRECISION
+            )
+        """))
+
+    _apply_provider_approval_migration(pg_queue)
+    _apply_provider_approval_migration(pg_queue)
+
+    with pg_queue.engine.connect() as connection:
+        columns = connection.execute(text("""
+            SELECT column_name, character_maximum_length
+            FROM information_schema.columns
+            WHERE table_schema=current_schema()
+              AND table_name='geolink_provider_approvals'
+        """)).mappings().all()
+        indexes = connection.execute(text("""
+            SELECT indexname FROM pg_indexes
+            WHERE schemaname=current_schema()
+              AND tablename='geolink_provider_approvals'
+        """)).scalars().all()
+
+    column_map = {row["column_name"]: row["character_maximum_length"] for row in columns}
+    assert column_map["task_id"] == 128
+    assert column_map["revoked_by"] == 120
+    assert "idx_geolink_provider_approvals_status_expiry" in indexes
+
+
 def test_postgres_idempotency_and_conflicting_replay(pg_queue):
     first = pg_queue.enqueue("work.task", {"v": 1}, idempotency_key="same-key")
     replay = pg_queue.enqueue("work.task", {"v": 1}, idempotency_key="same-key")
