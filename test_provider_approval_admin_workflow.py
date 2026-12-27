@@ -104,3 +104,10 @@ def test_provider_approval_store_initialize_false_performs_no_ddl():
     engine.begin.assert_not_called()
     engine.connect.assert_not_called()
     assert store.engine is engine
+
+
+def test_provider_approval_documentation_matches_explicit_migration_boundary():
+    docs = Path("docs/task-scoped-provider-approvals.md").read_text(encoding="utf-8")
+    assert "operator-applied migration" in docs
+    assert "Worker and approval-admin runtime constructors are schema-read-only" in docs
+    assert "A missing table is created by the existing store initialization path" not in docs
