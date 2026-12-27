@@ -1,0 +1,20 @@
+from pathlib import Path
+
+from agent_skill_spec import parse_agent_skill
+
+
+def test_engineering_execution_skill_is_valid_and_non_privileged():
+    root = Path(__file__).resolve().parent / "custom_skills"
+    manifest = parse_agent_skill(
+        root / "engineering-execution",
+        root_dir=root,
+        include_instructions=True,
+    )
+
+    assert manifest.name == "engineering-execution"
+    assert manifest.allowed_tools == ()
+    assert manifest.metadata["geolink.roles"] == "planner, researcher, coder, tester, general"
+    assert "Required work cycle" in manifest.instructions
+    assert "Teach every relevant institutional role" in manifest.instructions
+    assert "Merge only when explicitly authorized" in manifest.instructions
+    assert "Never infer a later state from an earlier one" in manifest.instructions
