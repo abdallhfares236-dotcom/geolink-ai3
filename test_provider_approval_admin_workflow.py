@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 
 def test_provider_approval_admin_is_manual_main_only_and_free_only():
@@ -88,3 +89,18 @@ def test_operator_migration_provisions_missing_provider_approval_table():
 def test_cloud_worker_never_initializes_provider_approval_schema():
     worker = Path("worker_service.py").read_text(encoding="utf-8")
     assert "PostgreSQLProviderApprovalStore(database_url, initialize=False)" in worker
+
+
+def test_provider_approval_store_initialize_false_performs_no_ddl():
+    from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
+
+    engine = Mock()
+    store = PostgreSQLProviderApprovalStore(
+        "postgresql://user:password@localhost/geolink",
+        engine=engine,
+        initialize=False,
+    )
+
+    engine.begin.assert_not_called()
+    engine.connect.assert_not_called()
+    assert store.engine is engine
