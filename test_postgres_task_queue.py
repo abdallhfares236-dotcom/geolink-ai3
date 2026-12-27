@@ -95,6 +95,32 @@ def test_postgres_expired_worker_lease_is_reclaimed_with_new_fencing_token(pg_qu
     assert completed["result"] == {"recovered": True}
 
 
+def test_postgres_expired_lease_at_attempt_limit_becomes_terminal(pg_queue):
+    job = pg_queue.enqueue(
+        "work.task", {"v": "do-not-retry-forever"}, max_attempts=1,
+    )["job"]
+    last_claim = pg_queue.claim_next("last-worker", lease_seconds=30)
+    assert last_claim["id"] == job["id"]
+    assert last_claim["attempts"] == 1
+
+    # Simulate the only allowed worker attempt dying before it can report a result.
+    with pg_queue.engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until=EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id=:job_id AND status='running'
+        """), {"job_id": job["id"]})
+
+    # Claiming triggers expiry reconciliation, but must not issue a second attempt.
+    assert pg_queue.claim_next("must-not-run", lease_seconds=30) is None
+    terminal = pg_queue.get(job["id"])
+    assert terminal["status"] == "failed"
+    assert terminal["attempts"] == 1
+    assert terminal["lease_owner"] is None
+    assert terminal["lease_until"] is None
+    assert terminal["last_error"] == "worker lease expired; retry limit reached"
+
+
 def test_postgres_skip_locked_claims_distinct_jobs_concurrently(pg_queue):
     for index in range(8):
         pg_queue.enqueue("work.task", {"index": index})
