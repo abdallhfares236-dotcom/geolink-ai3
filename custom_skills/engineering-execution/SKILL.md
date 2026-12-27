@@ -104,7 +104,12 @@ Use these repeatable drills as starting templates; adapt them to the real contra
 
 ### Shell and workflow interpolation
 - Supply a generated identifier containing punctuation and Markdown-sensitive characters.
-- Render it as data with a format-safe command such as `printf -- '- Goal: \`%s\`\\n' "$GOAL_ID"`.
+- Render it as data with a format-safe command:
+
+```bash
+printf -- '- Goal: `%s`\n' "$GOAL_ID"
+```
+
 - Assert the identifier appears literally and is never interpreted as a shell command or substitution.
 - Expected invariant: untrusted/generated values remain data, not executable shell syntax.
 
