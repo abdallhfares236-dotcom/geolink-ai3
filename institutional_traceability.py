@@ -90,7 +90,7 @@ def validate_traceability(root: str | Path = ".") -> dict[str, Any]:
 
         state = item.get("inventory_status")
         modules, tests, notes = item.get("modules"), item.get("tests"), item.get("known_gaps")
-        if state not in ALLOWED_STATES:
+        if not isinstance(state, str) or state not in ALLOWED_STATES:
             errors.append(f"{label}.inventory_status must be mapped or gap")
             continue
         if not isinstance(modules, list) or not isinstance(tests, list):
