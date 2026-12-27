@@ -212,14 +212,15 @@ def main(argv: list[str] | None = None) -> int:
     if not database_url or not actor:
         raise SystemExit("GEOLINK_DATABASE_URL and authenticated GITHUB_ACTOR are required")
 
-    # Listing must not trigger the queue's schema-initialization DDL.
-    queue = PostgreSQLTaskQueue(database_url, initialize=args.operation != "list")
+    # Admin operations must never create or alter queue schema implicitly.
+    # Required schemas are provisioned by operator-applied migrations.
+    queue = PostgreSQLTaskQueue(database_url, initialize=False)
     store = None
     try:
         if args.operation == "list":
             output = list_pending_approvals(queue, limit=args.limit)
         else:
-            store = PostgreSQLProviderApprovalStore(database_url)
+            store = PostgreSQLProviderApprovalStore(database_url, initialize=False)
             if args.operation == "grant":
                 record = grant_task_approval(
                     queue, store,
