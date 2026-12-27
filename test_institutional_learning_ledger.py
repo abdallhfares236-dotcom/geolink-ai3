@@ -102,7 +102,7 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
         migration = Path("migrations/20261228_institutional_learning_ledger.sql").read_text(
             encoding="utf-8"
         )
-        without_comments = "\\n".join(
+        without_comments = chr(10).join(
             line for line in migration.splitlines() if not line.lstrip().startswith("--")
         )
         statements = [part.strip() for part in without_comments.split(";")
