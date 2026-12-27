@@ -27,7 +27,7 @@ def test_engineering_execution_skill_is_valid_and_non_privileged():
     assert "Permanent operating principle" in charter_text
     assert "Every engineering round" in charter_text
     assert "effectiveness" in charter_text.lower()
-    assert "digest-bind" in charter_text
+    assert "digest-bind" in charter_text.lower()
 
     discovered = discover_agent_skills(root)
     assert discovered["errors"] == []
