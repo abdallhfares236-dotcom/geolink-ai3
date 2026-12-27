@@ -1,0 +1,103 @@
+version: 1
+# Repository inventory only. File presence is not proof of runtime capability.
+systems:
+  - id: core_engineering
+    inventory_status: mapped
+    modules: [geolink_orchestrator.py, agent_engine.py]
+    tests: [test_orchestrator_tool_bridge.py, test_agent_engine_evidence.py]
+    known_gaps: ["No end-to-end production acceptance is certified by this inventory."]
+  - id: foundation_model_science
+    inventory_status: mapped
+    modules: [model_gateway.py, agent_provider_gateway.py, model_task_adapter.py]
+    tests: [test_model_gateway_contract.py, test_agent_provider_gateway.py]
+    known_gaps: ["No independently owned foundation-model training result is certified."]
+  - id: multimodal
+    inventory_status: gap
+    modules: []
+    tests: []
+    known_gaps: ["No dedicated multimodal runtime is mapped in this inventory."]
+  - id: reasoning
+    inventory_status: mapped
+    modules: [geolink_math_and_hypotheses.py, math_engine.py, model_intelligence_lab.py]
+    tests: [test_model_intelligence_lab.py]
+    known_gaps: ["Independent held-out reasoning benchmarks remain to be established."]
+  - id: planning
+    inventory_status: mapped
+    modules: [continuous_planning.py, postgres_task_queue.py, planning_service.py]
+    tests: [test_continuous_planning.py, test_postgres_task_queue.py, test_planning_service.py]
+    known_gaps: ["Operational throughput and sustained scheduler cadence remain unverified."]
+  - id: memory_knowledge
+    inventory_status: mapped
+    modules: [memory_store.py, institutional_continuity.py, postgres_memory_store.py]
+    tests: [test_memory_store_integrity.py, tests/test_institutional_continuity.py, test_postgres_memory_store.py]
+    known_gaps: ["Cross-service retrieval quality and provenance coverage remain incomplete."]
+  - id: agent_lifecycle
+    inventory_status: mapped
+    modules: [agent_engine.py, skill_registry.py, portable_skill_lifecycle.py]
+    tests: [test_skill_registry_security.py, test_portable_skill_lifecycle.py]
+    known_gaps: ["Production isolation and complete lifecycle conformance are not certified."]
+  - id: multi_agent
+    inventory_status: mapped
+    modules: [agent_team_manager.py, agent_protocol.py]
+    tests: [test_agent_team_manager.py, test_agent_model_protocol.py]
+    known_gaps: ["Large-scale multi-worker coordination benchmarks remain outstanding."]
+  - id: tool_integration
+    inventory_status: mapped
+    modules: [tool_runtime.py, tools.py, agent_tool_runtime_factory.py]
+    tests: [test_tool_runtime.py, test_tools_rest_api_security.py]
+    known_gaps: ["Connector breadth and credential-rotation evidence remain incomplete."]
+  - id: long_running_execution
+    inventory_status: mapped
+    modules: [postgres_task_queue.py, worker_runtime.py, worker_service.py]
+    tests: [test_postgres_task_queue.py, test_worker_runtime.py, test_worker_service.py]
+    known_gaps: ["Repeated 24-hour operation and fleet availability are not established."]
+  - id: scientific_discovery
+    inventory_status: mapped
+    modules: [economic_intelligence.py, research_worker.py, math_engine.py]
+    tests: [test_economic_intelligence.py, test_research_worker.py]
+    known_gaps: ["Reproducible research datasets and independent scientific validation remain needed."]
+  - id: autonomous_engineering
+    inventory_status: mapped
+    modules: [evolution_manager.py, cloud_evolution_runner.py, sandbox_runtime.py]
+    tests: [test_cloud_evolution_runner.py, test_sandbox_runtime.py]
+    known_gaps: ["End-to-end release authorization and rollback evidence remain incomplete."]
+  - id: learning_adaptation
+    inventory_status: mapped
+    modules: [geolink_evolved_skills.py, skill_gap_intelligence.py, skill_effectiveness_evaluation.py]
+    tests: [test_skill_gap_intelligence.py, test_skill_effectiveness_evaluation.py]
+    known_gaps: ["Measured worker improvement across controlled before/after cohorts remains limited."]
+  - id: governed_evolution
+    inventory_status: mapped
+    modules: [cloud_evolution_runner.py, evolution_manager.py, skill_effectiveness_activation_gate.py]
+    tests: [test_cloud_evolution_runner.py, test_skill_effectiveness_activation_gate.py]
+    known_gaps: ["Production promotion remains approval-gated; no automatic maturity promotion is claimed."]
+  - id: evaluation_quality
+    inventory_status: mapped
+    modules: [agent_evaluation.py, skill_benchmark_runner.py, institutional_registry.py]
+    tests: [test_agent_evaluation.py, test_skill_benchmark_runner.py, tests/test_institutional_registry.py]
+    known_gaps: ["A unified benchmark dashboard and external independent evaluation remain outstanding."]
+  - id: security_governance
+    inventory_status: mapped
+    modules: [governance.py, approval_service.py, sandbox_runtime.py]
+    tests: [test_governance_security.py, test_approval_service.py, test_sandbox_runtime.py]
+    known_gaps: ["A complete threat model and independent security assessment are still required."]
+  - id: cloud_compute
+    inventory_status: mapped
+    modules: [worker_service.py, cloud_planner_service.py, postgres_worker_presence.py]
+    tests: [test_worker_service.py, test_cloud_planner_service.py, test_postgres_worker_presence.py]
+    known_gaps: ["Multi-region deployment, backup restoration, and production SLO evidence are not recorded."]
+  - id: model_training_serving
+    inventory_status: mapped
+    modules: [model_gateway.py, geolink_master_training.py, model_intelligence_lab.py]
+    tests: [test_model_gateway_contract.py, test_model_intelligence_lab.py]
+    known_gaps: ["Training lineage, owned-model evaluation, and serving benchmarks remain to be established."]
+  - id: robotics
+    inventory_status: gap
+    modules: []
+    tests: []
+    known_gaps: ["No robotics or physical-world control implementation is mapped."]
+  - id: agi_future
+    inventory_status: gap
+    modules: []
+    tests: []
+    known_gaps: ["This is a long-horizon research objective, not an implemented capability."]
