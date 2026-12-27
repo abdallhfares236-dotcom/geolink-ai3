@@ -608,6 +608,15 @@ def run_institutional_training_cycle_for_planner(
     run_attempt = os.getenv("GITHUB_RUN_ATTEMPT", "1")
     cycle_id = f"planner-{run_id}-{run_attempt}-{cycle_number}"
     report = run_institutional_training_cycle(cycle_id=cycle_id)
+    report["provenance"] = {
+        "source": "cloud_planner_service",
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "cycle_number": cycle_number,
+        "repository": os.getenv("GITHUB_REPOSITORY") or None,
+        "head_sha": os.getenv("GITHUB_SHA") or None,
+        "workflow": os.getenv("GITHUB_WORKFLOW") or None,
+    }
     ledger_record = None
     if ledger is not None:
         if not callable(getattr(ledger, "record_cycle", None)):
