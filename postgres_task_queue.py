@@ -24,7 +24,7 @@ class PostgreSQLTaskQueue:
     """Shared queue for multiple worker hosts; claims are serialized per job row."""
 
     def __init__(self, database_url: str, max_payload_bytes: int = 256 * 1024,
-                 *, engine: Engine | None = None) -> None:
+                 *, engine: Engine | None = None, initialize: bool = True) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("a PostgreSQL database URL is required")
         if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
@@ -36,7 +36,8 @@ class PostgreSQLTaskQueue:
             engine if engine is not None
             else create_engine(normalized_url, pool_pre_ping=True, future=True)
         )
-        self._initialize()
+        if initialize:
+            self._initialize()
 
     def _initialize(self) -> None:
         ddl = """
