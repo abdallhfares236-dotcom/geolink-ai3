@@ -67,3 +67,13 @@ def test_gap_record_cannot_claim_implementation_files(tmp_path):
     (tmp_path / "existing.py").write_text("# fixture\n", encoding="utf-8")
     with pytest.raises(TraceabilityError, match="gap but contains"):
         validate_traceability(tmp_path)
+
+
+def test_non_string_inventory_state_is_rejected(tmp_path):
+    _write_fixture(
+        tmp_path,
+        "version: 1\nsystems:\n  - id: one\n    inventory_status: [mapped]\n"
+        "    modules: []\n    tests: []\n    known_gaps: [gap]\n",
+    )
+    with pytest.raises(TraceabilityError, match="inventory_status"):
+        validate_traceability(tmp_path)
