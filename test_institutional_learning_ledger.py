@@ -108,14 +108,13 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
             connection.execute(text(f'CREATE SCHEMA "{schema}"'))
         with engine.connect() as connection:
             connection.execute(text(f'SET search_path TO "{schema}"'))
-            transaction = connection.begin()
-            for statement in statements:
-                connection.execute(text(statement))
-            transaction.commit()
-            transaction = connection.begin()
-            for statement in statements:
-                connection.execute(text(statement))
-            transaction.commit()
+            connection.commit()
+            with connection.begin():
+                for statement in statements:
+                    connection.execute(text(statement))
+            with connection.begin():
+                for statement in statements:
+                    connection.execute(text(statement))
         assert inspect(engine).has_table(
             "geolink_institutional_learning_cycles", schema=schema
         )
@@ -123,3 +122,29 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
         with engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         engine.dispose()
+
+
+def test_planner_training_cycle_can_persist_to_institutional_ledger(monkeypatch):
+    import cloud_planner_service as planner
+
+    class RecordingLedger:
+        def __init__(self):
+            self.records = []
+
+        def record_cycle(self, cycle_id, report):
+            self.records.append((cycle_id, report))
+            return {"cycle_id": cycle_id, "stored": True, "content_hash": "a" * 64}
+
+    ledger = RecordingLedger()
+    emitted = []
+    monkeypatch.setenv("GITHUB_RUN_ID", "test-run-77")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    monkeypatch.setattr(planner, "_print_json", emitted.append)
+    report = planner.run_institutional_training_cycle_for_planner(3, ledger=ledger)
+
+    assert len(ledger.records) == 1
+    cycle_id, stored_report = ledger.records[0]
+    assert cycle_id == "planner-test-run-77-2-3"
+    assert stored_report == report
+    assert report["provider_calls_performed"] is False
+    assert emitted[0]["durable_ledger_record"]["stored"] is True
