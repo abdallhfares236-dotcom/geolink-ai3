@@ -83,3 +83,8 @@ def test_operator_migration_provisions_missing_provider_approval_table():
     assert "Operator-applied migration" in migration
     assert "CREATE TABLE IF NOT EXISTS geolink_provider_approvals" in migration
     assert "ALTER COLUMN task_id TYPE VARCHAR(128)" in migration
+
+
+def test_cloud_worker_never_initializes_provider_approval_schema():
+    worker = Path("worker_service.py").read_text(encoding="utf-8")
+    assert "PostgreSQLProviderApprovalStore(database_url, initialize=False)" in worker
