@@ -60,3 +60,26 @@ def test_provider_approval_mutations_require_admin_allowlist_but_listing_is_read
     assert "GEOLINK_PROVIDER_APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}" in workflow
     assert 'os.getenv("GEOLINK_PROVIDER_APPROVER_ALLOWLIST", "")' in cli
     assert "not an approved provider approver" in cli
+
+
+def test_provider_approval_schema_gate_rejects_missing_table_and_short_task_id():
+    workflow = Path(".github/workflows/provider-approval-admin.yml").read_text(encoding="utf-8")
+    assert "if width is None:" in workflow
+    assert "Provider approval table/column is missing." in workflow
+    assert "if width < 128:" in workflow
+
+
+def test_admin_cli_never_initializes_postgres_schemas_implicitly():
+    cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
+    store = Path("postgres_provider_approval_store.py").read_text(encoding="utf-8")
+    assert "PostgreSQLTaskQueue(database_url, initialize=False)" in cli
+    assert "PostgreSQLProviderApprovalStore(database_url, initialize=False)" in cli
+    assert "initialize: bool = True" in store
+    assert "if initialize:" in store
+
+
+def test_operator_migration_provisions_missing_provider_approval_table():
+    migration = Path("migrations/20261222_provider_approval_task_id_128.sql").read_text(encoding="utf-8")
+    assert "Operator-applied migration" in migration
+    assert "CREATE TABLE IF NOT EXISTS geolink_provider_approvals" in migration
+    assert "ALTER COLUMN task_id TYPE VARCHAR(128)" in migration
