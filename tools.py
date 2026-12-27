@@ -14,66 +14,59 @@ from google import genai
 from google.genai import types
 from database_connection_registry import inspect_database_schema, list_database_connections, query_sql_database
 def read_tabular_or_json_file(file_path: str, max_rows: int = 100) -> Dict[str, Any]:
-    """يقرأ ملف CSV أو JSON أو TXT أو صورة ويعيد ملخصاً أو مسار الصورة."""
+    """Read a bounded data/image file only from explicitly allowed workspace roots."""
     if not file_path or not isinstance(file_path, str):
         return {"ok": False, "error": "مسار الملف file_path مطلوب."}
 
-    path = Path(file_path.strip())
-    if not path.exists() or not path.is_file():
-        return {"ok": False, "error": f"الملف غير موجود: {file_path}"}
+    raw_roots = os.getenv("GEOLINK_ALLOWED_FILE_ROOTS", "").strip()
+    configured_roots = (
+        [item.strip() for item in raw_roots.split(os.pathsep) if item.strip()]
+        if raw_roots else [
+            "workspace_data",
+            str(Path(os.getenv("TMPDIR", "/tmp")) / "geolink_uploads"),
+        ]
+    )
+    try:
+        allowed_roots = [Path(item).expanduser().resolve() for item in configured_roots]
+        path = Path(file_path.strip()).expanduser().resolve(strict=True)
+        if not path.is_file() or not any(path == root or root in path.parents for root in allowed_roots):
+            return {"ok": False, "error": "مسار الملف خارج مجلدات العمل المصرح بها."}
+        if path.stat().st_size > 5 * 1024 * 1024:
+            return {"ok": False, "error": "حجم الملف يتجاوز الحد المسموح (5 MiB)."}
+    except (OSError, RuntimeError, ValueError):
+        return {"ok": False, "error": "تعذر الوصول إلى الملف ضمن حدود مساحة العمل."}
 
-    safe_limit = max(1, min(int(max_rows or 100), 500))
+    try:
+        safe_limit = max(1, min(int(max_rows or 100), 500))
+    except (TypeError, ValueError, OverflowError):
+        return {"ok": False, "error": "max_rows يجب أن يكون عدداً صحيحاً صالحاً."}
+
     suffix = path.suffix.lower()
-
-    if suffix in (".png", ".jpg", ".jpeg", ".webp"):
-        return {
-            "ok": True,
-            "format": "image",
-            "image_path": str(path),
-            "size_bytes": path.stat().st_size,
-        }
+    if suffix not in {".csv", ".json", ".txt", ".png", ".jpg", ".jpeg", ".webp"}:
+        return {"ok": False, "error": "نوع الملف غير مدعوم."}
+    if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
+        return {"ok": True, "format": "image", "image_path": str(path), "size_bytes": path.stat().st_size}
 
     try:
         if suffix == ".csv":
             df = pd.read_csv(path)
-            records = df.head(safe_limit).to_dict(orient="records")
-            return {
-                "ok": True,
-                "format": "csv",
-                "total_rows": int(len(df)),
-                "columns": [str(c) for c in df.columns],
-                "sample_rows": records,
-            }
+            return {"ok": True, "format": "csv", "total_rows": int(len(df)),
+                    "columns": [str(c) for c in df.columns],
+                    "sample_rows": df.head(safe_limit).to_dict(orient="records")}
         if suffix == ".json":
-            raw_text = path.read_text(encoding="utf-8")
-            parsed = json.loads(raw_text)
+            parsed = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(parsed, list):
-                return {
-                    "ok": True,
-                    "format": "json_list",
-                    "total_items": len(parsed),
-                    "sample_items": parsed[:safe_limit],
-                }
+                return {"ok": True, "format": "json_list", "total_items": len(parsed),
+                        "sample_items": parsed[:safe_limit]}
             if isinstance(parsed, dict):
                 keys = list(parsed.keys())
-                preview = {k: parsed[k] for k in keys[: min(len(keys), safe_limit)]}
-                return {
-                    "ok": True,
-                    "format": "json_object",
-                    "keys": keys,
-                    "preview": preview,
-                }
+                return {"ok": True, "format": "json_object", "keys": keys,
+                        "preview": {key: parsed[key] for key in keys[:safe_limit]}}
             return {"ok": True, "format": "json_value", "value": parsed}
-
         content = path.read_text(encoding="utf-8")
-        return {
-            "ok": True,
-            "format": "text",
-            "length": len(content),
-            "preview": content[:4000],
-        }
+        return {"ok": True, "format": "text", "length": len(content), "preview": content[:4000]}
     except Exception as exc:
-        return {"ok": False, "error": f"تعذر قراءة الملف: {exc}"}
+        return {"ok": False, "error": f"تعذر قراءة الملف ({type(exc).__name__})."}
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
