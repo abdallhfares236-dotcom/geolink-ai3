@@ -41,7 +41,7 @@ def _apply_provider_approval_migration(pg_queue):
     migration = Path(
         "migrations/20261222_provider_approval_task_id_128.sql"
     ).read_text(encoding="utf-8")
-    without_comments = "\\n".join(
+    without_comments = "\n".join(
         line for line in migration.splitlines()
         if not line.lstrip().startswith("--")
     )
