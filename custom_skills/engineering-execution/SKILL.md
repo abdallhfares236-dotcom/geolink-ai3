@@ -123,6 +123,20 @@ printf -- '- Goal: `%s`\n' "$GOAL_ID"
 
 Each drill must record its fixture boundaries, expected invariant, observed result, and the exact test/CI evidence. Passing a drill teaches a reusable test pattern; it does not itself grant runtime permissions or prove production operation.
 
+## Permanent continuous-learning obligation
+
+Learning is continuous for the entire lifetime of GeoLink AI3, not a one-time setup. Apply the companion charter at `docs/institution/CONTINUOUS_LEARNING_CHARTER.md` to every task, every engineering round, every milestone, and every incident.
+
+Before closing each task:
+1. Capture exact evidence, base/head SHAs, affected roles, root-cause status, tests, CI runs, and safety boundaries.
+2. Create a reusable lesson and a synthetic drill, or explicitly record why evidence is insufficient to teach a safe general rule.
+3. Make the lesson discoverable to each relevant role through a validated skill, test, runbook, or governed knowledge package.
+4. Keep new or revised skill packages quarantined and digest-bound until the existing human approval gate is satisfied.
+5. Measure effectiveness against a comparable baseline when possible; do not equate writing or activation with learning success.
+6. Revisit older lessons at milestones and after incidents to detect stale or contradictory instructions.
+
+This obligation continues during implementation, review, merge, deployment, operations, recovery, and future redesign. Never imply that agents have consumed a lesson, a scheduler is running, or behavior improved without execution and evaluation evidence.
+
 ## Completion checklist
 
 A task is complete only when its requested acceptance criteria are met and evidence is recorded. Use explicit labels:
