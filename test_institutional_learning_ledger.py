@@ -142,6 +142,8 @@ def test_planner_training_cycle_can_persist_to_institutional_ledger(monkeypatch)
     emitted = []
     monkeypatch.setenv("GITHUB_RUN_ID", "test-run-77")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/geolink-ai3")
     monkeypatch.setattr(planner, "_print_json", emitted.append)
     report = planner.run_institutional_training_cycle_for_planner(3, ledger=ledger)
 
@@ -150,4 +152,6 @@ def test_planner_training_cycle_can_persist_to_institutional_ledger(monkeypatch)
     assert cycle_id == "planner-test-run-77-2-3"
     assert stored_report == report
     assert report["provider_calls_performed"] is False
+    assert report["provenance"]["head_sha"] == "a" * 40
+    assert report["provenance"]["run_id"] == "test-run-77"
     assert emitted[0]["durable_ledger_record"]["stored"] is True
