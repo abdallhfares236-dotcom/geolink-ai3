@@ -45,7 +45,7 @@ def test_postgres_idempotency_and_conflicting_replay(pg_queue):
         pg_queue.enqueue("work.task", {"v": 2}, idempotency_key="same-key")
 
 
-def test_postgres_claim_fencing_and_expired_lease(pg_queue):
+def test_postgres_claim_fencing_and_completion(pg_queue):
     job = pg_queue.enqueue("work.task", {"v": 1})["job"]
     claim = pg_queue.claim_next("host-a", lease_seconds=30)
     assert claim["id"] == job["id"]
@@ -55,6 +55,44 @@ def test_postgres_claim_fencing_and_expired_lease(pg_queue):
     done = pg_queue.complete(job["id"], "host-a", {"ok": True},
                              lease_token=claim["lease_token"])
     assert done["status"] == "completed"
+
+
+def test_postgres_expired_worker_lease_is_reclaimed_with_new_fencing_token(pg_queue):
+    job = pg_queue.enqueue("work.task", {"v": "recover-after-worker-crash"})["job"]
+    crashed_worker_claim = pg_queue.claim_next("crashed-worker", lease_seconds=30)
+    assert crashed_worker_claim["id"] == job["id"]
+    assert crashed_worker_claim["attempts"] == 1
+
+    # Simulate process death after claim: the lease expires without a completion/failure.
+    with pg_queue.engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until=EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id=:job_id AND status='running'
+        """), {"job_id": job["id"]})
+
+    replacement_claim = pg_queue.claim_next("replacement-worker", lease_seconds=30)
+    assert replacement_claim is not None
+    assert replacement_claim["id"] == job["id"]
+    assert replacement_claim["attempts"] == 2
+    assert replacement_claim["lease_token"] != crashed_worker_claim["lease_token"]
+
+    # The stale worker is fenced out; only the replacement owner can mutate the job.
+    assert pg_queue.heartbeat(
+        job["id"], "crashed-worker", lease_token=crashed_worker_claim["lease_token"],
+    ) is False
+    with pytest.raises(LeaseError):
+        pg_queue.complete(
+            job["id"], "crashed-worker", {"stale": True},
+            lease_token=crashed_worker_claim["lease_token"],
+        )
+
+    completed = pg_queue.complete(
+        job["id"], "replacement-worker", {"recovered": True},
+        lease_token=replacement_claim["lease_token"],
+    )
+    assert completed["status"] == "completed"
+    assert completed["result"] == {"recovered": True}
 
 
 def test_postgres_skip_locked_claims_distinct_jobs_concurrently(pg_queue):
