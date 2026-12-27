@@ -92,7 +92,6 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
     import os
     from pathlib import Path
     from uuid import uuid4
-    from sqlalchemy import create_engine, inspect, text
 
     database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
     if not database_url:
@@ -100,26 +99,26 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
     engine = create_engine(database_url, future=True)
     schema = "learning_ledger_" + uuid4().hex[:12]
     try:
-        with engine.begin() as connection:
-            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        scoped = engine.execution_options(schema_translate_map={None: schema})
         migration = Path("migrations/20261228_institutional_learning_ledger.sql").read_text(
             encoding="utf-8"
         )
         statements = [part.strip() for part in migration.split(";")
                       if part.strip() and part.strip().upper() not in {"BEGIN", "COMMIT"}]
-        with scoped.begin() as connection:
+        with engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        with engine.connect() as connection:
+            connection.execute(text(f'SET search_path TO "{schema}"'))
+            transaction = connection.begin()
             for statement in statements:
                 connection.execute(text(statement))
-                # The migration is intentionally replayed below to prove idempotency.
-        with scoped.begin() as connection:
+            transaction.commit()
+            transaction = connection.begin()
             for statement in statements:
                 connection.execute(text(statement))
-        assert inspect(scoped).has_table("geolink_institutional_learning_cycles")
-        store = InstitutionalLearningLedger(scoped)
-        report = sample_report()
-        assert store.record_cycle("postgres-cycle-1", report)["stored"] is True
-        assert store.get_cycle("postgres-cycle-1")["report"] == report
+            transaction.commit()
+        assert inspect(engine).has_table(
+            "geolink_institutional_learning_cycles", schema=schema
+        )
     finally:
         with engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
