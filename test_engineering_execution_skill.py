@@ -18,3 +18,6 @@ def test_engineering_execution_skill_is_valid_and_non_privileged():
     assert "Teach every relevant institutional role" in manifest.instructions
     assert "Merge only when explicitly authorized" in manifest.instructions
     assert "Never infer a later state from an earlier one" in manifest.instructions
+    assert "Schema migration compatibility" in manifest.instructions
+    assert "Shell and workflow interpolation" in manifest.instructions
+    assert "Expired lease and competing recovery workers" in manifest.instructions
