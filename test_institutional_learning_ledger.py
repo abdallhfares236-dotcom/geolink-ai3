@@ -90,7 +90,6 @@ def test_listing_is_bounded_and_newest_first(ledger):
 
 def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
     import os
-    import re
     from pathlib import Path
     from uuid import uuid4
 
@@ -103,7 +102,7 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
         migration = Path("migrations/20261228_institutional_learning_ledger.sql").read_text(
             encoding="utf-8"
         )
-        without_comments = re.sub(r"(?m)^\\s*--.*$", "", migration)
+        without_comments = "\\n".join(\n            line for line in migration.splitlines() if not line.lstrip().startswith("--")\n        )
         statements = [part.strip() for part in without_comments.split(";")
                       if part.strip() and part.strip().upper() not in {"BEGIN", "COMMIT"}]
         with engine.begin() as connection:
