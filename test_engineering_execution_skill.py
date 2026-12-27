@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from agent_skill_spec import parse_agent_skill
+from agent_skill_spec import discover_agent_skills, parse_agent_skill
 
 
 def test_engineering_execution_skill_is_valid_and_non_privileged():
@@ -21,3 +21,7 @@ def test_engineering_execution_skill_is_valid_and_non_privileged():
     assert "Schema migration compatibility" in manifest.instructions
     assert "Shell and workflow interpolation" in manifest.instructions
     assert "Expired lease and competing recovery workers" in manifest.instructions
+
+    discovered = discover_agent_skills(root)
+    assert discovered["errors"] == []
+    assert any(item["name"] == "engineering-execution" for item in discovered["skills"])
