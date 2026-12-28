@@ -19,7 +19,7 @@ capability gap and receiving task-scoped governance approval.
 ## Executable live trial
 
 `free_first_capability_cycle.py` executes a bounded real task: exact-keyword
-retrieval over 30 deterministic document/query pairs using SQLite FTS5, compared
+retrieval over 30 distributed queries over 5,000 deterministic documents using SQLite FTS5, compared
 with a Python in-memory scan on the same data. It records hit rate, quality,
 latency, source, license, and decision. SQL values are parameterized; the trial
 uses no network, paid provider, API key, or third-party package installation.
@@ -28,7 +28,7 @@ uses no network, paid provider, API key, or third-party package installation.
 semantic search, vector search, embedding inference, or proof of equivalence to
 those capabilities.
 
-A passing result is eligible only for human governance review. It cannot activate
+A candidate with a material query-latency regression (>20% versus the baseline) is rejected. A passing result is eligible only for human governance review. It cannot activate
 a replacement, change model routing, grant credentials, or alter budgets.
 
 ## Institutional learning and recurrence
