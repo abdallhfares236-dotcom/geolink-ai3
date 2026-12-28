@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from scripts.report_worker_failure_codes import build_report, classify_worker_error
 
 
@@ -17,12 +19,13 @@ def test_diagnostic_report_never_contains_raw_error_or_task_payload():
         "status": "failed",
         "task_type": "ai.task.approved.openrouter.research",
         "last_error": "RuntimeError: " + secret,
+        "task_id": "task-private-123",
     }])
     serialized = str(report)
     assert secret not in serialized
+    assert "task-private-123" not in serialized
     assert "last_error" not in serialized
     assert report["groups"][0]["error_code"] == "worker_runtimeerror"
-
 
 
 def test_diagnostic_distinguishes_missing_and_ineligible_provider_approvals():
@@ -57,7 +60,6 @@ def test_diagnostic_checks_exact_free_model_and_allowlist_without_exposing_it():
     assert "openai/gpt-oss-20b:free" not in str(report)
 
 
-
 def test_diagnostic_includes_queued_unapproved_tasks_without_failure_records():
     report = build_report([{
         "status": "queued", "task_type": "ai.task.research", "last_error": None,
@@ -65,3 +67,37 @@ def test_diagnostic_includes_queued_unapproved_tasks_without_failure_records():
     assert report["pending_task_approval_count"] == 1
     assert report["groups"][0]["error_code"] == "no_prior_failure"
     assert report["groups"][0]["approval_diagnosis"] == "approval_missing"
+
+
+def test_report_exposes_safe_correlators_and_timestamps_for_each_task():
+    created = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    updated = datetime(2026, 12, 28, 12, 5, tzinfo=timezone.utc)
+    task_id = "private-task-id-42"
+    report = build_report([{
+        "status": "failed",
+        "task_type": "ai.task.approved.openrouter.research",
+        "last_error": "ModelTaskExecutionError: model.provider_approval_unavailable",
+        "task_id": task_id,
+        "created_at": created,
+        "updated_at": updated,
+    }])
+    record = report["records"][0]
+    assert record["task_ref"] is not None
+    assert record["task_ref"] != task_id
+    assert len(record["task_ref"]) == 16
+    assert record["route_class"] == "approved_openrouter_route"
+    assert record["approval_diagnosis"] == "approval_missing"
+    assert record["created_at"] == created.isoformat()
+    assert record["updated_at"] == updated.isoformat()
+    assert task_id not in str(report)
+
+
+def test_report_marks_generic_routes_and_missing_task_identity():
+    report = build_report([{
+        "status": "queued",
+        "task_type": "ai.task.research",
+        "task_id": None,
+    }])
+    record = report["records"][0]
+    assert record["route_class"] == "generic_unapproved_route"
+    assert record["task_ref"] is None
