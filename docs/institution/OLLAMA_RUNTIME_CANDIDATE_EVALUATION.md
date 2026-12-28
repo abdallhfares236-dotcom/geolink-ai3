@@ -28,3 +28,12 @@ The user's currently available device is a phone, so this CI result must not be 
 - Do not install or deploy Ollama in the GeoLink production runtime from this test.
 - Preserve run URL, artifact digest, model digest, measurements, failures, and decision in the institutional ledger once the approved ledger migration has been applied.
 - If runtime succeeds, classify the result as a runner feasibility pass only; evaluate model quality and host fit separately before adoption.
+
+
+## Failure analysis and reusable lesson (2026-12-28)
+
+The first isolated CI attempt successfully started the pinned container and downloaded the runtime image, but failed with `ollama_model_missing_after_pull`. Log inspection showed the evaluator queried `/api/tags` before invoking its already-defined model-pull function. The workflow step was named as though it performed the pull, but the script had omitted that call. This was an orchestration-order defect, not evidence of an Ollama registry or runtime incompatibility.
+
+Correction: a fresh run now calls the pinned `/api/pull` operation and checks its success response before listing the model and running inference. Restart verification deliberately skips the pull and proves the named volume retained the model. Failure reports are written to the configured JSON output path so failed attempts remain inspectable as artifacts.
+
+Regression lesson: every integration smoke test must assert the complete lifecycle order (readiness → acquisition → inventory → execution → restart → persistence verification), not merely test constants and configuration. Candidate activation remains prohibited until the corrected workflow and all repository checks pass.
