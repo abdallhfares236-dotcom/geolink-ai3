@@ -38,6 +38,9 @@ def _safe_repository_name(value: Any) -> str | None:
         r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", value
     ):
         return None
+    owner, repository = value.split("/", 1)
+    if owner in {".", ".."} or repository in {".", ".."}:
+        return None
     return value
 
 
