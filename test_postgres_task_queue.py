@@ -25,7 +25,7 @@ def pg_queue():
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query)
-    queue = PostgreSQLTaskQueue(scoped_url.render_as_string(hide_password=False))
+    queue = PostgreSQLTaskQueue(scoped_url.render_as_string(hide_password=False), initialize=True)
     try:
         yield queue
     finally:
