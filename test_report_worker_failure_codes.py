@@ -20,7 +20,7 @@ def test_diagnostic_report_never_contains_raw_error_or_task_payload():
         "task_type": "ai.task.approved.openrouter.research",
         "last_error": "RuntimeError: " + secret,
         "task_id": "task-private-123",
-    }])
+    }], task_ref_key="test-only-secret-key")
     serialized = str(report)
     assert secret not in serialized
     assert "task-private-123" not in serialized
@@ -62,7 +62,7 @@ def test_diagnostic_requires_exact_task_model_instead_of_inference():
     assert "openai/gpt-oss-20b:free" not in str(build_report([{
         **row, "status": "failed", "task_type": "ai.task.approved.openrouter",
         "last_error": "ModelTaskExecutionError: model.provider_policy_denied",
-    }]))
+    }], task_ref_key="test-only-secret-key"))
 
 
 def test_diagnostic_accepts_postgresql_jsonb_lists_and_datetime_expiry():
@@ -112,7 +112,7 @@ def test_report_exposes_safe_correlators_and_timestamps_for_each_task():
         "task_id": task_id,
         "created_at": created,
         "updated_at": updated,
-    }])
+    }], task_ref_key="test-only-secret-key")
     record = report["records"][0]
     assert record["task_ref"] is not None
     assert record["task_ref"] != task_id
@@ -122,6 +122,8 @@ def test_report_exposes_safe_correlators_and_timestamps_for_each_task():
     assert record["created_at"] == created.isoformat()
     assert record["updated_at"] == updated.isoformat()
     assert task_id not in str(report)
+    other_key_report = build_report([{"status": "failed", "task_type": "ai.task.approved.openrouter.research", "task_id": task_id}], task_ref_key="different-test-key")
+    assert other_key_report["records"][0]["task_ref"] != record["task_ref"]
 
 
 def test_report_marks_generic_routes_and_missing_task_identity():
