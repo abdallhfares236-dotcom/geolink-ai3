@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEOLINK_DB_PATH: /app/data/geolink_jobs.sqlite3
@@ -37,6 +37,12 @@ services:
       GEOLINK_ALLOW_PAID_CALLS: "false"
     volumes:
       - geolink_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-m", "scripts.process_healthcheck", "worker_service"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     depends_on:
       geolink-web:
         condition: service_healthy
