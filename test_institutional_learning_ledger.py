@@ -2,6 +2,7 @@ import json
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 
 from institutional_learning_ledger import InstitutionalLearningLedger
 
@@ -81,14 +82,21 @@ def test_cycle_id_and_report_validation_is_bounded(ledger):
 
 
 def test_listing_is_bounded_and_newest_first(ledger):
-    ledger.record_cycle("cycle-a", {"ordinal": 1})
-    ledger.record_cycle("cycle-b", {"ordinal": 2})
-    result = ledger.list_cycles(limit=1)
-    assert len(result) == 1
-    assert result[0]["cycle_id"] in {"cycle-a", "cycle-b"}
+    ledger.record_cycle("cycle-old", {"ordinal": 1})
+    ledger.record_cycle("cycle-new", {"ordinal": 2})
+    with ledger.engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_institutional_learning_cycles
+            SET created_at=:created_at WHERE cycle_id=:cycle_id
+        """), [
+            {"created_at": "2026-01-01T00:00:00+00:00", "cycle_id": "cycle-old"},
+            {"created_at": "2026-01-02T00:00:00+00:00", "cycle_id": "cycle-new"},
+        ])
+    result = ledger.list_cycles(limit=2)
+    assert [item["cycle_id"] for item in result] == ["cycle-new", "cycle-old"]
 
 
-def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
+def test_explicit_postgres_migration_and_ledger_survive_engine_restart():
     import os
     from pathlib import Path
     from uuid import uuid4
@@ -96,9 +104,22 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
     database_url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
     if not database_url:
         pytest.skip("GEOLINK_TEST_POSTGRES_URL is not configured")
-    engine = create_engine(database_url, future=True)
+
+    parsed = make_url(database_url)
+    if parsed.drivername in {"postgres", "postgresql"}:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    admin = create_engine(parsed, future=True)
     schema = "learning_ledger_" + uuid4().hex[:12]
+    scoped_engine = None
     try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+
+        query = dict(parsed.query)
+        query["options"] = f"-csearch_path={schema}"
+        scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+        scoped_engine = create_engine(scoped_url, future=True)
+
         migration = Path("migrations/20261228_institutional_learning_ledger.sql").read_text(
             encoding="utf-8"
         )
@@ -107,24 +128,36 @@ def test_explicit_postgres_migration_creates_learning_ledger_idempotently():
         )
         statements = [part.strip() for part in without_comments.split(";")
                       if part.strip() and part.strip().upper() not in {"BEGIN", "COMMIT"}]
-        with engine.begin() as connection:
-            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        with engine.connect() as connection:
-            connection.execute(text(f'SET search_path TO "{schema}"'))
-            connection.commit()
-            with connection.begin():
+
+        for _ in range(2):
+            with scoped_engine.begin() as connection:
                 for statement in statements:
                     connection.execute(text(statement))
-            with connection.begin():
-                for statement in statements:
-                    connection.execute(text(statement))
-        assert inspect(engine).has_table(
-            "geolink_institutional_learning_cycles", schema=schema
-        )
+
+        assert inspect(scoped_engine).has_table("geolink_institutional_learning_cycles")
+
+        cycle_id = "postgres-ledger-" + uuid4().hex
+        report = {
+            "status": "passed",
+            "execution_mode": "disposable_postgres_ci",
+            "provider_calls_performed": False,
+        }
+        first = InstitutionalLearningLedger(scoped_engine).record_cycle(cycle_id, report)
+        replay = InstitutionalLearningLedger(scoped_engine).record_cycle(cycle_id, report)
+        assert replay == first
+
+        scoped_engine.dispose()
+        scoped_engine = create_engine(scoped_url, future=True)
+        recovered = InstitutionalLearningLedger(scoped_engine).get_cycle(cycle_id)
+        assert recovered is not None
+        assert recovered["report"] == report
+        assert recovered["content_hash"] == first["content_hash"]
     finally:
-        with engine.begin() as connection:
+        if scoped_engine is not None:
+            scoped_engine.dispose()
+        with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-        engine.dispose()
+        admin.dispose()
 
 
 def test_planner_training_cycle_can_persist_to_institutional_ledger(monkeypatch):
@@ -155,7 +188,6 @@ def test_planner_training_cycle_can_persist_to_institutional_ledger(monkeypatch)
     assert report["provenance"]["head_sha"] == "a" * 40
     assert report["provenance"]["run_id"] == "test-run-77"
     assert emitted[0]["durable_ledger_record"]["stored"] is True
-
 
 
 def test_opted_in_ledger_persistence_failure_blocks_planner_progress(monkeypatch):
