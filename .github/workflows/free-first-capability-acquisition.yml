@@ -20,6 +20,8 @@ on:
     paths:
       - free_first_capability_acquisition.py
       - free_first_capability_cycle.py
+      - free_first_capability_discovery.py
+      - tests/test_free_first_capability_discovery.py
       - institutional_learning_ledger.py
       - skills/free-first-capability-acquisition/**
       - .github/workflows/free-first-capability-acquisition.yml
