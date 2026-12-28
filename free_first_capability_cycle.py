@@ -104,7 +104,7 @@ def run_sqlite_fts5_trial() -> dict[str, Any]:
         benchmark = BenchmarkResult(
             candidate_id=CANDIDATE_ID,
             protocol_id="geolink-exact-keyword-retrieval-v1",
-            dataset_version="synthetic-fixture-30-v1",
+            dataset_version="synthetic-5000-documents-30-queries-v2",
             quality_score=candidate_quality,
             baseline_quality_score=baseline_quality,
             latency_ms=candidate_mean_ms,
@@ -117,7 +117,7 @@ def run_sqlite_fts5_trial() -> dict[str, Any]:
         decision = evaluate_substitution(candidate, benchmark, quality_tolerance=0.0)
         return {
             "schema": "geolink.free-first-live-cycle.v1",
-            "cycle_id": "free-first-sqlite-fts5-20261228-v1",
+            "cycle_id": f"free-first-sqlite-fts5-{os.environ.get('GITHUB_RUN_ID') or datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}-a{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "capability": CAPABILITY,
             "task": "Index 5000 known documents and retrieve 30 distributed exact-keyword queries.",
