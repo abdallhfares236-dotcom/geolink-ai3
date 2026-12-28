@@ -6,6 +6,7 @@ This Compose stack provides a persistent, restartable **single-host** runtime:
 - The web app, continuous planner, and worker are separate restartable processes.
 - PostgreSQL backups are written daily, verified with `pg_restore --list`, checksummed, and retained locally for 14 days.
 - A one-shot PostgreSQL schema-init service explicitly bootstraps the task-queue schema before the web, planner, and worker processes start.
+- Planner and worker containers use module-specific process liveness probes instead of inheriting the Streamlit web healthcheck.
 - The starter worker is explicitly mock-only and performs no external model inference.
 
 ## Start
@@ -39,7 +40,7 @@ docker compose exec planner python -m cloud_planner_service create-goal \
 docker compose exec planner python -m cloud_planner_service status
 ```
 
-The planner persists the goal and its ordered steps in PostgreSQL. The worker polls the same database and uses queue leases, ownership tokens, and retry handling. Docker's `restart: unless-stopped` restarts the processes after a crash or host reboot (provided Docker is enabled at boot).
+The planner persists the goal and its ordered steps in PostgreSQL. The worker polls the same database and uses queue leases, ownership tokens, and retry handling. Planner/worker healthchecks confirm that the intended Python module process is alive; they are liveness probes, not proof that every task is completing or that external providers are healthy. Docker's `restart: unless-stopped` restarts the processes after a crash or host reboot (provided Docker is enabled at boot).
 
 Scale mock workers on this isolated sandbox database with:
 
