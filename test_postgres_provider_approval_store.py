@@ -204,7 +204,7 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
             ttl_seconds=600,
             reason="startup cleanup integration test",
         )
-        prequeue = PostgreSQLTaskQueue(scoped_url)
+        prequeue = PostgreSQLTaskQueue(scoped_url, initialize=True)
         try:
             prequeue.enqueue(
                 "ai.task",
