@@ -83,7 +83,7 @@ jobs:
         run: echo "No approved task was ready; this bounded worker poll was intentionally idle."
 
       - name: Verify durable worker presence schema
-        if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true'
+        if: steps.config.outputs.configured == 'true'
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: |
@@ -112,7 +112,7 @@ jobs:
           PY
 
       - name: Verify portable skill context schemas when explicitly enabled
-        if: steps.config.outputs.configured == 'true' && steps.queue.outputs.has_work == 'true' && vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true'
+        if: steps.config.outputs.configured == 'true' && vars.GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT == 'true'
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: |
