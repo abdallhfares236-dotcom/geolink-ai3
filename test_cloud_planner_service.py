@@ -764,7 +764,7 @@ def test_cloud_planner_team_registry_matches_postgres_generic_worker_routes(monk
             pass
 
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
-    monkeypatch.setattr(cloud_planner_service, "PostgreSQLTaskQueue", lambda _url: FakeQueue())
+    monkeypatch.setattr(cloud_planner_service, "PostgreSQLTaskQueue", lambda _url, **_kwargs: FakeQueue())
     monkeypatch.setattr(cloud_planner_service, "ContinuousPlanningEngine", FakeEngine)
     queue, engine = cloud_planner_service.build_runtime(
         "postgresql+psycopg://user:pass@localhost/geolink"
