@@ -28,3 +28,17 @@ def test_compose_initializer_uses_the_explicit_bootstrap_not_runtime_ddl():
     command = compose["services"]["postgres-schema-init"]["command"]
     assert "--confirm-schema-migration" in command
     assert "initialize=True" not in " ".join(command)
+
+def test_compose_planner_and_worker_override_the_streamlit_image_healthcheck():
+    compose = yaml.safe_load(Path("compose.yaml").read_text(encoding="utf-8"))
+    expected = {
+        "planner": "cloud_planner_service",
+        "worker": "worker_service",
+    }
+    for service_name, module in expected.items():
+        healthcheck = compose["services"][service_name]["healthcheck"]
+        assert healthcheck["test"] == [
+            "CMD", "python", "-m", "scripts.process_healthcheck", module,
+        ]
+        assert healthcheck["interval"] == "30s"
+        assert healthcheck["timeout"] == "5s"
