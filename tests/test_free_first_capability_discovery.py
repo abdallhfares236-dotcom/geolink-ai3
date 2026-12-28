@@ -1,5 +1,6 @@
 import base64
 import json
+from urllib.error import HTTPError
 from urllib.parse import urlparse
 
 from free_first_capability_discovery import (
@@ -147,6 +148,28 @@ def test_license_endpoint_failure_does_not_assume_license():
     assert item["license_id"] == "unknown"
     assert item["license_file_verified"] is False
     assert item["activation_permitted"] is False
+
+
+def test_license_detector_404_falls_back_to_root_license_file():
+    calls = []
+
+    def fake_opener(request, timeout):
+        path = urlparse(request.full_url).path
+        calls.append(path)
+        if path == "/search/repositories":
+            return FakeResponse(json.dumps({"items":[repo("owner/runtime")]}).encode())
+        if path == "/repos/owner/runtime/license":
+            raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+        if path == "/repos/owner/runtime/contents/LICENSE":
+            payload = json.loads(license_payload())
+            return FakeResponse(json.dumps(payload).encode())
+        raise AssertionError("unexpected path")
+
+    result = discover_candidates(opener=fake_opener)
+    item = result["candidates"][0]
+    assert item["license_file_verified"] is True
+    assert item["license_id"] == "Apache-2.0"
+    assert "/repos/owner/runtime/contents/LICENSE" in calls
 
 
 def test_max_results_is_bounded():
