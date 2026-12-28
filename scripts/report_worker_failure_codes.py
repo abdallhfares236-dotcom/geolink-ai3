@@ -51,33 +51,63 @@ def classify_worker_error(value: Any) -> str:
     return "worker_failure_unclassified"
 
 
+def _parse_allowlist(value: Any) -> list[Any] | None:
+    """Accept PostgreSQL JSONB values and legacy JSON text without guessing."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, list) else None
+    return None
+
+
+def _expiry_timestamp(value: Any) -> float | None:
+    if isinstance(value, datetime):
+        selected = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return selected.timestamp()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            selected = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if selected.tzinfo is None:
+            selected = selected.replace(tzinfo=timezone.utc)
+        return selected.timestamp()
+    return None
+
+
 def diagnose_approval(row: dict[str, Any]) -> str:
+    """Check task-specific approval fields fail-closed; never infer a missing model."""
     approval_status = row.get("approval_status")
     if not approval_status:
         return "approval_missing"
     if approval_status != "approved":
         return "approval_not_active"
-    try:
-        if float(row.get("approval_expires_at") or 0) <= datetime.now(timezone.utc).timestamp():
-            return "approval_expired"
-    except (TypeError, ValueError):
+    expiry = _expiry_timestamp(row.get("approval_expires_at"))
+    if expiry is None:
         return "approval_expiry_invalid"
-    if not bool(row.get("allow_free_calls")):
+    if expiry <= datetime.now(timezone.utc).timestamp():
+        return "approval_expired"
+    if row.get("allow_free_calls") is not True:
         return "free_calls_not_authorized"
-    try:
-        providers = json.loads(row.get("allowed_providers_json") or "[]")
-        models = json.loads(row.get("allowed_models_json") or "[]")
-    except (TypeError, json.JSONDecodeError):
+    providers = _parse_allowlist(row.get("allowed_providers_json"))
+    models = _parse_allowlist(row.get("allowed_models_json"))
+    if providers is None or models is None:
         return "approval_allowlist_invalid"
-    if not isinstance(providers, list) or "openrouter" not in providers:
+    if "openrouter" not in providers:
         return "openrouter_not_allowlisted"
-    if not isinstance(models, list) or not models:
+    if not models:
         return "approved_model_missing"
     requested_model = row.get("task_model")
-    if requested_model is None and len(models) == 1:
-        requested_model = models[0]
-    if not isinstance(requested_model, str) or requested_model not in models:
-        return "model_not_approved_or_ambiguous"
+    if not isinstance(requested_model, str) or not requested_model.strip():
+        return "task_model_missing"
+    if requested_model not in models:
+        return "model_not_approved"
     if not requested_model.endswith(":free") or requested_model == "explicit-model:free":
         return "approved_model_not_explicit_free"
     return "approval_eligible"
@@ -92,9 +122,8 @@ def _safe_task_ref(task_id: Any) -> str | None:
 
 def _safe_timestamp(value: Any) -> str | None:
     if isinstance(value, datetime):
-        return value.astimezone(timezone.utc).isoformat() if value.tzinfo else value.replace(
-            tzinfo=timezone.utc
-        ).isoformat()
+        selected = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return selected.astimezone(timezone.utc).isoformat()
     return None
 
 
