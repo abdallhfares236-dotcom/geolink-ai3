@@ -10,8 +10,9 @@ API across four fixed areas:
 - workflow orchestration and durable execution;
 - observability and evaluation.
 
-Each run is bounded to four requests and at most five results per area by
-default. The optional GitHub Actions token is passed only as an authorization
+Each run performs four bounded repository searches (up to five results per area)
+and verifies at most eight selected candidates through GitHub's canonical
+repository license endpoint. Timeouts and response sizes are bounded. The optional GitHub Actions token is passed only as an authorization
 header; it is never printed or written to the report. Pull-request runs do not
 receive the token. The request host is fixed to `api.github.com`, timeouts and
 response size are bounded, repository names are validated, and failures are
@@ -20,7 +21,10 @@ recorded without exposing exception messages or credentials.
 ## How to interpret results
 
 Every result is a **proposal**, not a vetted capability. GitHub's repository
-metadata may report an SPDX identifier, but the actual LICENSE, notices,
+metadata may report an SPDX identifier, but the discovery client also fetches
+the canonical repository license endpoint for a bounded subset and records a
+SHA-256 digest of the returned license file. This confirms file content was
+retrieved; it does not replace legal review of the LICENSE, notices,
 subdirectory carve-outs, dependencies, release provenance, security advisories,
 deployment requirements, hosted terms, quotas, expiry, data handling, and
 operating costs still require separate review. A missing or ambiguous license
