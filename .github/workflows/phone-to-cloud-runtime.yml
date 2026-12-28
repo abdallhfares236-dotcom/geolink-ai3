@@ -107,6 +107,7 @@ jobs:
           engine.dispose()
           print("PostgreSQL is ready.")
           PY
+          python -m scripts.initialize_postgres_task_queue_schema --confirm-schema-migration
 
       - name: Persist a three-step goal in the cloud queue
         run: |
