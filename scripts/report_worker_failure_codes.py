@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 import re
@@ -39,7 +40,7 @@ def classify_worker_error(value: Any) -> str:
         return "provider_timeout"
     if exception_name in {"URLError", "ConnectionError"}:
         return "provider_transport_error"
-    if exception_name in {"HTTPError"}:
+    if exception_name == "HTTPError":
         return "provider_http_error"
     if exception_name == "ProviderPolicyError":
         return "provider_policy_error"
@@ -82,8 +83,34 @@ def diagnose_approval(row: dict[str, Any]) -> str:
     return "approval_eligible"
 
 
+def _safe_task_ref(task_id: Any) -> str | None:
+    """Return a stable opaque correlation token, never the underlying task ID."""
+    if not isinstance(task_id, str) or not task_id.strip():
+        return None
+    return hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:16]
+
+
+def _safe_timestamp(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat() if value.tzinfo else value.replace(
+            tzinfo=timezone.utc
+        ).isoformat()
+    return None
+
+
+def _route_class(task_type: Any) -> str:
+    if not isinstance(task_type, str):
+        return "unrecognized"
+    if task_type.startswith("ai.task.approved.openrouter."):
+        return "approved_openrouter_route"
+    if task_type.startswith("ai.task."):
+        return "generic_unapproved_route"
+    return "other_route"
+
+
 def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
     counts: Counter[tuple[str, str, str, str]] = Counter()
+    records: list[dict[str, Any]] = []
     for row in rows:
         status = row.get("status")
         task_type = row.get("task_type")
@@ -91,10 +118,18 @@ def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
         task_type = task_type if isinstance(task_type, str) and re.fullmatch(
             r"[a-z][a-z0-9_.-]{0,119}", task_type
         ) else "unrecognized_task_type"
-        counts[(
-            status, task_type, classify_worker_error(row.get("last_error")),
-            diagnose_approval(row),
-        )] += 1
+        error_code = classify_worker_error(row.get("last_error"))
+        approval_diagnosis = diagnose_approval(row)
+        counts[(status, task_type, error_code, approval_diagnosis)] += 1
+        records.append({
+            "task_ref": _safe_task_ref(row.get("task_id")),
+            "status": status,
+            "route_class": _route_class(task_type),
+            "error_code": error_code,
+            "approval_diagnosis": approval_diagnosis,
+            "created_at": _safe_timestamp(row.get("created_at")),
+            "updated_at": _safe_timestamp(row.get("updated_at")),
+        })
     items = [
         {"status": status, "task_type": task_type, "error_code": code,
          "approval_diagnosis": approval, "count": count}
@@ -108,10 +143,11 @@ def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "scope": "read-only PostgreSQL worker diagnostics; no payloads or raw errors exposed",
+        "scope": "read-only PostgreSQL worker diagnostics; task IDs are one-way hashed; payloads and raw errors are excluded",
         "records_scanned": len(rows),
         "pending_task_approval_count": pending_approval_count,
         "groups": items[:100],
+        "records": records[:100],
     }
 
 
@@ -132,6 +168,8 @@ def main() -> int:
                 connection.execute(text("SET TRANSACTION READ ONLY"))
                 rows = connection.execute(text("""
                     SELECT j.status, j.task_type, j.last_error,
+                           j.payload_json::jsonb #>> '{task_request,task_id}' AS task_id,
+                           j.created_at, j.updated_at,
                            p.status AS approval_status,
                            p.allowed_providers_json, p.allowed_models_json,
                            p.allow_free_calls, p.expires_at AS approval_expires_at,
