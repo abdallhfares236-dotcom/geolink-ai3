@@ -103,7 +103,7 @@ jobs:
                       text("SELECT to_regclass('geolink_institutional_learning_cycles') IS NOT NULL")
                   ).scalar_one()
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-                  output.write("enabled=" + ("true" if present else "false") + "\\n")
+                  output.write("enabled=" + ("true" if present else "false") + "\n")
               if not present:
                   print("::notice::Durable learning ledger migration is not applied; local drills will run, and durable persistence will auto-enable after the reviewed migration is applied.")
           finally:
