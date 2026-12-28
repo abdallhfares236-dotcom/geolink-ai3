@@ -7,6 +7,7 @@ handlers, store credentials, follow remote references, or invoke API endpoints.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ipaddress
 import os
 from pathlib import Path
 import tempfile
@@ -197,10 +198,24 @@ class ApiIntegrationEngine:
                 raise OpenAPIDiscoveryError("each server must declare a URL")
             raw = server["url"].strip()
             parsed = urlparse(raw)
-            host = (parsed.hostname or "").lower()
-            loopback = host in {"localhost", "127.0.0.1", "::1"}
+            host = (parsed.hostname or "").lower().rstrip(".")
             if parsed.username or parsed.password or parsed.query or parsed.fragment:
                 raise OpenAPIDiscoveryError("server URL must not contain credentials, query, or fragment")
+            try:
+                address = ipaddress.ip_address(host)
+            except ValueError:
+                address = None
+            # OpenAPI discovery is metadata-only: reject literal network targets here.
+            # The execution gateway must still re-resolve and validate DNS on every request.
+            loopback_name = host == "localhost" or host.endswith(".localhost")
+            local_suffix = host.endswith((".local", ".internal", ".home.arpa"))
+            if address is not None and not (parsed.scheme == "http" and address.is_loopback):
+                raise OpenAPIDiscoveryError("API server IP literals are not allowed; use a reviewed DNS hostname")
+            if loopback_name and parsed.scheme != "http":
+                raise OpenAPIDiscoveryError("localhost API servers are allowed only over HTTP for local development")
+            if local_suffix:
+                raise OpenAPIDiscoveryError("local or internal DNS suffixes are not allowed for API servers")
+            loopback = loopback_name or (address is not None and address.is_loopback)
             if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
                 raise OpenAPIDiscoveryError("API servers must use HTTPS; HTTP is allowed only for loopback")
             try:

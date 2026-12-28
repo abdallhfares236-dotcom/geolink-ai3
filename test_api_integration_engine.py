@@ -67,6 +67,39 @@ def test_openapi_allows_loopback_http_for_local_development():
     assert ApiIntegrationEngine().preview_and_register(spec)["ok"] is True
 
 
+def test_openapi_rejects_ip_literal_server_targets():
+    blocked = (
+        "https://127.0.0.1",
+        "https://10.0.0.8",
+        "https://169.254.169.254",
+        "https://192.168.1.10",
+        "https://[::1]",
+        "https://[fd00::1]",
+        "http://10.0.0.8",
+    )
+    for url in blocked:
+        spec = valid_spec()
+        spec["servers"] = [{"url": url}]
+        engine = ApiIntegrationEngine()
+        with pytest.raises(OpenAPIDiscoveryError, match="IP literals"):
+            engine.preview_and_register(spec)
+        assert engine.registry.list_tools() == []
+
+
+@pytest.mark.parametrize("host", [
+    "localhost",
+    "metadata.internal",
+    "service.local",
+    "api.home.arpa",
+    "node.localhost",
+])
+def test_openapi_rejects_local_or_internal_dns_server_targets(host):
+    spec = valid_spec()
+    spec["servers"] = [{"url": f"https://{host}"}]
+    with pytest.raises(OpenAPIDiscoveryError):
+        ApiIntegrationEngine().preview_and_register(spec)
+
+
 def test_openapi_rejects_external_references():
     spec = valid_spec()
     spec["paths"]["/items/{item_id}"]["get"] = {
