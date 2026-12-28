@@ -9,6 +9,8 @@ def test_live_fts5_trial_executes_real_queries_and_is_only_review_eligible():
     report = run_sqlite_fts5_trial()
     assert report["capability"] == CAPABILITY
     assert report["measurements"]["samples"] == 30
+    assert report["measurements"]["documents_indexed"] == 5000
+    assert report["measurements"]["index_build_ms"] > 0
     assert report["measurements"]["candidate_hits"] == 30
     assert report["measurements"]["baseline_hits"] == 30
     assert report["candidate"]["candidate_id"] == CANDIDATE_ID
