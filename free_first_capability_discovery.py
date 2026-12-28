@@ -26,10 +26,10 @@ MAX_LICENSE_CHECKS = 8
 MAX_RESULTS_PER_QUERY = 5
 REQUEST_TIMEOUT_SECONDS = 12
 CATEGORIES = {
-    "local_inference": "local LLM inference" OR llama.cpp OR ollama OR vllm,
-    "retrieval_memory": "vector database" OR qdrant OR lancedb OR weaviate,
-    "workflow_orchestration": "durable execution" OR temporal OR "workflow orchestration",
-    "observability_evaluation": "LLM observability" OR langfuse OR mlflow OR openlit,
+    "local_inference": '"local LLM inference" OR llama.cpp OR ollama OR vllm',
+    "retrieval_memory": '"vector database" OR qdrant OR lancedb OR weaviate',
+    "workflow_orchestration": '"durable execution" OR temporal OR "workflow orchestration"',
+    "observability_evaluation": '"LLM observability" OR langfuse OR mlflow OR openlit',
 }
 
 
