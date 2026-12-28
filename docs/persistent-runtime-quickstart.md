@@ -1,6 +1,6 @@
 # Persistent self-hosted GeoLink runtime
 
-This Compose stack provides a persistent, restartable **single-host** runtime:
+This Compose stack provides a persistent, restartable **single-host** runtime. `compose.yaml` is the recommended PostgreSQL profile. The older `docker-compose.yml` remains a single-host SQLite compatibility profile; it binds the web port to loopback and is not the shared PostgreSQL deployment path.
 
 - PostgreSQL is the shared durable task queue and planner store.
 - The web app, continuous planner, and worker are separate restartable processes.
