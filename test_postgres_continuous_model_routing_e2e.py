@@ -44,7 +44,7 @@ def test_postgres_continuous_plan_reaches_approved_free_model_worker() -> None:
         query["options"] = f"-csearch_path={schema}"
         scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
 
-        queue = PostgreSQLTaskQueue(scoped_url)
+        queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
         workers = WorkerRegistry()
 
         class FakeGateway:
@@ -176,7 +176,7 @@ def test_postgres_planner_replans_failed_step_with_new_idempotent_task() -> None
         query["options"] = f"-csearch_path={schema}"
         scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
 
-        queue = PostgreSQLTaskQueue(scoped_url)
+        queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
         workers = WorkerRegistry()
         calls = {"count": 0}
 
