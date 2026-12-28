@@ -630,6 +630,22 @@ def run_institutional_training_cycle_for_planner(
     return report
 
 
+def run_training_cycle_before_planning(cycle_number: int, *, ledger: Any | None = None) -> dict[str, Any] | None:
+    """Keep local drills non-blocking, but fail closed when opted-in durable storage fails."""
+    try:
+        return run_institutional_training_cycle_for_planner(cycle_number, ledger=ledger)
+    except Exception as exc:
+        _print_json({
+            "event": "institutional_training_cycle",
+            "status": "needs_attention",
+            "cycle_number": cycle_number,
+            "error_type": type(exc).__name__,
+        })
+        if ledger is not None:
+            raise RuntimeError("durable institutional learning ledger write failed") from exc
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="GeoLink PostgreSQL continuous planner")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -685,19 +701,9 @@ def main(argv: list[str] | None = None) -> int:
         def before_planning_cycle() -> None:
             nonlocal training_cycle_number
             training_cycle_number += 1
-            try:
-                run_institutional_training_cycle_for_planner(
-                    training_cycle_number, ledger=learning_ledger,
-                )
-            except Exception as exc:
-                # Training evidence is visible, but a local drill failure must not
-                # silently prevent durable goal intake or planner progress.
-                _print_json({
-                    "event": "institutional_training_cycle",
-                    "status": "needs_attention",
-                    "cycle_number": training_cycle_number,
-                    "error_type": type(exc).__name__,
-                })
+            run_training_cycle_before_planning(
+                training_cycle_number, ledger=learning_ledger,
+            )
             process_goal_intake_or_raise(
                 queue, engine, builder=build_goal_steps, limit=1,
                 executive_store=executive_store,
