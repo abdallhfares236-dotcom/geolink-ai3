@@ -9,6 +9,8 @@ on:
       - free_first_capability_cycle.py
       - institutional_learning_ledger.py
       - test_free_first_capability_cycle.py
+      - tests/test_free_first_capability_acquisition.py
+      - skills/free-first-capability-acquisition/**
       - .github/workflows/free-first-capability-acquisition.yml
   push:
     branches:
@@ -17,6 +19,7 @@ on:
       - free_first_capability_acquisition.py
       - free_first_capability_cycle.py
       - institutional_learning_ledger.py
+      - skills/free-first-capability-acquisition/**
       - .github/workflows/free-first-capability-acquisition.yml
   workflow_dispatch:
   schedule:
