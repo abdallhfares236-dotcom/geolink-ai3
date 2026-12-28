@@ -126,6 +126,15 @@ def test_report_exposes_safe_correlators_and_timestamps_for_each_task():
     assert other_key_report["records"][0]["task_ref"] != record["task_ref"]
 
 
+def test_report_normalizes_postgres_epoch_timestamps():
+    from scripts.report_worker_failure_codes import _safe_timestamp
+
+    assert _safe_timestamp(1798466400.0) == "2026-12-28T14:00:00+00:00"
+    assert _safe_timestamp(1798466400) == "2026-12-28T14:00:00+00:00"
+    assert _safe_timestamp(True) is None
+    assert _safe_timestamp(float("inf")) is None
+
+
 def test_report_marks_generic_routes_and_missing_task_identity():
     report = build_report([{
         "status": "queued",
