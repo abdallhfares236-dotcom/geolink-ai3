@@ -76,7 +76,7 @@ def _candidate(category: str, item: dict[str, Any]) -> dict[str, Any] | None:
         "license_id": "unknown",
         "github_metadata_license_id": license_id,
         "license_evidence": "not_yet_verified",
-        "license_file_verified": False,
+        "license_file_retrieved": False,
         "stars": max(0, int(item.get("stargazers_count") or 0)),
         "last_pushed_at": pushed_at,
         "archived": bool(item.get("archived")),
@@ -144,13 +144,13 @@ def _verify_license_file(
             "license_id": spdx,
             "license_file_path": path,
             "license_file_sha256": sha256(raw).hexdigest(),
-            "license_file_verified": True,
+            "license_file_retrieved": True,
             "license_evidence": "github_repository_license_endpoint_content_verified",
         })
     except HTTPError as exc:
         candidate.update({
             "license_id": "unknown",
-            "license_file_verified": False,
+            "license_file_retrieved": False,
             "license_evidence": f"unverified_http_{int(exc.code)}",
             "license_http_status": int(exc.code),
         })
@@ -158,7 +158,7 @@ def _verify_license_file(
             UnicodeDecodeError, json.JSONDecodeError) as exc:
         candidate.update({
             "license_id": "unknown",
-            "license_file_verified": False,
+            "license_file_retrieved": False,
             "license_evidence": f"unverified_{type(exc).__name__}",
         })
     return candidate
@@ -239,7 +239,7 @@ def discover_candidates(
         "query_count": len(CATEGORIES),
         "candidate_count": len(results),
         "license_files_checked": verified,
-        "license_files_verified": sum(1 for item in results if item["license_file_verified"]),
+        "license_files_retrieved": sum(1 for item in results if item["license_file_retrieved"]),
         "candidates": results,
         "failures": failures,
         "limitations": [
