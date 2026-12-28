@@ -1,0 +1,43 @@
+name: GeoLink Free-First Capability Acquisition Cycle
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-free-first-capability-cycle
+  cancel-in-progress: false
+
+jobs:
+  acquire-and-evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run real local free-capability substitution task
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          python free_first_capability_cycle.py --output free-first-live-cycle-report.json
+      - name: Upload measured cycle report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-free-first-cycle-${{ github.run_id }}
+          path: free-first-live-cycle-report.json
+          if-no-files-found: error
+          retention-days: 90
