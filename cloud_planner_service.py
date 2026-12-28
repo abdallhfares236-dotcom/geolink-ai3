@@ -551,7 +551,7 @@ def build_runtime(database_url: str | None = None):
     if not url:
         raise ValueError("GEOLINK_DATABASE_URL is required for the cloud planner")
     url = normalize_postgres_database_url(url)
-    queue = PostgreSQLTaskQueue(url)
+    queue = PostgreSQLTaskQueue(url, initialize=False)
     workers = WorkerRegistry()
     # The planner needs the trusted route definition, not a second execution handler.
     workers.register(
