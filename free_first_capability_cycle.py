@@ -27,16 +27,19 @@ from free_first_capability_acquisition import (
 CAPABILITY = "exact_keyword_document_retrieval"
 CANDIDATE_ID = "sqlite-fts5-local-v1"
 SAMPLE_COUNT = 30
+DOCUMENT_COUNT = 5000
 
 
 def _fixture() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     documents = [
-        {"id": f"doc-{i:02d}", "body": f"geolink capability record token{i:02d} durable retrieval evidence"}
-        for i in range(SAMPLE_COUNT)
+        {"id": f"doc-{i:05d}", "body": f"geolink capability record token{i:05d} durable retrieval evidence"}
+        for i in range(DOCUMENT_COUNT)
     ]
+    # Query a deterministic spread through the full corpus, not only its first rows.
+    indexes = [round(i * (DOCUMENT_COUNT - 1) / (SAMPLE_COUNT - 1)) for i in range(SAMPLE_COUNT)]
     queries = [
-        {"id": f"query-{i:02d}", "term": f"token{i:02d}", "expected_document": f"doc-{i:02d}"}
-        for i in range(SAMPLE_COUNT)
+        {"id": f"query-{i:02d}", "term": f"token{index:05d}", "expected_document": f"doc-{index:05d}"}
+        for i, index in enumerate(indexes)
     ]
     return documents, queries
 
@@ -48,11 +51,13 @@ def run_sqlite_fts5_trial() -> dict[str, Any]:
     db.row_factory = sqlite3.Row
     try:
         db.execute("CREATE VIRTUAL TABLE documents_fts USING fts5(document_id UNINDEXED, body)")
+        index_started = time.perf_counter_ns()
         db.executemany(
             "INSERT INTO documents_fts(document_id, body) VALUES (?, ?)",
             [(doc["id"], doc["body"]) for doc in documents],
         )
         db.commit()
+        index_build_ms = (time.perf_counter_ns() - index_started) / 1_000_000
 
         baseline_latencies: list[float] = []
         candidate_latencies: list[float] = []
@@ -115,7 +120,7 @@ def run_sqlite_fts5_trial() -> dict[str, Any]:
             "cycle_id": "free-first-sqlite-fts5-20261228-v1",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "capability": CAPABILITY,
-            "task": "Index and retrieve 30 known documents by exact keyword.",
+            "task": "Index 5000 known documents and retrieve 30 distributed exact-keyword queries.",
             "scope_limit": "Exact keyword retrieval only; this is not semantic/vector search and does not replace embeddings.",
             "candidate": {
                 "candidate_id": CANDIDATE_ID,
@@ -130,6 +135,8 @@ def run_sqlite_fts5_trial() -> dict[str, Any]:
             },
             "measurements": {
                 "samples": len(queries),
+                "documents_indexed": len(documents),
+                "index_build_ms": round(index_build_ms, 6),
                 "baseline_hits": baseline_hits,
                 "candidate_hits": candidate_hits,
                 "baseline_quality": round(baseline_quality, 6),
