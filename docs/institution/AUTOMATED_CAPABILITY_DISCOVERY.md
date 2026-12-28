@@ -47,3 +47,11 @@ does not prove operational availability, compatibility, or security.
 
 Primary API documentation:
 https://docs.github.com/en/rest/search/search#search-repositories
+
+
+## Initial source-reviewed shortlist
+
+See `docs/institution/FREE_FIRST_CANDIDATE_REVIEW_20261228.md` for the
+first source-reviewed shortlist, including license carve-outs, fit against the
+existing GeoLink architecture, and a ranked evaluation order. These are
+proposals only; no software is approved for installation or activation.
