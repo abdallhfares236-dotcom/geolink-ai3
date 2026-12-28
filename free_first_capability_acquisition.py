@@ -135,6 +135,9 @@ def evaluate_substitution(candidate: CapabilityCandidate, benchmark: BenchmarkRe
         reasons.append("insufficient_benchmark_samples")
     if benchmark.quality_score < benchmark.baseline_quality_score - quality_tolerance:
         reasons.append("quality_below_accepted_tolerance")
+    if (benchmark.latency_ms is not None and benchmark.baseline_latency_ms is not None
+            and benchmark.latency_ms > benchmark.baseline_latency_ms * 1.20):
+        reasons.append("latency_regression_exceeds_tolerance")
     if candidate.access_model is AccessModel.TRIAL:
         reasons.append("trial_is_not_a_durable_substitute")
     if candidate.access_model is AccessModel.GRANT:
