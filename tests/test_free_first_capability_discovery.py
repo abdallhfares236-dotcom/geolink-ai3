@@ -40,7 +40,7 @@ def repo(name, **overrides):
 def license_payload():
     return json.dumps({
         "encoding": "base64",
-        "content": base64.b64encode(b"Apache License test content").decode()[:12] + "\\n" + base64.b64encode(b"Apache License test content").decode()[12:],
+        "content": base64.b64encode(b"Apache License test content").decode()[:12] + "\n" + base64.b64encode(b"Apache License test content").decode()[12:],
         "path": "LICENSE",
         "license": {"spdx_id": "Apache-2.0"},
     }).encode()
