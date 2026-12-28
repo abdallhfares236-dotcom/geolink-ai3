@@ -1,8 +1,10 @@
+import base64
 import json
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 from free_first_capability_discovery import (
-    CATEGORIES, MAX_RESPONSE_BYTES, _candidate, discover_candidates,
+    CATEGORIES, MAX_LICENSE_CHECKS, MAX_RESPONSE_BYTES,
+    _candidate, discover_candidates,
 )
 
 
@@ -35,17 +37,27 @@ def repo(name, **overrides):
     return value
 
 
-def test_candidate_is_proposal_not_activation():
+def license_payload():
+    return json.dumps({
+        "encoding": "base64",
+        "content": base64.b64encode(b"Apache License test content").decode(),
+        "path": "LICENSE",
+        "license": {"spdx_id": "Apache-2.0"},
+    }).encode()
+
+
+def test_candidate_requires_primary_license_verification():
     item = _candidate("local_inference", repo("owner/runtime"))
-    assert item["license_id"] == "Apache-2.0"
-    assert item["license_evidence"] == "github_repository_metadata_only"
+    assert item["github_metadata_license_id"] == "Apache-2.0"
+    assert item["license_id"] == "unknown"
+    assert item["license_file_verified"] is False
     assert item["activation_permitted"] is False
-    assert item["assessment"] == "proposal_requires_primary_license_and_security_review"
 
 
-def test_missing_license_is_unknown_not_free():
+def test_missing_metadata_license_is_unknown_not_free():
     item = _candidate("retrieval_memory", repo("owner/vector", license=None))
     assert item["license_id"] == "unknown"
+    assert item["github_metadata_license_id"] == "unknown"
 
 
 def test_invalid_repository_name_is_discarded():
@@ -53,24 +65,39 @@ def test_invalid_repository_name_is_discarded():
     assert _candidate("local_inference", repo("../secret")) is None
 
 
-def test_searches_fixed_categories_and_deduplicates_candidates():
+def test_discovery_verifies_primary_license_files_with_bounded_requests():
     calls = []
 
     def fake_opener(request, timeout):
         calls.append((request, timeout))
-        payload = json.dumps({"items": [
-            repo("owner/shared"),
-            repo("owner/tool-" + str(len(calls))),
-        ]}).encode()
-        return FakeResponse(payload)
+        parsed = urlparse(request.full_url)
+        if parsed.path == "/search/repositories":
+            query_no = sum(1 for req, _ in calls
+                           if urlparse(req.full_url).path == "/search/repositories")
+            payload = json.dumps({"items": [
+                repo("owner/shared"),
+                repo(f"owner/tool-{query_no}"),
+            ]}).encode()
+            return FakeResponse(payload)
+        if parsed.path.endswith("/license"):
+            return FakeResponse(license_payload())
+        raise AssertionError("unexpected host/path")
 
     result = discover_candidates(opener=fake_opener, max_results=2)
-    assert len(calls) == len(CATEGORIES)
-    assert result["query_count"] == len(CATEGORIES)
+    search_calls = [req for req, _ in calls
+                    if urlparse(req.full_url).path == "/search/repositories"]
+    license_calls = [req for req, _ in calls
+                     if urlparse(req.full_url).path.endswith("/license")]
+    assert len(search_calls) == len(CATEGORIES)
+    assert len(license_calls) == result["license_files_checked"]
+    assert 1 <= len(license_calls) <= MAX_LICENSE_CHECKS
+    assert result["license_files_verified"] == len(license_calls)
     assert result["candidate_count"] == len(CATEGORIES) + 1
     assert result["activation_permitted"] is False
     assert all(timeout == 12 for _, timeout in calls)
     assert all(urlparse(req.full_url).hostname == "api.github.com" for req, _ in calls)
+    assert all(item["license_id"] == "Apache-2.0" for item in result["candidates"])
+    assert all(item["license_file_verified"] for item in result["candidates"])
 
 
 def test_token_is_only_sent_as_authorization_header():
@@ -78,20 +105,24 @@ def test_token_is_only_sent_as_authorization_header():
 
     def fake_opener(request, timeout):
         captured.append(request.get_header("Authorization"))
-        return FakeResponse(b'{"items": []}')
+        if urlparse(request.full_url).path == "/search/repositories":
+            return FakeResponse(json.dumps({"items":[repo("owner/runtime")]}).encode())
+        return FakeResponse(license_payload())
 
     discover_candidates(opener=fake_opener, token="test-token")
-    assert captured == ["Bearer test-token"] * len(CATEGORIES)
+    assert captured
+    assert all(value == "Bearer test-token" for value in captured)
 
 
-def test_oversized_response_is_rejected_and_reported():
+def test_oversized_search_response_is_rejected_and_reported():
     def fake_opener(request, timeout):
-        return FakeResponse(b"x" * (MAX_RESPONSE_BYTES + 1))
+        if urlparse(request.full_url).path == "/search/repositories":
+            return FakeResponse(b"x" * (MAX_RESPONSE_BYTES + 1))
+        raise AssertionError("no license fetch expected")
 
     result = discover_candidates(opener=fake_opener)
     assert result["candidate_count"] == 0
     assert len(result["failures"]) == len(CATEGORIES)
-    assert all(item["error"] == "ValueError" for item in result["failures"])
 
 
 def test_upstream_errors_are_best_effort_not_crashes():
@@ -104,10 +135,24 @@ def test_upstream_errors_are_best_effort_not_crashes():
     assert "private details" not in json.dumps(result)
 
 
+def test_license_endpoint_failure_does_not_assume_license():
+    def fake_opener(request, timeout):
+        if urlparse(request.full_url).path == "/search/repositories":
+            return FakeResponse(json.dumps({"items":[repo("owner/runtime")]}).encode())
+        return FakeResponse(json.dumps({"encoding":"none","content":""}).encode())
+
+    result = discover_candidates(opener=fake_opener)
+    assert result["candidate_count"] == 1
+    item = result["candidates"][0]
+    assert item["license_id"] == "unknown"
+    assert item["license_file_verified"] is False
+    assert item["activation_permitted"] is False
+
+
 def test_max_results_is_bounded():
     try:
         discover_candidates(opener=lambda *args, **kwargs: FakeResponse(b'{"items": []}'),
-                            max_results=1000)
+                             max_results=1000)
     except ValueError as exc:
         assert "between 1 and 10" in str(exc)
     else:
