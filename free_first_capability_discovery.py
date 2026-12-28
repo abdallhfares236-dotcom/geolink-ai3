@@ -225,8 +225,11 @@ def discover_candidates(
         per_category[category] = per_category.get(category, 0) + 1
         verified += 1
 
+    run_id = os.environ.get("GITHUB_RUN_ID") or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     return {
         "schema": "geolink.capability-discovery.v1",
+        "cycle_id": f"free-first-discovery-{run_id}-a{attempt}",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source": "GitHub public repository search API",
         "source_url": "https://docs.github.com/en/rest/search/search#search-repositories",
@@ -243,16 +246,30 @@ def discover_candidates(
             "No repository is cloned, executed, installed, promoted, or activated.",
         ],
         "activation_permitted": False,
+        "learning": {"persistence": "not_attempted", "stored": False},
     }
+
+
+def persist_discovery_report(report: dict[str, Any], database_url: str | None) -> dict[str, Any]:
+    """Reuse the existing append-only ledger writer; never run production DDL."""
+    if not database_url:
+        return {"persistence": "not_configured", "stored": False}
+    from free_first_capability_cycle import persist_learning_report
+    return persist_learning_report(report, database_url)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default="free-first-discovery-report.json")
     parser.add_argument("--max-results", type=int, default=MAX_RESULTS_PER_QUERY)
+    parser.add_argument("--no-persist", action="store_true")
     args = parser.parse_args()
     report = discover_candidates(token=os.environ.get("GITHUB_TOKEN"),
                                  max_results=args.max_results)
+    if not args.no_persist:
+        report["learning"] = persist_discovery_report(
+            report, os.environ.get("GEOLINK_DATABASE_URL")
+        )
     with open(args.output, "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, sort_keys=True, indent=2)
         handle.write("\n")
