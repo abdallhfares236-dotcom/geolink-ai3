@@ -55,7 +55,7 @@ def test_candidate_requires_primary_license_verification():
     item = _candidate("local_inference", repo("owner/runtime"))
     assert item["github_metadata_license_id"] == "Apache-2.0"
     assert item["license_id"] == "unknown"
-    assert item["license_file_verified"] is False
+    assert item["license_file_retrieved"] is False
     assert item["activation_permitted"] is False
 
 
@@ -96,13 +96,13 @@ def test_discovery_verifies_primary_license_files_with_bounded_requests():
     assert len(search_calls) == len(CATEGORIES)
     assert len(license_calls) == result["license_files_checked"]
     assert 1 <= len(license_calls) <= MAX_LICENSE_CHECKS
-    assert result["license_files_verified"] == len(license_calls)
+    assert result["license_files_retrieved"] == len(license_calls)
     assert result["candidate_count"] == len(CATEGORIES) + 1
     assert result["activation_permitted"] is False
     assert all(timeout == 12 for _, timeout in calls)
     assert all(urlparse(req.full_url).hostname == "api.github.com" for req, _ in calls)
     assert all(item["license_id"] == "Apache-2.0" for item in result["candidates"])
-    assert all(item["license_file_verified"] for item in result["candidates"])
+    assert all(item["license_file_retrieved"] for item in result["candidates"])
 
 
 def test_token_is_only_sent_as_authorization_header():
@@ -150,7 +150,7 @@ def test_license_endpoint_failure_does_not_assume_license():
     assert result["candidate_count"] == 1
     item = result["candidates"][0]
     assert item["license_id"] == "unknown"
-    assert item["license_file_verified"] is False
+    assert item["license_file_retrieved"] is False
     assert item["activation_permitted"] is False
 
 
@@ -171,7 +171,7 @@ def test_license_detector_404_falls_back_to_root_license_file():
 
     result = discover_candidates(opener=fake_opener)
     item = result["candidates"][0]
-    assert item["license_file_verified"] is True
+    assert item["license_file_retrieved"] is True
     assert item["license_id"] == "Apache-2.0"
     assert "/repos/owner/runtime/contents/LICENSE" in calls
 
