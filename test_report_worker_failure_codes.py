@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
-from scripts.report_worker_failure_codes import build_report, classify_worker_error
+from scripts.report_worker_failure_codes import build_report, classify_worker_error, diagnose_approval
 
 
 def test_classifies_task_scoped_provider_approval_failure_without_raw_message():
@@ -42,22 +42,54 @@ def test_diagnostic_distinguishes_missing_and_ineligible_provider_approvals():
         "allowed_providers_json": '["openrouter"]',
         "allowed_models_json": '["openai/gpt-oss-20b:free"]',
         "approval_expires_at": 9999999999,
+        "task_model": "openai/gpt-oss-20b:free",
     }])
     assert denied["groups"][0]["approval_diagnosis"] == "free_calls_not_authorized"
 
 
-def test_diagnostic_checks_exact_free_model_and_allowlist_without_exposing_it():
-    report = build_report([{
-        "status": "failed", "task_type": "ai.task.approved.openrouter",
-        "last_error": "ModelTaskExecutionError: model.provider_policy_denied",
-        "approval_status": "approved", "allow_free_calls": True,
-        "allowed_providers_json": '["openrouter"]',
-        "allowed_models_json": '["openai/gpt-oss-20b:free"]',
-        "approval_expires_at": 9999999999,
+def test_diagnostic_requires_exact_task_model_instead_of_inference():
+    row = {
+        "approval_status": "approved",
+        "allow_free_calls": True,
+        "allowed_providers_json": ["openrouter"],
+        "allowed_models_json": ["openai/gpt-oss-20b:free"],
+        "approval_expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
         "task_model": None,
-    }])
-    assert report["groups"][0]["approval_diagnosis"] == "approval_eligible"
-    assert "openai/gpt-oss-20b:free" not in str(report)
+    }
+    assert diagnose_approval(row) == "task_model_missing"
+    row["task_model"] = "openai/gpt-oss-20b:free"
+    assert diagnose_approval(row) == "approval_eligible"
+    assert "openai/gpt-oss-20b:free" not in str(build_report([{
+        **row, "status": "failed", "task_type": "ai.task.approved.openrouter",
+        "last_error": "ModelTaskExecutionError: model.provider_policy_denied",
+    }]))
+
+
+def test_diagnostic_accepts_postgresql_jsonb_lists_and_datetime_expiry():
+    row = {
+        "approval_status": "approved",
+        "allow_free_calls": True,
+        "allowed_providers_json": ["openrouter"],
+        "allowed_models_json": ["openai/gpt-oss-20b:free"],
+        "approval_expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+        "task_model": "openai/gpt-oss-20b:free",
+    }
+    assert diagnose_approval(row) == "approval_eligible"
+
+
+def test_diagnostic_fails_closed_on_invalid_expiry_and_allowlists():
+    base = {
+        "approval_status": "approved",
+        "allow_free_calls": True,
+        "allowed_providers_json": ["openrouter"],
+        "allowed_models_json": ["openai/gpt-oss-20b:free"],
+        "approval_expires_at": "not-a-date",
+        "task_model": "openai/gpt-oss-20b:free",
+    }
+    assert diagnose_approval(base) == "approval_expiry_invalid"
+    base["approval_expires_at"] = datetime.now(timezone.utc) + timedelta(hours=1)
+    base["allowed_models_json"] = {"model": "not-a-list"}
+    assert diagnose_approval(base) == "approval_allowlist_invalid"
 
 
 def test_diagnostic_includes_queued_unapproved_tasks_without_failure_records():
