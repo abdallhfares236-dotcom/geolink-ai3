@@ -86,3 +86,11 @@ def test_acquisition_plan_prefers_owned_open_source_and_never_auto_activates():
     plan = build_acquisition_plan("text-generation", [hosted, open_item])
     assert plan["candidates"][0]["candidate_id"] == "local-model-v1"
     assert plan["automatic_activation"] is False
+
+
+
+def test_latency_regression_blocks_substitution():
+    slow = benchmark(latency_ms=300.0, baseline_latency_ms=100.0)
+    result = evaluate_substitution(candidate(), slow)
+    assert result["status"] == PromotionStatus.REJECTED.value
+    assert "latency_regression_exceeds_tolerance" in result["reasons"]
