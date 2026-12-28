@@ -4,3 +4,4 @@ One-time main revalidation: verify planner recovery and worker preflight after r
 One-time post-migration revalidation: rerun bounded planner and free-model worker after verified worker-presence schema rollout; paid calls remain disabled.
 One-time worker diagnostics revalidation after safe error reporter is merged; task execution remains approval-gated and paid calls remain disabled.
 One-time post-rebind worker and approval-policy revalidation: verify current planner worker mapping and report exact task-scoped free-provider approval eligibility.
+One-time controlled execution checkpoint 2026-12-28: re-evaluate PostgreSQL planner configuration, worker preflight, supervisor opt-in, and operational pulse. Existing task approvals, provider policy, budgets, and paid-call prohibition remain unchanged.
