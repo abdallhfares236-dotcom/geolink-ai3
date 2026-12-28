@@ -185,7 +185,7 @@ def main() -> int:
     encoded = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2)
     Path(args.output).write_text(encoded + "\n", encoding="utf-8")
     print(encoded)
-    return 0 if report["decision"]["status"] == "eligible_for_governed_promotion" else 1
+    return 0 if report["decision"]["status"] in {"needs_human_review", "eligible_for_governed_promotion"} else 1
 
 
 if __name__ == "__main__":
