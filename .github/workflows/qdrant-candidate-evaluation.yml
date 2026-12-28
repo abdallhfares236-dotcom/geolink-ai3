@@ -1,0 +1,75 @@
+name: GeoLink Qdrant Candidate Evaluation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/evaluate_qdrant_candidate.py
+      - tests/test_qdrant_candidate_evaluation.py
+      - docs/institution/QDRANT_CANDIDATE_EVALUATION.md
+      - .github/workflows/qdrant-candidate-evaluation.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/evaluate_qdrant_candidate.py
+      - tests/test_qdrant_candidate_evaluation.py
+      - docs/institution/QDRANT_CANDIDATE_EVALUATION.md
+      - .github/workflows/qdrant-candidate-evaluation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-qdrant-candidate-evaluation
+  cancel-in-progress: false
+
+jobs:
+  isolated-qdrant-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit test deterministic workload and metrics
+        run: python -m unittest discover -s tests -p 'test_qdrant_candidate_evaluation.py' -v
+      - name: Start isolated pinned Qdrant
+        run: |
+          docker volume create geolink-qdrant-eval-data
+          docker run -d --name geolink-qdrant-eval -p 127.0.0.1:6333:6333 -v geolink-qdrant-eval-data:/qdrant/storage qdrant/qdrant:v1.21.0
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:6333/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs geolink-qdrant-eval
+          exit 1
+      - name: Run vector retrieval and tenant-isolation benchmark
+        run: python scripts/evaluate_qdrant_candidate.py --mode benchmark --output qdrant-candidate-report.json
+      - name: Restart candidate and verify persisted data
+        run: |
+          docker restart geolink-qdrant-eval
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:6333/ >/dev/null; then break; fi
+            sleep 1
+          done
+          python scripts/evaluate_qdrant_candidate.py --mode verify-persistence
+      - name: Capture ephemeral resource snapshot
+        if: always()
+        run: docker stats --no-stream geolink-qdrant-eval || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-qdrant-candidate-${{ github.run_id }}
+          path: qdrant-candidate-report.json
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Remove isolated service
+        if: always()
+        run: |
+          docker rm -f geolink-qdrant-eval || true
+          docker volume rm geolink-qdrant-eval-data || true
