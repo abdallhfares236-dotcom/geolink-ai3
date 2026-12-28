@@ -32,6 +32,10 @@ def test_planning_service_runs_bounded_repeating_cycles():
         "last_error_type": "PlanningEngineReportedError",
         "last_error_goal_id": None,
         "failed_goals": [],
+        "goal_status_counts": {
+            "pending": 0, "queued": 0, "running": 0, "completed": 0,
+            "blocked": 0, "error": 0, "unknown": 0,
+        },
     }
     assert isinstance(error_at, (int, float)) and error_at > 0
 
@@ -148,3 +152,28 @@ def test_planning_service_bounds_and_sanitizes_failed_goal_diagnostics():
     assert len(result["failed_goals"][-1]["error_type"]) == 80
     assert all(set(item) == {"goal_id", "status", "error_type"} for item in result["failed_goals"])
     assert "must not escape" not in str(result)
+
+
+def test_planning_service_reports_current_goal_status_distribution():
+    class GoalStatusEngine:
+        def advance_all(self, builder, *, max_goals):
+            return {
+                "processed": 5, "completed": 1, "blocked": 1, "errors": 0,
+                "goals": [
+                    {"goal_id": "goal-a", "status": "queued"},
+                    {"goal_id": "goal-b", "status": "running"},
+                    {"goal_id": "goal-c", "status": "pending"},
+                    {"goal_id": "goal-d", "status": "completed"},
+                    {"goal_id": "goal-e", "status": "blocked"},
+                    {"goal_id": "goal-f", "status": "unexpected"},
+                ],
+            }
+
+    result = PlanningService(
+        GoalStatusEngine(), lambda objective, context: (),
+    ).run_forever(max_cycles=1)
+
+    assert result["goal_status_counts"] == {
+        "pending": 1, "queued": 1, "running": 1, "completed": 1,
+        "blocked": 1, "error": 0, "unknown": 1,
+    }
