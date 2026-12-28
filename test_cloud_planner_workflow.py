@@ -53,9 +53,32 @@ def test_cloud_planner_does_not_block_durable_planning_on_worker_presence_migrat
     assert "migrations/20261222_worker_presence.sql" in worker
 
 
-def test_free_model_planner_inherits_task_scoped_approval_route_for_worker():
+def test_free_model_worker_backend_does_not_auto_approve_planner_tasks():
     workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
     assert (
         "GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || "
         "(vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}"
     ) in workflow
+
+    from cloud_planner_service import resolve_specialist_task_type
+
+    # Selecting PostgreSQL enables the approval lookup path; it is not a grant.
+    assert resolve_specialist_task_type(
+        "ai.task.research",
+        environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+    ) == "ai.task.research"
+    assert resolve_specialist_task_type(
+        "ai.task.approved.openrouter.research",
+        environ={"GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql"},
+    ) == "ai.task.research"
+
+
+def test_executive_docs_do_not_claim_backend_configuration_promotes_tasks():
+    for path in (
+        "docs/continuous-executive-supervision.md",
+        "docs/executive-management-kernel.md",
+    ):
+        content = Path(path).read_text(encoding="utf-8")
+        assert "mapping tasks into the `ai.task.approved.openrouter.*` namespace" not in content
+        assert "Alignment is not approval." in content
+        assert "The planner always emits generic, unapproved" in content

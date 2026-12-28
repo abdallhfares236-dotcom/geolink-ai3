@@ -28,13 +28,18 @@ The workflow is intentionally disabled until the variable is enabled. It does no
 
 The supervisor is a bounded scheduled process, not a permanently resident daemon. It does not automatically activate staff, create credentials, alter provider approvals, spend money, install packages, deploy, merge, or write to `main`. It records proposed work and escalations. Real worker execution still requires a separate approved worker runtime and task-level authorization. Missing telemetry is recorded as a gap, not interpreted as a healthy system.
 
-
 ## Controlled dispatch
 
 `GEOLINK_ENABLE_EXECUTIVE_DISPATCH` is a separate opt-in, disabled by default. It is blocked unless `GEOLINK_ENABLE_CLOUD_PLANNER=true`. When both are enabled, the supervisor submits its bounded work items as an idempotent goal to the existing PostgreSQL continuous planner, routing each step through the trusted specialist registry. This stage only enqueues durable tasks: it does not make model calls, start worker processes, approve provider access, or authorize spending. Actual execution still depends on a separately running worker service and its task-scoped provider/budget approvals.
 
+## Provider-approval backend and route ownership
 
-The scheduled planner and executive dispatch share `GEOLINK_PROVIDER_APPROVAL_BACKEND` with the worker deployment. When `GEOLINK_ENABLE_FREE_MODEL_WORKER=true`, the default backend becomes `postgresql`, mapping tasks into the `ai.task.approved.openrouter.*` namespace used by that worker and its task-scoped approval gate. With that worker disabled, the default remains `none` and routes stay unprefixed. An explicit repository variable overrides this default; keep it aligned across planner, supervisor, and worker workflows or tasks may remain queued and unclaimed.
+The scheduled planner and executive dispatch share `GEOLINK_PROVIDER_APPROVAL_BACKEND` with the worker deployment. When `GEOLINK_ENABLE_FREE_MODEL_WORKER=true`, the workflow defaults this backend to `postgresql` unless an explicit repository variable overrides it. This selects the PostgreSQL task-scoped approval lookup/validation path; **it does not promote planner-created tasks or grant approvals**.
 
+The planner always emits generic, unapproved `ai.task[.<specialist>]` routes, regardless of whether the backend is `none` or `postgresql`, and regardless of whether the free worker is enabled. Only the authenticated task-scoped approval-admin operation may persist an approval bound to one exact task ID/provider/model and then promote that queued task to `ai.task.approved.openrouter.*`. The worker claims only those approved routes. Generic tasks remain queued until explicitly approved; do not infer authorization from the backend setting or workflow configuration.
 
-The scheduled free-model worker now verifies the worker-presence migration before claiming approved work and enables `GEOLINK_WORKER_PRESENCE_ENABLED=true` with a 30-second heartbeat and 90-second lease. A worker process reports online only while its session is alive; graceful exit marks it offline, and a crash is detected by lease expiry. An idle scheduled worker with an empty queue is not treated as an outage.
+Keep the backend setting aligned across planner, supervisor, and worker so they use the same approval store. Alignment is not approval.
+
+## Worker presence
+
+The scheduled free-model worker verifies the worker-presence migration before claiming approved work and enables `GEOLINK_WORKER_PRESENCE_ENABLED=true` with a 30-second heartbeat and 90-second lease. A worker process reports online only while its session is alive; graceful exit marks it offline, and a crash is detected by lease expiry. An idle scheduled worker with an empty queue is not treated as an outage.
