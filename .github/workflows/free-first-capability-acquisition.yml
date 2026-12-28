@@ -7,6 +7,8 @@ on:
     paths:
       - free_first_capability_acquisition.py
       - free_first_capability_cycle.py
+      - free_first_capability_discovery.py
+      - tests/test_free_first_capability_discovery.py
       - institutional_learning_ledger.py
       - test_free_first_capability_cycle.py
       - tests/test_free_first_capability_acquisition.py
@@ -18,6 +20,8 @@ on:
     paths:
       - free_first_capability_acquisition.py
       - free_first_capability_cycle.py
+      - free_first_capability_discovery.py
+      - tests/test_free_first_capability_discovery.py
       - institutional_learning_ledger.py
       - skills/free-first-capability-acquisition/**
       - .github/workflows/free-first-capability-acquisition.yml
@@ -56,11 +60,22 @@ jobs:
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: python free_first_capability_cycle.py --output free-first-live-cycle-report.json
+      - name: Discover capability candidates without a token on pull requests
+        if: github.event_name == 'pull_request'
+        run: python free_first_capability_discovery.py --output free-first-discovery-report.json --no-persist
+      - name: Discover capability candidates on trusted runs
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: python free_first_capability_discovery.py --output free-first-discovery-report.json
       - name: Upload measured cycle report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: geolink-free-first-cycle-${{ github.run_id }}
-          path: free-first-live-cycle-report.json
+          path: |
+            free-first-live-cycle-report.json
+            free-first-discovery-report.json
           if-no-files-found: error
           retention-days: 90

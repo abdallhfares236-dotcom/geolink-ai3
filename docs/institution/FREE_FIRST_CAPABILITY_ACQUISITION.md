@@ -55,3 +55,4 @@ scheduled job, not a claim of an always-on worker.
 
 Never evade quotas, rotate identities to bypass limits, use leaked credentials,
 misrepresent grant eligibility, or violate licenses/terms.
+\n\n## Automated candidate discovery\n\nThe scheduled/manual workflow also runs `free_first_capability_discovery.py`\nagainst GitHub's public repository search API for local inference, retrieval and\nmemory, workflow orchestration, and observability/evaluation. See\n`docs/institution/AUTOMATED_CAPABILITY_DISCOVERY.md` for security boundaries,\nsource limitations, and proposal review requirements. Discovery never installs\nor activates a result.\n
