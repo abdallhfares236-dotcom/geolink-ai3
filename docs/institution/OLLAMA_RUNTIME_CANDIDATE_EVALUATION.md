@@ -37,3 +37,21 @@ The first isolated CI attempt successfully started the pinned container and down
 Correction: a fresh run now calls the pinned `/api/pull` operation and checks its success response before listing the model and running inference. Restart verification deliberately skips the pull and proves the named volume retained the model. Failure reports are written to the configured JSON output path so failed attempts remain inspectable as artifacts.
 
 Regression lesson: every integration smoke test must assert the complete lifecycle order (readiness → acquisition → inventory → execution → restart → persistence verification), not merely test constants and configuration. Candidate activation remains prohibited until the corrected workflow and all repository checks pass.
+
+
+## Verified CI result — 2026-12-28
+
+The corrected candidate run completed successfully:
+- Workflow run: https://github.com/abdallhfares236-dotcom/geolink-ai3/actions/runs/52380722133
+- Tested commit: `7670a8b7e958d21897b1e923290218486e61c6af`
+- Merged PR: https://github.com/abdallhfares236-dotcom/geolink-ai3/pull/351
+- Merge commit: `b3d6b07c16b03c5b4e34c38243b357171c470480`
+- Artifact: `geolink-ollama-runtime-candidate-52380722133`, SHA-256 `f4cd223446ef7e96792dd0161bfed2b59ca97736b7baba58c8b1b2b0d469ed7b` (90-day retention).
+- Runtime: Ollama `0.40.26`; model `smollm2:135m-instruct-q4_K_M`; model digest `fd316850965252d917ac2bf811adef10ba91e129e5f2809f2a24a8501ff73e4f`; model size 105,466,867 bytes.
+- First local chat: 458.790 ms wall time, 25 generated tokens, 192.152 tokens/s.
+- Second local chat: 137.911 ms wall time, 25 generated tokens, 194.039 tokens/s.
+- Both responses had the same SHA-256, and the model remained present and usable after container restart.
+- Safety evidence: ephemeral isolated CI container, no credentials, no paid external model API, no production data, and no installation into GeoLink runtime.
+- All 15 PR check-runs passed, including Baseline CI, PostgreSQL integration, phone-to-cloud smoke, worker governance, skill lifecycle/effectiveness, and Ollama runtime evaluation.
+
+Disposition remains `needs_human_review`; `activation_permitted=false`. This is a runtime feasibility pass only, not a quality benchmark or evidence of suitability for the user's phone or a persistent production host. The artifact is currently retained by GitHub Actions; the production institutional learning ledger remains unverified until the governed migration and readback are completed.
