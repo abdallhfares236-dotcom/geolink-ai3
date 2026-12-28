@@ -34,7 +34,7 @@ class PostgreSQLProviderApprovalStore:
         database_url: str,
         *,
         engine: Engine | None = None,
-        initialize: bool = True,
+        initialize: bool = False,
     ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("a PostgreSQL database URL is required")
