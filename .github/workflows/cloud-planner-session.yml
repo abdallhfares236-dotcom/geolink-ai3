@@ -82,6 +82,34 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         run: python -m pip install -r requirements-dev.txt
 
+      - name: Detect durable institutional learning ledger schema
+        id: learning-ledger
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+          from cloud_planner_service import normalize_postgres_database_url
+
+          engine = create_engine(
+              normalize_postgres_database_url(os.environ["GEOLINK_DATABASE_URL"]),
+              pool_pre_ping=True,
+          )
+          try:
+              with engine.connect() as connection:
+                  present = connection.execute(
+                      text("SELECT to_regclass('geolink_institutional_learning_cycles') IS NOT NULL")
+                  ).scalar_one()
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write("enabled=" + ("true" if present else "false") + "\n")
+              if not present:
+                  print("::notice::Durable learning ledger migration is not applied; local drills will run, and durable persistence will auto-enable after the reviewed migration is applied.")
+          finally:
+              engine.dispose()
+          PY
+
       - name: Verify executive management schema migration
         if: steps.config.outputs.configured == 'true' && vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
         env:
@@ -119,6 +147,7 @@ jobs:
           GEOLINK_QUEUE_BACKEND: postgresql
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
           GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
+          GEOLINK_ENABLE_INSTITUTIONAL_LEARNING_LEDGER: ${{ steps.learning-ledger.outputs.enabled }}
           GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || (vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}
           GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
           GEOLINK_PLANNER_MODEL: ${{ steps.config.outputs.selection }}
@@ -135,6 +164,7 @@ jobs:
         env:
           RESULT_FILE: ${{ runner.temp }}/geolink-planner-cycle.json
           PLANNER_FREE_ENABLED: ${{ steps.config.outputs.free_enabled }}
+          PLANNER_LEARNING_LEDGER_ENABLED: ${{ steps.learning-ledger.outputs.enabled }}
         run: |
           python - <<'PY'
           import json
@@ -151,6 +181,7 @@ jobs:
                   mode = "OpenRouter free-only" if os.environ.get("PLANNER_FREE_ENABLED") == "true" else "deterministic fallback"
                   details = "\n".join([
                       f"- Planning mode: {mode}",
+                      f"- Durable institutional learning ledger: {'enabled' if os.environ.get('PLANNER_LEARNING_LEDGER_ENABLED') == 'true' else 'not applied; local drills only'}",
                       f"- Cycles: {result.get('cycles', 0)}",
                       f"- Goals processed: {result.get('processed_goals', 0)}",
                       f"- Goals completed: {result.get('completed_goals', 0)}",
