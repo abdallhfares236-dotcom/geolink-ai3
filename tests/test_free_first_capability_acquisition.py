@@ -94,3 +94,11 @@ def test_latency_regression_blocks_substitution():
     result = evaluate_substitution(candidate(), slow)
     assert result["status"] == PromotionStatus.REJECTED.value
     assert "latency_regression_exceeds_tolerance" in result["reasons"]
+
+
+
+def test_self_hosted_open_source_is_not_claimed_zero_operating_cost():
+    result = assess_candidate(candidate())
+    assert result["provider_license_fee_free"] is True
+    assert result["operating_costs_still_apply"] is True
+    assert result["zero_cost_claim"] is False
