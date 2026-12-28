@@ -67,20 +67,23 @@ def _parse_allowlist(value: Any) -> list[Any] | None:
 
 
 def _expiry_timestamp(value: Any) -> float | None:
-    if isinstance(value, datetime):
-        selected = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return selected.timestamp()
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    if isinstance(value, str):
-        try:
+    """Parse expiry values without treating non-finite or out-of-range values as valid."""
+    try:
+        if isinstance(value, datetime):
+            selected = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+            timestamp = selected.timestamp()
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            timestamp = float(value)
+        elif isinstance(value, str):
             selected = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
+            if selected.tzinfo is None:
+                selected = selected.replace(tzinfo=timezone.utc)
+            timestamp = selected.timestamp()
+        else:
             return None
-        if selected.tzinfo is None:
-            selected = selected.replace(tzinfo=timezone.utc)
-        return selected.timestamp()
-    return None
+    except (OverflowError, OSError, ValueError):
+        return None
+    return timestamp if math.isfinite(timestamp) else None
 
 
 def diagnose_approval(row: dict[str, Any]) -> str:
