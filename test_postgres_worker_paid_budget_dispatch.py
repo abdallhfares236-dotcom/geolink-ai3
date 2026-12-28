@@ -33,6 +33,10 @@ def test_postgres_worker_dispatch_requires_task_approval_and_settles_budget(tmp_
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
 
+    from postgres_task_queue import PostgreSQLTaskQueue
+    schema_queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
+    schema_queue.close()
+
     ledger = PostgreSQLBudgetLedger(scoped_url)
     service = None
 
