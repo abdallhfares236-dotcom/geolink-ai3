@@ -153,6 +153,10 @@ def test_postgres_cloud_planner_dispatches_and_advances_a_multistep_goal(monkeyp
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+    # Test owns an isolated schema: provision it explicitly now that runtime is read-only.
+    from postgres_task_queue import PostgreSQLTaskQueue
+    schema_queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
+    schema_queue.close()
     monkeypatch.setenv("GEOLINK_DATABASE_URL", scoped_url)
     queue = engine = None
     try:
