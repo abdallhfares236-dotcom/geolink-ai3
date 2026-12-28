@@ -36,9 +36,12 @@ promotion remains governed by the existing benchmark and human-approval gate.
 
 ## Output and limits
 
-The JSON report includes source, query count, candidate metadata, failures,
-and explicit limitations. It is uploaded with the existing 90-day capability
-cycle artifact. GitHub search ranking is not an endorsement, and this process
+The JSON report includes a unique cycle ID, source, query count, candidate metadata,
+license-file digests, failures, learning-persistence status, and explicit
+limitations. Trusted non-PR runs append the report to the existing institutional
+learning ledger only when its table is already provisioned; pull-request runs
+skip database persistence and never receive the database secret. The report is
+also uploaded with the existing 90-day capability-cycle artifact. GitHub search ranking is not an endorsement, and this process
 is not an exhaustive scan of all open-source projects. A successful search
 does not prove operational availability, compatibility, or security.
 
