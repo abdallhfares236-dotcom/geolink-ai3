@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -113,11 +114,13 @@ def diagnose_approval(row: dict[str, Any]) -> str:
     return "approval_eligible"
 
 
-def _safe_task_ref(task_id: Any) -> str | None:
-    """Return a stable opaque correlation token, never the underlying task ID."""
-    if not isinstance(task_id, str) or not task_id.strip():
+def _safe_task_ref(task_id: Any, key: str | bytes | None) -> str | None:
+    """Return a keyed opaque correlator; a plain hash exposes predictable IDs."""
+    if not isinstance(task_id, str) or not task_id.strip() or not key:
         return None
-    return hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:16]
+    key_bytes = key.encode("utf-8") if isinstance(key, str) else key
+    derived_key = hashlib.sha256(key_bytes).digest()
+    return hmac.new(derived_key, task_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
 
 def _safe_timestamp(value: Any) -> str | None:
@@ -137,7 +140,7 @@ def _route_class(task_type: Any) -> str:
     return "other_route"
 
 
-def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def build_report(rows: list[dict[str, Any]], *, task_ref_key: str | bytes | None = None) -> dict[str, Any]:
     counts: Counter[tuple[str, str, str, str]] = Counter()
     records: list[dict[str, Any]] = []
     for row in rows:
@@ -151,7 +154,7 @@ def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
         approval_diagnosis = diagnose_approval(row)
         counts[(status, task_type, error_code, approval_diagnosis)] += 1
         records.append({
-            "task_ref": _safe_task_ref(row.get("task_id")),
+            "task_ref": _safe_task_ref(row.get("task_id"), task_ref_key),
             "status": status,
             "route_class": _route_class(task_type),
             "error_code": error_code,
@@ -172,7 +175,7 @@ def build_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "scope": "read-only PostgreSQL worker diagnostics; task IDs are one-way hashed; payloads and raw errors are excluded",
+        "scope": "read-only PostgreSQL worker diagnostics; task IDs use keyed HMAC correlators; payloads and raw errors are excluded",
         "records_scanned": len(rows),
         "pending_task_approval_count": pending_approval_count,
         "groups": items[:100],
@@ -211,7 +214,8 @@ def main() -> int:
                     ORDER BY j.updated_at DESC
                     LIMIT 100
                 """)).mappings().all()
-                report = build_report([dict(row) for row in rows])
+                hash_key = os.getenv("GEOLINK_DIAGNOSTIC_HASH_KEY") or database_url
+                report = build_report([dict(row) for row in rows], task_ref_key=hash_key)
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     finally:
         engine.dispose()
