@@ -155,3 +155,34 @@ def test_planner_training_cycle_can_persist_to_institutional_ledger(monkeypatch)
     assert report["provenance"]["head_sha"] == "a" * 40
     assert report["provenance"]["run_id"] == "test-run-77"
     assert emitted[0]["durable_ledger_record"]["stored"] is True
+
+
+
+def test_opted_in_ledger_persistence_failure_blocks_planner_progress(monkeypatch):
+    import cloud_planner_service as planner
+
+    class BrokenLedger:
+        def record_cycle(self, cycle_id, report):
+            raise OSError("database unavailable")
+
+    emitted = []
+    monkeypatch.setattr(planner, "_print_json", emitted.append)
+    with pytest.raises(RuntimeError, match="durable institutional learning ledger write failed"):
+        planner.run_training_cycle_before_planning(1, ledger=BrokenLedger())
+    assert emitted[0]["status"] == "needs_attention"
+    assert emitted[0]["error_type"] == "OSError"
+
+
+def test_local_training_drill_failure_remains_non_blocking_without_ledger(monkeypatch):
+    import cloud_planner_service as planner
+
+    emitted = []
+    monkeypatch.setattr(planner, "_print_json", emitted.append)
+
+    def fail_drill(*args, **kwargs):
+        raise ValueError("synthetic drill failure")
+
+    monkeypatch.setattr(planner, "run_institutional_training_cycle_for_planner", fail_drill)
+    assert planner.run_training_cycle_before_planning(1) is None
+    assert emitted[0]["status"] == "needs_attention"
+    assert emitted[0]["error_type"] == "ValueError"
