@@ -133,10 +133,10 @@ def _safe_timestamp(value: Any) -> str | None:
         selected = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
         return selected.astimezone(timezone.utc).isoformat()
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        timestamp = float(value)
-        if not math.isfinite(timestamp):
-            return None
         try:
+            timestamp = float(value)
+            if not math.isfinite(timestamp):
+                return None
             return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
         except (OverflowError, OSError, ValueError):
             return None
