@@ -42,3 +42,12 @@ def test_compose_planner_and_worker_override_the_streamlit_image_healthcheck():
         ]
         assert healthcheck["interval"] == "30s"
         assert healthcheck["timeout"] == "5s"
+
+def test_legacy_sqlite_compose_binds_web_to_loopback_and_checks_worker_liveness():
+    legacy = yaml.safe_load(Path("docker-compose.yml").read_text(encoding="utf-8"))
+    web = legacy["services"]["geolink-web"]
+    worker = legacy["services"]["geolink-worker"]
+    assert web["ports"] == ["127.0.0.1:8501:8501"]
+    assert worker["healthcheck"]["test"] == [
+        "CMD", "python", "-m", "scripts.process_healthcheck", "worker_service",
+    ]
