@@ -75,7 +75,7 @@ def test_admin_cli_never_initializes_postgres_schemas_implicitly():
     store = Path("postgres_provider_approval_store.py").read_text(encoding="utf-8")
     assert "PostgreSQLTaskQueue(database_url, initialize=False)" in cli
     assert "PostgreSQLProviderApprovalStore(database_url, initialize=False)" in cli
-    assert "initialize: bool = True" in store
+    assert "initialize: bool = False" in store
     assert "if initialize:" in store
 
 
@@ -91,14 +91,13 @@ def test_cloud_worker_never_initializes_provider_approval_schema():
     assert "PostgreSQLProviderApprovalStore(database_url, initialize=False)" in worker
 
 
-def test_provider_approval_store_initialize_false_performs_no_ddl():
+def test_provider_approval_store_default_is_read_only():
     from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
 
     engine = Mock()
     store = PostgreSQLProviderApprovalStore(
         "postgresql://user:password@localhost/geolink",
         engine=engine,
-        initialize=False,
     )
 
     engine.begin.assert_not_called()
