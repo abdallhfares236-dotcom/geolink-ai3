@@ -1,5 +1,9 @@
 import base64
+
+import pytest
 import json
+import os
+import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 
@@ -185,6 +189,29 @@ def test_discovery_ledger_reports_not_configured_without_database_url():
     report = {"cycle_id": "free-first-discovery-test-a1"}
     result = persist_discovery_report(report, None)
     assert result == {"persistence": "not_configured", "stored": False}
+
+
+def test_discovery_report_persists_to_preprovisioned_postgres_ledger():
+    database_url = os.environ.get("GEOLINK_TEST_POSTGRES_URL")
+    if not database_url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    from sqlalchemy import create_engine
+    from institutional_learning_ledger import InstitutionalLearningLedger
+
+    engine = create_engine(database_url, pool_pre_ping=True, future=True)
+    cycle_id = "free-first-discovery-test-" + uuid.uuid4().hex
+    report = {"cycle_id": cycle_id, "schema": "geolink.capability-discovery.v1",
+              "activation_permitted": False}
+    try:
+        ledger = InstitutionalLearningLedger(engine, initialize_schema=True)
+        result = persist_discovery_report(report, database_url)
+        assert result["stored"] is True
+        stored = ledger.get_cycle(cycle_id)
+        assert stored is not None
+        assert stored["report"] == report
+        assert stored["content_hash"] == result["content_hash"]
+    finally:
+        engine.dispose()
 
 
 def test_max_results_is_bounded():
