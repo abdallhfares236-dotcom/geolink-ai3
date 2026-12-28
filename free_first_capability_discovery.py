@@ -92,19 +92,34 @@ def _verify_license_file(
 ) -> dict[str, Any]:
     """Fetch only GitHub's canonical license endpoint; never follow candidate URLs."""
     full_name = candidate["name"]
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "GeoLinkAI3-FreeFirstCapabilityDiscovery/1.0",
+        **({"Authorization": f"Bearer {token}"} if token else {}),
+    }
     request = Request(
         f"https://api.github.com/repos/{full_name}/license",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "GeoLinkAI3-FreeFirstCapabilityDiscovery/1.0",
-            **({"Authorization": f"Bearer {token}"} if token else {}),
-        },
+        headers=headers,
         method="GET",
     )
     try:
-        with opener(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-            payload = response.read(MAX_RESPONSE_BYTES + 1)
+        try:
+            with opener(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                payload = response.read(MAX_RESPONSE_BYTES + 1)
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            # Some repositories use a LICENSE file that GitHub's license detector
+            # does not classify. Read only the conventional root LICENSE path.
+            ref = str(candidate.get("default_branch") or "HEAD")
+            fallback_url = (
+                f"https://api.github.com/repos/{full_name}/contents/LICENSE?"
+                + urlencode({"ref": ref})
+            )
+            fallback = Request(fallback_url, headers=headers, method="GET")
+            with opener(fallback, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                payload = response.read(MAX_RESPONSE_BYTES + 1)
         if len(payload) > MAX_RESPONSE_BYTES:
             raise ValueError("license response exceeded safety limit")
         data = json.loads(payload.decode("utf-8"))
@@ -129,7 +144,14 @@ def _verify_license_file(
             "license_file_verified": True,
             "license_evidence": "github_repository_license_endpoint_content_verified",
         })
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError,
+    except HTTPError as exc:
+        candidate.update({
+            "license_id": "unknown",
+            "license_file_verified": False,
+            "license_evidence": f"unverified_http_{int(exc.code)}",
+            "license_http_status": int(exc.code),
+        })
+    except (URLError, TimeoutError, OSError, ValueError,
             UnicodeDecodeError, json.JSONDecodeError) as exc:
         candidate.update({
             "license_id": "unknown",
