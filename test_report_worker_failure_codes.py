@@ -136,6 +136,7 @@ def test_report_normalizes_postgres_epoch_timestamps():
     assert _safe_timestamp(1798466400) == "2026-12-28T14:00:00+00:00"
     assert _safe_timestamp(True) is None
     assert _safe_timestamp(float("inf")) is None
+    assert _safe_timestamp(10**1000) is None
 
 
 def test_report_marks_generic_routes_and_missing_task_identity():
