@@ -42,7 +42,7 @@ def postgres_planning():
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
 
     def build(owner, lease_seconds=30.0):
-        queue = PostgreSQLTaskQueue(scoped_url)
+        queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
         workers = WorkerRegistry()
         workers.register(
             WorkerDefinition("worker_a", "Worker A", "general", ("work.task",), model_provider="mock"),
@@ -245,7 +245,7 @@ def test_sqlite_queue_and_planning_state_migrate_idempotently_to_postgres(
 
 def _attempt_planner_from_separate_process(database_url, result_queue):
     """Try a planning transition using a fresh process and independent DB pools."""
-    queue = PostgreSQLTaskQueue(database_url)
+    queue = PostgreSQLTaskQueue(database_url, initialize=True)
     workers = WorkerRegistry()
     workers.register(
         WorkerDefinition("worker_a", "Worker A", "general", ("work.task",), model_provider="mock"),
@@ -334,7 +334,7 @@ def test_postgres_dispatch_recovers_queue_job_after_mapping_write_interruption(p
 
 def _drain_postgres_queue_from_process(database_url, worker_id, result_queue):
     """Claim and complete all currently available jobs using an independent worker pool."""
-    queue = PostgreSQLTaskQueue(database_url)
+    queue = PostgreSQLTaskQueue(database_url, initialize=True)
     claimed = []
     try:
         while True:

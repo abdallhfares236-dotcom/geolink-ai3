@@ -25,5 +25,5 @@ def create_queue_from_environment(*, database_path: str | None = None) -> QueueB
             raise ValueError("GEOLINK_DATABASE_URL is required for PostgreSQL queue mode")
         if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
             raise ValueError("GEOLINK_DATABASE_URL must be a PostgreSQL connection URL")
-        return PostgreSQLTaskQueue(database_url)
+        return PostgreSQLTaskQueue(database_url, initialize=False)
     raise ValueError("GEOLINK_QUEUE_BACKEND must be sqlite or postgresql")

@@ -18,6 +18,20 @@ services:
       start_period: 10s
     networks: [geolink_internal]
 
+  # Explicit, idempotent queue-schema bootstrap. Runtime services stay read-only.
+  postgres-schema-init:
+    build: .
+    image: geolink-ai3:local
+    restart: "no"
+    init: true
+    command: ["python", "-m", "scripts.initialize_postgres_task_queue_schema", "--confirm-schema-migration"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
+    networks: [geolink_internal]
+
   web:
     build: .
     image: geolink-ai3:local
@@ -26,6 +40,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-schema-init:
+        condition: service_completed_successfully
     ports:
       - "${GEOLINK_WEB_BIND:-127.0.0.1}:8501:8501"
     environment:
@@ -55,10 +71,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-schema-init:
+        condition: service_completed_successfully
     environment:
       GEOLINK_QUEUE_BACKEND: postgresql
       GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
       GEOLINK_PLANNER_INTERVAL_SECONDS: "5"
+    healthcheck:
+      test: ["CMD", "python", "-m", "scripts.process_healthcheck", "cloud_planner_service"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks: [geolink_internal]
 
   # Deliberately mock-only: this is a safe, isolated starter runtime, not a
@@ -72,6 +96,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-schema-init:
+        condition: service_completed_successfully
     environment:
       GEOLINK_QUEUE_BACKEND: postgresql
       GEOLINK_DATABASE_URL: postgresql+psycopg://geolink:${GEOLINK_POSTGRES_PASSWORD}@postgres:5432/geolink
@@ -86,6 +112,12 @@ services:
       GEOLINK_ALLOW_MOCK_CLOUD_TASKS: "true"
       GEOLINK_ALLOW_PAID_CALLS: "false"
       GEOLINK_ALLOW_FREE_CALLS: "false"
+    healthcheck:
+      test: ["CMD", "python", "-m", "scripts.process_healthcheck", "worker_service"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks: [geolink_internal]
 
   postgres-backup:

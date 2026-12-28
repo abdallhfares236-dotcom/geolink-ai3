@@ -80,7 +80,7 @@ def main() -> int:
     database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
     if not database_url:
         parser.error("GEOLINK_DATABASE_URL is required")
-    queue = PostgreSQLTaskQueue(database_url)
+    queue = PostgreSQLTaskQueue(database_url, initialize=False)
     try:
         result = submit_institutional_mission(queue, args.slot)
         print(json.dumps({"mission": mission_id_for_slot(args.slot), "queue_result": result}, ensure_ascii=False, default=str))

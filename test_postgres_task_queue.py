@@ -12,6 +12,15 @@ from postgres_task_queue import PostgreSQLTaskQueue
 from task_queue import LeaseError, TaskQueueError
 
 
+def test_postgres_queue_constructor_is_read_only_by_default():
+    class NoDDL:
+        def begin(self):
+            raise AssertionError("runtime constructor must not issue schema DDL")
+
+    queue = PostgreSQLTaskQueue("postgresql://user:pass@localhost/db", engine=NoDDL())
+    assert queue.engine.__class__ is NoDDL
+
+
 @pytest.fixture
 def pg_queue():
     url = os.getenv("GEOLINK_TEST_POSTGRES_URL")
@@ -25,7 +34,7 @@ def pg_queue():
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query)
-    queue = PostgreSQLTaskQueue(scoped_url.render_as_string(hide_password=False))
+    queue = PostgreSQLTaskQueue(scoped_url.render_as_string(hide_password=False), initialize=True)
     try:
         yield queue
     finally:

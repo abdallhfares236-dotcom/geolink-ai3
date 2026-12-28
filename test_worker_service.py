@@ -997,7 +997,7 @@ def test_worker_service_recovers_failed_evaluation_delivery_from_postgres_outbox
     parsed = make_url(database_url)
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
-    queue = PostgreSQLTaskQueue(parsed.set(query=query).render_as_string(hide_password=False))
+    queue = PostgreSQLTaskQueue(parsed.set(query=query).render_as_string(hide_password=False), initialize=True)
 
     class BrokenLedger:
         def record(self, **kwargs):

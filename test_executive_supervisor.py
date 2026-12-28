@@ -387,6 +387,9 @@ def test_executive_cycle_dispatches_to_postgres_worker_and_completes_goal(monkey
     store_engine = create_engine(scoped_url, pool_pre_ping=True, future=True)
     queue = planner = None
     try:
+        from postgres_task_queue import PostgreSQLTaskQueue
+        schema_queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
+        schema_queue.close()
         store = ExecutiveManagementStore(store_engine, initialize_schema=True)
         cycle_id = "postgres-executive-dispatch-cycle"
         supervised = supervise_snapshot(

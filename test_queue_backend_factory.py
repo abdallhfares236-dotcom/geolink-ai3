@@ -57,6 +57,9 @@ def test_streamlit_background_task_uses_shared_postgres_queue(monkeypatch):
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+    # Provision only this disposable per-test schema; the queue factory stays read-only.
+    schema_queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
+    schema_queue.close()
     monkeypatch.setenv("GEOLINK_QUEUE_BACKEND", "postgresql")
     monkeypatch.setenv("GEOLINK_DATABASE_URL", scoped_url)
     queue = None

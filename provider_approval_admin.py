@@ -213,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("GEOLINK_DATABASE_URL and authenticated GITHUB_ACTOR are required")
 
     # Listing must not trigger the queue's schema-initialization DDL.
-    queue = PostgreSQLTaskQueue(database_url, initialize=args.operation != "list")
+    queue = PostgreSQLTaskQueue(database_url, initialize=False)
     store = None
     try:
         if args.operation == "list":

@@ -31,10 +31,14 @@ def test_provider_approval_runtime_does_not_expand_schema_implicitly():
     assert "if: inputs.operation != 'list'" in workflow
     assert "20261222_provider_approval_task_id_128.sql" in workflow
     queue = Path("postgres_task_queue.py").read_text(encoding="utf-8")
-    assert "initialize: bool = True" in queue
+    assert "initialize: bool = False" in queue
+    assert "if initialize:" in queue
+    assert "PostgreSQLTaskQueue(database_url, initialize=False)" in Path("queue_backend_factory.py").read_text(encoding="utf-8")
+    assert "PostgreSQLTaskQueue(url, initialize=False)" in Path("cloud_planner_service.py").read_text(encoding="utf-8")
+    assert "PostgreSQLTaskQueue(normalized, initialize=True)" in Path("postgres_planning_migration.py").read_text(encoding="utf-8")
     assert "if initialize:" in queue
     cli = Path("provider_approval_admin.py").read_text(encoding="utf-8")
-    assert 'PostgreSQLTaskQueue(database_url, initialize=args.operation != "list")' in cli
+    assert 'PostgreSQLTaskQueue(database_url, initialize=False)' in cli
 
 
 def test_provider_approval_admin_exposes_read_only_pending_task_inbox():

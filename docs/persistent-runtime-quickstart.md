@@ -1,10 +1,12 @@
 # Persistent self-hosted GeoLink runtime
 
-This Compose stack provides a persistent, restartable **single-host** runtime:
+This Compose stack provides a persistent, restartable **single-host** runtime. `compose.yaml` is the recommended PostgreSQL profile. The older `docker-compose.yml` remains a single-host SQLite compatibility profile; it binds the web port to loopback and is not the shared PostgreSQL deployment path.
 
 - PostgreSQL is the shared durable task queue and planner store.
 - The web app, continuous planner, and worker are separate restartable processes.
 - PostgreSQL backups are written daily, verified with `pg_restore --list`, checksummed, and retained locally for 14 days.
+- A one-shot PostgreSQL schema-init service explicitly bootstraps the task-queue schema before the web, planner, and worker processes start.
+- Planner and worker containers use module-specific process liveness probes instead of inheriting the Streamlit web healthcheck.
 - The starter worker is explicitly mock-only and performs no external model inference.
 
 ## Start
@@ -23,6 +25,8 @@ docker compose ps
 
 The web app binds to `127.0.0.1:8501` by default. Use a TLS reverse proxy for remote access; do not expose the Streamlit port or PostgreSQL directly to the public internet. The PostgreSQL service has no published host port.
 
+On first startup, `postgres-schema-init` waits for PostgreSQL health and runs the explicit, idempotent `scripts.initialize_postgres_task_queue_schema --confirm-schema-migration` command. The web, planner, and worker services wait for that one-shot job to finish successfully. This bootstraps only the core task-queue schema; it does not apply unrelated operator migrations (for example worker presence, provider approvals, executive management, or the institutional learning ledger). For an existing database, take and verify a backup, review pending migrations, and apply each required migration separately with an authorized schema-owner role during a controlled maintenance window. Runtime constructors remain read-only.
+
 ## Submit and inspect a durable goal
 
 ```bash
@@ -36,7 +40,7 @@ docker compose exec planner python -m cloud_planner_service create-goal \
 docker compose exec planner python -m cloud_planner_service status
 ```
 
-The planner persists the goal and its ordered steps in PostgreSQL. The worker polls the same database and uses queue leases, ownership tokens, and retry handling. Docker's `restart: unless-stopped` restarts the processes after a crash or host reboot (provided Docker is enabled at boot).
+The planner persists the goal and its ordered steps in PostgreSQL. The worker polls the same database and uses queue leases, ownership tokens, and retry handling. Planner/worker healthchecks confirm that the intended Python module process is alive; they are liveness probes, not proof that every task is completing or that external providers are healthy. Docker's `restart: unless-stopped` restarts the processes after a crash or host reboot (provided Docker is enabled at boot).
 
 Scale mock workers on this isolated sandbox database with:
 

@@ -118,7 +118,7 @@ def migrate_sqlite_planning_to_postgres(
 
     normalized = target_database_url.replace("postgres://", "postgresql+psycopg://", 1)
     normalized = normalized.replace("postgresql://", "postgresql+psycopg://", 1)
-    queue = PostgreSQLTaskQueue(normalized)
+    queue = PostgreSQLTaskQueue(normalized, initialize=True)
     engine = queue.engine
     counts = {"geolink_jobs": 0, **{table: 0 for table, _, _ in _TABLES}}
 

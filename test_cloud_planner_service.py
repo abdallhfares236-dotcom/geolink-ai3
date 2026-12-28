@@ -153,6 +153,10 @@ def test_postgres_cloud_planner_dispatches_and_advances_a_multistep_goal(monkeyp
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
+    # Test owns an isolated schema: provision it explicitly now that runtime is read-only.
+    from postgres_task_queue import PostgreSQLTaskQueue
+    schema_queue = PostgreSQLTaskQueue(scoped_url, initialize=True)
+    schema_queue.close()
     monkeypatch.setenv("GEOLINK_DATABASE_URL", scoped_url)
     queue = engine = None
     try:
@@ -764,7 +768,7 @@ def test_cloud_planner_team_registry_matches_postgres_generic_worker_routes(monk
             pass
 
     monkeypatch.setenv("GEOLINK_PROVIDER_APPROVAL_BACKEND", "postgresql")
-    monkeypatch.setattr(cloud_planner_service, "PostgreSQLTaskQueue", lambda _url: FakeQueue())
+    monkeypatch.setattr(cloud_planner_service, "PostgreSQLTaskQueue", lambda _url, **_kwargs: FakeQueue())
     monkeypatch.setattr(cloud_planner_service, "ContinuousPlanningEngine", FakeEngine)
     queue, engine = cloud_planner_service.build_runtime(
         "postgresql+psycopg://user:pass@localhost/geolink"

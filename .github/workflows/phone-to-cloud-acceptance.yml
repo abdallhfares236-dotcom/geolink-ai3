@@ -76,6 +76,7 @@ jobs:
               connection.execute(text("SELECT 1"))
           engine.dispose()
           PY
+          python -m scripts.initialize_postgres_task_queue_schema --confirm-schema-migration
           python -m cloud_planner_service create-goal \
             --goal-id "$GOAL_ID" \
             --objective "$GOAL_OBJECTIVE" \
