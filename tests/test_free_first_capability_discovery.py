@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from free_first_capability_discovery import (
     CATEGORIES, MAX_LICENSE_CHECKS, MAX_RESPONSE_BYTES,
-    _candidate, discover_candidates,
+    _candidate, discover_candidates, persist_discovery_report,
 )
 
 
@@ -170,6 +170,21 @@ def test_license_detector_404_falls_back_to_root_license_file():
     assert item["license_file_verified"] is True
     assert item["license_id"] == "Apache-2.0"
     assert "/repos/owner/runtime/contents/LICENSE" in calls
+
+
+def test_discovery_report_has_unique_learning_cycle_identity():
+    report = discover_candidates(
+        opener=lambda *args, **kwargs: FakeResponse(b'{"items": []}')
+    )
+    assert report["cycle_id"].startswith("free-first-discovery-")
+    assert report["learning"]["stored"] is False
+    assert report["activation_permitted"] is False
+
+
+def test_discovery_ledger_reports_not_configured_without_database_url():
+    report = {"cycle_id": "free-first-discovery-test-a1"}
+    result = persist_discovery_report(report, None)
+    assert result == {"persistence": "not_configured", "stored": False}
 
 
 def test_max_results_is_bounded():
