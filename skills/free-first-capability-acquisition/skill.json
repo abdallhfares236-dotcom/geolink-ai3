@@ -1,0 +1,31 @@
+{
+  "name": "free-first-capability-acquisition",
+  "version": "1.0.0",
+  "status": "experimental",
+  "beneficiary_roles": ["capability-researcher", "benchmark-engineer", "security-reviewer", "governance-reviewer"],
+  "provenance": {
+    "kind": "repository-implementation",
+    "source": "free_first_capability_acquisition.py",
+    "source_revision_policy": "record exact evaluated commit SHA and workflow run ID in each cycle report",
+    "external_sources_used": ["https://www.sqlite.org/fts5.html", "https://www.sqlite.org/copyright.html"]
+  },
+  "permissions": {
+    "read_repository": true,
+    "read_public_primary_sources": true,
+    "network_access": false,
+    "write_repository": false,
+    "execute_candidate_code": false,
+    "read_secrets": false,
+    "paid_calls": false,
+    "change_provider_routing": false,
+    "production_mutation": false
+  },
+  "exercise": "Classify capability candidates, verify provenance and license metadata, run bounded reproducible benchmarks, and produce a human-review recommendation without activating candidates.",
+  "evaluation": {
+    "required_tests": "tests/test_free_first_capability_acquisition.py and test_free_first_capability_cycle.py",
+    "independent_reviewer_required": true,
+    "self_attestation_sufficient": false,
+    "promotion_gate": "exact commit, exact-head CI, benchmark provenance, security review, no quality or latency regression, and human governance approval"
+  },
+  "rollback": "Remove the experimental skill directory and revert the isolated feature commit; no runtime state is changed."
+}
