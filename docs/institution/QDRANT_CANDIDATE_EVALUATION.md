@@ -28,3 +28,24 @@ A successful run proves only this pinned image can store/query this synthetic wo
 - Compare with pgvector only after a real PostgreSQL vector extension/adapter and matched workload exist.
 - Preserve negative results; do not retry without a changed hypothesis.
 - Human approval is required before deployment or adoption.
+
+
+## First measured result — 2026-12-28
+
+- Workflow run: [#52378763230](https://github.com/abdallhfares236-dotcom/geolink-ai3/actions/runs/52378763230)
+- Artifact: `geolink-qdrant-candidate-52378763230`
+- Artifact SHA-256: `cb2d209cc5976747db2cc424b343b301ace93feefe06cf5fd7b87f54f78bb3c4`
+- Exact tested image: `qdrant/qdrant:v1.21.0`; the corresponding source tag's root LICENSE declares Apache-2.0: https://github.com/qdrant/qdrant/blob/v1.21.0/LICENSE
+- Unit tests, container startup, workload, tenant filter checks, restart, and persistence verification all passed.
+- Recall@5 mean/min: **1.000 / 1.000** across 32 queries.
+- 1,024 points persisted before and after container restart; post-restart query passed.
+- Index + upsert: **329.237 ms**.
+- Qdrant REST query p50/p95: **1.501 / 2.2332 ms**.
+- Exact Python cosine p50/p95: **1.133 / 1.7785 ms**.
+- Resource snapshot after workload: **26.19 MiB RAM**, **0.04% CPU** at the sampling instant.
+
+### Institutional lesson and disposition
+
+The candidate passes a bounded functional, tenant-filter, and restart-persistence smoke benchmark. On this small synthetic workload its REST p95 is about 1.26x the exact in-process Python baseline, so the test provides **no performance case for adopting a separate vector service**. This is not a pgvector comparison and does not measure semantic embedding quality. Keep Qdrant **deferred / not activated** until a matched pgvector benchmark demonstrates a material benefit at a realistic scale.
+
+The run's institutional ledger write is still blocked: the trusted free-first cycle reported `schema_missing_migration_not_applied` and `stored=false`. This committed evaluation note plus the 90-day Actions artifact preserve the evidence for now; they do not substitute for the pending approved ledger migration.
