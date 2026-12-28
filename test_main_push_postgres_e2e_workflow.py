@@ -14,3 +14,10 @@ def test_main_push_runs_the_real_postgres_chat_to_worker_acceptance():
     assert "for step in 1 2 3;" in smoke
     assert 'goal.get("status") != "completed"' in smoke
     assert "Preserve end-to-end goal evidence" in smoke
+
+def test_postgres_cloud_e2e_summary_prints_goal_id_without_shell_command_substitution():
+    workflow = Path(".github/workflows/postgres-cloud-e2e-worker-loop.yml").read_text(encoding="utf-8")
+    summary = workflow.split("      - name: Publish bounded execution summary", 1)[1]
+    assert "printf -- '- Goal: `%s`\\n' \"$GOAL_ID\"" in summary
+    assert 'echo "- Goal: `$GOAL_ID`"' not in summary
+
