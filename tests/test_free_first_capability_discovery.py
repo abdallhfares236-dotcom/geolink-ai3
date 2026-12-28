@@ -1,11 +1,11 @@
 import base64
-
-import pytest
 import json
 import os
 import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlparse
+
+import pytest
 
 from free_first_capability_discovery import (
     CATEGORIES, MAX_LICENSE_CHECKS, MAX_RESPONSE_BYTES,
