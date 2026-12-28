@@ -104,7 +104,7 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
         # Prepare the complete production queue schema in this isolated CI database.
         # The collector itself receives only an Engine and must perform read-only SQL.
         from postgres_task_queue import PostgreSQLTaskQueue
-        PostgreSQLTaskQueue(database_url, engine=engine)
+        PostgreSQLTaskQueue(database_url, engine=engine, initialize=True)
         from sqlalchemy import text
         with engine.begin() as connection:
             connection.execute(text("""
