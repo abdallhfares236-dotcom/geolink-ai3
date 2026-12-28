@@ -83,6 +83,11 @@ def inference(base):
 
 def run(base, verify_only=False):
     version = wait_ready(base)
+    pull_result = None
+    if not verify_only:
+        # The runtime starts with an empty volume; pull the pinned model before
+        # querying /api/tags or attempting inference.
+        pull_result = pull_model(base)
     record = model_record(base)
     first = inference(base)
     report = {
@@ -95,6 +100,7 @@ def run(base, verify_only=False):
         "runtime_version":version,
         "model_digest":record.get("digest"),
         "model_size_bytes":record.get("size"),
+        "model_pull_status":"success" if pull_result is not None else "verified_existing",
         "first_inference":first,
         "safety":{
             "isolated_ephemeral_ci_container":True,
@@ -114,7 +120,6 @@ def run(base, verify_only=False):
     if not verify_only:
         second = inference(base)
         report["second_inference"] = second
-        report["model_pull_status"] = "success"
     return report
 
 def main():
@@ -132,7 +137,19 @@ def main():
         print(rendered)
         return 0
     except (RuntimeError,OSError,ValueError) as exc:
-        print(json.dumps({"status":"failed","error":str(exc)}),file=sys.stderr)
+        failure = {
+            "schema":"geolink.ollama-runtime-candidate-evaluation.v1",
+            "candidate":"ollama/ollama:0.40.26",
+            "model":MODEL,
+            "activation_permitted":False,
+            "status":"failed",
+            "error":str(exc),
+        }
+        rendered = json.dumps(failure, indent=2, sort_keys=True)
+        if args.output:
+            with open(args.output,"w",encoding="utf-8") as handle:
+                handle.write(rendered+"\n")
+        print(rendered,file=sys.stderr)
         return 1
 
 if __name__=="__main__":
