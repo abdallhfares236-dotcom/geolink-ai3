@@ -161,6 +161,15 @@ jobs:
                       f"- Last error stage: {result.get('last_error_stage') or 'none'}",
                       f"- Last error type: {result.get('last_error_type') or 'none'}",
                   ])
+                  goal_status_counts = result.get("goal_status_counts", {})
+                  if not isinstance(goal_status_counts, dict):
+                      goal_status_counts = {}
+                  status_order = ("pending", "queued", "running", "completed", "blocked", "error", "unknown")
+                  status_summary = ", ".join(
+                      f"{status}={goal_status_counts.get(status, 0) if isinstance(goal_status_counts.get(status, 0), int) and not isinstance(goal_status_counts.get(status, 0), bool) else 0}"
+                      for status in status_order
+                  )
+                  details += "\n- Goal status counts: " + status_summary
                   failed_goals = result.get("failed_goals", [])
                   if not isinstance(failed_goals, list):
                       failed_goals = []

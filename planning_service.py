@@ -65,6 +65,7 @@ class PlanningService:
         last_error_at: float | None = None
         last_error_goal_id: str | None = None
         failed_goals: list[dict[str, str]] = []
+        last_cycle_goal_status_counts = {status: 0 for status in ('pending', 'queued', 'running', 'completed', 'blocked', 'error', 'unknown')}
         self._stop_event.clear()
         while not self._stop_event.is_set():
             if self.before_cycle is not None:
@@ -81,6 +82,19 @@ class PlanningService:
                     self.builder, max_goals=self.max_goals_per_cycle
                 )
                 cycles += 1
+                status_counts = {
+                    status: 0 for status in ("pending", "queued", "running", "completed", "blocked", "error", "unknown")
+                }
+                reported_goals = outcome.get("goals")
+                if isinstance(reported_goals, list):
+                    for goal in reported_goals:
+                        if not isinstance(goal, dict):
+                            continue
+                        goal_status = goal.get("status")
+                        if not isinstance(goal_status, str) or goal_status not in status_counts:
+                            goal_status = "unknown"
+                        status_counts[goal_status] += 1
+                last_cycle_goal_status_counts = status_counts
                 processed += int(outcome.get("processed", 0))
                 completed += int(outcome.get("completed", 0))
                 blocked += int(outcome.get("blocked", 0))
@@ -145,5 +159,6 @@ class PlanningService:
             "last_error_type": last_error_type,
             "last_error_goal_id": last_error_goal_id,
             "failed_goals": failed_goals,
+            "goal_status_counts": last_cycle_goal_status_counts,
             "last_error_at": last_error_at,
         }
