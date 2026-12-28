@@ -7,8 +7,10 @@ license, terms, security, and benchmark review.
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
+from hashlib import sha256
 import os
 import re
 import time
@@ -20,6 +22,8 @@ from urllib.request import Request, urlopen
 
 SEARCH_ENDPOINT = "https://api.github.com/search/repositories"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_LICENSE_BYTES = 256 * 1024
+MAX_LICENSE_CHECKS = 8
 MAX_RESULTS_PER_QUERY = 5
 REQUEST_TIMEOUT_SECONDS = 12
 CATEGORIES = {
@@ -67,8 +71,10 @@ def _candidate(category: str, item: dict[str, Any]) -> dict[str, Any] | None:
         "name": full_name,
         "source_url": f"https://github.com/{full_name}",
         "description": description[:500],
-        "license_id": license_id,
-        "license_evidence": "github_repository_metadata_only",
+        "license_id": "unknown",
+        "github_metadata_license_id": license_id,
+        "license_evidence": "not_yet_verified",
+        "license_file_verified": False,
         "stars": max(0, int(item.get("stargazers_count") or 0)),
         "last_pushed_at": pushed_at,
         "archived": bool(item.get("archived")),
@@ -77,6 +83,61 @@ def _candidate(category: str, item: dict[str, Any]) -> dict[str, Any] | None:
         "assessment": "proposal_requires_primary_license_and_security_review",
         "activation_permitted": False,
     }
+
+
+def _verify_license_file(
+    candidate: dict[str, Any],
+    *,
+    opener: Callable[..., Any],
+    token: str | None,
+) -> dict[str, Any]:
+    """Fetch only GitHub's canonical license endpoint; never follow candidate URLs."""
+    full_name = candidate["name"]
+    request = Request(
+        f"https://api.github.com/repos/{full_name}/license",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "GeoLinkAI3-FreeFirstCapabilityDiscovery/1.0",
+            **({"Authorization": f"Bearer {token}"} if token else {}),
+        },
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            payload = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(payload) > MAX_RESPONSE_BYTES:
+            raise ValueError("license response exceeded safety limit")
+        data = json.loads(payload.decode("utf-8"))
+        encoded = data.get("content")
+        if data.get("encoding") != "base64" or not isinstance(encoded, str):
+            raise ValueError("license endpoint did not return base64 file content")
+        raw = base64.b64decode(encoded, validate=True)
+        if not raw or len(raw) > MAX_LICENSE_BYTES:
+            raise ValueError("license file is empty or exceeds 256 KiB")
+        raw.decode("utf-8")
+        license_data = data.get("license")
+        spdx = license_data.get("spdx_id") if isinstance(license_data, dict) else None
+        if not isinstance(spdx, str) or spdx.strip().casefold() in {"", "noassertion", "other"}:
+            spdx = "unknown"
+        path = data.get("path")
+        if not isinstance(path, str) or not path or len(path) > 300:
+            path = "unknown"
+        candidate.update({
+            "license_id": spdx,
+            "license_file_path": path,
+            "license_file_sha256": sha256(raw).hexdigest(),
+            "license_file_verified": True,
+            "license_evidence": "github_repository_license_endpoint_content_verified",
+        })
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError,
+            UnicodeDecodeError, json.JSONDecodeError) as exc:
+        candidate.update({
+            "license_id": "unknown",
+            "license_file_verified": False,
+            "license_evidence": f"unverified_{type(exc).__name__}",
+        })
+    return candidate
 
 
 def discover_candidates(
@@ -130,6 +191,19 @@ def discover_candidates(
             # Do not include request headers, URLs with query data, or credentials.
             failures.append({"category": category, "error": type(exc).__name__})
 
+    # Verify a bounded subset from each area against the canonical repository license endpoint.
+    verified = 0
+    per_category: dict[str, int] = {}
+    for candidate in results:
+        category = candidate["capability_area"]
+        if verified >= MAX_LICENSE_CHECKS:
+            break
+        if per_category.get(category, 0) >= 2:
+            continue
+        _verify_license_file(candidate, opener=opener, token=token)
+        per_category[category] = per_category.get(category, 0) + 1
+        verified += 1
+
     return {
         "schema": "geolink.capability-discovery.v1",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -137,6 +211,8 @@ def discover_candidates(
         "source_url": "https://docs.github.com/en/rest/search/search#search-repositories",
         "query_count": len(CATEGORIES),
         "candidate_count": len(results),
+        "license_files_checked": verified,
+        "license_files_verified": sum(1 for item in results if item["license_file_verified"]),
         "candidates": results,
         "failures": failures,
         "limitations": [
