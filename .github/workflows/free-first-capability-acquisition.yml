@@ -1,6 +1,23 @@
 name: GeoLink Free-First Capability Acquisition Cycle
 
 on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - free_first_capability_acquisition.py
+      - free_first_capability_cycle.py
+      - institutional_learning_ledger.py
+      - test_free_first_capability_cycle.py
+      - .github/workflows/free-first-capability-acquisition.yml
+  push:
+    branches:
+      - main
+    paths:
+      - free_first_capability_acquisition.py
+      - free_first_capability_cycle.py
+      - institutional_learning_ledger.py
+      - .github/workflows/free-first-capability-acquisition.yml
   workflow_dispatch:
   schedule:
     - cron: "23 2 * * *"
@@ -27,12 +44,14 @@ jobs:
           python-version: "3.12"
       - name: Install runtime dependencies
         run: python -m pip install -r requirements.txt
-      - name: Run real local free-capability substitution task
+      - name: Run the real local task without secrets on pull requests
+        if: github.event_name == 'pull_request'
+        run: python free_first_capability_cycle.py --output free-first-live-cycle-report.json --no-persist
+      - name: Run the real local task and persist only to an existing approved ledger
+        if: github.event_name != 'pull_request'
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          python free_first_capability_cycle.py --output free-first-live-cycle-report.json
+        run: python free_first_capability_cycle.py --output free-first-live-cycle-report.json
       - name: Upload measured cycle report
         if: always()
         uses: actions/upload-artifact@v4
