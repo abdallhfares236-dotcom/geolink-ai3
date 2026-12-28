@@ -87,6 +87,9 @@ def test_diagnostic_fails_closed_on_invalid_expiry_and_allowlists():
         "task_model": "openai/gpt-oss-20b:free",
     }
     assert diagnose_approval(base) == "approval_expiry_invalid"
+    for invalid_expiry in (float("inf"), float("-inf"), float("nan"), 10**1000):
+        base["approval_expires_at"] = invalid_expiry
+        assert diagnose_approval(base) == "approval_expiry_invalid"
     base["approval_expires_at"] = datetime.now(timezone.utc) + timedelta(hours=1)
     base["allowed_models_json"] = {"model": "not-a-list"}
     assert diagnose_approval(base) == "approval_allowlist_invalid"
