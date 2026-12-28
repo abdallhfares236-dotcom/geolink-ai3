@@ -48,12 +48,19 @@ equivalence, durability, security, or zero operating cost.
 ## Current validated exercise
 
 SQLite FTS5 has been exercised for exact-keyword retrieval over 5,000 synthetic
-documents with 30 distributed queries. In the recorded GitHub Actions run it
-returned 30/30 expected results and mean query latency was about 0.00947 ms versus
-0.09629 ms for a Python scan. The one-time index build was about 11.38 ms. This
-is evidence only for exact-keyword retrieval on that fixture; it is not evidence
-of semantic/vector-search equivalence. The result is eligible for human review,
-not automatic activation.
+documents with 30 distributed queries. Each workflow run emits its own measured
+report artifact; latency and index-build timings vary by runner and must be read
+from that run's report rather than copied into this reusable skill. The latest
+post-merge run returned 30/30 expected results with 100% quality for both the
+candidate and baseline. It is evidence only for exact-keyword retrieval on that
+fixture; it is not evidence of semantic/vector-search equivalence. The result is
+eligible for human review, not automatic activation.
+
+Institutional learning persistence is separate from artifact retention. A
+successful CI run does not prove durable PostgreSQL recording: inspect the
+report's `learning.persistence` and `learning.stored` fields. If the result is
+`schema_missing_migration_not_applied`, follow the operator procedure in
+`docs/institution/INSTITUTIONAL_LEARNING_LEDGER_OPERATIONS.md`.
 
 ## Hard prohibitions
 
