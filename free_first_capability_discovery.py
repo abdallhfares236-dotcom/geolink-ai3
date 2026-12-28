@@ -26,10 +26,10 @@ MAX_LICENSE_CHECKS = 8
 MAX_RESULTS_PER_QUERY = 5
 REQUEST_TIMEOUT_SECONDS = 12
 CATEGORIES = {
-    "local_inference": "local LLM inference runtime self hosted",
-    "retrieval_memory": "vector database retrieval knowledge memory self hosted",
-    "workflow_orchestration": "workflow orchestration durable execution open source",
-    "observability_evaluation": "LLM observability evaluation tracing open source",
+    "local_inference": "local LLM inference" OR llama.cpp OR ollama OR vllm,
+    "retrieval_memory": "vector database" OR qdrant OR lancedb OR weaviate,
+    "workflow_orchestration": "durable execution" OR temporal OR "workflow orchestration",
+    "observability_evaluation": "LLM observability" OR langfuse OR mlflow OR openlit,
 }
 
 
@@ -111,7 +111,7 @@ def _verify_license_file(
         encoded = data.get("content")
         if data.get("encoding") != "base64" or not isinstance(encoded, str):
             raise ValueError("license endpoint did not return base64 file content")
-        raw = base64.b64decode(encoded, validate=True)
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
         if not raw or len(raw) > MAX_LICENSE_BYTES:
             raise ValueError("license file is empty or exceeds 256 KiB")
         raw.decode("utf-8")
