@@ -62,11 +62,12 @@ jobs:
         run: python free_first_capability_cycle.py --output free-first-live-cycle-report.json
       - name: Discover capability candidates without a token on pull requests
         if: github.event_name == 'pull_request'
-        run: python free_first_capability_discovery.py --output free-first-discovery-report.json
+        run: python free_first_capability_discovery.py --output free-first-discovery-report.json --no-persist
       - name: Discover capability candidates on trusted runs
         if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: python free_first_capability_discovery.py --output free-first-discovery-report.json
       - name: Upload measured cycle report
         if: always()
