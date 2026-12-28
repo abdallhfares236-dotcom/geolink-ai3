@@ -5,6 +5,7 @@ This Compose stack provides a persistent, restartable **single-host** runtime:
 - PostgreSQL is the shared durable task queue and planner store.
 - The web app, continuous planner, and worker are separate restartable processes.
 - PostgreSQL backups are written daily, verified with `pg_restore --list`, checksummed, and retained locally for 14 days.
+- A one-shot PostgreSQL schema-init service explicitly bootstraps the task-queue schema before the web, planner, and worker processes start.
 - The starter worker is explicitly mock-only and performs no external model inference.
 
 ## Start
@@ -22,6 +23,8 @@ docker compose ps
 ```
 
 The web app binds to `127.0.0.1:8501` by default. Use a TLS reverse proxy for remote access; do not expose the Streamlit port or PostgreSQL directly to the public internet. The PostgreSQL service has no published host port.
+
+On first startup, `postgres-schema-init` waits for PostgreSQL health and runs the explicit, idempotent `scripts.initialize_postgres_task_queue_schema --confirm-schema-migration` command. The web, planner, and worker services wait for that one-shot job to finish successfully. This bootstraps only the core task-queue schema; it does not apply unrelated operator migrations (for example worker presence, provider approvals, executive management, or the institutional learning ledger). For an existing database, take and verify a backup, review pending migrations, and apply each required migration separately with an authorized schema-owner role during a controlled maintenance window. Runtime constructors remain read-only.
 
 ## Submit and inspect a durable goal
 
