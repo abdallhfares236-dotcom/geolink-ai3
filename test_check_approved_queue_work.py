@@ -71,6 +71,16 @@ def test_snapshot_reports_queued_route_classes_without_task_payloads(monkeypatch
     assert "payload" not in json.dumps(snapshot)
     assert "task_type" not in json.dumps(snapshot)
     assert "approved.openrouter%" in engine.connection.statement
+    assert "EXISTS (" in engine.connection.statement
+    assert "FROM geolink_provider_approvals AS approval" in engine.connection.statement
+    assert "approval.task_id" in engine.connection.statement
+    assert "{task_request,task_id}" in engine.connection.statement
+    assert "approval.status = 'approved'" in engine.connection.statement
+    assert "approval.expires_at > EXTRACT(EPOCH FROM clock_timestamp())" in engine.connection.statement
+    assert "approval.allow_free_calls IS TRUE" in engine.connection.statement
+    assert "approval.allow_paid_calls IS FALSE" in engine.connection.statement
+    assert "allowed_providers_json::jsonb ? 'openrouter'" in engine.connection.statement
+    assert "allowed_models_json::jsonb ?" in engine.connection.statement
     assert "available_at <= EXTRACT(EPOCH FROM clock_timestamp())" in engine.connection.statement
     assert engine.disposed is True
 
