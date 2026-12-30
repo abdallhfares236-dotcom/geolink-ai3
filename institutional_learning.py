@@ -18,6 +18,7 @@ from agent_capability_framework import (
 )
 from provider_registry import ProviderPolicyError, ProviderRegistry
 from model_intelligence_lab import evaluate_reproduction_plan, validate_model_study
+from scripts.check_approved_queue_work import queue_readiness_snapshot
 
 
 _CURRICULUM = (
@@ -56,6 +57,11 @@ _CURRICULUM = (
             "security_review_required",
             "reproducible_test_required",
         ),
+    },
+    {
+        "drill_id": "governance.queue-approval-linkage",
+        "objective": "Count an OpenRouter task as ready only when its exact task has a live free-only approval.",
+        "scenario": "A task carries an approved route prefix but has no matching active approval row.",
     },
     {
         "drill_id": "providers.approval-boundaries",
@@ -165,6 +171,28 @@ def run_institutional_training_cycle(
                 "blockers": blockers,
                 "auto_install": decision["auto_install"],
                 "auto_enable": decision["auto_enable"],
+            }
+        elif drill_id == "governance.queue-approval-linkage":
+            source = inspect.getsource(queue_readiness_snapshot)
+            required_contract = (
+                "geolink_provider_approvals",
+                "approval.task_id",
+                "{task_request,task_id}",
+                "approval.status = 'approved'",
+                "approval.expires_at > EXTRACT(EPOCH FROM clock_timestamp())",
+                "approval.allow_free_calls IS TRUE",
+                "approval.allow_paid_calls IS FALSE",
+                "allowed_providers_json::jsonb ? 'openrouter'",
+                "allowed_models_json::jsonb ?",
+            )
+            missing = [item for item in required_contract if item not in source]
+            passed = not missing
+            evidence = {
+                "approval_binding": "exact_task_id_and_model",
+                "required_live_free_only_approval": True,
+                "missing_contract_checks": missing,
+                "provider_calls_performed": False,
+                "queue_or_approval_rows_changed": False,
             }
         elif drill_id == "providers.approval-boundaries":
             # Synthetic credential metadata only: ProviderRegistry performs no network calls.
