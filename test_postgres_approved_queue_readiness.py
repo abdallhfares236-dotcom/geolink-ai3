@@ -123,6 +123,16 @@ def test_queue_readiness_requires_exact_live_free_only_approval() -> None:
         assert snapshot["has_ready_approved_openrouter_work"] is True
         assert "task-valid" not in json.dumps(snapshot)
         assert "task-missing-approval" not in json.dumps(snapshot)
+
+        # Removing the sole currently-ready approval must immediately close the
+        # readiness gate, even though the queue row keeps its approved route prefix.
+        with scoped_engine.begin() as connection:
+            connection.execute(text(
+                "DELETE FROM geolink_provider_approvals WHERE task_id='task-valid'"
+            ))
+        blocked = queue_readiness_snapshot(scoped_url)
+        assert blocked["ready_approved_openrouter"] == 0
+        assert blocked["has_ready_approved_openrouter_work"] is False
     finally:
         if scoped_engine is not None:
             scoped_engine.dispose()
