@@ -34,6 +34,19 @@ def queue_readiness_snapshot(database_url: str) -> dict[str, object]:
                     SELECT status, available_at,
                            CASE
                                WHEN task_type LIKE 'ai.task.approved.openrouter%'
+                                AND EXISTS (
+                                    SELECT 1
+                                    FROM geolink_provider_approvals AS approval
+                                    WHERE approval.task_id =
+                                        (payload_json::jsonb #>> '{task_request,task_id}')
+                                      AND approval.status = 'approved'
+                                      AND approval.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+                                      AND approval.allow_free_calls IS TRUE
+                                      AND approval.allow_paid_calls IS FALSE
+                                      AND approval.allowed_providers_json::jsonb ? 'openrouter'
+                                      AND approval.allowed_models_json::jsonb ?
+                                          (payload_json::jsonb #>> '{task_request,model_name}')
+                                )
                                    THEN 'approved_openrouter'
                                WHEN task_type LIKE 'ai.task.approved.%'
                                    THEN 'approved_other'
