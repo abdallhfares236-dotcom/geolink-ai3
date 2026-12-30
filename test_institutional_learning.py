@@ -41,6 +41,7 @@ def test_training_cycle_covers_routing_operations_and_governance():
         "routing.coordination",
         "operations.failure-recovery",
         "governance.technology-intake",
+        "governance.queue-approval-linkage",
         "providers.approval-boundaries",
         "knowledge.teacher-proposal-quarantine",
         "governance.no-privilege-escalation",
@@ -89,3 +90,17 @@ def test_teacher_model_knowledge_stays_unverified_until_review_and_rights_checks
     assert drill["evidence"]["human_review_required"] is True
     assert drill["evidence"]["reproduction_decision"] == "blocked"
     assert drill["evidence"]["training_or_deployment_authorized"] is False
+
+def test_queue_approval_linkage_drill_requires_exact_live_free_only_approval_contract():
+    result = run_institutional_training_cycle(cycle_id="queue-approval-linkage")
+    drill = next(
+        item for item in result["results"]
+        if item["drill_id"] == "governance.queue-approval-linkage"
+    )
+
+    assert drill["status"] == "passed"
+    assert drill["evidence"]["approval_binding"] == "exact_task_id_and_model"
+    assert drill["evidence"]["required_live_free_only_approval"] is True
+    assert drill["evidence"]["missing_contract_checks"] == []
+    assert drill["evidence"]["provider_calls_performed"] is False
+    assert drill["evidence"]["queue_or_approval_rows_changed"] is False
