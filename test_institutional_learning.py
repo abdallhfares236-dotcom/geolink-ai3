@@ -12,8 +12,8 @@ def test_training_cycle_runs_all_reviewed_drills_without_provider_calls():
     result = run_institutional_training_cycle(cycle_id="cycle-001")
 
     assert result["status"] == "passed"
-    assert result["drills_total"] == 8
-    assert result["drills_passed"] == 8
+    assert result["drills_total"] == 9
+    assert result["drills_passed"] == 9
     assert result["drills_failed"] == 0
     assert result["score"] == 1.0
     assert result["execution_mode"] == "local_deterministic_no_provider_calls"
