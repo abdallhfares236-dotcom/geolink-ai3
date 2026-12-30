@@ -119,7 +119,7 @@ def test_queue_readiness_requires_exact_live_free_only_approval() -> None:
         assert snapshot["queued_total"] == 8
         assert snapshot["queued_approved_openrouter"] == 2
         assert snapshot["ready_approved_openrouter"] == 1
-        assert snapshot["queued_unapproved"] == 6
+        assert snapshot["queued_approved_other"] == 6
         assert snapshot["has_ready_approved_openrouter_work"] is True
         assert "task-valid" not in json.dumps(snapshot)
         assert "task-missing-approval" not in json.dumps(snapshot)
