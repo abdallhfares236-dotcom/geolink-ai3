@@ -124,6 +124,18 @@ def test_queue_readiness_requires_exact_live_free_only_approval() -> None:
         assert "task-valid" not in json.dumps(snapshot)
         assert "task-missing-approval" not in json.dumps(snapshot)
 
+        # Repeated scheduler polls are read-only: readiness must remain stable
+        # and must not mutate the queue or approval ledger.
+        repeated = queue_readiness_snapshot(scoped_url)
+        assert repeated == snapshot
+        with scoped_engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT COUNT(*) FROM geolink_jobs")
+            ).scalar_one() == 8
+            assert connection.execute(
+                text("SELECT COUNT(*) FROM geolink_provider_approvals")
+            ).scalar_one() == 7
+
         # Removing the sole currently-ready approval must immediately close the
         # readiness gate, even though the queue row keeps its approved route prefix.
         with scoped_engine.begin() as connection:
