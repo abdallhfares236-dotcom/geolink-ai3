@@ -1,0 +1,141 @@
+name: GeoLink Provider Approval Schema Migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_migration:
+        description: Explicitly authorize widening geolink_provider_approvals.task_id to VARCHAR(128)
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-provider-approval-schema-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate-provider-approval-task-id:
+    name: Apply and verify the bounded provider approval migration
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require explicit confirmation and authorized GitHub actor
+        env:
+          CONFIRM_MIGRATION: ${{ inputs.confirm_migration }}
+          ACTOR: ${{ github.actor }}
+          APPROVER_ALLOWLIST: ${{ vars.GEOLINK_PROVIDER_APPROVER_ALLOWLIST }}
+          DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRM_MIGRATION" != "true" ]]; then
+            echo "::error::Set confirm_migration=true to authorize this one-column schema migration."
+            exit 2
+          fi
+          if [[ -z "$DATABASE_URL" ]]; then
+            echo "::error::GEOLINK_DATABASE_URL is not configured."
+            exit 2
+          fi
+          python - <<'PY'
+          import os
+          allowed = {item.strip().casefold() for item in os.environ.get("APPROVER_ALLOWLIST", "").split(",") if item.strip()}
+          actor = os.environ["ACTOR"].strip().casefold()
+          if not allowed or actor not in allowed:
+              raise SystemExit("Authenticated GitHub actor is not in GEOLINK_PROVIDER_APPROVER_ALLOWLIST.")
+          PY
+
+      - name: Check out main
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL migration dependencies
+        run: python -m pip install 'SQLAlchemy>=2,<3' 'psycopg[binary]>=3,<4'
+
+      - name: Apply only the approved task_id widening and verify
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from sqlalchemy import create_engine, text
+
+          raw = os.environ["GEOLINK_DATABASE_URL"].strip()
+          if raw.startswith("postgres://"):
+              url = raw.replace("postgres://", "postgresql+psycopg://", 1)
+          elif raw.startswith("postgresql://"):
+              url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+          elif raw.startswith("postgresql+psycopg://"):
+              url = raw
+          else:
+              raise SystemExit("GEOLINK_DATABASE_URL must use a PostgreSQL URL scheme.")
+
+          engine = create_engine(
+              url, pool_pre_ping=True, pool_timeout=5,
+              connect_args={"connect_timeout": 5}, future=True,
+          )
+          try:
+              with engine.begin() as connection:
+                  connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+                  connection.execute(text("SET LOCAL statement_timeout = '30s'"))
+                  schema = connection.execute(text("SELECT current_schema()")).scalar_one()
+                  row = connection.execute(text("""
+                      SELECT data_type, character_maximum_length
+                      FROM information_schema.columns
+                      WHERE table_schema = current_schema()
+                        AND table_name = 'geolink_provider_approvals'
+                        AND column_name = 'task_id'
+                  """)).mappings().one_or_none()
+                  if row is None:
+                      raise SystemExit(
+                          "Expected geolink_provider_approvals.task_id was not found in current_schema(); "
+                          "no migration was applied."
+                      )
+
+                  data_type = row["data_type"]
+                  width = row["character_maximum_length"]
+                  if data_type == "character varying" and width == 128:
+                      outcome = "already_at_128_no_change"
+                  elif data_type == "character varying" and width == 120:
+                      quoted_schema = connection.dialect.identifier_preparer.quote(schema)
+                      connection.execute(text(
+                          f'ALTER TABLE {quoted_schema}."geolink_provider_approvals" '
+                          'ALTER COLUMN "task_id" TYPE VARCHAR(128)'
+                      ))
+                      outcome = "migrated_120_to_128"
+                  else:
+                      raise SystemExit(
+                          "Unexpected task_id type/width; refusing an unreviewed schema change."
+                      )
+
+                  verified = connection.execute(text("""
+                      SELECT data_type, character_maximum_length
+                      FROM information_schema.columns
+                      WHERE table_schema = current_schema()
+                        AND table_name = 'geolink_provider_approvals'
+                        AND column_name = 'task_id'
+                  """)).mappings().one()
+                  if verified["data_type"] != "character varying" or verified["character_maximum_length"] != 128:
+                      raise SystemExit("Post-migration verification failed; approval operations remain blocked.")
+
+              print(json.dumps({
+                  "status": "verified",
+                  "schema": schema,
+                  "migration": outcome,
+                  "task_id_type": "character varying",
+                  "task_id_max_length": 128,
+                  "scope": "one column only",
+                  "provider_approvals_granted": 0,
+                  "tasks_executed": 0,
+              }, sort_keys=True))
+          finally:
+              engine.dispose()
+          PY
