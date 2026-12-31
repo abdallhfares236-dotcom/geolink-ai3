@@ -7,7 +7,10 @@ from sqlalchemy.engine import make_url
 
 from executive_management_store import ExecutiveManagementStore
 from executive_management import ExecutiveManagementKernel
-from executive_supervisor import dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics, supervise_snapshot
+from executive_supervisor import (
+    dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics,
+    load_skill_gap_evaluation_reports, supervise_snapshot,
+)
 
 
 class FakeStore:
@@ -531,3 +534,63 @@ def test_skill_gap_integration_ignores_small_samples_and_healthy_workers():
     assert result["gap_count"] == 0
     assert result["work_item_count"] == 0
     assert store.proposals == {}
+
+
+
+def test_skill_gap_telemetry_reader_returns_bounded_aggregate_reports():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("""
+                CREATE TABLE geolink_agent_evaluation_evidence (
+                    agent_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    passed BOOLEAN
+                )
+            """))
+            connection.execute(text("""
+                INSERT INTO geolink_agent_evaluation_evidence (agent_id, source, passed)
+                VALUES
+                    ('coding_worker', 'production_task', TRUE),
+                    ('coding_worker', 'mock_simulation', FALSE),
+                    ('coding_worker', 'untrusted_source', FALSE),
+                    ('testing_worker', 'production_task', TRUE)
+            """))
+        result = load_skill_gap_evaluation_reports(engine)
+        assert result["status"] == "available"
+        assert result["error_type"] is None
+        assert result["reports"] == [
+            {
+                "agent_id": "coding_worker",
+                "observed_execution_samples": 2,
+                "observed_execution_successes": 1,
+                "observed_execution_failures": 1,
+                "observed_execution_success_rate": 0.5,
+                "observed_execution_unverified_samples": 2,
+                "verified_samples": 0,
+            },
+            {
+                "agent_id": "testing_worker",
+                "observed_execution_samples": 1,
+                "observed_execution_successes": 1,
+                "observed_execution_failures": 0,
+                "observed_execution_success_rate": 1.0,
+                "observed_execution_unverified_samples": 1,
+                "verified_samples": 0,
+            },
+        ]
+    finally:
+        engine.dispose()
+
+
+def test_skill_gap_telemetry_reader_degrades_safely_when_evidence_table_is_missing():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        result = load_skill_gap_evaluation_reports(engine)
+        assert result == {
+            "status": "unavailable",
+            "reports": [],
+            "error_type": "OperationalError",
+        }
+    finally:
+        engine.dispose()
