@@ -23,9 +23,9 @@ The executive layer turns the operator's high-level directive into a managed ins
 
 1. Observe workflow, queue, storage, provider, worker, and research telemetry.
 2. Diagnose a gap using evidence, not an invented assumption.
-3. Rank the gap by impact and blocked work.
+3. Rank gaps deterministically by impact (`critical`, `high`, `medium`, `low`) before applying the bounded portfolio capacity; stable gap IDs produce stable work IDs.
 4. Assign a director and the narrowest available specialist.
-5. Parallelize independent work within policy limits.
+5. Preserve explicit work dependencies as a validated acyclic DAG; independent work may proceed in parallel within policy limits.
 6. Implement on a feature branch; test and record provenance.
 7. Recover failed work with bounded retries and a rollback/containment plan.
 8. Re-evaluate the result and carry unresolved blockers into the next cycle.
@@ -50,7 +50,7 @@ Storage growth means approved schema/object-store capacity planning, retention, 
 
 ## Runtime reality
 
-The kernel is a deterministic coordination and policy layer. The PostgreSQL cloud planner now writes an executive-cycle record during durable goal intake, before acknowledging the queue lease. ExecutiveManagementStore uses the same PostgreSQL engine as the task queue, is idempotent by goal/cycle ID, and rejects reuse of an ID with different content. Workforce proposals have a separate durable record API; proposal generation and activation remain distinct. A durable scheduler and PostgreSQL-backed runtime must invoke it for recurring cycles and persist cycle/decision records. A GitHub Actions schedule is periodic bounded execution, not a continuously running daemon. A successful plan submission does not prove a worker executed it; verify persisted task, worker, and result records independently.
+The kernel is a deterministic coordination and policy layer. The PostgreSQL cloud planner now writes an executive-cycle record during durable goal intake, before acknowledging the queue lease. ExecutiveManagementStore uses the same PostgreSQL engine as the task queue, is idempotent by goal/cycle ID, and rejects reuse of an ID with different content. Workforce proposals have a separate durable record API; proposal generation and activation remain distinct. Successful executive dispatch also writes an immutable receipt linking the cycle to its planner goal, so a queue submission is not represented only in ephemeral workflow output. A durable scheduler and PostgreSQL-backed runtime must invoke it for recurring cycles and persist cycle/decision records. A GitHub Actions schedule is periodic bounded execution, not a continuously running daemon. A successful plan submission does not prove a worker executed it; verify persisted task, worker, and result records independently.
 
 ## Controlled dispatch
 

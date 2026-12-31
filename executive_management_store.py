@@ -42,6 +42,15 @@ class ExecutiveManagementStore:
                 )
             """))
             connection.execute(text("""
+                CREATE TABLE IF NOT EXISTS geolink_executive_dispatches (
+                    cycle_id VARCHAR(160) PRIMARY KEY
+                        REFERENCES geolink_executive_cycles(cycle_id) ON DELETE RESTRICT,
+                    content_hash VARCHAR(64) NOT NULL,
+                    dispatch_json TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL
+                )
+            """))
+            connection.execute(text("""
                 CREATE INDEX IF NOT EXISTS idx_geolink_executive_cycles_created
                 ON geolink_executive_cycles(created_at DESC)
             """))
@@ -101,6 +110,32 @@ class ExecutiveManagementStore:
         return {
             "cycle_id": row["cycle_id"],
             "cycle": json.loads(row["cycle_json"]),
+            "created_at": row["created_at"].isoformat()
+            if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+        }
+
+    def record_dispatch(self, cycle_id: str, dispatch: dict[str, Any]) -> dict[str, Any]:
+        """Persist immutable evidence linking one executive cycle to its durable planner goal."""
+        return self._record(
+            "geolink_executive_dispatches", "cycle_id", "dispatch_json",
+            cycle_id, dispatch,
+        )
+
+    def get_dispatch(self, cycle_id: str) -> dict[str, Any] | None:
+        """Read the exact durable dispatch receipt for one executive cycle."""
+        if not isinstance(cycle_id, str) or not cycle_id.strip() or len(cycle_id) > 160:
+            raise ValueError("cycle_id must contain 1-160 characters")
+        with self.engine.connect() as connection:
+            row = connection.execute(text("""
+                SELECT cycle_id, dispatch_json, created_at
+                FROM geolink_executive_dispatches
+                WHERE cycle_id=:cycle_id
+            """), {"cycle_id": cycle_id}).mappings().first()
+        if row is None:
+            return None
+        return {
+            "cycle_id": row["cycle_id"],
+            "dispatch": json.loads(row["dispatch_json"]),
             "created_at": row["created_at"].isoformat()
             if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         }

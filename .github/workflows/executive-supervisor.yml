@@ -8,6 +8,12 @@ on:
       - main
     paths:
       - ops/one-time-planner-kickoff.txt
+      - executive_supervisor.py
+      - executive_management.py
+      - executive_management_store.py
+      - scripts/postgres_schema_preflight.py
+      - migrations/20261223_executive_management.sql
+      - .github/workflows/executive-supervisor.yml
   workflow_dispatch:
 
 permissions:
@@ -54,6 +60,9 @@ jobs:
             echo "Executive supervisor is enabled but GEOLINK_DATABASE_URL is missing." >&2
             exit 1
           fi
+      - name: Verify executive and enabled runtime schemas
+        if: env.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
+        run: python -m scripts.postgres_schema_preflight
       - name: Run bounded executive supervision
         if: env.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
         run: python -m executive_supervisor

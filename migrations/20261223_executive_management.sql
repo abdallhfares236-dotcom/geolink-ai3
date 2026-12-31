@@ -20,6 +20,16 @@ CREATE TABLE IF NOT EXISTS geolink_workforce_proposals (
 CREATE INDEX IF NOT EXISTS idx_geolink_workforce_proposals_created
     ON geolink_workforce_proposals(created_at DESC, proposal_id ASC);
 
+CREATE TABLE IF NOT EXISTS geolink_executive_dispatches (
+    cycle_id VARCHAR(160) PRIMARY KEY
+        REFERENCES geolink_executive_cycles(cycle_id) ON DELETE RESTRICT,
+    content_hash VARCHAR(64) NOT NULL,
+    dispatch_json TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_geolink_executive_dispatches_created
+    ON geolink_executive_dispatches(created_at DESC);
+
 CREATE TABLE IF NOT EXISTS geolink_workforce_lifecycle_heads (
     proposal_id VARCHAR(160) PRIMARY KEY
         REFERENCES geolink_workforce_proposals(proposal_id) ON DELETE RESTRICT,

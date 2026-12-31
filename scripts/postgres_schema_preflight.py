@@ -27,6 +27,7 @@ COMPONENT_TABLES = {
     "executive_supervisor": (
         "geolink_executive_cycles",
         "geolink_workforce_proposals",
+        "geolink_executive_dispatches",
         "geolink_workforce_lifecycle_heads",
         "geolink_workforce_lifecycle_events",
     ),
@@ -35,12 +36,31 @@ COMPONENT_TABLES = {
 }
 
 COMPONENT_REQUIRED_COLUMNS = {
-    # Keep this contract aligned with migrations/20261222_worker_presence.sql.
+    # Keep these contracts aligned with their operator-applied migrations.
     "worker_presence": {
         "geolink_worker_presence": (
             "instance_id", "worker_id", "hostname", "role", "model_provider",
             "task_types_json", "capabilities_json", "status", "started_at",
             "last_seen_at", "lease_expires_at",
+        ),
+    },
+    "executive_supervisor": {
+        "geolink_executive_cycles": (
+            "cycle_id", "content_hash", "cycle_json", "created_at",
+        ),
+        "geolink_workforce_proposals": (
+            "proposal_id", "content_hash", "proposal_json", "created_at",
+        ),
+        "geolink_executive_dispatches": (
+            "cycle_id", "content_hash", "dispatch_json", "created_at",
+        ),
+        "geolink_workforce_lifecycle_heads": (
+            "proposal_id", "status", "last_sequence", "last_hash",
+        ),
+        "geolink_workforce_lifecycle_events": (
+            "event_id", "proposal_id", "sequence", "action", "resulting_status",
+            "actor_id", "receipt_id", "receipt_hash", "previous_hash",
+            "event_hash", "details_json", "created_at",
         ),
     },
 }

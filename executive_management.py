@@ -227,11 +227,21 @@ class ExecutiveManagementKernel:
             raise ValueError("directive must contain 1-4000 characters")
         items: list[ExecutiveWorkItem] = []
         escalations: list[str] = []
-        for index, gap in enumerate(gaps, start=1):
+        impact_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+        observed_gaps = list(gaps)
+        # Prioritize by impact before applying the bounded portfolio size. Keep the
+        # original order within each severity so the decision is deterministic.
+        prioritized_gaps = sorted(
+            enumerate(observed_gaps),
+            key=lambda pair: (impact_rank[pair[1].impact], pair[0]),
+        )
+        for _, gap in prioritized_gaps:
             director, specialist = self.DIRECTOR_BY_DOMAIN.get(
                 gap.domain.casefold(), ("chief_of_staff", "coordination_worker")
             )
-            work_id = f"gap-{index}-{gap.gap_id}"
+            # Stable IDs must not change merely because another gap appears earlier
+            # in a later diagnostic snapshot.
+            work_id = f"gap-{gap.gap_id}"
             items.append(ExecutiveWorkItem(
                 work_id=work_id, director=director, specialist=specialist,
                 objective=f"Investigate and resolve: {gap.symptom}",

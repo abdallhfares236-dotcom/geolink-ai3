@@ -65,11 +65,13 @@ def test_schema_report_is_ready_only_when_every_enabled_component_exists():
         for component in COMPONENT_TABLES.values()
         for table in component
     }
-    worker_columns = {
-        "geolink_worker_presence": COMPONENT_REQUIRED_COLUMNS["worker_presence"]["geolink_worker_presence"]
+    observed_columns = {
+        table: columns
+        for component_columns in COMPONENT_REQUIRED_COLUMNS.values()
+        for table, columns in component_columns.items()
     }
     report = evaluate_schema(
-        tables, COMPONENT_TABLES.keys(), observed_columns=worker_columns
+        tables, COMPONENT_TABLES.keys(), observed_columns=observed_columns
     )
     assert report["status"] == "ready"
     assert all(item["status"] == "ready" for item in report["components"])
@@ -119,3 +121,26 @@ def test_incomplete_worker_columns_keep_migration_remediation_hint():
     assert worker["missing_tables"] == []
     assert worker["missing_columns"]
     assert worker["migration_hint"] == "migrations/20261222_worker_presence.sql"
+
+
+
+def test_schema_report_blocks_executive_tables_with_incomplete_columns():
+    tables = {
+        table
+        for component in COMPONENT_TABLES.values()
+        for table in component
+    }
+    columns = {
+        table: required
+        for table, required in COMPONENT_REQUIRED_COLUMNS["executive_supervisor"].items()
+    }
+    columns["geolink_executive_cycles"] = ("cycle_id", "cycle_json", "created_at")
+    report = evaluate_schema(
+        tables, ("executive_supervisor",), observed_columns=columns,
+    )
+    executive = report["components"][0]
+    assert report["status"] == "degraded"
+    assert executive["status"] == "blocked"
+    assert executive["missing_tables"] == []
+    assert executive["missing_columns"] == ["geolink_executive_cycles.content_hash"]
+    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql"

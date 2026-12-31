@@ -6,8 +6,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from executive_management_store import ExecutiveManagementStore
-from executive_management import ExecutiveManagementKernel
-from executive_supervisor import dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics, supervise_snapshot
+from executive_management import CapabilityGap, ExecutiveManagementKernel, InstitutionalPolicy
+from executive_supervisor import (
+    dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics,
+    load_skill_gap_evaluation_reports, supervise_snapshot,
+)
 
 
 class FakeStore:
@@ -531,3 +534,195 @@ def test_skill_gap_integration_ignores_small_samples_and_healthy_workers():
     assert result["gap_count"] == 0
     assert result["work_item_count"] == 0
     assert store.proposals == {}
+
+
+
+def test_skill_gap_telemetry_reader_returns_bounded_aggregate_reports():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("""
+                CREATE TABLE geolink_agent_evaluation_evidence (
+                    agent_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    passed BOOLEAN
+                )
+            """))
+            connection.execute(text("""
+                INSERT INTO geolink_agent_evaluation_evidence (agent_id, source, passed)
+                VALUES
+                    ('coding_worker', 'production_task', TRUE),
+                    ('coding_worker', 'mock_simulation', FALSE),
+                    ('coding_worker', 'untrusted_source', FALSE),
+                    ('testing_worker', 'production_task', TRUE)
+            """))
+        result = load_skill_gap_evaluation_reports(engine)
+        assert result["status"] == "available"
+        assert result["error_type"] is None
+        assert result["reports"] == [
+            {
+                "agent_id": "coding_worker",
+                "observed_execution_samples": 2,
+                "observed_execution_successes": 1,
+                "observed_execution_failures": 1,
+                "observed_execution_success_rate": 0.5,
+                "observed_execution_unverified_samples": 2,
+                "verified_samples": 0,
+            },
+            {
+                "agent_id": "testing_worker",
+                "observed_execution_samples": 1,
+                "observed_execution_successes": 1,
+                "observed_execution_failures": 0,
+                "observed_execution_success_rate": 1.0,
+                "observed_execution_unverified_samples": 1,
+                "verified_samples": 0,
+            },
+        ]
+    finally:
+        engine.dispose()
+
+
+def test_skill_gap_telemetry_reader_degrades_safely_when_evidence_table_is_missing():
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    try:
+        result = load_skill_gap_evaluation_reports(engine)
+        assert result == {
+            "status": "unavailable",
+            "reports": [],
+            "error_type": "OperationalError",
+        }
+    finally:
+        engine.dispose()
+
+
+
+def test_executive_portfolio_prioritizes_critical_gaps_before_bounded_capacity():
+    kernel = ExecutiveManagementKernel(
+        InstitutionalPolicy(max_parallel_work_items=2),
+    )
+    low = CapabilityGap(
+        gap_id="low-storage-gap", domain="storage",
+        symptom="Routine storage cleanup", evidence=("telemetry:low",), impact="low",
+    )
+    critical = CapabilityGap(
+        gap_id="critical-runtime-gap", domain="runtime",
+        symptom="Queue recovery is failing", evidence=("telemetry:critical",), impact="critical",
+    )
+    high = CapabilityGap(
+        gap_id="high-security-gap", domain="security",
+        symptom="Approval boundary needs review", evidence=("telemetry:high",), impact="high",
+    )
+
+    first = kernel.plan_cycle("Restore safe execution", [low, critical, high])
+    replay = kernel.plan_cycle("Restore safe execution", [low, critical, high])
+
+    assert [item.work_id for item in first.work_items] == [
+        "gap-critical-runtime-gap", "gap-high-security-gap",
+    ]
+    assert [item.work_id for item in replay.work_items] == [
+        item.work_id for item in first.work_items
+    ]
+    assert len(first.escalations) == 4
+
+
+def test_executive_dispatch_preserves_dependencies_in_topological_order():
+    class Queue:
+        def close(self):
+            pass
+
+    class Planner:
+        def __init__(self):
+            self.payload = None
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            import json
+            self.payload = json.loads(encoded)
+            return {"status": "created"}
+        def close(self):
+            pass
+
+    planner = Planner()
+    result = dispatch_cycle_work_items(
+        "dependency-cycle",
+        {
+            "directive": "Repair then verify",
+            "work_items": [
+                {
+                    "work_id": "verify",
+                    "depends_on": ["repair"],
+                    "objective": "Verify the repair",
+                    "acceptance_criteria": ["independent regression passes"],
+                },
+                {
+                    "work_id": "repair",
+                    "depends_on": [],
+                    "objective": "Repair the failed queue path",
+                    "acceptance_criteria": ["root cause fixed"],
+                },
+            ],
+        },
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=lambda _url: (Queue(), planner),
+    )
+
+    assert result["submitted"] is True
+    assert [step["objective"].split(" Acceptance criteria:")[0] for step in planner.payload["steps"]] == [
+        "Repair the failed queue path", "Verify the repair",
+    ]
+    assert planner.payload["steps"][0]["depends_on"] == []
+    assert planner.payload["steps"][1]["depends_on"] == ["work_01"]
+
+
+def test_executive_dispatch_rejects_dependency_cycles_before_opening_runtime():
+    def fail_factory(_url):
+        raise AssertionError("invalid dependency graph must be rejected before runtime creation")
+
+    with pytest.raises(ValueError, match="dependency graph contains a cycle"):
+        dispatch_cycle_work_items(
+            "cycle-invalid",
+            {
+                "directive": "Do not dispatch cyclic work",
+                "work_items": [
+                    {
+                        "work_id": "first",
+                        "depends_on": ["second"],
+                        "objective": "First",
+                        "acceptance_criteria": [],
+                    },
+                    {
+                        "work_id": "second",
+                        "depends_on": ["first"],
+                        "objective": "Second",
+                        "acceptance_criteria": [],
+                    },
+                ],
+            },
+            database_url="postgresql+psycopg://user:pass@localhost/geolink",
+            runtime_factory=fail_factory,
+        )
+
+
+def test_postgres_executive_dispatch_receipt_is_durable_idempotent_and_immutable(postgres_executive_store):
+    store = postgres_executive_store
+    cycle_id = "dispatch-receipt-cycle-001"
+    store.record_cycle(cycle_id, {"directive": "verify durable dispatch receipt"})
+    receipt = {
+        "goal_id": "geolink-institution-exec-0123456789abcdef",
+        "source_cycle_id": cycle_id,
+        "step_count": 2,
+        "execution_mode": "durable_queue_only",
+        "submitted": True,
+        "provider_calls_performed": False,
+        "worker_processes_started": False,
+    }
+
+    first = store.record_dispatch(cycle_id, receipt)
+    replay = store.record_dispatch(cycle_id, receipt)
+    persisted = store.get_dispatch(cycle_id)
+
+    assert first == replay
+    assert first["stored"] is True
+    assert persisted is not None
+    assert persisted["dispatch"] == receipt
+    with pytest.raises(ValueError, match="different content"):
+        store.record_dispatch(cycle_id, {**receipt, "step_count": 3})
