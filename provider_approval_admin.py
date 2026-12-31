@@ -100,14 +100,19 @@ def revoke_task_approval(
     record = store.get_by_approval_id(approval_id)
     if record is None or record.get("task_id") != task_id:
         raise ValueError("approval ID does not belong to the supplied task ID")
-    revoked = store.revoke(
-        approval_id,
-        revoked_by=actor,
-        reason=reason,
-    )
-    if not revoked:
-        raise ValueError("approval was not found or is already revoked")
-    demoted = queue.revoke_task_for_provider_approval(task_id, provider="openrouter")
+    # Revoke the policy record and demote the still-queued job atomically.
+    with queue.engine.begin() as connection:
+        revoked = store.revoke(
+            approval_id,
+            revoked_by=actor,
+            reason=reason,
+            connection=connection,
+        )
+        if not revoked:
+            raise ValueError("approval was not found or is already revoked")
+        demoted = queue.revoke_task_for_provider_approval(
+            task_id, provider="openrouter", connection=connection
+        )
     return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
 
