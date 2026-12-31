@@ -450,6 +450,19 @@ def main() -> int:
             result["dispatch"] = dispatch_cycle_work_items(
                 cycle_id, result["cycle"], database_url=database_url,
             )
+            if result["dispatch"].get("submitted") is True:
+                # Persist only stable receipt fields. Transient planner status may
+                # change on replay (created/existing), while the goal identity and
+                # execution boundary must remain byte-for-byte idempotent.
+                result["dispatch_persistence"] = store.record_dispatch(cycle_id, {
+                    "goal_id": result["dispatch"]["goal_id"],
+                    "source_cycle_id": cycle_id,
+                    "step_count": result["dispatch"]["step_count"],
+                    "execution_mode": result["dispatch"]["execution_mode"],
+                    "submitted": True,
+                    "provider_calls_performed": False,
+                    "worker_processes_started": False,
+                })
         elif dispatch_enabled:
             result["dispatch"] = {
                 "status": "blocked",
@@ -479,6 +492,8 @@ def main() -> int:
                 if dispatch.get("goal_id"):
                     handle.write("- Planner goal: `" + dispatch["goal_id"] + "`\n")
                     handle.write(f"- Enqueued specialist steps: {dispatch.get('step_count', 0)}\n")
+                if result.get("dispatch_persistence"):
+                    handle.write("- Dispatch receipt: **persisted in PostgreSQL**\n")
                 handle.write("- Worker activation: **not performed by supervisor**\n")
                 if result["workforce_proposals"]:
                     handle.write("\n### Workforce review inbox\n")
