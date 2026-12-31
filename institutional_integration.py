@@ -119,6 +119,12 @@ def validate_integration(root: str | Path = ".") -> dict[str, Any]:
             errors.append(f"mapped system {system_id} must list at least one module and one test")
         if status == "gap" and (modules or tests):
             errors.append(f"gap system {system_id} must not claim mapped modules or tests")
+        for kind, references in (("module", modules), ("test", tests)):
+            for reference in references:
+                if not (base / reference).is_file():
+                    errors.append(
+                        f"implementation_map.{system_id} references missing {kind} file: {reference}"
+                    )
 
     missing = sorted(set(system_by_id) - set(inventory))
     extra = sorted(set(inventory) - set(system_by_id))
