@@ -82,3 +82,16 @@ def test_executive_docs_do_not_claim_backend_configuration_promotes_tasks():
         assert "mapping tasks into the `ai.task.approved.openrouter.*` namespace" not in content
         assert "Alignment is not approval." in content
         assert "The planner always emits generic, unapproved" in content
+
+
+def test_executive_supervisor_preflights_schema_before_recording_cycles():
+    workflow = Path(".github/workflows/executive-supervisor.yml").read_text(encoding="utf-8")
+    assert 'GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}' in workflow
+    assert "Verify executive and enabled runtime schemas" in workflow
+    assert "python -m scripts.postgres_schema_preflight" in workflow
+    assert workflow.index("python -m scripts.postgres_schema_preflight") < workflow.index(
+        "python -m executive_supervisor"
+    )
+    assert "migrations/20261223_executive_management.sql" in Path(
+        "scripts/postgres_schema_preflight.py"
+    ).read_text(encoding="utf-8")
