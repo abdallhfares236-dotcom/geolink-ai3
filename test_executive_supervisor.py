@@ -624,3 +624,79 @@ def test_executive_portfolio_prioritizes_critical_gaps_before_bounded_capacity()
         item.work_id for item in first.work_items
     ]
     assert len(first.escalations) == 3
+
+
+def test_executive_dispatch_preserves_dependencies_in_topological_order():
+    class Queue:
+        def close(self):
+            pass
+
+    class Planner:
+        def __init__(self):
+            self.payload = None
+        def create_goal(self, goal_id, encoded, team_id, builder):
+            import json
+            self.payload = json.loads(encoded)
+            return {"status": "created"}
+        def close(self):
+            pass
+
+    planner = Planner()
+    result = dispatch_cycle_work_items(
+        "dependency-cycle",
+        {
+            "directive": "Repair then verify",
+            "work_items": [
+                {
+                    "work_id": "verify",
+                    "depends_on": ["repair"],
+                    "objective": "Verify the repair",
+                    "acceptance_criteria": ["independent regression passes"],
+                },
+                {
+                    "work_id": "repair",
+                    "depends_on": [],
+                    "objective": "Repair the failed queue path",
+                    "acceptance_criteria": ["root cause fixed"],
+                },
+            ],
+        },
+        database_url="postgresql+psycopg://user:pass@localhost/geolink",
+        runtime_factory=lambda _url: (Queue(), planner),
+    )
+
+    assert result["submitted"] is True
+    assert [step["objective"].split(" Acceptance criteria:")[0] for step in planner.payload["steps"]] == [
+        "Repair the failed queue path", "Verify the repair",
+    ]
+    assert planner.payload["steps"][0]["depends_on"] == []
+    assert planner.payload["steps"][1]["depends_on"] == ["work_01"]
+
+
+def test_executive_dispatch_rejects_dependency_cycles_before_opening_runtime():
+    def fail_factory(_url):
+        raise AssertionError("invalid dependency graph must be rejected before runtime creation")
+
+    with pytest.raises(ValueError, match="dependency graph contains a cycle"):
+        dispatch_cycle_work_items(
+            "cycle-invalid",
+            {
+                "directive": "Do not dispatch cyclic work",
+                "work_items": [
+                    {
+                        "work_id": "first",
+                        "depends_on": ["second"],
+                        "objective": "First",
+                        "acceptance_criteria": [],
+                    },
+                    {
+                        "work_id": "second",
+                        "depends_on": ["first"],
+                        "objective": "Second",
+                        "acceptance_criteria": [],
+                    },
+                ],
+            },
+            database_url="postgresql+psycopg://user:pass@localhost/geolink",
+            runtime_factory=fail_factory,
+        )
