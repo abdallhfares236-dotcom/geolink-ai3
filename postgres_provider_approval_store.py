@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import nullcontext
 from typing import Any, Iterable
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
@@ -101,8 +102,9 @@ class PostgreSQLProviderApprovalStore:
         allow_free_calls: bool = False,
         ttl_seconds: int = 900,
         reason: str = "",
+        connection: Any | None = None,
     ) -> dict[str, Any]:
-        """Create an approval after the caller has authenticated an administrator."""
+        """Create an approval; optionally join a caller-owned transaction."""
         approval_id = self._identifier(approval_id, "approval_id")
         if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
             raise ValueError("task_id must be a valid identifier of at most 128 characters")
@@ -124,7 +126,8 @@ class PostgreSQLProviderApprovalStore:
         if not isinstance(reason, str) or len(reason) > 500:
             raise ValueError("reason must contain at most 500 characters")
 
-        with self.engine.begin() as connection:
+        transaction = self.engine.begin() if connection is None else nullcontext(connection)
+        with transaction as connection:
             now = float(connection.execute(
                 text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")
             ).scalar_one())
