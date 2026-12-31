@@ -27,6 +27,7 @@ COMPONENT_TABLES = {
     "executive_supervisor": (
         "geolink_executive_cycles",
         "geolink_workforce_proposals",
+        "geolink_executive_dispatches",
         "geolink_workforce_lifecycle_heads",
         "geolink_workforce_lifecycle_events",
     ),
@@ -49,6 +50,9 @@ COMPONENT_REQUIRED_COLUMNS = {
         ),
         "geolink_workforce_proposals": (
             "proposal_id", "content_hash", "proposal_json", "created_at",
+        ),
+        "geolink_executive_dispatches": (
+            "cycle_id", "content_hash", "dispatch_json", "created_at",
         ),
         "geolink_workforce_lifecycle_heads": (
             "proposal_id", "status", "last_sequence", "last_hash",
