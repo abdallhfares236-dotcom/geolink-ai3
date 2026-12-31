@@ -95,3 +95,12 @@ def test_executive_supervisor_preflights_schema_before_recording_cycles():
     assert "migrations/20261223_executive_management.sql" in Path(
         "scripts/postgres_schema_preflight.py"
     ).read_text(encoding="utf-8")
+    for path in (
+        "executive_supervisor.py",
+        "executive_management.py",
+        "executive_management_store.py",
+        "scripts/postgres_schema_preflight.py",
+        "migrations/20261223_executive_management.sql",
+        ".github/workflows/executive-supervisor.yml",
+    ):
+        assert f"      - {path}" in workflow
