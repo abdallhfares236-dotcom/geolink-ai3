@@ -53,3 +53,12 @@ Status: proposed mapping. Candidate module names are integration points, not pro
 
 ## Dependency direction
 Interfaces call application services; application services use domain contracts; orchestration coordinates model, tool, memory, and execution ports; adapters implement external providers and persistence. Governance and evaluation cross-cut every layer. Adapters do not define institutional policy.
+
+## Machine-checkable institutional crosswalk
+
+The authoritative sector, system, and layer ownership is recorded in
+`institution/architecture/systems.yaml`. The implementation inventory is
+cross-checked against that catalog by `institutional_integration.py`; see
+[the institutional integration contract](INTEGRATION_CONTRACT.md). A valid
+crosswalk proves structural consistency only. It does not promote capability
+maturity or establish production operation.
