@@ -24,7 +24,6 @@ def test_provider_approval_store_can_open_without_schema_ddl():
     store = PostgreSQLProviderApprovalStore(
         "postgresql://unused/unused",
         engine=engine,
-        initialize=False,
     )
     try:
         assert engine.begin_calls == 0
