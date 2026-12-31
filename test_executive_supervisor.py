@@ -702,7 +702,7 @@ def test_executive_dispatch_rejects_dependency_cycles_before_opening_runtime():
         )
 
 
-def test_executive_dispatch_receipt_is_durable_idempotent_and_immutable(postgres_executive_store):
+def test_postgres_executive_dispatch_receipt_is_durable_idempotent_and_immutable(postgres_executive_store):
     store = postgres_executive_store
     cycle_id = "dispatch-receipt-cycle-001"
     store.record_cycle(cycle_id, {"directive": "verify durable dispatch receipt"})
