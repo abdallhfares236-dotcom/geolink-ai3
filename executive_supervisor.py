@@ -298,10 +298,21 @@ def dispatch_cycle_work_items(
         item["worker_id"]: item["skill_id"]
         for item in SkillRegistry().list_skills()
     }
-    steps = []
+    normalized_items: list[dict[str, Any]] = []
+    item_by_id: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(work_items, start=1):
         if not isinstance(item, dict):
             raise ValueError("executive work item must be an object")
+        work_id = item.get("work_id", f"work-item-{index}")
+        if not isinstance(work_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", work_id):
+            raise ValueError("executive work item ID is invalid")
+        if work_id in item_by_id:
+            raise ValueError("executive work item IDs must be unique")
+        dependencies = item.get("depends_on", ())
+        if (not isinstance(dependencies, (list, tuple))
+                or any(not isinstance(value, str) or not value.strip() for value in dependencies)
+                or len(set(dependencies)) != len(dependencies)):
+            raise ValueError("executive work item dependencies are invalid")
         work_objective = item.get("objective")
         acceptance = item.get("acceptance_criteria", [])
         if not isinstance(work_objective, str) or not work_objective.strip():
@@ -310,16 +321,53 @@ def dispatch_cycle_work_items(
             not isinstance(value, str) or not value.strip() for value in acceptance
         ):
             raise ValueError("executive work item acceptance criteria are invalid")
+        normalized = {
+            "work_id": work_id,
+            "depends_on": list(dependencies),
+            "objective": work_objective.strip(),
+            "acceptance": [value.strip() for value in acceptance],
+            "specialist": item.get("specialist"),
+        }
+        normalized_items.append(normalized)
+        item_by_id[work_id] = normalized
+
+    # Topologically order the executive portfolio so every dependency is earlier
+    # in the encoded DAG. Reject unknown references and cycles before opening the
+    # runtime or writing anything to PostgreSQL.
+    known_ids = set(item_by_id)
+    for item in normalized_items:
+        if any(dependency not in known_ids for dependency in item["depends_on"]):
+            raise ValueError("executive work item dependency references an unknown work ID")
+    ordered_items: list[dict[str, Any]] = []
+    remaining = list(normalized_items)
+    emitted: set[str] = set()
+    while remaining:
+        ready = [item for item in remaining if set(item["depends_on"]).issubset(emitted)]
+        if not ready:
+            raise ValueError("executive work item dependency graph contains a cycle")
+        for item in ready:
+            ordered_items.append(item)
+            emitted.add(item["work_id"])
+            remaining.remove(item)
+
+    step_id_by_work_id = {
+        item["work_id"]: f"work_{index:02d}"
+        for index, item in enumerate(ordered_items, start=1)
+    }
+    steps = []
+    for item in ordered_items:
         task_objective = (
-            work_objective.strip() + " Acceptance criteria: "
-            + "; ".join(value.strip() for value in acceptance)
+            item["objective"] + " Acceptance criteria: "
+            + "; ".join(item["acceptance"])
         )[:1000]
         step = {
-            "id": f"work_{index:02d}",
+            "id": step_id_by_work_id[item["work_id"]],
             "objective": task_objective,
-            "depends_on": [],
+            "depends_on": [
+                step_id_by_work_id[dependency] for dependency in item["depends_on"]
+            ],
         }
-        assigned_worker = item.get("specialist")
+        assigned_worker = item["specialist"]
         if assigned_worker is not None:
             if not isinstance(assigned_worker, str) or assigned_worker not in skill_id_by_worker:
                 raise ValueError("executive specialist must map to a trusted registered worker")
