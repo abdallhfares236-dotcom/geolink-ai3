@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from contextlib import nullcontext
 from typing import Any
 from uuid import uuid4
 
@@ -637,14 +638,16 @@ class PostgreSQLTaskQueue:
         return self._decode(row)
 
     def promote_task_for_provider_approval(
-        self, task_id: str, *, provider: str, model_name: str
+        self, task_id: str, *, provider: str, model_name: str,
+        connection: Any | None = None,
     ) -> dict[str, Any]:
         """Move one queued generic task onto a provider-specific approved route."""
         if provider != "openrouter":
             raise ValueError("only the free-only OpenRouter approval route is supported")
         if not isinstance(model_name, str) or not model_name.strip().endswith(":free"):
             raise ValueError("approved OpenRouter model must be an explicit :free model")
-        with self.engine.begin() as conn:
+        transaction = self.engine.begin() if connection is None else nullcontext(connection)
+        with transaction as conn:
             row = conn.execute(text("""
                 SELECT * FROM geolink_jobs
                 WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
