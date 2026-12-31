@@ -36,7 +36,7 @@ Use `--root PATH` to validate another checked-out repository directory.
 - Requires one or more known logical layers for each system.
 - Requires exactly one implementation-inventory record for each system.
 - Validates `mapped` versus `gap` semantics and requires explanatory known gaps.
-- Requires module and test references for mapped systems.
+- Requires module and test references for mapped systems and verifies that each referenced file exists in the checkout.
 - Rejects unsafe repository-relative paths, duplicate references within an entry, unknown systems, and missing inventory entries.
 - Reports sector/system/layer coverage and mapped/gap inventory counts.
 
