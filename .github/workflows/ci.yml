@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+      - round-3/database-foundation-hardening-20261231
       - security/registered-readonly-database-connectors-v1
   workflow_dispatch:
 
