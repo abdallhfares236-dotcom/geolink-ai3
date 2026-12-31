@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import nullcontext
 from typing import Any, Iterable
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
@@ -29,7 +30,10 @@ class ProviderApprovalConflict(RuntimeError):
 class PostgreSQLProviderApprovalStore:
     """Shared, expiring task-scoped approvals for independent worker hosts."""
 
-    def __init__(self, database_url: str, *, engine: Engine | None = None) -> None:
+    def __init__(
+        self, database_url: str, *, engine: Engine | None = None,
+        initialize: bool = True,
+    ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("a PostgreSQL database URL is required")
         if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
@@ -39,33 +43,34 @@ class PostgreSQLProviderApprovalStore:
         )
         self.engine = engine or create_engine(normalized, pool_pre_ping=True, future=True)
         self._owns_engine = engine is None
-        with self.engine.begin() as connection:
-            connection.execute(text("""
-                CREATE TABLE IF NOT EXISTS geolink_provider_approvals (
-                    task_id VARCHAR(128) PRIMARY KEY,
-                    approval_id VARCHAR(120) NOT NULL UNIQUE,
-                    approved_by VARCHAR(120) NOT NULL,
-                    allowed_providers_json TEXT NOT NULL,
-                    allowed_models_json TEXT NOT NULL,
-                    allow_paid_calls BOOLEAN NOT NULL DEFAULT FALSE,
-                    allow_free_calls BOOLEAN NOT NULL DEFAULT FALSE,
-                    status VARCHAR(16) NOT NULL
-                        CHECK (status IN ('approved','revoked','expired')),
-                    reason VARCHAR(500) NOT NULL DEFAULT '',
-                    created_at DOUBLE PRECISION NOT NULL,
-                    expires_at DOUBLE PRECISION NOT NULL,
-                    revoked_at DOUBLE PRECISION,
-                    revoked_by VARCHAR(120)
-                )
-            """))
-            connection.execute(text("""
-                ALTER TABLE geolink_provider_approvals
-                ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
-            """))
-            connection.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
-                ON geolink_provider_approvals(status, expires_at)
-            """))
+        if initialize:
+            with self.engine.begin() as connection:
+                connection.execute(text("""
+                    CREATE TABLE IF NOT EXISTS geolink_provider_approvals (
+                        task_id VARCHAR(128) PRIMARY KEY,
+                        approval_id VARCHAR(120) NOT NULL UNIQUE,
+                        approved_by VARCHAR(120) NOT NULL,
+                        allowed_providers_json TEXT NOT NULL,
+                        allowed_models_json TEXT NOT NULL,
+                        allow_paid_calls BOOLEAN NOT NULL DEFAULT FALSE,
+                        allow_free_calls BOOLEAN NOT NULL DEFAULT FALSE,
+                        status VARCHAR(16) NOT NULL
+                            CHECK (status IN ('approved','revoked','expired')),
+                        reason VARCHAR(500) NOT NULL DEFAULT '',
+                        created_at DOUBLE PRECISION NOT NULL,
+                        expires_at DOUBLE PRECISION NOT NULL,
+                        revoked_at DOUBLE PRECISION,
+                        revoked_by VARCHAR(120)
+                    )
+                """))
+                connection.execute(text("""
+                    ALTER TABLE geolink_provider_approvals
+                    ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
+                """))
+                connection.execute(text("""
+                    CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
+                    ON geolink_provider_approvals(status, expires_at)
+                """))
 
     @staticmethod
     def _identifier(value: Any, name: str) -> str:
@@ -97,8 +102,9 @@ class PostgreSQLProviderApprovalStore:
         allow_free_calls: bool = False,
         ttl_seconds: int = 900,
         reason: str = "",
+        connection: Any | None = None,
     ) -> dict[str, Any]:
-        """Create an approval after the caller has authenticated an administrator."""
+        """Create an approval; optionally join a caller-owned transaction."""
         approval_id = self._identifier(approval_id, "approval_id")
         if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
             raise ValueError("task_id must be a valid identifier of at most 128 characters")
@@ -120,7 +126,8 @@ class PostgreSQLProviderApprovalStore:
         if not isinstance(reason, str) or len(reason) > 500:
             raise ValueError("reason must contain at most 500 characters")
 
-        with self.engine.begin() as connection:
+        transaction = self.engine.begin() if connection is None else nullcontext(connection)
+        with transaction as connection:
             now = float(connection.execute(
                 text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")
             ).scalar_one())
@@ -187,13 +194,17 @@ class PostgreSQLProviderApprovalStore:
                 allow_free_calls=bool(row["allow_free_calls"]),
             )
 
-    def revoke(self, approval_id: str, *, revoked_by: str, reason: str = "") -> bool:
+    def revoke(
+        self, approval_id: str, *, revoked_by: str, reason: str = "",
+        connection: Any | None = None,
+    ) -> bool:
         """Revoke an approval through a trusted administrative caller."""
         approval_id = self._identifier(approval_id, "approval_id")
         revoked_by = self._identifier(revoked_by, "revoked_by")
         if not isinstance(reason, str) or len(reason) > 500:
             raise ValueError("reason must contain at most 500 characters")
-        with self.engine.begin() as connection:
+        transaction = self.engine.begin() if connection is None else nullcontext(connection)
+        with transaction as connection:
             now = float(connection.execute(
                 text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")
             ).scalar_one())
