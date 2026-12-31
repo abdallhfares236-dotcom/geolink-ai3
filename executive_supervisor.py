@@ -17,7 +17,7 @@ from typing import Any
 from agent_capability_framework import diagnose_runtime
 from executive_management import CapabilityGap, ExecutiveManagementKernel
 from executive_management_store import ExecutiveManagementStore
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from scripts.diagnose_institution import collect_snapshot
 from skill_gap_intelligence import detect_skill_gaps
 from sqlalchemy.exc import SQLAlchemyError
