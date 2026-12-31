@@ -574,5 +574,10 @@ def test_postgres_crashed_worker_at_attempt_limit_becomes_terminal(pg_queue):
     assert persisted["status"] == "failed"
     assert persisted["attempts"] == 1
     assert persisted["lease_owner"] is None
-    assert persisted["lease_token"] is None
+    with pg_queue.engine.connect() as connection:
+        stored_token = connection.execute(
+            text("SELECT lease_token FROM geolink_jobs WHERE id = :job_id"),
+            {"job_id": job["id"]},
+        ).scalar_one()
+    assert stored_token is None
     assert persisted["last_error"] == "worker lease expired; retry limit reached"
