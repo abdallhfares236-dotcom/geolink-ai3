@@ -194,13 +194,17 @@ class PostgreSQLProviderApprovalStore:
                 allow_free_calls=bool(row["allow_free_calls"]),
             )
 
-    def revoke(self, approval_id: str, *, revoked_by: str, reason: str = "") -> bool:
+    def revoke(
+        self, approval_id: str, *, revoked_by: str, reason: str = "",
+        connection: Any | None = None,
+    ) -> bool:
         """Revoke an approval through a trusted administrative caller."""
         approval_id = self._identifier(approval_id, "approval_id")
         revoked_by = self._identifier(revoked_by, "revoked_by")
         if not isinstance(reason, str) or len(reason) > 500:
             raise ValueError("reason must contain at most 500 characters")
-        with self.engine.begin() as connection:
+        transaction = self.engine.begin() if connection is None else nullcontext(connection)
+        with transaction as connection:
             now = float(connection.execute(
                 text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")
             ).scalar_one())
