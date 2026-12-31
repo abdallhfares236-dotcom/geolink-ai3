@@ -34,7 +34,8 @@ class FakeQueue:
         self.job["payload"]["task_request"]["task_type"] = approved_route
         return self.job
 
-    def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter"):
+    def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter", connection=None):
+        assert connection is self.connection
         assert provider == "openrouter"
         if self.job is None or self.job["payload"]["task_request"]["task_id"] != task_id:
             return False
@@ -69,7 +70,8 @@ class FakeApprovalStore:
     def get_by_approval_id(self, approval_id):
         return self.records.get(approval_id)
 
-    def revoke(self, approval_id, *, revoked_by, reason=""):
+    def revoke(self, approval_id, *, revoked_by, reason="", connection=None):
+        assert connection is not None
         self.revokes.append((approval_id, revoked_by, reason))
         return approval_id in self.records
 
