@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from executive_management_store import ExecutiveManagementStore
-from executive_management import ExecutiveManagementKernel
+from executive_management import CapabilityGap, ExecutiveManagementKernel, InstitutionalPolicy
 from executive_supervisor import (
     dispatch_cycle_work_items, executive_dispatch_block_reason, gaps_from_diagnostics,
     load_skill_gap_evaluation_reports, supervise_snapshot,
@@ -594,3 +594,33 @@ def test_skill_gap_telemetry_reader_degrades_safely_when_evidence_table_is_missi
         }
     finally:
         engine.dispose()
+
+
+
+def test_executive_portfolio_prioritizes_critical_gaps_before_bounded_capacity():
+    kernel = ExecutiveManagementKernel(
+        InstitutionalPolicy(max_parallel_work_items=2),
+    )
+    low = CapabilityGap(
+        gap_id="low-storage-gap", domain="storage",
+        symptom="Routine storage cleanup", evidence=("telemetry:low",), impact="low",
+    )
+    critical = CapabilityGap(
+        gap_id="critical-runtime-gap", domain="runtime",
+        symptom="Queue recovery is failing", evidence=("telemetry:critical",), impact="critical",
+    )
+    high = CapabilityGap(
+        gap_id="high-security-gap", domain="security",
+        symptom="Approval boundary needs review", evidence=("telemetry:high",), impact="high",
+    )
+
+    first = kernel.plan_cycle("Restore safe execution", [low, critical, high])
+    replay = kernel.plan_cycle("Restore safe execution", [low, critical, high])
+
+    assert [item.work_id for item in first.work_items] == [
+        "gap-critical-runtime-gap", "gap-high-security-gap",
+    ]
+    assert [item.work_id for item in replay.work_items] == [
+        item.work_id for item in first.work_items
+    ]
+    assert len(first.escalations) == 3
