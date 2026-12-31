@@ -29,7 +29,10 @@ class ProviderApprovalConflict(RuntimeError):
 class PostgreSQLProviderApprovalStore:
     """Shared, expiring task-scoped approvals for independent worker hosts."""
 
-    def __init__(self, database_url: str, *, engine: Engine | None = None) -> None:
+    def __init__(
+        self, database_url: str, *, engine: Engine | None = None,
+        initialize: bool = True,
+    ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("a PostgreSQL database URL is required")
         if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
@@ -39,33 +42,34 @@ class PostgreSQLProviderApprovalStore:
         )
         self.engine = engine or create_engine(normalized, pool_pre_ping=True, future=True)
         self._owns_engine = engine is None
-        with self.engine.begin() as connection:
-            connection.execute(text("""
-                CREATE TABLE IF NOT EXISTS geolink_provider_approvals (
-                    task_id VARCHAR(128) PRIMARY KEY,
-                    approval_id VARCHAR(120) NOT NULL UNIQUE,
-                    approved_by VARCHAR(120) NOT NULL,
-                    allowed_providers_json TEXT NOT NULL,
-                    allowed_models_json TEXT NOT NULL,
-                    allow_paid_calls BOOLEAN NOT NULL DEFAULT FALSE,
-                    allow_free_calls BOOLEAN NOT NULL DEFAULT FALSE,
-                    status VARCHAR(16) NOT NULL
-                        CHECK (status IN ('approved','revoked','expired')),
-                    reason VARCHAR(500) NOT NULL DEFAULT '',
-                    created_at DOUBLE PRECISION NOT NULL,
-                    expires_at DOUBLE PRECISION NOT NULL,
-                    revoked_at DOUBLE PRECISION,
-                    revoked_by VARCHAR(120)
-                )
-            """))
-            connection.execute(text("""
-                ALTER TABLE geolink_provider_approvals
-                ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
-            """))
-            connection.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
-                ON geolink_provider_approvals(status, expires_at)
-            """))
+        if initialize:
+            with self.engine.begin() as connection:
+                connection.execute(text("""
+                    CREATE TABLE IF NOT EXISTS geolink_provider_approvals (
+                        task_id VARCHAR(128) PRIMARY KEY,
+                        approval_id VARCHAR(120) NOT NULL UNIQUE,
+                        approved_by VARCHAR(120) NOT NULL,
+                        allowed_providers_json TEXT NOT NULL,
+                        allowed_models_json TEXT NOT NULL,
+                        allow_paid_calls BOOLEAN NOT NULL DEFAULT FALSE,
+                        allow_free_calls BOOLEAN NOT NULL DEFAULT FALSE,
+                        status VARCHAR(16) NOT NULL
+                            CHECK (status IN ('approved','revoked','expired')),
+                        reason VARCHAR(500) NOT NULL DEFAULT '',
+                        created_at DOUBLE PRECISION NOT NULL,
+                        expires_at DOUBLE PRECISION NOT NULL,
+                        revoked_at DOUBLE PRECISION,
+                        revoked_by VARCHAR(120)
+                    )
+                """))
+                connection.execute(text("""
+                    ALTER TABLE geolink_provider_approvals
+                    ADD COLUMN IF NOT EXISTS revoked_by VARCHAR(120)
+                """))
+                connection.execute(text("""
+                    CREATE INDEX IF NOT EXISTS idx_geolink_provider_approvals_status_expiry
+                    ON geolink_provider_approvals(status, expires_at)
+                """))
 
     @staticmethod
     def _identifier(value: Any, name: str) -> str:
