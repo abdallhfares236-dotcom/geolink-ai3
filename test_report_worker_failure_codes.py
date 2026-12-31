@@ -56,7 +56,10 @@ def test_diagnostic_requires_exact_task_model_instead_of_inference():
         "approval_expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
         "task_model": None,
     }
+    assert diagnose_approval(row) == "approval_eligible"
+    row["allowed_models_json"] = ["openai/gpt-oss-20b:free", "another/model:free"]
     assert diagnose_approval(row) == "task_model_missing"
+    row["allowed_models_json"] = ["openai/gpt-oss-20b:free"]
     row["task_model"] = "openai/gpt-oss-20b:free"
     assert diagnose_approval(row) == "approval_eligible"
     assert "openai/gpt-oss-20b:free" not in str(build_report([{
