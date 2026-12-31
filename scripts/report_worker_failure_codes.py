@@ -110,6 +110,10 @@ def diagnose_approval(row: dict[str, Any]) -> str:
         return "approved_model_missing"
     requested_model = row.get("task_model")
     if not isinstance(requested_model, str) or not requested_model.strip():
+        # Match the worker's resolver: a single explicitly approved model is
+        # sufficient when the task payload intentionally omits model_name.
+        requested_model = models[0] if len(models) == 1 else None
+    if not isinstance(requested_model, str) or not requested_model.strip():
         return "task_model_missing"
     if requested_model not in models:
         return "model_not_approved"
