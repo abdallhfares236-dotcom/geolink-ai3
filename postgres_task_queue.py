@@ -690,11 +690,15 @@ class PostgreSQLTaskQueue:
             ).mappings().first()
         return self._decode(updated)
 
-    def revoke_task_for_provider_approval(self, task_id: str, *, provider: str = "openrouter") -> bool:
+    def revoke_task_for_provider_approval(
+        self, task_id: str, *, provider: str = "openrouter",
+        connection: Any | None = None,
+    ) -> bool:
         """Return a still-queued approved task to the generic, non-claimable route."""
         if provider != "openrouter":
             raise ValueError("only the free-only OpenRouter approval route is supported")
-        with self.engine.begin() as conn:
+        transaction = self.engine.begin() if connection is None else nullcontext(connection)
+        with transaction as conn:
             row = conn.execute(text("""
                 SELECT * FROM geolink_jobs
                 WHERE payload_json::jsonb #>> '{task_request,task_id}' = :task_id
