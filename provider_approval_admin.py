@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.operation == "list":
             output = list_pending_approvals(queue, limit=args.limit)
         else:
-            store = PostgreSQLProviderApprovalStore(database_url)
+            store = PostgreSQLProviderApprovalStore(database_url, initialize=False)
             if args.operation == "grant":
                 record = grant_task_approval(
                     queue, store,
