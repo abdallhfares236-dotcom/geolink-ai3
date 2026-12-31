@@ -1,4 +1,5 @@
 import pytest
+from contextlib import nullcontext
 
 from provider_approval_admin import grant_task_approval, list_pending_approvals, revoke_task_approval
 
@@ -6,6 +7,11 @@ from provider_approval_admin import grant_task_approval, list_pending_approvals,
 class FakeQueue:
     def __init__(self, job):
         self.job = job
+        self.connection = object()
+        class _Engine:
+            def begin(inner_self):
+                return nullcontext(self.connection)
+        self.engine = _Engine()
 
     def get_by_task_id(self, task_id):
         if self.job is None or isinstance(self.job, list):
@@ -18,7 +24,8 @@ class FakeQueue:
         items = self.job if isinstance(self.job, list) else [self.job]
         return items[:limit]
 
-    def promote_task_for_provider_approval(self, task_id, *, provider, model_name):
+    def promote_task_for_provider_approval(self, task_id, *, provider, model_name, connection=None):
+        assert connection is self.connection
         assert provider == "openrouter"
         assert self.job["payload"]["task_request"]["task_id"] == task_id
         original_route = self.job["task_type"]
@@ -27,7 +34,8 @@ class FakeQueue:
         self.job["payload"]["task_request"]["task_type"] = approved_route
         return self.job
 
-    def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter"):
+    def revoke_task_for_provider_approval(self, task_id, *, provider="openrouter", connection=None):
+        assert connection is self.connection
         assert provider == "openrouter"
         if self.job is None or self.job["payload"]["task_request"]["task_id"] != task_id:
             return False
@@ -46,6 +54,7 @@ class FakeApprovalStore:
         self.records = {}
 
     def grant(self, **kwargs):
+        assert kwargs.get("connection") is not None
         self.grants.append(kwargs)
         record = {
             "status": "approved",
@@ -61,7 +70,8 @@ class FakeApprovalStore:
     def get_by_approval_id(self, approval_id):
         return self.records.get(approval_id)
 
-    def revoke(self, approval_id, *, revoked_by, reason=""):
+    def revoke(self, approval_id, *, revoked_by, reason="", connection=None):
+        assert connection is not None
         self.revokes.append((approval_id, revoked_by, reason))
         return approval_id in self.records
 
