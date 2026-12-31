@@ -700,3 +700,29 @@ def test_executive_dispatch_rejects_dependency_cycles_before_opening_runtime():
             database_url="postgresql+psycopg://user:pass@localhost/geolink",
             runtime_factory=fail_factory,
         )
+
+
+def test_executive_dispatch_receipt_is_durable_idempotent_and_immutable(postgres_executive_store):
+    store = postgres_executive_store
+    cycle_id = "dispatch-receipt-cycle-001"
+    store.record_cycle(cycle_id, {"directive": "verify durable dispatch receipt"})
+    receipt = {
+        "goal_id": "geolink-institution-exec-0123456789abcdef",
+        "source_cycle_id": cycle_id,
+        "step_count": 2,
+        "execution_mode": "durable_queue_only",
+        "submitted": True,
+        "provider_calls_performed": False,
+        "worker_processes_started": False,
+    }
+
+    first = store.record_dispatch(cycle_id, receipt)
+    replay = store.record_dispatch(cycle_id, receipt)
+    persisted = store.get_dispatch(cycle_id)
+
+    assert first == replay
+    assert first["stored"] is True
+    assert persisted is not None
+    assert persisted["dispatch"] == receipt
+    with pytest.raises(ValueError, match="different content"):
+        store.record_dispatch(cycle_id, {**receipt, "step_count": 3})
