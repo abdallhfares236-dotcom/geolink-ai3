@@ -623,7 +623,7 @@ def test_executive_portfolio_prioritizes_critical_gaps_before_bounded_capacity()
     assert [item.work_id for item in replay.work_items] == [
         item.work_id for item in first.work_items
     ]
-    assert len(first.escalations) == 3
+    assert len(first.escalations) == 4
 
 
 def test_executive_dispatch_preserves_dependencies_in_topological_order():
