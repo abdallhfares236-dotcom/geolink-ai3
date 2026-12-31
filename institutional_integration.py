@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-from institutional_registry import RegistryError, load_registry
+from institutional_registry import RegistryError, load_registry, validate_registry
 
 
 def _load_implementation_map(root: Path) -> dict[str, Any]:
@@ -55,6 +55,7 @@ def validate_integration(root: str | Path = ".") -> dict[str, Any]:
     """Validate the complete sector -> system -> layer -> inventory crosswalk."""
     base = Path(root).resolve()
     registry = load_registry(base)
+    validate_registry(registry)
     implementation = _load_implementation_map(base)
     errors: list[str] = []
 
@@ -105,7 +106,7 @@ def validate_integration(root: str | Path = ".") -> dict[str, Any]:
         inventory[system_id] = record
 
         status = record.get("inventory_status")
-        if status not in {"mapped", "gap"}:
+        if status not in ("mapped", "gap"):
             errors.append(f"implementation_map.{system_id}.inventory_status must be mapped or gap")
         modules = _path_list(record.get("modules"), f"{system_id}.modules", errors)
         tests = _path_list(record.get("tests"), f"{system_id}.tests", errors)
