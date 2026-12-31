@@ -424,7 +424,8 @@ class ContinuousPlanningEngine:
                 completed.add(row["step_id"])
         for step in plan.steps:
             if step.step_id in completed:
-                states[step.step_id] = {"status": "completed"}
+                previous = states.get(step.step_id, {})
+                states[step.step_id] = {"status": "completed", **({"job_id": previous["job_id"]} if previous.get("job_id") else {})}
             elif step.step_id not in states:
                 deps = set(step.depends_on)
                 failed = [d for d in deps if states.get(d, {}).get("status") in {"failed", "missing", "blocked"}]
