@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - round-3/database-foundation-hardening-20261231
+      - round-4/continuous-execution-recovery-20261231
       - ops/phone-cloud-acceptance-workflow-v2
       - recovery/phase-0-1-baseline
       - feature/economic-intelligence-engine
