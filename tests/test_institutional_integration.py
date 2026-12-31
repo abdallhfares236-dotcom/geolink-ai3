@@ -99,3 +99,23 @@ def test_gap_system_cannot_claim_implementation_files(tmp_path):
     _write_yaml(root, "institution/architecture/implementation_map.yaml", data)
     with pytest.raises(RegistryError, match="must not claim mapped modules or tests"):
         validate_integration(root)
+
+ 
+def test_duplicate_inventory_record_is_rejected(tmp_path):
+    root = _documents(tmp_path)
+    path = root / "institution/architecture/implementation_map.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["systems"].append(dict(data["systems"][0]))
+    _write_yaml(root, "institution/architecture/implementation_map.yaml", data)
+    with pytest.raises(RegistryError, match="duplicate system"):
+        validate_integration(root)
+
+
+def test_unknown_inventory_status_is_rejected(tmp_path):
+    root = _documents(tmp_path)
+    path = root / "institution/architecture/implementation_map.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["systems"][0]["inventory_status"] = "complete"
+    _write_yaml(root, "institution/architecture/implementation_map.yaml", data)
+    with pytest.raises(RegistryError, match="must be mapped or gap"):
+        validate_integration(root)
