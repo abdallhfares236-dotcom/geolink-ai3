@@ -298,7 +298,7 @@ def test_provider_approval_bootstrap_migration_is_idempotent_and_creates_safe_sc
     migration = Path("migrations/20261231_provider_approvals_bootstrap.sql").read_text(
         encoding="utf-8"
     )
-    without_comments = "\\n".join(
+    without_comments = "\n".join(
         line for line in migration.splitlines()
         if not line.lstrip().startswith("--")
     )
