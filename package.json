@@ -1,0 +1,15 @@
+{
+  "name": "geolink-ai",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "bun@1.4.3",
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "marked": "^16.4.1"
+  }
+}
