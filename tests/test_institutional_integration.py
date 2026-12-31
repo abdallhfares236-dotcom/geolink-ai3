@@ -15,6 +15,16 @@ def _documents(tmp_path):
     import shutil
     shutil.copytree(ROOT / "institution", tmp_path / "institution")
     shutil.copy2(ROOT / "institutional_registry.py", tmp_path / "institutional_registry.py")
+    inventory = yaml.safe_load(
+        (tmp_path / "institution/architecture/implementation_map.yaml").read_text(encoding="utf-8")
+    )
+    for record in inventory["systems"]:
+        for relative in record["modules"] + record["tests"]:
+            source = ROOT / relative
+            if source.is_file():
+                destination = tmp_path / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
     return tmp_path
 
 
@@ -118,4 +128,15 @@ def test_unknown_inventory_status_is_rejected(tmp_path):
     data["systems"][0]["inventory_status"] = "complete"
     _write_yaml(root, "institution/architecture/implementation_map.yaml", data)
     with pytest.raises(RegistryError, match="must be mapped or gap"):
+        validate_integration(root)
+
+
+def test_missing_module_reference_is_rejected(tmp_path):
+    root = _documents(tmp_path)
+    path = root / "institution/architecture/implementation_map.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    mapped = next(item for item in data["systems"] if item["inventory_status"] == "mapped")
+    mapped["modules"] = ["missing_runtime_module.py"]
+    _write_yaml(root, "institution/architecture/implementation_map.yaml", data)
+    with pytest.raises(RegistryError, match="references missing module file"):
         validate_integration(root)
