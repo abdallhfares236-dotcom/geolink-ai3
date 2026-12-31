@@ -23,8 +23,9 @@ service or deployment per sector, system, or layer.
 3. Every system appears exactly once in the implementation inventory.
 4. A `mapped` inventory record lists at least one module and one test reference.
 5. A `gap` inventory record lists no module or test references and explains the gap.
-6. All module and test references are safe repository-relative paths; absolute paths,
-   parent traversal, and duplicate references within a record are rejected.
+6. All module and test references must resolve to existing repository files and use safe
+   repository-relative paths; absolute paths, parent traversal, and duplicate references
+   within a record are rejected.
 7. Every inventory record retains explicit known gaps. A mapped system may still have
    important missing capabilities.
 8. Inventory state never promotes capability maturity. A listed file is not proof of
