@@ -871,6 +871,11 @@ def test_postgres_openrouter_worker_claims_only_provider_approved_tasks(monkeypa
     monkeypatch.setenv("GEOLINK_ALLOW_FREE_CALLS", "false")
     monkeypatch.setenv("GEOLINK_USAGE_DB_PATH", str(tmp_path / "usage.sqlite3"))
 
+    # Runtime worker construction must not create schema. Provision the disposable CI schema explicitly.
+    from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
+    schema_store = PostgreSQLProviderApprovalStore(database_url, initialize=True)
+    schema_store.close()
+
     service = build_default_service()
     try:
         assert "ai.task.approved.openrouter" in service.dispatcher.registry.task_types
