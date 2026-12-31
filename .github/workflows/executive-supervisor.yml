@@ -54,6 +54,9 @@ jobs:
             echo "Executive supervisor is enabled but GEOLINK_DATABASE_URL is missing." >&2
             exit 1
           fi
+      - name: Verify executive and enabled runtime schemas
+        if: env.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
+        run: python -m scripts.postgres_schema_preflight
       - name: Run bounded executive supervision
         if: env.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
         run: python -m executive_supervisor
