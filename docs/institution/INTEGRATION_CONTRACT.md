@@ -57,7 +57,7 @@ pytest -q tests/test_institutional_registry.py tests/test_institutional_integrat
 ```
 
 The integration validator checks structural relationships and inventory consistency.
-It does not claim that referenced modules exist at runtime, that listed tests pass,
+It does not claim that referenced modules execute successfully, that listed tests pass,
 that migrations were applied to production, or that the institution is continuously
 operational. Those claims require commit-linked test and environment evidence under
 the capability maturity policy.
