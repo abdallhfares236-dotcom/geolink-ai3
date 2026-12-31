@@ -64,33 +64,25 @@ def grant_task_approval(
     if requested_model not in (None, model_name):
         raise ValueError("approved model does not match the task's explicit model")
     approval_id = "gh-" + uuid4().hex
-    record = store.grant(
-        approval_id=approval_id,
-        task_id=task_id,
-        approved_by=actor,
-        allowed_providers=("openrouter",),
-        allowed_models=(model_name,),
-        allow_paid_calls=False,
-        allow_free_calls=True,
-        ttl_seconds=ttl_seconds,
-        reason=reason,
-    )
-    try:
-        promoted = queue.promote_task_for_provider_approval(
-            task_id, provider="openrouter", model_name=model_name
+    # Both records must commit or roll back together. The store and queue share
+    # the same PostgreSQL transaction/connection; no compensating revoke is needed.
+    with queue.engine.begin() as connection:
+        record = store.grant(
+            approval_id=approval_id,
+            task_id=task_id,
+            approved_by=actor,
+            allowed_providers=("openrouter",),
+            allowed_models=(model_name,),
+            allow_paid_calls=False,
+            allow_free_calls=True,
+            ttl_seconds=ttl_seconds,
+            reason=reason,
+            connection=connection,
         )
-    except Exception:
-        try:
-            store.revoke(
-                approval_id,
-                revoked_by=actor,
-                reason="queue promotion failed; approval rollback attempted",
-            )
-        except Exception:
-            # The generic queue route is not claimable by the OpenRouter worker.
-            # Preserve the promotion error; an operator can reconcile the orphan record.
-            pass
-        raise
+        promoted = queue.promote_task_for_provider_approval(
+            task_id, provider="openrouter", model_name=model_name,
+            connection=connection,
+        )
     return {**record, "queue_task_type": promoted["task_type"]}
 
 
