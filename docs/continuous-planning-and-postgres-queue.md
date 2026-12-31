@@ -185,3 +185,15 @@ print(report)
 
 The migration code is covered by PostgreSQL integration tests using disposable schemas;
 no real user database was migrated during development.
+
+
+## Worker crash and restart recovery — Round 4
+
+The PostgreSQL queue recovers a running task after its lease expires. A replacement worker claims the same durable row under a new lease token; the attempt counter advances exactly once. A late completion, heartbeat, or failure from the crashed worker is rejected by the fencing token and the database-time lease check. If the attempt ceiling has already been reached, the next claim cycle marks the expired task terminally failed instead of retrying forever.
+
+The Round 4 PostgreSQL acceptance tests simulate process death by expiring a lease in an isolated schema, then race two replacement workers against the same task. They require exactly one replacement claim, a changed fencing token, rejection of the stale worker, and successful completion by the new owner. A separate test verifies terminal failure at the attempt ceiling.
+
+This proves the queue's bounded crash-recovery contract in a disposable PostgreSQL integration environment. It does not by itself prove that a production worker supervisor, scheduler, or always-on multi-host deployment is running.
+
+
+Run the focused crash-recovery acceptance checks with `python -m pytest -q test_postgres_task_queue.py -k 'crashed_worker'`; the full baseline CI remains the merge gate.
