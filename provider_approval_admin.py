@@ -67,6 +67,13 @@ def grant_task_approval(
     # Both records must commit or roll back together. The store and queue share
     # the same PostgreSQL transaction/connection; no compensating revoke is needed.
     with queue.engine.begin() as connection:
+        # Lock/promote the queue row first, matching the worker's queue->approval
+        # lock order. The uncommitted route is invisible to workers until the
+        # matching approval record is inserted and this transaction commits.
+        promoted = queue.promote_task_for_provider_approval(
+            task_id, provider="openrouter", model_name=model_name,
+            connection=connection,
+        )
         record = store.grant(
             approval_id=approval_id,
             task_id=task_id,
@@ -77,10 +84,6 @@ def grant_task_approval(
             allow_free_calls=True,
             ttl_seconds=ttl_seconds,
             reason=reason,
-            connection=connection,
-        )
-        promoted = queue.promote_task_for_provider_approval(
-            task_id, provider="openrouter", model_name=model_name,
             connection=connection,
         )
     return {**record, "queue_task_type": promoted["task_type"]}
@@ -102,6 +105,13 @@ def revoke_task_approval(
         raise ValueError("approval ID does not belong to the supplied task ID")
     # Revoke the policy record and demote the still-queued job atomically.
     with queue.engine.begin() as connection:
+        # Queue row first, same lock order as worker claim/approval resolution.
+        # A task already claimed/running cannot be safely cancelled by revocation.
+        demoted = queue.revoke_task_for_provider_approval(
+            task_id, provider="openrouter", connection=connection
+        )
+        if not demoted:
+            raise ValueError("approved task is no longer queued; refusing unsafe revocation")
         revoked = store.revoke(
             approval_id,
             revoked_by=actor,
@@ -110,9 +120,6 @@ def revoke_task_approval(
         )
         if not revoked:
             raise ValueError("approval was not found or is already revoked")
-        demoted = queue.revoke_task_for_provider_approval(
-            task_id, provider="openrouter", connection=connection
-        )
     return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
 
