@@ -153,9 +153,11 @@ def test_revoke_uses_authenticated_actor_and_demotes_queued_task():
     approval_id = "gh-approval-1"
     task_id = "goal-1-step-01"
     store.records[approval_id] = {"approval_id": approval_id, "task_id": task_id}
-    queue.promote_task_for_provider_approval(
-        task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free"
-    )
+    with queue.engine.begin() as connection:
+        queue.promote_task_for_provider_approval(
+            task_id, provider="openrouter", model_name="openai/gpt-oss-20b:free",
+            connection=connection,
+        )
     result = revoke_task_approval(
         queue, store, approval_id=approval_id, task_id=task_id,
         revoked_by="repo-maintainer", reason="no longer needed"
