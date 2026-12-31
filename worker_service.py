@@ -747,7 +747,7 @@ def build_default_service(
         if not os.getenv("OPENROUTER_API_KEY", "").strip():
             raise ValueError("OPENROUTER_API_KEY is required for the free-only OpenRouter worker")
         from postgres_provider_approval_store import PostgreSQLProviderApprovalStore
-        approval_store = PostgreSQLProviderApprovalStore(database_url)
+        approval_store = PostgreSQLProviderApprovalStore(database_url, initialize=False)
         trusted_approval_resolver = approval_store.resolve_for_task
     # Paid routing is authorized only by an explicit deployment-injected approval
     # record with a non-empty allowlist; a boolean environment flag is insufficient.

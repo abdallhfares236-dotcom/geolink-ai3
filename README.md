@@ -117,3 +117,6 @@ This blueprint is a strategic reference. The current capability inventory marks 
 ## Durable agent evaluation evidence
 
 `postgres_agent_evaluation.py` provides an append-only PostgreSQL evidence ledger with idempotent inserts and mutation-blocking triggers. The Streamlit runtime uses it only when `GEOLINK_AGENT_EVALUATION_DATABASE_URL` is explicitly configured; otherwise it stays in-memory. See [docs/evidence-based-agent-evaluation.md](docs/evidence-based-agent-evaluation.md).
+
+
+- [Institutional Integration Contract](docs/institution/INTEGRATION_CONTRACT.md)

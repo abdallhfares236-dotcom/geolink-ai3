@@ -39,7 +39,7 @@ def _isolated_database():
 
 def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> None:
     admin, schema, scoped_url = _isolated_database()
-    store = PostgreSQLProviderApprovalStore(scoped_url)
+    store = PostgreSQLProviderApprovalStore(scoped_url, initialize=True)
     task_id = "approved-task-" + ("x" * 110)  # exercise the full 128-character task ID contract
     approval_id = "approval-" + uuid.uuid4().hex[:12]
     try:
@@ -124,7 +124,7 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
     tmp_path, monkeypatch
 ) -> None:
     admin, schema, scoped_url = _isolated_database()
-    store = PostgreSQLProviderApprovalStore(scoped_url)
+    store = PostgreSQLProviderApprovalStore(scoped_url, initialize=True)
     service = None
     task_id = "worker-approved-" + uuid.uuid4().hex[:12]
 
@@ -284,6 +284,51 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
         if service is not None:
             service.close()
         store.close()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
+
+
+
+def test_provider_approval_bootstrap_migration_is_idempotent_and_creates_safe_schema() -> None:
+    from pathlib import Path
+
+    admin, schema, scoped_url = _isolated_database()
+    engine = create_engine(scoped_url, future=True)
+    migration = Path("migrations/20261231_provider_approvals_bootstrap.sql").read_text(
+        encoding="utf-8"
+    )
+    without_comments = "\n".join(
+        line for line in migration.splitlines()
+        if not line.lstrip().startswith("--")
+    )
+    statements = [
+        part.strip()
+        for part in without_comments.split(";")
+        if part.strip() and part.strip().upper() not in {"BEGIN", "COMMIT"}
+    ]
+    try:
+        for _ in range(2):
+            with engine.begin() as connection:
+                for statement in statements:
+                    connection.execute(text(statement))
+        with engine.connect() as connection:
+            columns = connection.execute(text("""
+                SELECT column_name, data_type, character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'geolink_provider_approvals'
+            """)).mappings().all()
+        by_name = {row["column_name"]: row for row in columns}
+        assert by_name["task_id"]["data_type"] == "character varying"
+        assert by_name["task_id"]["character_maximum_length"] == 128
+        assert by_name["revoked_by"]["character_maximum_length"] == 120
+        assert {"approval_id", "approved_by", "status", "expires_at"} <= set(by_name)
+        # Runtime construction must now be schema-read-only; the migration owns DDL.
+        store = PostgreSQLProviderApprovalStore(scoped_url)
+        store.close()
+    finally:
+        engine.dispose()
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()

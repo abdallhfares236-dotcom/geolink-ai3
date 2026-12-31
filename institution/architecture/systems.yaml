@@ -1,22 +1,22 @@
 version: 1
 systems:
-  - {id: core_engineering, number: 1, name: Core programming and systems engineering, priority: P0}
-  - {id: foundation_model_science, number: 2, name: Language and foundation model science, priority: P2}
-  - {id: multimodal, number: 3, name: Multimodal intelligence, priority: P2}
-  - {id: reasoning, number: 4, name: Advanced reasoning and verification, priority: P1}
-  - {id: planning, number: 5, name: Planning and world-state models, priority: P1}
-  - {id: memory_knowledge, number: 6, name: Memory, knowledge, and retrieval, priority: P1}
-  - {id: agent_lifecycle, number: 7, name: Agent construction and lifecycle, priority: P2}
-  - {id: multi_agent, number: 8, name: Multi-agent coordination, priority: P2}
-  - {id: tool_integration, number: 9, name: Tool integration and connectivity, priority: P0}
-  - {id: long_running_execution, number: 10, name: Long-running execution and continuity, priority: P0}
-  - {id: scientific_discovery, number: 11, name: Scientific research and discovery, priority: P3}
-  - {id: autonomous_engineering, number: 12, name: Autonomous software engineering, priority: P2}
-  - {id: learning_adaptation, number: 13, name: Learning, adaptation, and personalization, priority: P3}
-  - {id: governed_evolution, number: 14, name: Governed self-improvement and innovation, priority: P3}
-  - {id: evaluation_quality, number: 15, name: Evaluation, testing, and quality, priority: P0}
-  - {id: security_governance, number: 16, name: Security, reliability, and governance, priority: P0}
-  - {id: cloud_compute, number: 17, name: Cloud and compute infrastructure, priority: P1}
-  - {id: model_training_serving, number: 18, name: Model training, fine-tuning, and serving, priority: P3}
-  - {id: robotics, number: 19, name: Robotics and physical-world interaction, priority: P3}
-  - {id: agi_future, number: 20, name: AGI and future-systems research, priority: P3}
+  - {id: core_engineering, number: 1, name: Core programming and systems engineering, priority: P0, sector: engineering, layers: [tools_connectors, execution_workflows, evaluation_observability]}
+  - {id: foundation_model_science, number: 2, name: Language and foundation model science, priority: P2, sector: foundation_models, layers: [model_gateway, research_innovation, evaluation_observability, infrastructure]}
+  - {id: multimodal, number: 3, name: Multimodal intelligence, priority: P2, sector: foundation_models, layers: [cognitive_runtime, model_gateway, tools_connectors]}
+  - {id: reasoning, number: 4, name: Advanced reasoning and verification, priority: P1, sector: research, layers: [cognitive_runtime, orchestration, evaluation_observability]}
+  - {id: planning, number: 5, name: Planning and world-state models, priority: P1, sector: agents, layers: [orchestration, execution_workflows, memory_knowledge]}
+  - {id: memory_knowledge, number: 6, name: Memory, knowledge, and retrieval, priority: P1, sector: knowledge, layers: [memory_knowledge, evaluation_observability, security_governance]}
+  - {id: agent_lifecycle, number: 7, name: Agent construction and lifecycle, priority: P2, sector: agents, layers: [cognitive_runtime, orchestration, security_governance]}
+  - {id: multi_agent, number: 8, name: Multi-agent coordination, priority: P2, sector: agents, layers: [orchestration, execution_workflows, evaluation_observability]}
+  - {id: tool_integration, number: 9, name: Tool integration and connectivity, priority: P0, sector: engineering, layers: [tools_connectors, security_governance]}
+  - {id: long_running_execution, number: 10, name: Long-running execution and continuity, priority: P0, sector: infrastructure, layers: [execution_workflows, memory_knowledge, evaluation_observability, infrastructure]}
+  - {id: scientific_discovery, number: 11, name: Scientific research and discovery, priority: P3, sector: science, layers: [memory_knowledge, research_innovation, evaluation_observability]}
+  - {id: autonomous_engineering, number: 12, name: Autonomous software engineering, priority: P2, sector: engineering, layers: [orchestration, tools_connectors, execution_workflows, evaluation_observability, security_governance]}
+  - {id: learning_adaptation, number: 13, name: Learning, adaptation, and personalization, priority: P3, sector: research, layers: [memory_knowledge, research_innovation, evaluation_observability]}
+  - {id: governed_evolution, number: 14, name: Governed self-improvement and innovation, priority: P3, sector: governance, layers: [research_innovation, evaluation_observability, security_governance]}
+  - {id: evaluation_quality, number: 15, name: Evaluation, testing, and quality, priority: P0, sector: governance, layers: [evaluation_observability, security_governance]}
+  - {id: security_governance, number: 16, name: Security, reliability, and governance, priority: P0, sector: governance, layers: [identity_sessions, tools_connectors, execution_workflows, security_governance]}
+  - {id: cloud_compute, number: 17, name: Cloud and compute infrastructure, priority: P1, sector: infrastructure, layers: [execution_workflows, infrastructure]}
+  - {id: model_training_serving, number: 18, name: Model training, fine-tuning, and serving, priority: P3, sector: foundation_models, layers: [model_gateway, research_innovation, infrastructure]}
+  - {id: robotics, number: 19, name: Robotics and physical-world interaction, priority: P3, sector: science, layers: [cognitive_runtime, tools_connectors, execution_workflows, security_governance, infrastructure]}
+  - {id: agi_future, number: 20, name: AGI and future-systems research, priority: P3, sector: research, layers: [cognitive_runtime, orchestration, research_innovation, evaluation_observability, security_governance]}

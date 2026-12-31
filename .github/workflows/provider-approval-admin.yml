@@ -121,9 +121,15 @@ jobs:
                         AND table_name = 'geolink_provider_approvals'
                         AND column_name = 'task_id'
                   """)).scalar_one_or_none()
-              if width is not None and width < 128:
+              if width is None:
                   raise SystemExit(
-                      "Provider approval schema is still VARCHAR(120). "
+                      "Provider approval table/column is missing. "
+                      "Apply migrations/20261231_provider_approvals_bootstrap.sql "
+                      "with an authorized schema-owner role before administering approvals."
+                  )
+              if width < 128:
+                  raise SystemExit(
+                      "Provider approval schema is still narrower than VARCHAR(128). "
                       "Apply migrations/20261222_provider_approval_task_id_128.sql "
                       "with an authorized schema-owner role before granting approvals."
                   )
