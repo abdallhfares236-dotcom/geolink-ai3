@@ -39,7 +39,7 @@ def _isolated_database():
 
 def test_postgres_provider_approval_is_task_scoped_expiring_and_revocable() -> None:
     admin, schema, scoped_url = _isolated_database()
-    store = PostgreSQLProviderApprovalStore(scoped_url)
+    store = PostgreSQLProviderApprovalStore(scoped_url, initialize=True)
     task_id = "approved-task-" + ("x" * 110)  # exercise the full 128-character task ID contract
     approval_id = "approval-" + uuid.uuid4().hex[:12]
     try:
@@ -124,7 +124,7 @@ def test_worker_service_routes_only_approved_free_model_via_postgres_store(
     tmp_path, monkeypatch
 ) -> None:
     admin, schema, scoped_url = _isolated_database()
-    store = PostgreSQLProviderApprovalStore(scoped_url)
+    store = PostgreSQLProviderApprovalStore(scoped_url, initialize=True)
     service = None
     task_id = "worker-approved-" + uuid.uuid4().hex[:12]
 
