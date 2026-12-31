@@ -64,33 +64,28 @@ def grant_task_approval(
     if requested_model not in (None, model_name):
         raise ValueError("approved model does not match the task's explicit model")
     approval_id = "gh-" + uuid4().hex
-    record = store.grant(
-        approval_id=approval_id,
-        task_id=task_id,
-        approved_by=actor,
-        allowed_providers=("openrouter",),
-        allowed_models=(model_name,),
-        allow_paid_calls=False,
-        allow_free_calls=True,
-        ttl_seconds=ttl_seconds,
-        reason=reason,
-    )
-    try:
+    # Both records must commit or roll back together. The store and queue share
+    # the same PostgreSQL transaction/connection; no compensating revoke is needed.
+    with queue.engine.begin() as connection:
+        # Lock/promote the queue row first, matching the worker's queue->approval
+        # lock order. The uncommitted route is invisible to workers until the
+        # matching approval record is inserted and this transaction commits.
         promoted = queue.promote_task_for_provider_approval(
-            task_id, provider="openrouter", model_name=model_name
+            task_id, provider="openrouter", model_name=model_name,
+            connection=connection,
         )
-    except Exception:
-        try:
-            store.revoke(
-                approval_id,
-                revoked_by=actor,
-                reason="queue promotion failed; approval rollback attempted",
-            )
-        except Exception:
-            # The generic queue route is not claimable by the OpenRouter worker.
-            # Preserve the promotion error; an operator can reconcile the orphan record.
-            pass
-        raise
+        record = store.grant(
+            approval_id=approval_id,
+            task_id=task_id,
+            approved_by=actor,
+            allowed_providers=("openrouter",),
+            allowed_models=(model_name,),
+            allow_paid_calls=False,
+            allow_free_calls=True,
+            ttl_seconds=ttl_seconds,
+            reason=reason,
+            connection=connection,
+        )
     return {**record, "queue_task_type": promoted["task_type"]}
 
 
@@ -108,14 +103,23 @@ def revoke_task_approval(
     record = store.get_by_approval_id(approval_id)
     if record is None or record.get("task_id") != task_id:
         raise ValueError("approval ID does not belong to the supplied task ID")
-    revoked = store.revoke(
-        approval_id,
-        revoked_by=actor,
-        reason=reason,
-    )
-    if not revoked:
-        raise ValueError("approval was not found or is already revoked")
-    demoted = queue.revoke_task_for_provider_approval(task_id, provider="openrouter")
+    # Revoke the policy record and demote the still-queued job atomically.
+    with queue.engine.begin() as connection:
+        # Queue row first, same lock order as worker claim/approval resolution.
+        # A task already claimed/running cannot be safely cancelled by revocation.
+        demoted = queue.revoke_task_for_provider_approval(
+            task_id, provider="openrouter", connection=connection
+        )
+        if not demoted:
+            raise ValueError("approved task is no longer queued; refusing unsafe revocation")
+        revoked = store.revoke(
+            approval_id,
+            revoked_by=actor,
+            reason=reason,
+            connection=connection,
+        )
+        if not revoked:
+            raise ValueError("approval was not found or is already revoked")
     return {"status": "revoked", "approval_id": approval_id, "task_id": task_id, "queue_demoted": demoted}
 
 
@@ -219,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.operation == "list":
             output = list_pending_approvals(queue, limit=args.limit)
         else:
-            store = PostgreSQLProviderApprovalStore(database_url)
+            store = PostgreSQLProviderApprovalStore(database_url, initialize=False)
             if args.operation == "grant":
                 record = grant_task_approval(
                     queue, store,
