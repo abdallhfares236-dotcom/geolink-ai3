@@ -4,7 +4,9 @@ This layer adds a bounded, recurring observe-diagnose-plan-persist cycle to the 
 
 ## Database prerequisite
 
-Apply `migrations/20261223_executive_management.sql` before enabling the scheduled supervisor. The supervisor itself does not create or alter the executive tables. Keep `GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR` disabled until the migration and read-only telemetry permissions are verified.
+Apply `migrations/20261223_executive_management.sql` before enabling the scheduled supervisor. The supervisor itself does not create or alter executive tables. The workflow runs `python -m scripts.postgres_schema_preflight` before supervision and fails closed if any enabled component is missing required tables or columns. Keep `GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR` disabled until the migration and permissions are verified.
+
+The runtime role needs `SELECT` on the telemetry tables it observes (`geolink_jobs`, `geolink_worker_presence` when enabled, and `geolink_agent_evaluation_evidence`) plus `SELECT` and `INSERT` on `geolink_executive_cycles` and `geolink_workforce_proposals`. It does not need schema-owner DDL privileges. Apply migrations separately with an authorized schema-owner role.
 
 ## Execution
 
