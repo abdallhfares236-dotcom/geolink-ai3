@@ -20,9 +20,13 @@ For planner-created sequential steps, task IDs are deterministic:
 
 The admin CLI verifies that the task exists in the PostgreSQL queue and is still
 queued. It refuses tasks routed to a different provider or an explicit model that
-does not match the requested approval. After the approval record is committed, the
-same transaction path promotes the queue job and its nested task request to the
-`ai.task.approved.openrouter` route. The free worker claims only that route, so
+does not match the requested approval. After the approval record is committed, a separate queue transaction promotes the
+job and its nested task request to the `ai.task.approved.openrouter` route. These two
+writes are not one atomic database transaction: if promotion fails, the admin attempts
+to revoke the newly created approval. If that compensating revoke also fails, the
+approval can remain as an orphaned record; it cannot make a generic queue task
+claimable, but it requires operator reconciliation. Do not describe this flow as
+atomic until both writes share one transaction. The free worker claims only that route, so
 unapproved tasks remain queued and are not consumed or failed. The authenticated GitHub actor is recorded
 as the approver; it cannot be supplied or spoofed through a workflow input.
 
@@ -53,13 +57,14 @@ tasks that have not yet received matching approvals. Unapproved tasks remain on 
 ## Database schema migration
 
 Existing deployments may have `task_id VARCHAR(120)` from the earlier approval-store schema.
-The store does not widen this column automatically at worker startup or during approval
-administration. Before approving task IDs up to 128 characters, an operator with an
+The worker and approval-admin runtime now open the store with schema initialization
+disabled; they do not run `CREATE TABLE`, `ALTER TABLE`, or index DDL. Schema creation
+and migration must be performed separately with a schema-owner deployment identity. Before approving task IDs up to 128 characters, an operator with an
 authorized schema-owner role must apply
 `migrations/20261222_provider_approval_task_id_128.sql` during a controlled maintenance
 window. The approval-admin workflow checks the column width and fails closed with the
-migration path when an existing schema has not been upgraded. A missing table is created
-by the existing store initialization path using the new width.
+migration path when an existing schema has not been upgraded. A missing table is a hard preflight/runtime failure and must be provisioned through an
+explicit schema-owner migration before enabling the worker or approval administration.
 
 
 ## Planner and approval boundary
