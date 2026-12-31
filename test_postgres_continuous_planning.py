@@ -13,7 +13,7 @@ from postgres_planner_lease import PlannerLeaseUnavailable, PlannerLeaseLost
 from postgres_planning_store import PostgreSQLPlanningConnection
 from postgres_task_queue import PostgreSQLTaskQueue
 from postgres_planning_migration import migrate_sqlite_planning_to_postgres
-from task_queue import SQLiteTaskQueue
+from task_queue import LeaseError, SQLiteTaskQueue
 from worker_runtime import WorkerDefinition, WorkerRegistry
 
 
@@ -449,3 +449,67 @@ def test_postgres_dispatch_metadata_and_outbox_commit_atomically_after_queue_enq
     finally:
         engine.close()
         queue.close()
+
+
+def test_postgres_goal_recovers_after_planner_and_worker_restart_without_duplicate_dispatch(
+    postgres_planning,
+):
+    queue_before, planner_before = postgres_planning("planner-before-restart")
+    created = planner_before.create_goal(
+        "goal_crash_recovery",
+        "Recover durable goal after planner and worker crash",
+        "core_team",
+        _builder,
+    )
+    first_step = created["steps"][0]
+    crashed_claim = queue_before.claim_next("worker-before-crash", lease_seconds=30)
+    assert crashed_claim is not None
+    assert crashed_claim["id"] == first_step["job_id"]
+
+    # Simulate abrupt worker death: its persisted lease expires while the job remains durable.
+    with queue_before.engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE geolink_jobs
+            SET lease_until = EXTRACT(EPOCH FROM clock_timestamp()) - 1
+            WHERE id = :job_id AND status = 'running'
+        """), {"job_id": crashed_claim["id"]})
+
+    planner_before.close()
+    queue_before.close()
+
+    # A fresh planner process reopens the same PostgreSQL control plane.
+    queue_after, planner_after = postgres_planning("planner-after-restart")
+    restored = planner_after.get_goal("goal_crash_recovery")
+    assert restored["steps"][0]["job_id"] == crashed_claim["id"]
+
+    recovered_claim = queue_after.claim_next(
+        "worker-after-restart", task_types=("work.task",), lease_seconds=30,
+    )
+    assert recovered_claim is not None
+    assert recovered_claim["id"] == crashed_claim["id"]
+    assert recovered_claim["attempts"] == crashed_claim["attempts"] + 1
+    assert recovered_claim["lease_token"] != crashed_claim["lease_token"]
+
+    with pytest.raises(LeaseError):
+        queue_after.complete(
+            crashed_claim["id"], "worker-before-crash", {"stale": True},
+            lease_token=crashed_claim["lease_token"],
+        )
+
+    queue_after.complete(
+        recovered_claim["id"], "worker-after-restart", {"verified": True},
+        lease_token=recovered_claim["lease_token"],
+    )
+    advanced = planner_after.dispatch_ready("goal_crash_recovery")
+    assert [step["status"] for step in advanced["steps"]] == ["completed", "queued"]
+    assert len(queue_after.list_jobs()) == 2
+
+    # Replaying dispatch must not create a second queue job for the dependent step.
+    replayed = planner_after.dispatch_ready("goal_crash_recovery")
+    assert [step["job_id"] for step in replayed["steps"]] == [
+        step["job_id"] for step in advanced["steps"]
+    ]
+    assert len(queue_after.list_jobs()) == 2
+
+    planner_after.close()
+    queue_after.close()
