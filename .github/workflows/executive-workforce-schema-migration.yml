@@ -1,0 +1,301 @@
+name: GeoLink Guarded Executive and Workforce Schema Migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: Apply the reviewed executive and workforce evidence migrations to the shared PostgreSQL database
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-executive-workforce-schema-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_apply == 'YES'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MIGRATION_DATABASE_URL: ${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST: ${{ vars.GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST }}
+      DISPATCH_ACTOR: ${{ github.triggering_actor }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Check out the selected main commit
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Verify explicit authorization, trusted actor, and database role
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$REPOSITORY" = "abdallhfares236-dotcom/geolink-ai3"
+          test -n "$MIGRATION_DATABASE_URL" || { echo "::error::A schema-owner database URL is required"; exit 2; }
+          test -n "$GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST" || { echo "::error::GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST is empty"; exit 2; }
+          actor="$(printf '%s' "$DISPATCH_ACTOR" | tr '[:upper:]' '[:lower:]')"
+          allowed=false
+          IFS=',' read -ra operators <<< "$GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST"
+          for operator in "${operators[@]}"; do
+            operator="$(printf '%s' "$operator" | xargs | tr '[:upper:]' '[:lower:]')"
+            if [[ -n "$operator" && "$actor" == "$operator" ]]; then allowed=true; fi
+          done
+          test "$allowed" = true || { echo "::error::Dispatch actor is not an approved schema migrator"; exit 2; }
+
+      - name: Set up Python and install PostgreSQL inspection dependencies
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install application and migration dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Verify schema-owner privilege before any DDL
+        env:
+          DATABASE_URL: ${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+
+          raw = os.environ["DATABASE_URL"].strip()
+          if raw.startswith("postgres://"):
+              raw = raw.replace("postgres://", "postgresql+psycopg://", 1)
+          elif raw.startswith("postgresql://"):
+              raw = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+          if not raw.startswith("postgresql+psycopg://"):
+              raise SystemExit("Migration URL must use PostgreSQL with psycopg.")
+          engine = create_engine(
+              raw, pool_pre_ping=True, pool_timeout=5,
+              connect_args={"connect_timeout": 5}, future=True,
+          )
+          try:
+              with engine.connect() as connection:
+                  owner = connection.execute(text("""
+                      SELECT EXISTS (
+                          SELECT 1
+                          FROM pg_namespace AS n
+                          JOIN pg_roles AS r ON r.rolname = current_user
+                          WHERE n.nspname = current_schema()
+                            AND (n.nspowner = r.oid OR r.rolsuper)
+                      )
+                  """)).scalar_one()
+                  if not owner:
+                      raise SystemExit("Connected role is not the current schema owner or a superuser; no DDL was attempted.")
+                  psql_url = raw.replace("postgresql+psycopg://", "postgresql://", 1)
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                  env_file.write("PSQL_MIGRATION_DATABASE_URL=" + psql_url + "\n")
+              print("Schema-owner privilege verified; no DDL was executed by this check.")
+          finally:
+              engine.dispose()
+          PY
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Apply reviewed executive management migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
+            --file migrations/20261223_executive_management.sql
+
+      - name: Apply reviewed append-only evaluation evidence migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
+            --file migrations/20270101_agent_evaluation_evidence.sql
+
+      - name: Verify all executive and evaluation schema objects
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" <<'SQL'
+          DO $$
+          DECLARE
+            required_table TEXT;
+            required_tables TEXT[] := ARRAY[
+              'geolink_executive_cycles',
+              'geolink_workforce_proposals',
+              'geolink_executive_dispatches',
+              'geolink_workforce_lifecycle_heads',
+              'geolink_workforce_lifecycle_events',
+              'geolink_agent_evaluation_evidence'
+            ];
+          BEGIN
+            FOREACH required_table IN ARRAY required_tables LOOP
+              IF to_regclass(required_table) IS NULL THEN
+                RAISE EXCEPTION 'Required GeoLink table is missing: %', required_table;
+              END IF;
+            END LOOP;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_trigger
+              WHERE tgrelid = to_regclass('geolink_agent_evaluation_evidence')
+                AND tgname = 'trg_geolink_evaluation_evidence_immutable'
+                AND NOT tgisinternal
+            ) THEN
+              RAISE EXCEPTION 'Append-only UPDATE/DELETE trigger is missing';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_trigger
+              WHERE tgrelid = to_regclass('geolink_agent_evaluation_evidence')
+                AND tgname = 'trg_geolink_evaluation_evidence_no_truncate'
+                AND NOT tgisinternal
+            ) THEN
+              RAISE EXCEPTION 'Append-only TRUNCATE trigger is missing';
+            END IF;
+          END $$;
+          SQL
+
+      - name: Grant and verify least-privilege runtime access
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+
+          def normalize(value):
+              raw = value.strip()
+              if raw.startswith("postgres://"):
+                  return raw.replace("postgres://", "postgresql+psycopg://", 1)
+              if raw.startswith("postgresql://"):
+                  return raw.replace("postgresql://", "postgresql+psycopg://", 1)
+              if raw.startswith("postgresql+psycopg://"):
+                  return raw
+              raise SystemExit("Expected a PostgreSQL URL.")
+
+          owner_engine = create_engine(normalize(os.environ["MIGRATION_DATABASE_URL"]), pool_pre_ping=True)
+          runtime_engine = create_engine(normalize(os.environ["GEOLINK_DATABASE_URL"]), pool_pre_ping=True)
+          tables = {
+              "geolink_executive_cycles": ("SELECT", "INSERT"),
+              "geolink_workforce_proposals": ("SELECT", "INSERT"),
+              "geolink_executive_dispatches": ("SELECT", "INSERT"),
+              "geolink_workforce_lifecycle_heads": ("SELECT", "INSERT", "UPDATE"),
+              "geolink_workforce_lifecycle_events": ("SELECT", "INSERT"),
+              "geolink_agent_evaluation_evidence": ("SELECT", "INSERT"),
+          }
+          try:
+              with runtime_engine.connect() as runtime:
+                  runtime_role = runtime.execute(text("SELECT current_user")).scalar_one()
+                  runtime_schema = runtime.execute(text("SELECT current_schema()")).scalar_one()
+              with owner_engine.begin() as owner:
+                  owner_role = owner.execute(text("SELECT current_user")).scalar_one()
+                  owner_schema = owner.execute(text("SELECT current_schema()")).scalar_one()
+                  if runtime_schema != owner_schema:
+                      raise SystemExit("Runtime and schema-owner connections resolve to different schemas.")
+                  if runtime_role != owner_role:
+                      quote = owner.dialect.identifier_preparer.quote
+                      schema_name = quote(owner_schema)
+                      role_name = quote(runtime_role)
+                      owner.execute(text(f"GRANT USAGE ON SCHEMA {schema_name} TO {role_name}"))
+                      for table_name, privileges in tables.items():
+                          qualified = f"{schema_name}.{quote(table_name)}"
+                          owner.execute(text(
+                              f"GRANT {', '.join(privileges)} ON TABLE {qualified} TO {role_name}"
+                          ))
+              with runtime_engine.connect() as runtime:
+                  if not runtime.execute(text(
+                      "SELECT has_schema_privilege(current_user, current_schema(), 'USAGE')"
+                  )).scalar_one():
+                      raise SystemExit("Runtime role lacks schema USAGE.")
+                  for table_name, privileges in tables.items():
+                      for privilege in privileges:
+                          allowed = runtime.execute(text(
+                              "SELECT has_table_privilege(current_user, :table_name, :privilege)"
+                          ), {"table_name": table_name, "privilege": privilege}).scalar_one()
+                          if not allowed:
+                              raise SystemExit(
+                                  f"Runtime role lacks {privilege} on {table_name}."
+                              )
+              print("Least-privilege runtime grants verified; no DELETE, TRUNCATE, or DDL grants were added.")
+          finally:
+              runtime_engine.dispose()
+              owner_engine.dispose()
+          PY
+
+      - name: Run read-only executive and provider schema preflight
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: "true"
+          GEOLINK_ENABLE_CLOUD_PLANNER: ${{ vars.GEOLINK_ENABLE_CLOUD_PLANNER }}
+          GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql
+        run: python -m scripts.postgres_schema_preflight
+
+      - name: Run one bounded executive supervision cycle without dispatch
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: "true"
+          GEOLINK_ENABLE_EXECUTIVE_DISPATCH: "false"
+          GEOLINK_ENABLE_CLOUD_PLANNER: ${{ vars.GEOLINK_ENABLE_CLOUD_PLANNER }}
+          GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql
+          GEOLINK_SUPERVISION_CYCLE_ID: schema-migration-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python -m executive_supervisor
+
+      - name: Verify durable executive cycle postconditions without dispatch
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_SUPERVISION_CYCLE_ID: schema-migration-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from sqlalchemy import create_engine, text
+
+          raw = os.environ["GEOLINK_DATABASE_URL"].strip()
+          if raw.startswith("postgres://"):
+              raw = raw.replace("postgres://", "postgresql+psycopg://", 1)
+          elif raw.startswith("postgresql://"):
+              raw = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+          if not raw.startswith("postgresql+psycopg://"):
+              raise SystemExit("Expected the configured PostgreSQL runtime URL.")
+
+          engine = create_engine(raw, pool_pre_ping=True, pool_timeout=5,
+                                 connect_args={"connect_timeout": 5})
+          cycle_id = os.environ["GEOLINK_SUPERVISION_CYCLE_ID"]
+          try:
+              with engine.connect() as connection:
+                  row = connection.execute(text("""
+                      SELECT cycle_id, cycle_json, created_at
+                      FROM geolink_executive_cycles
+                      WHERE cycle_id = :cycle_id
+                  """), {"cycle_id": cycle_id}).mappings().first()
+                  if row is None:
+                      raise SystemExit("Executive supervisor returned without a durable cycle record.")
+                  record = json.loads(row["cycle_json"])
+                  if not isinstance(record, dict) or not record:
+                      raise SystemExit("Persisted executive cycle is not a non-empty JSON object.")
+                  dispatch = connection.execute(text("""
+                      SELECT 1 FROM geolink_executive_dispatches
+                      WHERE cycle_id = :cycle_id
+                  """), {"cycle_id": cycle_id}).first()
+                  if dispatch is not None:
+                      raise SystemExit("A dispatch receipt exists although dispatch was explicitly disabled.")
+                  proposal_count = connection.execute(text("""
+                      SELECT COUNT(*) FROM geolink_workforce_proposals
+                  """)).scalar_one()
+                  print(json.dumps({
+                      "cycle_id": row["cycle_id"],
+                      "cycle_persisted": True,
+                      "cycle_created_at": row["created_at"].isoformat(),
+                      "proposal_inbox_count": int(proposal_count),
+                      "dispatch_receipt_present": False,
+                      "verification": "read_only",
+                  }, ensure_ascii=False, sort_keys=True))
+          finally:
+              engine.dispose()
+          PY
