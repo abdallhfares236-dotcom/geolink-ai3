@@ -97,9 +97,9 @@ jobs:
                   if not owner:
                       raise SystemExit("Connected role is not the current schema owner or a superuser; no DDL was attempted.")
                   psql_url = raw.replace("postgresql+psycopg://", "postgresql://", 1)
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write("PSQL_MIGRATION_DATABASE_URL=" + psql_url + "\n")
-          print("Schema-owner privilege verified; no DDL was executed by this check.")
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                  env_file.write("PSQL_MIGRATION_DATABASE_URL=" + psql_url + "\n")
+              print("Schema-owner privilege verified; no DDL was executed by this check.")
           finally:
               engine.dispose()
           PY
