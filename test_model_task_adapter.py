@@ -113,10 +113,10 @@ def test_handler_rejects_expired_deadline_before_provider_call():
 
 
 @pytest.mark.parametrize("response,code", [
-    ({"ok": False, "error": "sensitive provider response"}, "model.provider_failed"),
+    ({"ok": False, "error": "sensitive provider response"}, "model.provider_response_rejected"),
     ({"ok": True, "text": "   "}, "model.empty_response"),
     ({"ok": True, "text": 42}, "model.empty_response"),
-    ("not a response", "model.provider_failed"),
+    ("not a response", "model.provider_response_rejected"),
 ])
 def test_handler_turns_provider_failures_into_safe_retryable_errors(response, code):
     handler = create_model_task_handler(FakeGateway(response))
@@ -199,7 +199,7 @@ def test_transient_provider_failure_is_marked_retryable():
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
         handler(make_payload(), context=None)
-    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.error_code == "model.provider_temporary_failure"
     assert exc.value.retryable is True
 
 
@@ -307,7 +307,7 @@ def test_paid_provider_ambiguous_failure_is_never_retryable():
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
         handler(make_payload(preferred_provider="deepseek"), context=None)
-    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.error_code == "model.provider_response_rejected"
     assert exc.value.retryable is False
 
 
@@ -641,7 +641,7 @@ def test_provider_error_response_records_failure_and_preserves_retry_policy():
             context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
         )
 
-    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.error_code == "model.provider_temporary_failure"
     assert exc.value.retryable is True
     assert len(gateway.calls) == 1
     assert len(evidence.records) == 1
