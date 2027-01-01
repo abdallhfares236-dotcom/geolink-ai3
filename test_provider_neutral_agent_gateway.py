@@ -315,6 +315,7 @@ def test_undeclared_tool_proposal_is_rejected_and_reservation_retained():
 def test_http_error_response_retains_paid_reservation_for_reconciliation():
     approval = paid_approval()
     guard, ledger = make_guard(approval)
+    usage_events = []
 
     def provider_rate_limited(**_):
         raise AgentProviderError(
@@ -325,7 +326,8 @@ def test_http_error_response_retains_paid_reservation_for_reconciliation():
         )
 
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
+        "openai", "gpt-test", approval=approval, run_id="run-1",
+        usage_recorder=lambda **event: usage_events.append(event),
         budget_guard=guard, api_key="test-key", transport=provider_rate_limited,
         environ={"OPENAI_API_KEY": "test-key"},
     )
@@ -336,6 +338,10 @@ def test_http_error_response_retains_paid_reservation_for_reconciliation():
     assert len(ledger.reservations) == 1
     assert not ledger.releases
     assert not ledger.settlements
+    assert len(usage_events) == 1
+    assert usage_events[0]["input_tokens"] is None
+    assert usage_events[0]["output_tokens"] is None
+    assert usage_events[0]["task_id"] == "run-1"
 
 
 def test_response_read_timeout_after_headers_retains_paid_reservation(monkeypatch):
