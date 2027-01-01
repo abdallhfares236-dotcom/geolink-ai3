@@ -38,4 +38,4 @@ def test_central_scheduler_calls_reusable_workflows_and_has_bounded_bootstrap():
     assert 'workflows: ["GeoLink Cloud Control Plane Scheduler"]' in pulse
     assert "scheduled-cloud-health:" in pulse
     assert "ops/central-scheduler-kickoff.txt" in supervisor
-    assert supervisor.count("\\n  push:") == 1
+    assert supervisor.count("\n  push:") == 1
