@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import create_engine, text
 
 from postgres_workforce_staging_evidence import WORKFLOW_PATH
-from workforce_worker_bindings import binding_for_proposal
+from workforce_worker_bindings import binding_for_proposal, worker_code_fingerprint
 
 
 _EVIDENCE_FILES = ("evaluation", "security", "license", "sandbox")
@@ -188,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("staging evidence may only be recorded by the first main-branch manual workflow run")
     binding = binding_for_proposal(
         args.proposal_id,
-        head_sha=env.get("GITHUB_SHA", ""),
+        code_fingerprint=worker_code_fingerprint(),
     )
     if binding is None:
         raise SystemExit(
@@ -212,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         "proposal_id": args.proposal_id,
         "worker_id": binding.worker_id,
         "base_worker_id": binding.base_worker_id,
+        "worker_code_fingerprint": binding.worker_code_fingerprint,
         "skill_id": binding.skill_id,
         "run_id": env["GITHUB_RUN_ID"],
         "head_sha": env["GITHUB_SHA"],
