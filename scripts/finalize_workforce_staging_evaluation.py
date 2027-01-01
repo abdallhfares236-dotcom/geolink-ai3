@@ -16,7 +16,7 @@ from postgres_workforce_staging_evidence import (
     PostgreSQLWorkforceStagingEvidenceVerifier,
     WORKFLOW_PATH,
 )
-from workforce_worker_bindings import binding_for_proposal
+from workforce_worker_bindings import binding_for_proposal, worker_code_fingerprint
 
 
 _CANDIDATE_TEST_MODULES = (
@@ -80,7 +80,10 @@ def finalize(
     root = Path(artifact_dir)
     manifest = json.loads((root / "workforce-staging-manifest.json").read_text(encoding="utf-8"))
     proposal_id = manifest.get("proposal_id")
-    binding = binding_for_proposal(proposal_id, head_sha=source_head_sha)
+    code_fingerprint = worker_code_fingerprint()
+    if manifest.get("worker_code_fingerprint") != code_fingerprint:
+        raise ValueError("staging artifact worker code fingerprint does not match the checked-out source commit")
+    binding = binding_for_proposal(proposal_id, code_fingerprint=code_fingerprint)
     if binding is None:
         raise ValueError("staging proposal is not bound to a code-reviewed worker skill")
     if (
@@ -188,6 +191,7 @@ def finalize(
                 and reference.get("worker_id") == binding.worker_id
                 and reference.get("run_id") == source_run_id
                 and reference.get("head_sha") == source_head_sha
+                and reference.get("worker_code_fingerprint") == binding.worker_code_fingerprint
                 and reference.get("workflow_path") == WORKFLOW_PATH
                 and reference.get("evidence_hashes") == bundle.get("evidence_hashes")
                 and reference.get("report_sha256") == observed_report_hashes[report_kind]
@@ -207,6 +211,7 @@ def finalize(
                     "worker_id": binding.worker_id,
                     "run_id": source_run_id,
                     "head_sha": source_head_sha,
+                    "worker_code_fingerprint": binding.worker_code_fingerprint,
                     "workflow_path": WORKFLOW_PATH,
                     "evidence_hashes": bundle["evidence_hashes"],
                     "report_sha256": observed_report_hashes[report_kind],
