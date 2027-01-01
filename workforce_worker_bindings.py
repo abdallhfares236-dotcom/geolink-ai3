@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from agent_capability_framework import SkillRegistry
 
@@ -149,6 +149,17 @@ def resolve_active_proposal_bindings(
 ) -> dict[str, WorkforceWorkerBinding]:
     """Resolve one non-rejected proposal per skill; prefer human-staged proposals."""
     skills = registry or SkillRegistry()
+    # Proposal-bound specialists are optional. If the guarded workforce schema
+    # is not installed in this database, omit those routes rather than taking
+    # down otherwise safe, unbound worker startup. This is fail-closed: no
+    # proposal-derived worker can be registered without both authoritative tables.
+    schema = inspect(engine)
+    if not (
+        schema.has_table("geolink_workforce_proposals")
+        and schema.has_table("geolink_workforce_lifecycle_heads")
+    ):
+        return {}
+
     bindings: dict[str, WorkforceWorkerBinding] = {}
     prefixes_by_skill: dict[str, list[str]] = {}
     for prefix, skill_id in PROPOSAL_PREFIX_TO_SKILL_ID.items():
