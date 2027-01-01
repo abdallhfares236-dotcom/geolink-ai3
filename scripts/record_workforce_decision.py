@@ -13,9 +13,10 @@ from sqlalchemy import create_engine
 from executive_management_store import ExecutiveManagementStore
 from github_actions_approval import GitHubActionsApprovalVerifier
 from workforce_lifecycle import WorkforceLifecycleStore
+from postgres_workforce_staging_evidence import PostgreSQLWorkforceStagingEvidenceVerifier
 
 
-_ALLOWED_DISPATCH_ACTIONS = {"request_changes", "reject", "start_retraining", "retire"}
+_ALLOWED_DISPATCH_ACTIONS = {"request_changes", "reject", "approve_staging", "start_retraining", "retire"}
 _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|authorization|client[_-]?secret|private[_-]?key)"
     r"\s*[:=]\s*\S+|\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"
@@ -74,13 +75,26 @@ def record_dispatch_decision(
             env.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
             + "/" + expected_repository + "/actions/runs/" + run_id
         )
-        lifecycle = WorkforceLifecycleStore(engine, approval_verifier=verifier)
+        details = {"reason": reason.strip(), "workflow_run_url": run_url}
+        staging_verifier = None
+        if action == "approve_staging":
+            staging_verifier = PostgreSQLWorkforceStagingEvidenceVerifier(
+                engine,
+                repository=expected_repository,
+                token=env.get("ACTIONS_READ_TOKEN", "").strip(),
+            )
+            details.update(staging_verifier.approval_details(proposal_id))
+        lifecycle = WorkforceLifecycleStore(
+            engine,
+            approval_verifier=verifier,
+            staging_evidence_verifier=staging_verifier,
+        )
         result = lifecycle.record_decision(
             proposal_id=proposal_id,
             event_id=event_id,
             action=action,
             approval_receipt=receipt,
-            details={"reason": reason.strip(), "workflow_run_url": run_url},
+            details=details,
         )
         return {
             "status": "recorded",
