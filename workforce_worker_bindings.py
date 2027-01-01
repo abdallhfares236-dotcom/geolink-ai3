@@ -79,9 +79,9 @@ def worker_code_fingerprint(repo_root: str | Path | None = None) -> str:
                 f"worker staging fingerprint input is missing: {relative}"
             )
         digest.update(relative.encode("utf-8"))
-        digest.update(b"\\0")
+        digest.update(b"\0")
         digest.update(path.read_bytes())
-        digest.update(b"\\0")
+        digest.update(b"\0")
     return digest.hexdigest()
 
 
