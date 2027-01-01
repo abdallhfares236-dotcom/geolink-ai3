@@ -8,6 +8,7 @@ this adapter deliberately refuses to fabricate durable evaluation evidence.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Callable
 
 from sqlalchemy import text
@@ -114,7 +115,9 @@ class PostgreSQLWorkforceReadinessAdapters:
         except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
             return False
         return (
-            isinstance(providers, list)
+            math.isfinite(expires_at)
+            and math.isfinite(now_epoch)
+            and isinstance(providers, list)
             and providers == ["openrouter"]
             and isinstance(models, list)
             and isinstance(task_model, str)
