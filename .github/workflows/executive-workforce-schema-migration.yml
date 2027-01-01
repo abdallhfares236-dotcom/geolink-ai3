@@ -112,6 +112,13 @@ jobs:
           psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
             --file migrations/20261223_executive_management.sql
 
+      - name: Apply reviewed institutional learning ledger migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
+            --file migrations/20261228_institutional_learning_ledger.sql
+
       - name: Apply reviewed append-only evaluation evidence migration
         shell: bash
         run: |
@@ -133,6 +140,7 @@ jobs:
               'geolink_executive_dispatches',
               'geolink_workforce_lifecycle_heads',
               'geolink_workforce_lifecycle_events',
+              'geolink_institutional_learning_cycles',
               'geolink_agent_evaluation_evidence'
             ];
           BEGIN
@@ -187,6 +195,7 @@ jobs:
               "geolink_executive_dispatches": ("SELECT", "INSERT"),
               "geolink_workforce_lifecycle_heads": ("SELECT", "INSERT", "UPDATE"),
               "geolink_workforce_lifecycle_events": ("SELECT", "INSERT"),
+              "geolink_institutional_learning_cycles": ("SELECT", "INSERT"),
               "geolink_agent_evaluation_evidence": ("SELECT", "INSERT"),
           }
           try:
