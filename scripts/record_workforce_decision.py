@@ -14,6 +14,8 @@ from executive_management_store import ExecutiveManagementStore
 from github_actions_approval import GitHubActionsApprovalVerifier
 from workforce_lifecycle import WorkforceLifecycleStore
 from postgres_workforce_staging_evidence import PostgreSQLWorkforceStagingEvidenceVerifier
+from postgres_agent_evaluation_ledger import PostgreSQLEvaluationLedger
+from workforce_worker_bindings import binding_for_proposal, worker_code_fingerprint
 
 
 _ALLOWED_DISPATCH_ACTIONS = {"request_changes", "reject", "approve_staging", "start_retraining", "retire"}
@@ -84,6 +86,26 @@ def record_dispatch_decision(
                 token=env.get("ACTIONS_READ_TOKEN", "").strip(),
             )
             details.update(staging_verifier.approval_details(proposal_id))
+            binding = binding_for_proposal(
+                proposal_id,
+                code_fingerprint=worker_code_fingerprint(),
+            )
+            if binding is None:
+                raise ValueError("proposal is not bound to a code-reviewed trusted worker skill")
+            evaluation_decision = PostgreSQLEvaluationLedger(engine).promotion_decision(
+                binding.worker_id
+            )
+            if (
+                evaluation_decision.get("eligible_for_review") is not True
+                or evaluation_decision.get("agent_id") != binding.worker_id
+            ):
+                raise ValueError(
+                    "staging evaluation evidence is not eligible for human approval: "
+                    + json.dumps(evaluation_decision, sort_keys=True, default=str)
+                )
+            details["worker_id"] = binding.worker_id
+            details["worker_code_fingerprint"] = binding.worker_code_fingerprint
+            details["evaluation_decision"] = evaluation_decision
         lifecycle = WorkforceLifecycleStore(
             engine,
             approval_verifier=verifier,

@@ -9,6 +9,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import argparse
+import logging
 import math
 import os
 import signal
@@ -646,6 +647,19 @@ def create_model_worker_handler(
     return handler
 
 
+def _skill_worker_binding_fields(skill: Any, workforce_binding: Any = None) -> dict[str, Any]:
+    """Return the trusted logical identity fields for one built-in skill worker."""
+    return {
+        "worker_id": (
+            workforce_binding.worker_id if workforce_binding is not None
+            else skill.worker_id
+        ),
+        "workforce_proposal_id": (
+            workforce_binding.proposal_id if workforce_binding is not None else None
+        ),
+    }
+
+
 def build_default_service(
     *,
     budget_ledger: BudgetLedgerBackend | None = None,
@@ -880,6 +894,20 @@ def build_default_service(
     else:
         skill_registry = SkillRegistry()
 
+    proposal_bindings = {}
+    if provider_approval_active and queue_backend == "postgresql":
+        if not hasattr(queue, "engine"):
+            raise ValueError("proposal-bound skill resolution requires the shared PostgreSQL queue")
+        from workforce_worker_bindings import (
+            resolve_active_proposal_bindings,
+            worker_code_fingerprint,
+        )
+        proposal_bindings = resolve_active_proposal_bindings(
+            queue.engine,
+            code_fingerprint=worker_code_fingerprint(),
+            registry=skill_registry,
+        )
+
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
@@ -929,8 +957,18 @@ def build_default_service(
             "ai.task.approved.openrouter" + skill.task_type[len("ai.task"):]
             if provider_approval_active else skill.task_type
         )
+        workforce_binding = proposal_bindings.get(skill.skill_id)
+        if workforce_binding is not None and (
+            not evaluation_enabled or not presence_enabled or approval_backend != "postgresql"
+        ):
+            logging.getLogger(__name__).warning(
+                "proposal-bound skill %s is not registered because durable evaluation, "
+                "presence, and exact task approvals are not all enabled",
+                skill.skill_id,
+            )
+            continue
         definition = WorkerDefinition(
-            worker_id=skill.worker_id,
+            **_skill_worker_binding_fields(skill, workforce_binding),
             name=skill.name,
             role=skill_roles.get(skill.role, "general"),
             task_types=(specialist_task_type,),

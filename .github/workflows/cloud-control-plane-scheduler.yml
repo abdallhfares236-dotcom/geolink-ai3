@@ -2,7 +2,7 @@ name: GeoLink Cloud Control Plane Scheduler
 
 on:
   schedule:
-    - cron: "2,12,22,32,42,52 * * * *"
+    - cron: "3-59/10 * * * *"
   workflow_dispatch:
   push:
     branches:

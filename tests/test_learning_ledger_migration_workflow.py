@@ -111,6 +111,10 @@ def test_staging_workflow_is_manual_main_only_and_never_calls_a_model():
     assert "trg_geolink_workforce_staging_evidence_immutable" in text
     assert "has_table_privilege" in text
     assert "record_workforce_staging_evidence" in text
+    assert "--manifest-path" in text
+    assert "Upload immutable staging evaluation reports" in {
+        step.get("name") for step in job["steps"]
+    }
     assert "model/provider calls: none" in text.lower()
     assert "OPENROUTER_API_KEY" not in text
     assert "paid calls: none" in text.lower()

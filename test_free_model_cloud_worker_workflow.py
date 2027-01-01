@@ -60,8 +60,7 @@ def test_portable_skill_context_requires_explicit_opt_in_and_durable_schema():
 
 
 
-def test_agent_evaluation_telemetry_is_explicitly_opt_in_for_scheduled_worker():
+def test_agent_evaluation_telemetry_is_enabled_for_proposal_readiness():
     workflow = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
-    assert "vars.GEOLINK_ENABLE_AGENT_EVALUATION == 'true'" in workflow
-    assert "GEOLINK_AGENT_EVALUATION_ENABLED:" in workflow
+    assert 'GEOLINK_AGENT_EVALUATION_ENABLED: "true"' in workflow
     assert "GEOLINK_AGENT_EVALUATION_ENABLED" in Path("worker_service.py").read_text(encoding="utf-8")

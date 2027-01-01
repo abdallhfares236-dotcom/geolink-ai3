@@ -102,7 +102,8 @@ jobs:
         run: |
           python -m pytest -q --junitxml="$RUNNER_TEMP/workforce-evaluation.xml" \
             test_workforce_lifecycle.py tests/test_workforce_runtime_gate.py \
-            test_postgres_workforce_readiness_adapters.py
+            test_postgres_workforce_readiness_adapters.py \
+            test_agent_capability_framework.py test_workforce_worker_bindings.py
 
       - name: Audit dependency vulnerabilities
         run: pip-audit -r requirements.txt --format=json --output "$RUNNER_TEMP/pip-audit.json"
@@ -134,7 +135,23 @@ jobs:
             --pip-audit-report "$RUNNER_TEMP/pip-audit.json" \
             --bandit-report "$RUNNER_TEMP/bandit.json" \
             --license-report "$RUNNER_TEMP/licenses.json" \
-            --sandbox-report "$RUNNER_TEMP/workforce-sandbox.xml"
+            --sandbox-report "$RUNNER_TEMP/workforce-sandbox.xml" \
+            --manifest-path "$RUNNER_TEMP/workforce-staging-manifest.json"
+
+      - name: Upload immutable staging evaluation reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: geolink-workforce-staging-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/workforce-evaluation.xml
+            ${{ runner.temp }}/workforce-sandbox.xml
+            ${{ runner.temp }}/pip-audit.json
+            ${{ runner.temp }}/bandit.json
+            ${{ runner.temp }}/licenses.json
+            ${{ runner.temp }}/workforce-staging-manifest.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Publish safe staging summary
         if: always()
         run: |
