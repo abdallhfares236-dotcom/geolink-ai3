@@ -102,6 +102,130 @@ def _collect_postgres_queue_snapshot(engine: Any) -> dict[str, Any]:
                     str(item["category"]): int(item["task_count"])
                     for item in failure_rows
                 }
+                # Fixed error codes and bounded task references make recovery actionable
+                # without exposing raw provider errors, request payloads or credentials.
+                error_code_rows = connection.execute(text("""
+                    SELECT
+                        CASE
+                            WHEN last_error ILIKE '%model.free_provider_not_authorized%'
+                                THEN 'model.free_provider_not_authorized'
+                            WHEN last_error ILIKE '%model.provider_policy_denied%'
+                                THEN 'model.provider_policy_denied'
+                            WHEN last_error ILIKE '%model.provider_http_429%'
+                                THEN 'model.provider_http_429'
+                            WHEN last_error ILIKE '%model.provider_http_5xx%'
+                                THEN 'model.provider_http_5xx'
+                            WHEN last_error ILIKE '%model.provider_http_4xx%'
+                                THEN 'model.provider_http_4xx'
+                            WHEN last_error ILIKE '%model.provider_failed%'
+                                THEN 'model.provider_failed'
+                            WHEN last_error ILIKE '%approval%'
+                                THEN 'approval_required'
+                            WHEN last_error ILIKE '%route_mismatch%'
+                                 OR last_error ILIKE '%task route%'
+                                THEN 'route_mismatch'
+                            WHEN last_error ILIKE '%timeout%'
+                                THEN 'timeout'
+                            WHEN last_error ILIKE '%lease%'
+                                THEN 'lease_error'
+                            WHEN last_error ILIKE '%provider%'
+                                 OR last_error ILIKE '%connection%'
+                                THEN 'provider_error'
+                            ELSE 'unclassified'
+                        END AS error_code,
+                        COUNT(*) AS task_count
+                    FROM geolink_jobs
+                    WHERE status='failed'
+                    GROUP BY 1
+                    ORDER BY 1
+                """)).mappings().all()
+                snapshot["failed_queue_error_codes"] = {
+                    str(item["error_code"]): int(item["task_count"])
+                    for item in error_code_rows
+                }
+                failed_samples = connection.execute(text("""
+                    WITH classified AS (
+                        SELECT
+                            id::text AS job_id,
+                            task_type,
+                            payload_json::jsonb #>> '{task_request,task_id}' AS task_id,
+                            payload_json::jsonb #>> '{task_request,model_name}' AS model_name,
+                            attempts,
+                            max_attempts,
+                            updated_at,
+                            CASE
+                                WHEN last_error ILIKE '%model.free_provider_not_authorized%'
+                                    THEN 'model.free_provider_not_authorized'
+                                WHEN last_error ILIKE '%model.provider_policy_denied%'
+                                    THEN 'model.provider_policy_denied'
+                                WHEN last_error ILIKE '%model.provider_http_429%'
+                                    THEN 'model.provider_http_429'
+                                WHEN last_error ILIKE '%model.provider_http_5xx%'
+                                    THEN 'model.provider_http_5xx'
+                                WHEN last_error ILIKE '%model.provider_http_4xx%'
+                                    THEN 'model.provider_http_4xx'
+                                WHEN last_error ILIKE '%model.provider_failed%'
+                                    THEN 'model.provider_failed'
+                                WHEN last_error ILIKE '%approval%'
+                                    THEN 'approval_required'
+                                WHEN last_error ILIKE '%route_mismatch%'
+                                     OR last_error ILIKE '%task route%'
+                                    THEN 'route_mismatch'
+                                WHEN last_error ILIKE '%timeout%'
+                                    THEN 'timeout'
+                                WHEN last_error ILIKE '%lease%'
+                                    THEN 'lease_error'
+                                WHEN last_error ILIKE '%provider%'
+                                     OR last_error ILIKE '%connection%'
+                                    THEN 'provider_error'
+                                ELSE 'unclassified'
+                            END AS error_code
+                        FROM geolink_jobs
+                        WHERE status='failed'
+                        ORDER BY updated_at DESC, id ASC
+                        LIMIT 20
+                    )
+                    SELECT
+                        job_id, task_id, task_type, model_name, attempts,
+                        max_attempts, updated_at, error_code,
+                        CASE
+                            WHEN error_code='model.free_provider_not_authorized'
+                                THEN 'no_provider_call_exact_free_approval_required'
+                            WHEN error_code='model.provider_policy_denied'
+                                THEN 'no_provider_call_policy_fix_and_exact_approval_required'
+                            WHEN error_code IN (
+                                'model.provider_http_429','model.provider_http_5xx',
+                                'model.provider_http_4xx','model.provider_failed',
+                                'provider_error','timeout'
+                            )
+                                THEN 'ambiguous_external_outcome_manual_review_no_auto_retry'
+                            WHEN error_code='approval_required'
+                                THEN 'exact_task_approval_required_no_auto_retry'
+                            WHEN error_code='route_mismatch'
+                                THEN 'correct_route_then_operator_review'
+                            WHEN error_code='lease_error'
+                                THEN 'verify_fencing_and_outcome_before_requeue'
+                            ELSE 'manual_review_no_auto_retry'
+                        END AS recovery_class,
+                        FALSE AS automatic_retry_allowed
+                    FROM classified
+                    ORDER BY updated_at DESC, job_id ASC
+                """)).mappings().all()
+                snapshot["failed_queue_task_samples"] = [
+                    {
+                        "job_id": str(item["job_id"]),
+                        "task_id": item["task_id"],
+                        "task_type": str(item["task_type"]),
+                        "model_name": item["model_name"],
+                        "attempts": int(item["attempts"]),
+                        "max_attempts": int(item["max_attempts"]),
+                        "updated_at": float(item["updated_at"]),
+                        "error_code": str(item["error_code"]),
+                        "recovery_class": str(item["recovery_class"]),
+                        "automatic_retry_allowed": False,
+                    }
+                    for item in failed_samples
+                ]
                 presence_exists = connection.execute(text("""
                     SELECT EXISTS (
                         SELECT 1 FROM information_schema.tables
