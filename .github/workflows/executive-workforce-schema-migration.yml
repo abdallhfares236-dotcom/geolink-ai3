@@ -160,6 +160,74 @@ jobs:
           END $$;
           SQL
 
+      - name: Grant and verify least-privilege runtime access
+        env:
+          MIGRATION_DATABASE_URL: \${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_DATABASE_URL: \${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+
+          def normalize(value):
+              raw = value.strip()
+              if raw.startswith("postgres://"):
+                  return raw.replace("postgres://", "postgresql+psycopg://", 1)
+              if raw.startswith("postgresql://"):
+                  return raw.replace("postgresql://", "postgresql+psycopg://", 1)
+              if raw.startswith("postgresql+psycopg://"):
+                  return raw
+              raise SystemExit("Expected a PostgreSQL URL.")
+
+          owner_engine = create_engine(normalize(os.environ["MIGRATION_DATABASE_URL"]), pool_pre_ping=True)
+          runtime_engine = create_engine(normalize(os.environ["GEOLINK_DATABASE_URL"]), pool_pre_ping=True)
+          tables = {
+              "geolink_executive_cycles": ("SELECT", "INSERT"),
+              "geolink_workforce_proposals": ("SELECT", "INSERT"),
+              "geolink_executive_dispatches": ("SELECT", "INSERT"),
+              "geolink_workforce_lifecycle_heads": ("SELECT", "INSERT", "UPDATE"),
+              "geolink_workforce_lifecycle_events": ("SELECT", "INSERT"),
+              "geolink_agent_evaluation_evidence": ("SELECT", "INSERT"),
+          }
+          try:
+              with runtime_engine.connect() as runtime:
+                  runtime_role = runtime.execute(text("SELECT current_user")).scalar_one()
+                  runtime_schema = runtime.execute(text("SELECT current_schema()")).scalar_one()
+              with owner_engine.begin() as owner:
+                  owner_role = owner.execute(text("SELECT current_user")).scalar_one()
+                  owner_schema = owner.execute(text("SELECT current_schema()")).scalar_one()
+                  if runtime_schema != owner_schema:
+                      raise SystemExit("Runtime and schema-owner connections resolve to different schemas.")
+                  if runtime_role != owner_role:
+                      quote = owner.dialect.identifier_preparer.quote
+                      schema_name = quote(owner_schema)
+                      role_name = quote(runtime_role)
+                      owner.execute(text(f"GRANT USAGE ON SCHEMA {schema_name} TO {role_name}"))
+                      for table_name, privileges in tables.items():
+                          qualified = f"{schema_name}.{quote(table_name)}"
+                          owner.execute(text(
+                              f"GRANT {', '.join(privileges)} ON TABLE {qualified} TO {role_name}"
+                          ))
+              with runtime_engine.connect() as runtime:
+                  if not runtime.execute(text(
+                      "SELECT has_schema_privilege(current_user, current_schema(), 'USAGE')"
+                  )).scalar_one():
+                      raise SystemExit("Runtime role lacks schema USAGE.")
+                  for table_name, privileges in tables.items():
+                      for privilege in privileges:
+                          allowed = runtime.execute(text(
+                              "SELECT has_table_privilege(current_user, :table_name, :privilege)"
+                          ), {"table_name": table_name, "privilege": privilege}).scalar_one()
+                          if not allowed:
+                              raise SystemExit(
+                                  f"Runtime role lacks {privilege} on {table_name}."
+                              )
+              print("Least-privilege runtime grants verified; no DELETE, TRUNCATE, or DDL grants were added.")
+          finally:
+              runtime_engine.dispose()
+              owner_engine.dispose()
+          PY
+
       - name: Run read-only executive and provider schema preflight
         env:
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
