@@ -82,3 +82,21 @@ def test_migration_workflow_verifies_durable_cycle_and_proves_dispatch_stayed_of
     assert "A dispatch receipt exists although dispatch was explicitly disabled." in workflow
     assert '"verification": "read_only"' in workflow
     assert 'GEOLINK_ENABLE_EXECUTIVE_DISPATCH: "false"' in workflow
+
+
+
+def test_durable_cycle_readback_runs_after_supervision_and_is_read_only():
+    workflow = Path(
+        ".github/workflows/executive-workforce-schema-migration.yml"
+    ).read_text(encoding="utf-8")
+
+    supervisor = workflow.index("run: python -m executive_supervisor")
+    readback = workflow.index("Verify durable executive cycle postconditions without dispatch")
+    assert supervisor < readback
+    readback_block = workflow[readback:]
+    assert 'GEOLINK_SUPERVISION_CYCLE_ID: schema-migration-${{ github.run_id }}-${{ github.run_attempt }}' in readback_block
+    assert "engine.connect()" in readback_block
+    assert "engine.begin()" not in readback_block
+    assert "INSERT INTO" not in readback_block
+    assert "UPDATE " not in readback_block
+    assert "DELETE FROM" not in readback_block
