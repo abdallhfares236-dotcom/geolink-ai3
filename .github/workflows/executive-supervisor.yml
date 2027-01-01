@@ -8,6 +8,7 @@ on:
       - main
     paths:
       - ops/one-time-planner-kickoff.txt
+      - ops/central-scheduler-kickoff.txt
       - executive_supervisor.py
       - executive_management.py
       - executive_management_store.py
