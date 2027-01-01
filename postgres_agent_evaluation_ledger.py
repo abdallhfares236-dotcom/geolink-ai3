@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from agent_evaluation import AgentEvaluationLedger, EvaluationEvidence
+from agent_evaluation import AgentEvaluationLedger
 
 
 class PostgreSQLEvaluationLedger:
@@ -49,7 +49,7 @@ class PostgreSQLEvaluationLedger:
             "observed_at": candidate.observed_at,
         }
         with self.engine.begin() as connection:
-            connection.execute(text("""
+            inserted = connection.execute(text("""
                 INSERT INTO geolink_agent_evaluation_evidence
                     (record_id,agent_id,source,passed,verified,evidence_ref,observed_at)
                 VALUES (:record_id,:agent_id,:source,:passed,:verified,:evidence_ref,:observed_at)
@@ -64,7 +64,7 @@ class PostgreSQLEvaluationLedger:
                 or bool(row["verified"]) is not candidate.verified
                 or row["evidence_ref"] != candidate.evidence_ref):
             raise ValueError("record_id already exists with different evidence")
-        return {"record_id": candidate.record_id, "stored": True, "replayed": row is not None}
+        return {"record_id": candidate.record_id, "stored": True, "replayed": inserted.rowcount == 0}
 
     def report(self, agent_id: str) -> dict[str, Any]:
         if not isinstance(agent_id, str) or not agent_id.strip():
