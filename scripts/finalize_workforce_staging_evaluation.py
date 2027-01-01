@@ -238,7 +238,10 @@ def finalize(
                     inserted += 1
 
         decision = ledger.promotion_decision(binding.worker_id)
-        if not decision.get("eligible_for_review"):
+        if (
+            not decision.get("eligible_for_review")
+            or decision.get("agent_id") != binding.worker_id
+        ):
             raise ValueError(
                 "staging evaluation evidence is not eligible for human review: "
                 + json.dumps(decision, sort_keys=True)
