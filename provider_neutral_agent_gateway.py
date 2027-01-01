@@ -8,7 +8,14 @@ from provider_approval import TrustedProviderApproval
 from agent_inference_budget_guard import AgentInferenceBudgetGuard
 
 class AgentProviderError(RuntimeError):
-    pass
+    def __init__(
+        self, message: str, *, retryable: bool = False,
+        response_received: bool = False, status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.retryable = bool(retryable)
+        self.response_received = bool(response_received)
+        self.status_code = status_code
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -161,9 +168,18 @@ class ProviderNeutralAgentGateway:
                 raw=response.read(max_bytes+1)
             if len(raw)>max_bytes: raise AgentProviderError("provider response exceeded size limit")
             data=json.loads(raw.decode("utf-8")) if raw else {}
-        except urllib.error.HTTPError as exc: raise AgentProviderError(f"provider returned HTTP {exc.code}") from None
-        except (urllib.error.URLError,TimeoutError,OSError): raise AgentProviderError("provider connection failed") from None
-        except (UnicodeDecodeError,json.JSONDecodeError): raise AgentProviderError("provider returned invalid JSON") from None
+        except urllib.error.HTTPError as exc:
+            retryable = exc.code in (408, 429, 500, 502, 503, 504)
+            raise AgentProviderError(
+                f"provider returned HTTP {exc.code}",
+                retryable=retryable,
+                response_received=True,
+                status_code=exc.code,
+            ) from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise AgentProviderError("provider connection failed", retryable=True) from None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise AgentProviderError("provider returned invalid JSON", response_received=True) from None
         if not isinstance(data,Mapping): raise AgentProviderError("provider response must be an object")
         return data
 
@@ -243,9 +259,11 @@ class ProviderNeutralAgentGateway:
                     # open for reconciliation; never release it after dispatch.
                     raise AgentProviderError("usage settlement failed; budget reservation retained for reconciliation") from None
             return turn
-        except Exception:
-            # Release only when the transport did not return a response. Once a
-            # response exists, its billability is uncertain and must be reconciled.
+        except Exception as exc:
+            # HTTP error responses may still be billable; retain their reservations.
+            if getattr(exc, "response_received", False):
+                response_received = True
+            # Release only when the transport failed before any provider response.
             if self.billing_mode=="paid" and reservation is not None and not response_received:
                 try: self.budget_guard.release(reservation)
                 except Exception: pass
