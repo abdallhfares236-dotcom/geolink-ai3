@@ -99,9 +99,9 @@ def enabled_components(environ: dict[str, str] | None = None) -> tuple[str, ...]
     env = os.environ if environ is None else environ
     enabled = ["planner"]
     if env.get("GEOLINK_ENABLE_FREE_MODEL_WORKER", "").strip().lower() == "true":
-        enabled.append("worker_presence")
+        enabled.extend(("worker_presence", "workforce_evaluation"))
     if env.get("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() == "true":
-        enabled.extend(("executive_supervisor", "workforce_evaluation"))
+        enabled.append("executive_supervisor")
     if env.get("GEOLINK_PROVIDER_APPROVAL_BACKEND", "").strip().lower() == "postgresql":
         enabled.append("provider_approvals")
     if env.get("GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT", "").strip().lower() == "true":
