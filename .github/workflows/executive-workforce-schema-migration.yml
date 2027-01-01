@@ -126,6 +126,13 @@ jobs:
           psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
             --file migrations/20270102_workforce_staging_evidence.sql
 
+      - name: Apply reviewed independent workforce staging evidence migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
+            --file migrations/20270102_workforce_staging_evidence.sql
+
       - name: Apply reviewed durable institutional learning ledger migration
         shell: bash
         run: |
@@ -172,6 +179,22 @@ jobs:
                 AND NOT tgisinternal
             ) THEN
               RAISE EXCEPTION 'Append-only TRUNCATE trigger is missing';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_trigger
+              WHERE tgrelid = to_regclass('geolink_workforce_staging_evidence')
+                AND tgname = 'trg_geolink_workforce_staging_evidence_immutable'
+                AND NOT tgisinternal
+            ) THEN
+              RAISE EXCEPTION 'Workforce staging UPDATE/DELETE trigger is missing';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_trigger
+              WHERE tgrelid = to_regclass('geolink_workforce_staging_evidence')
+                AND tgname = 'trg_geolink_workforce_staging_evidence_no_truncate'
+                AND NOT tgisinternal
+            ) THEN
+              RAISE EXCEPTION 'Workforce staging TRUNCATE trigger is missing';
             END IF;
             IF NOT EXISTS (
               SELECT 1 FROM pg_trigger
