@@ -1,7 +1,8 @@
 """Read-only observability for GeoLink's scheduled cloud workflows.
 
-Reports both schedule freshness and the actual execution step. Ephemeral
-scheduled sessions are not represented as a permanently running 24/7 service.
+A reusable planner/worker child run counts as recurring evidence only when it
+closely follows a main-branch central scheduler run whose own event is
+`schedule`. Push/manual bootstrap and arbitrary workflow_call runs never count.
 """
 from __future__ import annotations
 
@@ -12,13 +13,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 WORKFLOWS = (
-    # Planner and worker run every five minutes; three missed intervals degrade health.
     ("cloud-planner-session.yml", "planner", 0.25, "Process one bounded planner cycle", None),
     ("free-model-cloud-worker.yml", "worker", 0.25, "Process only task-approved free-model work",
      "Confirm idle worker session"),
-    # The executive supervisor is scheduled every six hours; allow two hours of slack.
     ("executive-supervisor.yml", "executive_supervisor", 8, "Run bounded executive supervision", None),
 )
+CENTRAL_SCHEDULER = "cloud-control-plane-scheduler.yml"
+REUSABLE_PARENT_WINDOW_SECONDS = 600
 
 
 def _parse_time(value: str) -> datetime:
@@ -38,7 +39,8 @@ def _get_json(url: str, token: str, opener) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
-def _execution_state(jobs: list, execution_step: str, idle_step: str | None, run_conclusion: str | None = None) -> str:
+def _execution_state(jobs: list, execution_step: str, idle_step: str | None,
+                     run_conclusion: str | None = None) -> str:
     steps = {
         step.get("name"): step
         for job in jobs
@@ -66,6 +68,13 @@ def _execution_state(jobs: list, execution_step: str, idle_step: str | None, run
     return "unknown"
 
 
+def _main_branch_runs(payload: dict, allowed_events: set[str]) -> list[dict]:
+    return [
+        run for run in payload.get("workflow_runs", [])
+        if run.get("event") in allowed_events and run.get("head_branch") == "main"
+    ]
+
+
 def inspect_scheduled_workflows(
     repository: str,
     token: str,
@@ -76,16 +85,93 @@ def inspect_scheduled_workflows(
     if not repository or "/" not in repository or not token:
         raise ValueError("GITHUB_REPOSITORY and GITHUB_TOKEN are required")
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    base = f"https://api.github.com/repos/{repository}/actions"
     results = []
+
+    # This parent run is the only authority that establishes recurring scheduler
+    # intent. workflow_dispatch/push runs are deliberately excluded.
+    try:
+        parent_payload = _get_json(
+            f"{base}/workflows/{CENTRAL_SCHEDULER}/runs?event=schedule&per_page=10",
+            token, opener,
+        )
+        parent_runs = _main_branch_runs(parent_payload, {"schedule"})
+        parent_runs.sort(key=lambda run: run.get("created_at", ""), reverse=True)
+        parent = parent_runs[0] if parent_runs else None
+        parent_time = _parse_time(parent["created_at"]) if parent else None
+        parent_age = (
+            max(0.0, (current - parent_time).total_seconds() / 3600)
+            if parent_time else None
+        )
+        parent_jobs = []
+        if parent:
+            jobs_payload = _get_json(
+                f"{base}/runs/{parent['id']}/jobs?per_page=100", token, opener,
+            )
+            parent_jobs = jobs_payload.get("jobs", [])
+        parent_job_conclusions = {
+            job.get("name"): job.get("conclusion") for job in parent_jobs
+        }
+        parent_ok = bool(
+            parent and parent.get("conclusion") == "success"
+            and parent_job_conclusions.get("Run one bounded planner session") == "success"
+            and parent_job_conclusions.get("Run one bounded task-approved worker session") == "success"
+        )
+        results.append({
+            "component": "central_scheduler",
+            "workflow": CENTRAL_SCHEDULER,
+            "status": "healthy" if parent and parent_age <= 0.25 and parent_ok else (
+                "stale" if not parent or parent_age is None or parent_age > 0.25
+                else "not_executing"
+            ),
+            "execution_state": "executed" if parent_ok else "not_executed",
+            "last_run_at": parent_time.isoformat() if parent_time else None,
+            "conclusion": parent.get("conclusion") if parent else None,
+            "age_hours": round(parent_age, 2) if parent_age is not None else None,
+            "max_age_hours": 0.25,
+            "run_url": parent.get("html_url") if parent else None,
+        })
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
+        parent = None
+        parent_time = None
+        results.append({
+            "component": "central_scheduler", "workflow": CENTRAL_SCHEDULER,
+            "status": "api_error", "execution_state": "unknown",
+            "error_type": type(exc).__name__, "last_run_at": None,
+            "conclusion": None, "age_hours": None, "max_age_hours": 0.25,
+        })
+
     for filename, component, max_age_hours, execution_step, idle_step in WORKFLOWS:
-        base = f"https://api.github.com/repos/{repository}/actions"
         try:
-            payload = _get_json(
-                f"{base}/workflows/{filename}/runs?event=schedule&per_page=1",
+            candidates = []
+            direct_payload = _get_json(
+                f"{base}/workflows/{filename}/runs?event=schedule&per_page=10",
                 token, opener,
             )
-            runs = payload.get("workflow_runs", [])
-            if not runs:
+            candidates.extend(_main_branch_runs(direct_payload, {"schedule"}))
+
+            # Reusable children are accepted only if a main-branch scheduled
+            # central parent exists and the child started within its bounded window.
+            child_payload = _get_json(
+                f"{base}/workflows/{filename}/runs?event=workflow_call&per_page=20",
+                token, opener,
+            )
+            child_runs = _main_branch_runs(child_payload, {"workflow_call"})
+            if parent_time:
+                for child in child_runs:
+                    child_time = _parse_time(child["created_at"])
+                    delta = abs((child_time - parent_time).total_seconds())
+                    if delta <= REUSABLE_PARENT_WINDOW_SECONDS:
+                        child = dict(child)
+                        child["_source_event"] = "workflow_call"
+                        child["_parent_run_id"] = parent["id"]
+                        candidates.append(child)
+
+            for run in candidates:
+                run.setdefault("_source_event", "schedule")
+                run.setdefault("_parent_run_id", None)
+            candidates.sort(key=lambda run: run.get("created_at", ""), reverse=True)
+            if not candidates:
                 results.append({
                     "component": component, "workflow": filename,
                     "status": "never_observed", "execution_state": "unknown",
@@ -93,7 +179,8 @@ def inspect_scheduled_workflows(
                     "max_age_hours": max_age_hours,
                 })
                 continue
-            latest = runs[0]
+
+            latest = candidates[0]
             timestamp = _parse_time(latest["created_at"])
             age = max(0.0, (current - timestamp).total_seconds() / 3600)
             jobs_payload = _get_json(
@@ -111,6 +198,8 @@ def inspect_scheduled_workflows(
             results.append({
                 "component": component, "workflow": filename,
                 "status": status, "execution_state": execution,
+                "source_event": latest["_source_event"],
+                "parent_scheduler_run_id": latest["_parent_run_id"],
                 "last_run_at": timestamp.isoformat(),
                 "conclusion": latest.get("conclusion"),
                 "age_hours": round(age, 2),
@@ -125,6 +214,7 @@ def inspect_scheduled_workflows(
                 "last_run_at": None, "conclusion": None,
                 "age_hours": None, "max_age_hours": max_age_hours,
             })
+
     healthy = all(item["status"] == "healthy" for item in results)
     return {
         "checked_at": current.isoformat(),
@@ -142,14 +232,15 @@ def render_markdown(report: dict) -> str:
         f"- Checked at: {report['checked_at']}",
         f"- Scope: {report['scope']}",
         "",
-        "| Component | Status | Execution | Last scheduled run (UTC) | Age (h) | Conclusion |",
-        "|---|---|---|---:|---:|---|",
+        "| Component | Status | Execution | Trigger | Last scheduled run (UTC) | Age (h) | Conclusion |",
+        "|---|---|---|---|---:|---:|---|",
     ]
     for item in report["components"]:
         lines.append(
-            "| {component} | {status} | {execution_state} | {last_run_at} | {age_hours} | {conclusion} |".format(
+            "| {component} | {status} | {execution_state} | {trigger} | {last_run_at} | {age_hours} | {conclusion} |".format(
                 component=item["component"], status=item["status"],
                 execution_state=item["execution_state"],
+                trigger=item.get("source_event") or "schedule",
                 last_run_at=item.get("last_run_at") or "—",
                 age_hours=item.get("age_hours") if item.get("age_hours") is not None else "—",
                 conclusion=item.get("conclusion") or item.get("error_type") or "—",
