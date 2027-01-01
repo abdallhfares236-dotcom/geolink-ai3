@@ -368,3 +368,23 @@ def test_response_read_timeout_after_headers_retains_paid_reservation(monkeypatc
     assert caught.value.retryable is True
     assert len(ledger.reservations) == 1
     assert not ledger.releases
+
+
+def test_usage_ledger_failure_blocks_agent_turn_after_billable_response():
+    approval = paid_approval()
+    guard, ledger = make_guard(approval)
+    gateway = ProviderNeutralAgentGateway(
+        "openai", "gpt-test", approval=approval, run_id="run-1",
+        usage_recorder=lambda **_: False,
+        budget_guard=guard, api_key="test-key",
+        transport=lambda **_: {
+            "choices": [{"message": {"content": "model output"}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6},
+        },
+        environ={"OPENAI_API_KEY": "test-key"},
+    )
+    with pytest.raises(AgentProviderError, match="usage could not be persisted"):
+        gateway.generate_agent_step([AgentMessage(role="user", content="hello")])
+    assert len(ledger.reservations) == 1
+    assert len(ledger.settlements) == 1
+    assert not ledger.releases
