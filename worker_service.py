@@ -900,7 +900,9 @@ def build_default_service(
             raise ValueError("proposal-bound skill resolution requires the shared PostgreSQL queue")
         from workforce_worker_bindings import resolve_active_proposal_bindings
         proposal_bindings = resolve_active_proposal_bindings(
-            queue.engine, registry=skill_registry,
+            queue.engine,
+            head_sha=os.getenv("GITHUB_SHA", ""),
+            registry=skill_registry,
         )
 
     registry = WorkerRegistry()
