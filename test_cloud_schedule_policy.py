@@ -29,6 +29,7 @@ def test_central_scheduler_calls_reusable_planner_and_worker_and_health_pulse():
     worker = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
     pulse = Path(".github/workflows/geolink-cloud-pulse.yml").read_text(encoding="utf-8")
     assert 'cron: "2-57/5 * * * *"' in scheduler
+    assert "ops/central-scheduler-kickoff.txt" in scheduler
     assert "uses: ./.github/workflows/cloud-planner-session.yml" in scheduler
     assert "uses: ./.github/workflows/free-model-cloud-worker.yml" in scheduler
     assert "needs: planner" in scheduler
