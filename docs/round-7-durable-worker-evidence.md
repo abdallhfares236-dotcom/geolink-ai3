@@ -9,7 +9,7 @@ The PostgreSQL cloud goal-to-worker acceptance run must prove more than a comple
 - at least one worker attempt is recorded;
 - the completed row no longer retains lease owner or expiry fields.
 
-The acceptance artifact stores only bounded metadata (task ID, status, attempt count, result type, and boolean evidence flags), not task payloads or raw outputs.
+The acceptance workflow uploads a 14-day artifact containing only bounded metadata (task ID, status, attempt count, result type, and boolean evidence flags), not task payloads or raw outputs.
 
 ## What this proves
 
