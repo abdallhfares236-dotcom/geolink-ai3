@@ -40,17 +40,19 @@ def _security_passed(pip_audit_path: str, bandit_path: str) -> bool:
     audit = json.loads(Path(pip_audit_path).read_text(encoding="utf-8"))
     bandit = json.loads(Path(bandit_path).read_text(encoding="utf-8"))
     dependencies = audit.get("dependencies", []) if isinstance(audit, dict) else []
+    findings = bandit.get("results", []) if isinstance(bandit, dict) else []
+    if not isinstance(dependencies, list) or not dependencies or not isinstance(findings, list):
+        return False
     vulnerabilities = [
         vulnerability
         for dependency in dependencies if isinstance(dependency, dict)
         for vulnerability in dependency.get("vulns", [])
     ]
-    findings = bandit.get("results", []) if isinstance(bandit, dict) else []
     high_findings = [
         finding for finding in findings
         if isinstance(finding, dict) and str(finding.get("issue_severity", "")).upper() == "HIGH"
     ]
-    return isinstance(dependencies, list) and len(dependencies) > 0 and not vulnerabilities and not high_findings
+    return not vulnerabilities and not high_findings
 
 
 def _license_passed(path: str) -> bool:
