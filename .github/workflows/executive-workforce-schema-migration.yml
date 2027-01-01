@@ -162,8 +162,8 @@ jobs:
 
       - name: Grant and verify least-privilege runtime access
         env:
-          MIGRATION_DATABASE_URL: \${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
-          GEOLINK_DATABASE_URL: \${{ secrets.GEOLINK_DATABASE_URL }}
+          MIGRATION_DATABASE_URL: ${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
         run: |
           python - <<'PY'
           import os
