@@ -18,3 +18,6 @@ def test_postgres_cloud_acceptance_verifies_durable_worker_results_and_released_
     assert "worker-task-evidence.json" in workflow
     assert "result_persisted" in workflow
     assert "lease_released" in workflow
+    assert "Preserve bounded worker execution evidence" in workflow
+    assert "actions/upload-artifact@v7.0.2" in workflow
+    assert "retention-days: 14" in workflow
