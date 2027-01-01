@@ -170,7 +170,7 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(rendered)
-    return 0
+    return 0 if report["status"] == "healthy" else 1
 
 
 if __name__ == "__main__":
