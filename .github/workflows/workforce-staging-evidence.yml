@@ -1,0 +1,92 @@
+name: GeoLink Workforce Staging Evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      proposal_id:
+        description: "Exact workforce proposal ID from the executive review inbox"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geolink-workforce-staging-evidence-${{ inputs.proposal_id }}
+  cancel-in-progress: false
+
+jobs:
+  staging-evidence:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+      PROPOSAL_ID: ${{ inputs.proposal_id }}
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install runtime and evidence tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt pip-audit bandit pip-licenses
+
+      - name: Evaluate workforce lifecycle and readiness policy
+        run: |
+          python -m pytest -q --junitxml="$RUNNER_TEMP/workforce-evaluation.xml" \
+            test_workforce_lifecycle.py tests/test_workforce_runtime_gate.py \
+            test_postgres_workforce_readiness_adapters.py
+
+      - name: Audit dependency vulnerabilities
+        run: pip-audit -r requirements.txt --format=json --output "$RUNNER_TEMP/pip-audit.json"
+
+      - name: Run high-severity static security review
+        run: |
+          bandit -q -r workforce_lifecycle.py workforce_runtime_gate.py \
+            postgres_workforce_readiness.py worker_runtime.py \
+            -lll -f json -o "$RUNNER_TEMP/bandit.json"
+
+      - name: Verify installed dependency license metadata
+        run: pip-licenses --format=json --output-file "$RUNNER_TEMP/licenses.json"
+
+      - name: Run worker and sandbox integration tests
+        run: |
+          python -m pytest -q --junitxml="$RUNNER_TEMP/workforce-sandbox.xml" \
+            test_worker_runtime.py test_sandbox_runtime.py \
+            test_worker_service.py test_postgres_worker_presence.py
+
+      - name: Persist immutable proposal-scoped staging evidence
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$GEOLINK_DATABASE_URL" || { echo "::error::GEOLINK_DATABASE_URL is required"; exit 2; }
+          python -m scripts.record_workforce_staging_evidence \
+            --proposal-id "$PROPOSAL_ID" \
+            --evaluation-report "$RUNNER_TEMP/workforce-evaluation.xml" \
+            --pip-audit-report "$RUNNER_TEMP/pip-audit.json" \
+            --bandit-report "$RUNNER_TEMP/bandit.json" \
+            --license-report "$RUNNER_TEMP/licenses.json" \
+            --sandbox-report "$RUNNER_TEMP/workforce-sandbox.xml"
+      - name: Publish safe staging summary
+        if: always()
+        run: |
+          {
+            echo "## GeoLink workforce staging evidence"
+            echo "- Proposal: `$PROPOSAL_ID`"
+            echo "- Source: protected main; manual workflow dispatch"
+            echo "- Worker activation: not performed"
+            echo "- Model/provider calls: none"
+            echo "- Paid calls: none"
+            echo "- Human staging approval: separate workflow and separate decision"
+          } >> "$GITHUB_STEP_SUMMARY"
