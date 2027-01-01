@@ -290,11 +290,17 @@ class ProviderNeutralAgentGateway:
                     # A provider response may already be billable. Keep the reservation
                     # open for reconciliation; never release it after dispatch.
                     raise AgentProviderError("usage settlement failed; budget reservation retained for reconciliation") from None
-            self._record_usage(
-                event_id=usage_event_id,
-                usage=usage,
-                latency_ms=(time.monotonic()-request_started_at)*1000.0,
-            )
+            try:
+                self._record_usage(
+                    event_id=usage_event_id,
+                    usage=usage,
+                    latency_ms=(time.monotonic()-request_started_at)*1000.0,
+                )
+            except Exception:
+                raise AgentProviderError(
+                    "provider usage persistence failed; response retained",
+                    response_received=True,
+                ) from None
             usage_recorded = True
             return turn
         except Exception as exc:
