@@ -299,3 +299,29 @@ def test_undeclared_tool_proposal_is_rejected_and_reservation_retained():
         )
     assert len(ledger.reservations) == 1
     assert not ledger.releases
+
+
+def test_http_error_response_retains_paid_reservation_for_reconciliation():
+    approval = paid_approval()
+    guard, ledger = make_guard(approval)
+
+    def provider_rate_limited(**_):
+        raise AgentProviderError(
+            "provider returned HTTP 429",
+            retryable=True,
+            response_received=True,
+            status_code=429,
+        )
+
+    gateway = ProviderNeutralAgentGateway(
+        "openai", "gpt-test", approval=approval, run_id="run-1",
+        budget_guard=guard, api_key="test-key", transport=provider_rate_limited,
+        environ={"OPENAI_API_KEY": "test-key"},
+    )
+    with pytest.raises(AgentProviderError) as caught:
+        gateway.generate_agent_step([AgentMessage(role="user", content="hello")])
+    assert caught.value.retryable is True
+    assert caught.value.status_code == 429
+    assert len(ledger.reservations) == 1
+    assert not ledger.releases
+    assert not ledger.settlements
