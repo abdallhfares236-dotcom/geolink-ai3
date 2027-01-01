@@ -15,7 +15,7 @@ from github_actions_approval import GitHubActionsApprovalVerifier
 from workforce_lifecycle import WorkforceLifecycleStore
 from postgres_workforce_staging_evidence import PostgreSQLWorkforceStagingEvidenceVerifier
 from postgres_agent_evaluation_ledger import PostgreSQLEvaluationLedger
-from workforce_worker_bindings import binding_for_proposal
+from workforce_worker_bindings import binding_for_proposal, worker_code_fingerprint
 
 
 _ALLOWED_DISPATCH_ACTIONS = {"request_changes", "reject", "approve_staging", "start_retraining", "retire"}
@@ -88,7 +88,7 @@ def record_dispatch_decision(
             details.update(staging_verifier.approval_details(proposal_id))
             binding = binding_for_proposal(
                 proposal_id,
-                head_sha=env.get("GITHUB_SHA", ""),
+                code_fingerprint=worker_code_fingerprint(),
             )
             if binding is None:
                 raise ValueError("proposal is not bound to a code-reviewed trusted worker skill")
