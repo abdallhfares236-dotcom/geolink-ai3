@@ -1,17 +1,13 @@
 name: GeoLink Executive Supervisor
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - ops/central-scheduler-kickoff.txt
   schedule:
     - cron: "17 */6 * * *"
   push:
     branches:
       - main
     paths:
+      - ops/central-scheduler-kickoff.txt
       - ops/one-time-planner-kickoff.txt
       - executive_supervisor.py
       - executive_management.py
