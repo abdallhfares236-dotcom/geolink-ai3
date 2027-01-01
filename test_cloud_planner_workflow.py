@@ -40,7 +40,15 @@ def test_cloud_planner_aligns_approved_worker_namespace_and_optional_executive_s
     assert "GEOLINK_ENABLE_FREE_MODEL_WORKER" in workflow
     assert "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR" in workflow
     assert "Verify executive management schema migration" in workflow
-    assert "migrations/20261223_executive_management.sql" in workflow\n    for table in (\n        "geolink_executive_cycles",\n        "geolink_workforce_proposals",\n        "geolink_executive_dispatches",\n        "geolink_workforce_lifecycle_heads",\n        "geolink_workforce_lifecycle_events",\n    ):\n        assert table in workflow
+    assert "migrations/20261223_executive_management.sql" in workflow
+    for table in (
+        "geolink_executive_cycles",
+        "geolink_workforce_proposals",
+        "geolink_executive_dispatches",
+        "geolink_workforce_lifecycle_heads",
+        "geolink_workforce_lifecycle_events",
+    ):
+        assert table in workflow
 
 
 def test_cloud_planner_does_not_block_durable_planning_on_worker_presence_migration():
