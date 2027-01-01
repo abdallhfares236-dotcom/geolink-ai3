@@ -1,9 +1,8 @@
 """Read-only PostgreSQL adapters for governed workforce readiness.
 
-This module joins the policy gate to the existing operator-managed lifecycle,
-worker-presence and task-approval tables. Evaluation evidence remains an
-explicit injected reader because the current evaluation ledger is in-memory;
-this adapter deliberately refuses to fabricate durable evaluation evidence.
+This module joins the policy gate to the operator-managed lifecycle,
+worker-presence, task-approval and durable evaluation-evidence tables. A custom
+evaluation reader may be injected for a separately verified deployment ledger.
 """
 from __future__ import annotations
 
