@@ -81,6 +81,11 @@ class FakeLifecycleStore:
 
 
 def _patch(monkeypatch):
+    FakeEvaluationLedger.decision = {
+        "eligible_for_review": True,
+        "verified_samples": 12,
+        "wilson_lower_bound": 0.78,
+    }
     monkeypatch.setattr(decisions, "create_engine", lambda *args, **kwargs: FakeEngine())
     monkeypatch.setattr(decisions, "ExecutiveManagementStore", FakeExecutiveStore)
     monkeypatch.setattr(decisions, "GitHubActionsApprovalVerifier", FakeApprovalVerifier)
