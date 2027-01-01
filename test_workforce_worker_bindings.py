@@ -71,6 +71,11 @@ def test_resolver_prefers_human_staged_proposal_and_skips_rejected_candidates():
     assert binding.worker_id.startswith("coordination_worker--")
 
 
+def test_resolver_fails_closed_when_workforce_schema_is_not_installed():
+    engine = create_engine("sqlite:///:memory:")
+    assert resolve_active_proposal_bindings(engine, code_fingerprint="a" * 64) == {}
+
+
 def test_resolver_returns_no_binding_when_no_reviewed_proposal_exists():
     engine = create_engine("sqlite:///:memory:")
     with engine.begin() as connection:
