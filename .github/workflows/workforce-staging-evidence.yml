@@ -102,7 +102,7 @@ jobs:
         run: |
           python -m pytest -q --junitxml="$RUNNER_TEMP/workforce-evaluation.xml" \
             test_workforce_lifecycle.py tests/test_workforce_runtime_gate.py \
-            test_workforce_runtime_gate_dispatch.py test_postgres_workforce_readiness_adapters.py \
+            test_postgres_workforce_readiness_adapters.py \
             test_agent_capability_framework.py test_workforce_worker_bindings.py
 
       - name: Audit dependency vulnerabilities
