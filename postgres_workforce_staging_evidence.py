@@ -174,6 +174,7 @@ class PostgreSQLWorkforceStagingEvidenceVerifier:
                         "run_id": run_id,
                         "head_sha": head_sha,
                         "workflow_path": WORKFLOW_PATH,
+                        "proposal_id": proposal_id,
                         "evidence_hashes": hashes,
                     },
                 }
