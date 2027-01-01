@@ -278,6 +278,53 @@ class SQLiteTaskQueue:
             conn.commit()
         return self._decode(row) or {}
 
+    def release_claim(
+        self,
+        job_id: str,
+        worker_id: str,
+        *,
+        lease_token: str,
+        retry_delay_seconds: float = 60.0,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Return a pre-execution deferral to the queue without consuming an attempt."""
+        self._validate_lease_token(lease_token)
+        try:
+            delay = float(retry_delay_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("retry_delay_seconds must be between 0 and 3600") from exc
+        if isinstance(retry_delay_seconds, bool) or not 0 <= delay <= 3600:
+            raise ValueError("retry_delay_seconds must be between 0 and 3600")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+            raise ValueError("reason must contain 1-1000 characters")
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            row = conn.execute(
+                """
+                SELECT * FROM geolink_jobs
+                WHERE id=? AND status='running' AND lease_owner=?
+                  AND lease_token=? AND lease_until > ?
+                """,
+                (job_id, worker_id, lease_token, now),
+            ).fetchone()
+            if row is None:
+                conn.rollback()
+                raise LeaseError("worker does not own a valid lease for this job")
+            conn.execute(
+                """
+                UPDATE geolink_jobs
+                SET status='queued', attempts=MAX(0, attempts-1),
+                    available_at=?, last_error=?, lease_owner=NULL,
+                    lease_until=NULL, lease_token=NULL, updated_at=?
+                WHERE id=? AND status='running' AND lease_owner=? AND lease_token=?
+                """,
+                (now + delay, reason[:1000], now, job_id, worker_id, lease_token),
+            )
+            updated = conn.execute("SELECT * FROM geolink_jobs WHERE id=?", (job_id,)).fetchone()
+            conn.commit()
+        return self._decode(updated) or {}
+
     def fail(
         self,
         job_id: str,
