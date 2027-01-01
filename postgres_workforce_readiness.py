@@ -115,7 +115,7 @@ class PostgreSQLWorkforceReadinessAdapters:
             return False
         return (
             isinstance(providers, list)
-            and "openrouter" in providers
+            and providers == ["openrouter"]
             and isinstance(models, list)
             and isinstance(task_model, str)
             and task_model in models
