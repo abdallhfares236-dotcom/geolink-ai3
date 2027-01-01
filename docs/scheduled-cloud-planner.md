@@ -34,6 +34,16 @@ DAG before persistence; the model cannot choose workers, providers, secrets or
 external side effects. If the free-model request fails or returns invalid JSON, the
 planner records a deterministic fallback plan rather than trying a paid provider.
 
+## Failure isolation
+
+The planner workflow must not preflight or require executive-management tables.
+Planner intake, durable planning, and queue advancement are independent services;
+a missing executive schema must not prevent the planner from running. The separate
+`executive-supervisor.yml` workflow owns the executive schema preflight and fails
+closed before recording or executing a supervision cycle. Apply the reviewed
+executive migrations through the guarded operator-only workflow; do not weaken the
+supervisor's own preflight to restore planner availability.
+
 ## Operational limits
 
 - This is periodic execution, not a continuously running daemon.
