@@ -8,7 +8,7 @@ def test_registry_lists_only_adapters_with_existing_implementations():
     names = {item.provider_id for item in registry.list_capabilities()}
     assert names == {
         "mock", "local", "offline", "ollama",
-        "gemini", "openai", "groq", "deepseek", "openrouter",
+        "gemini", "openai", "groq", "deepseek", "openrouter", "huggingface",
     }
 
 
@@ -108,3 +108,26 @@ def test_openrouter_requires_separate_free_approval_and_explicit_free_model():
     assert selected.billing_mode == "free_only"
     assert selected.requires_credential is True
     assert selected.requires_budget is False
+
+
+def test_huggingface_requires_exact_paid_provider_approval_and_token():
+    registry = ProviderRegistry(environ={"HF_TOKEN": "configured-test-token"})
+    with pytest.raises(ProviderPolicyError):
+        registry.select("huggingface")
+    selected = registry.select(
+        "huggingface", allow_paid_calls=True,
+        allowed_providers={"huggingface"},
+        model_name="meta-llama/Llama-3.3-70B-Instruct",
+    )
+    assert selected.provider_id == "huggingface"
+    assert selected.requires_budget is True
+
+
+def test_huggingface_missing_token_fails_closed():
+    registry = ProviderRegistry(environ={})
+    with pytest.raises(ProviderPolicyError, match="credentials"):
+        registry.select(
+            "huggingface", allow_paid_calls=True,
+            allowed_providers={"huggingface"},
+            model_name="meta-llama/Llama-3.3-70B-Instruct",
+        )
