@@ -184,3 +184,45 @@ def test_cloud_pulse_exits_nonzero_when_scheduled_operations_are_degraded(monkey
 
     assert health_module.main() == 1
     assert "degraded" in summary.read_text(encoding="utf-8")
+
+
+def test_reusable_workflow_call_runs_count_only_when_called_from_main():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+    calls = []
+
+    def opener(request, timeout):
+        index = len(calls) // 2
+        calls.append(request.full_url)
+        if "/workflows/" in request.full_url:
+            event = "workflow_call" if index == 0 else "schedule"
+            runs = [
+                {"id": 900 + index, "event": "workflow_dispatch",
+                 "head_branch": "main", "created_at": now.isoformat(),
+                 "conclusion": "success"},
+                {"id": 800 + index, "event": event,
+                 "head_branch": "main",
+                 "created_at": (now - timedelta(minutes=2)).isoformat(),
+                 "conclusion": "success"},
+                {"id": 700 + index, "event": "workflow_call",
+                 "head_branch": "feature/untrusted", "created_at": now.isoformat(),
+                 "conclusion": "success"},
+            ]
+            return Response({"workflow_runs": runs})
+        if index == 1:
+            return Response({"jobs": [{"steps": [
+                {"name": "Confirm idle worker session",
+                 "conclusion": "success", "status": "completed"},
+                {"name": "Process only task-approved free-model work",
+                 "conclusion": "skipped", "status": "completed"},
+            ]}]})
+        return Response({"jobs": [{"steps": [
+            {"name": "Process one bounded planner cycle",
+             "conclusion": "success", "status": "completed"},
+        ]}]})
+
+    report = inspect_scheduled_workflows(
+        "owner/repo", "test-token", now=now, opener=opener,
+    )
+    assert report["status"] == "healthy"
+    assert report["components"][0]["source_event"] == "workflow_call"
+    assert report["components"][1]["source_event"] == "schedule"
