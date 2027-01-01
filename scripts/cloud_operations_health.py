@@ -81,16 +81,21 @@ def inspect_scheduled_workflows(
         base = f"https://api.github.com/repos/{repository}/actions"
         try:
             payload = _get_json(
-                f"{base}/workflows/{filename}/runs?event=schedule&per_page=1",
+                f"{base}/workflows/{filename}/runs?per_page=30",
                 token, opener,
             )
-            runs = payload.get("workflow_runs", [])
+            runs = [
+                run for run in payload.get("workflow_runs", [])
+                if run.get("event", "schedule") in {"schedule", "workflow_call"}
+                and run.get("head_branch", "main") == "main"
+            ]
+            runs.sort(key=lambda run: _parse_time(run["created_at"]), reverse=True)
             if not runs:
                 results.append({
                     "component": component, "workflow": filename,
                     "status": "never_observed", "execution_state": "unknown",
                     "last_run_at": None, "conclusion": None, "age_hours": None,
-                    "max_age_hours": max_age_hours,
+                    "max_age_hours": max_age_hours, "source_event": None,
                 })
                 continue
             latest = runs[0]
@@ -113,6 +118,7 @@ def inspect_scheduled_workflows(
                 "status": status, "execution_state": execution,
                 "last_run_at": timestamp.isoformat(),
                 "conclusion": latest.get("conclusion"),
+                "source_event": latest.get("event", "schedule"),
                 "age_hours": round(age, 2),
                 "max_age_hours": max_age_hours,
                 "run_url": latest.get("html_url"),
@@ -123,7 +129,7 @@ def inspect_scheduled_workflows(
                 "status": "api_error", "execution_state": "unknown",
                 "error_type": type(exc).__name__,
                 "last_run_at": None, "conclusion": None,
-                "age_hours": None, "max_age_hours": max_age_hours,
+                "age_hours": None, "max_age_hours": max_age_hours, "source_event": None,
             })
     healthy = all(item["status"] == "healthy" for item in results)
     return {
@@ -142,15 +148,16 @@ def render_markdown(report: dict) -> str:
         f"- Checked at: {report['checked_at']}",
         f"- Scope: {report['scope']}",
         "",
-        "| Component | Status | Execution | Last scheduled run (UTC) | Age (h) | Conclusion |",
+        "| Component | Status | Execution | Last scheduler run (UTC) | Trigger | Age (h) | Conclusion |",
         "|---|---|---|---:|---:|---|",
     ]
     for item in report["components"]:
         lines.append(
-            "| {component} | {status} | {execution_state} | {last_run_at} | {age_hours} | {conclusion} |".format(
+            "| {component} | {status} | {execution_state} | {last_run_at} | {source_event} | {age_hours} | {conclusion} |".format(
                 component=item["component"], status=item["status"],
                 execution_state=item["execution_state"],
                 last_run_at=item.get("last_run_at") or "—",
+                source_event=item.get("source_event") or "—",
                 age_hours=item.get("age_hours") if item.get("age_hours") is not None else "—",
                 conclusion=item.get("conclusion") or item.get("error_type") or "—",
             )
