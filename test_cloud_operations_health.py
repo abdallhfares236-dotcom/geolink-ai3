@@ -50,6 +50,7 @@ def test_scheduled_workflow_health_checks_execution_not_only_run_presence():
 
     report = inspect_scheduled_workflows(
         "owner/repo", "test-token", now=now, opener=opener,
+        allow_workflow_call=True,
     )
     assert report["status"] == "healthy"
     assert [item["status"] for item in report["components"]] == [
@@ -245,3 +246,28 @@ def test_reusable_workflow_call_runs_count_only_when_called_from_main():
     assert report["components"][0]["source_event"] == "workflow_call"
     assert report["components"][1]["source_event"] == "schedule"
     assert report["components"][2]["source_event"] == "schedule"
+
+
+def test_workflow_call_runs_are_not_mistaken_for_scheduled_runs_after_manual_or_push_dispatch():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+
+    def opener(request, timeout):
+        if "/workflows/" in request.full_url:
+            return Response({"workflow_runs": [{
+                "id": 910,
+                "event": "workflow_call",
+                "head_branch": "main",
+                "created_at": (now - timedelta(minutes=1)).isoformat(),
+                "conclusion": "success",
+            }]})
+        return Response({"jobs": [{"steps": [{
+            "name": "Process one bounded planner cycle",
+            "conclusion": "success",
+            "status": "completed",
+        }]}]})
+
+    report = inspect_scheduled_workflows(
+        "owner/repo", "test-token", now=now, opener=opener,
+        allow_workflow_call=False,
+    )
+    assert report["components"][0]["status"] == "never_observed"
