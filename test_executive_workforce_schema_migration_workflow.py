@@ -66,3 +66,19 @@ def test_migration_workflow_embedded_python_heredocs_are_syntactically_valid():
     grants = workflow.index("Grant and verify least-privilege runtime access")
     preflight = workflow.index("python -m scripts.postgres_schema_preflight")
     assert grants < preflight
+
+
+
+def test_migration_workflow_verifies_durable_cycle_and_proves_dispatch_stayed_off():
+    workflow = Path(
+        ".github/workflows/executive-workforce-schema-migration.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "Verify durable executive cycle postconditions without dispatch" in workflow
+    assert "FROM geolink_executive_cycles" in workflow
+    assert "WHERE cycle_id = :cycle_id" in workflow
+    assert "Executive supervisor returned without a durable cycle record." in workflow
+    assert "FROM geolink_executive_dispatches" in workflow
+    assert "A dispatch receipt exists although dispatch was explicitly disabled." in workflow
+    assert '"verification": "read_only"' in workflow
+    assert 'GEOLINK_ENABLE_EXECUTIVE_DISPATCH: "false"' in workflow
