@@ -118,8 +118,10 @@ def test_openai_tool_proposal_uses_exact_approval_and_budget_guard():
             "usage": {"prompt_tokens": 17, "completion_tokens": 5, "total_tokens": 22},
         }
 
+    usage_events = []
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
+        "openai", "gpt-test", approval=approval, run_id="run-1",
+        usage_recorder=lambda **event: usage_events.append(event),
         budget_guard=guard, api_key="test-key", transport=transport,
         environ={"OPENAI_API_KEY": "test-key"},
     )
@@ -136,6 +138,15 @@ def test_openai_tool_proposal_uses_exact_approval_and_budget_guard():
     assert len(ledger.reservations) == 1
     assert len(ledger.settlements) == 1
     assert not ledger.releases
+    assert len(usage_events) == 1
+    assert usage_events[0]["task_id"] == "run-1"
+    assert usage_events[0]["provider"] == "openai"
+    assert usage_events[0]["model"] == "gpt-test"
+    assert usage_events[0]["input_tokens"] == 17
+    assert usage_events[0]["output_tokens"] == 5
+    assert usage_events[0]["total_tokens"] == 22
+    assert usage_events[0]["is_mock"] is False
+    assert usage_events[0]["event_id"].startswith("agent-usage-")
 
 
 def test_anthropic_tool_use_history_and_usage_are_normalized():
