@@ -150,3 +150,21 @@ def test_audit_failure_stops_before_provider_call():
     with pytest.raises(ProviderFallbackError, match="audit"):
         gateway.generate_agent_step([AgentMessage(role="user", content="hello")])
     assert calls == []
+
+
+def test_audit_recorder_false_result_stops_before_provider_call():
+    plan = ProviderFallbackPlan(
+        approval=approval(),
+        run_id="run-fallback",
+        routes=(ProviderRoute("openai", "gpt-test"),),
+        max_attempts=1,
+    )
+    calls = []
+    gateway = ProviderFallbackAgentGateway(
+        plan=plan,
+        gateway_factory=lambda *_: calls.append("gateway"),
+        audit_recorder=lambda _: False,
+    )
+    with pytest.raises(ProviderFallbackError, match="audit"):
+        gateway.generate_agent_step([AgentMessage(role="user", content="hello")])
+    assert calls == []
