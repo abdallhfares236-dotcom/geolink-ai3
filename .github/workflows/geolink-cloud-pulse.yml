@@ -81,4 +81,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GEOLINK_CENTRAL_SCHEDULER_EVENT: ${{ github.event.workflow_run.event }}
         run: python -m scripts.cloud_operations_health
