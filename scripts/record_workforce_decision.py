@@ -95,12 +95,16 @@ def record_dispatch_decision(
             evaluation_decision = PostgreSQLEvaluationLedger(engine).promotion_decision(
                 binding.worker_id
             )
-            if evaluation_decision.get("eligible_for_review") is not True:
+            if (
+                evaluation_decision.get("eligible_for_review") is not True
+                or evaluation_decision.get("agent_id") != binding.worker_id
+            ):
                 raise ValueError(
                     "staging evaluation evidence is not eligible for human approval: "
                     + json.dumps(evaluation_decision, sort_keys=True, default=str)
                 )
             details["worker_id"] = binding.worker_id
+            details["worker_code_fingerprint"] = binding.worker_code_fingerprint
             details["evaluation_decision"] = evaluation_decision
         lifecycle = WorkforceLifecycleStore(
             engine,
