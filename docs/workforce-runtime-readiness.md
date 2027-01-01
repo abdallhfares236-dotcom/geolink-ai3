@@ -21,6 +21,6 @@ CI tests use a trusted in-process fixture and a fake approval verifier. They val
 
 `postgres_agent_evaluation_ledger.py` persists immutable evaluation evidence in `geolink_agent_evaluation_evidence`. Reports reuse the existing Wilson-bound policy and exclude mock and unverified evidence from promotion statistics. Only trusted internal evaluators may write verified evidence; task payloads and model-generated claims are not proof.
 
-Apply `migrations/20270101_agent_evaluation_evidence.sql` with a schema-owner role before using the durable ledger. The read-only preflight now includes this table whenever executive supervision is enabled. No runtime component applies the migration.
+Apply `migrations/20270101_agent_evaluation_evidence.sql` with a schema-owner role before using the durable ledger. The read-only preflight now includes this table whenever the free-model worker runtime is enabled; executive supervision retains its separate executive-schema contract. No runtime component applies the migration.
 
 The current runtime gate still does not claim queue tasks or activate workers. A ready result is a precondition for a separately authorized dispatcher, not a dispatch receipt. Evaluation ledger writers, worker heartbeat processes, and the trusted lifecycle approval identity provider must be provisioned independently.
