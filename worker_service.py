@@ -9,6 +9,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import argparse
+import logging
 import math
 import os
 import signal
@@ -939,6 +940,15 @@ def build_default_service(
             if provider_approval_active else skill.task_type
         )
         workforce_binding = proposal_bindings.get(skill.skill_id)
+        if workforce_binding is not None and (
+            not evaluation_enabled or not presence_enabled or approval_backend != "postgresql"
+        ):
+            logging.getLogger(__name__).warning(
+                "proposal-bound skill %s is not registered because durable evaluation, "
+                "presence, and exact task approvals are not all enabled",
+                skill.skill_id,
+            )
+            continue
         definition = WorkerDefinition(
             worker_id=(
                 workforce_binding.worker_id if workforce_binding is not None
