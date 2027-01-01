@@ -11,6 +11,8 @@ def test_scheduled_cloud_planner_is_opt_in_and_main_only():
     assert "python -m cloud_planner_service run --max-cycles 1" in workflow
     assert "concurrency:" in workflow
     assert "cancel-in-progress: false" in workflow
+    assert "      - cloud_planner_service.py" in workflow
+    assert "      - .github/workflows/cloud-planner-session.yml" in workflow
 
 
 def test_scheduled_cloud_planner_allows_only_explicit_free_openrouter_model():
