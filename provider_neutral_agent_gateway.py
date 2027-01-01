@@ -163,8 +163,10 @@ class ProviderNeutralAgentGateway:
     def _send_json(*,url:str,headers:Mapping[str,str],body:Mapping[str,Any],timeout:float,max_bytes:int)->Mapping[str,Any]:
         req=urllib.request.Request(url=url,data=json.dumps(body,ensure_ascii=False,allow_nan=False).encode("utf-8"),
                                    headers=dict(headers),method="POST")
+        response_received = False
         try:
             with urllib.request.build_opener(_NoRedirect()).open(req,timeout=timeout) as response:
+                response_received = True
                 raw=response.read(max_bytes+1)
             if len(raw)>max_bytes: raise AgentProviderError("provider response exceeded size limit", response_received=True)
             data=json.loads(raw.decode("utf-8")) if raw else {}
@@ -177,7 +179,11 @@ class ProviderNeutralAgentGateway:
                 status_code=exc.code,
             ) from None
         except (urllib.error.URLError, TimeoutError, OSError):
-            raise AgentProviderError("provider connection failed", retryable=True) from None
+            raise AgentProviderError(
+                "provider connection/read failed",
+                retryable=True,
+                response_received=response_received,
+            ) from None
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise AgentProviderError("provider returned invalid JSON", response_received=True) from None
         if not isinstance(data,Mapping): raise AgentProviderError("provider response must be an object", response_received=True)
