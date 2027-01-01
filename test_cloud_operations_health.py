@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone, timedelta
 
 from scripts.cloud_operations_health import inspect_scheduled_workflows, render_markdown
+import scripts.cloud_operations_health as health_module
 
 
 class Response:
@@ -157,3 +158,29 @@ def test_worker_preflight_failure_is_not_reported_as_idle_or_healthy():
     assert worker["execution_state"] == "preflight_failed"
     assert worker["status"] == "not_executing"
     assert report["status"] == "degraded"
+
+
+
+def test_cloud_pulse_exits_nonzero_when_scheduled_operations_are_degraded(monkeypatch, tmp_path):
+    summary = tmp_path / "summary.md"
+    report = {
+        "status": "degraded",
+        "checked_at": "2027-01-01T00:00:00+00:00",
+        "scope": "scheduled GitHub Actions execution",
+        "components": [{
+            "component": "executive_supervisor",
+            "workflow": "executive-supervisor.yml",
+            "status": "not_executing",
+            "execution_state": "preflight_failed",
+            "last_run_at": None,
+            "age_hours": None,
+            "conclusion": "failure",
+        }],
+    }
+    monkeypatch.setattr(health_module, "inspect_scheduled_workflows", lambda *args: report)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    assert health_module.main() == 1
+    assert "degraded" in summary.read_text(encoding="utf-8")
