@@ -39,9 +39,12 @@ def test_cloud_planner_keeps_executive_schema_failure_out_of_planner_path():
     supervisor = Path(".github/workflows/executive-supervisor.yml").read_text(encoding="utf-8")
     assert "GEOLINK_PROVIDER_APPROVAL_BACKEND" in workflow
     assert "GEOLINK_ENABLE_FREE_MODEL_WORKER" in workflow
-    assert "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR" in workflow
+    assert "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR" not in workflow
     assert "Verify executive management schema migration" not in workflow
     assert "migrations/20261223_executive_management.sql" not in workflow
+    planner_service = Path("cloud_planner_service.py").read_text(encoding="utf-8")
+    assert "GEOLINK_ENABLE_EXECUTIVE_GOAL_INTAKE" in planner_service
+    assert "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR" not in planner_service
     assert "Verify executive and enabled runtime schemas" in supervisor
     assert "python -m scripts.postgres_schema_preflight" in supervisor
     assert supervisor.index("python -m scripts.postgres_schema_preflight") < supervisor.index(
