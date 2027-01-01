@@ -5,8 +5,6 @@ mock simulations and unverified outcomes, matching AgentEvaluationLedger semanti
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import json
 from typing import Any
 
 from sqlalchemy import text
