@@ -36,7 +36,7 @@ planner records a deterministic fallback plan rather than trying a paid provider
 
 ## Failure isolation
 
-The planner workflow must not preflight or require executive-management tables.
+The planner workflow must not preflight or require executive-management tables. The planner's optional goal-intake-to-executive-cycle bridge is separately gated by `GEOLINK_ENABLE_EXECUTIVE_GOAL_INTAKE`; it must not inherit `GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR`. Leave that separate flag unset until the executive schema migration has been applied and verified.
 Planner intake, durable planning, and queue advancement are independent services;
 a missing executive schema must not prevent the planner from running. The separate
 `executive-supervisor.yml` workflow owns the executive schema preflight and fails
