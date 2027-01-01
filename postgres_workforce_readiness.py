@@ -91,10 +91,12 @@ class PostgreSQLWorkforceReadinessAdapters:
                 SELECT j.task_type, a.status, a.allowed_providers_json,
                        a.allowed_models_json, a.allow_paid_calls,
                        a.allow_free_calls, a.expires_at,
+                       j.payload_json::jsonb #>> '{task_request,model_name}' AS task_model,
                        EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch
                 FROM geolink_jobs AS j
-                JOIN geolink_provider_approvals AS a ON a.task_id=j.id
-                WHERE j.id=:task_id
+                JOIN geolink_provider_approvals AS a
+                  ON a.task_id=j.payload_json::jsonb #>> '{task_request,task_id}'
+                WHERE a.task_id=:task_id
                 LIMIT 1
             """), {"task_id": task_id}).mappings().first()
         if row is None or row["task_type"] != task_type:
@@ -108,14 +110,17 @@ class PostgreSQLWorkforceReadinessAdapters:
             models = json.loads(row["allowed_models_json"])
             expires_at = float(row["expires_at"])
             now_epoch = float(row["now_epoch"])
+            task_model = row["task_model"]
         except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
             return False
         return (
             isinstance(providers, list)
             and "openrouter" in providers
             and isinstance(models, list)
-            and bool(models)
-            and all(isinstance(model, str) and model.endswith(":free") for model in models)
+            and isinstance(task_model, str)
+            and task_model in models
+            and task_model.endswith(":free")
+            and task_model != "explicit-model:free"
             and expires_at > now_epoch
         )
 
