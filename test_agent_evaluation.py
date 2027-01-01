@@ -157,3 +157,29 @@ def test_postgres_ledger_persists_idempotent_evidence_and_uses_same_promotion_po
         assert decision["report"]["verified_samples"] == 9
     finally:
         engine.dispose()
+
+
+
+def test_postgres_ledger_rejects_non_boolean_outcomes_and_oversized_ids(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    monkeypatch.setattr(engine.dialect, "name", "postgresql")
+    ledger = PostgreSQLEvaluationLedger(engine)
+    try:
+        with pytest.raises(ValueError, match="must be booleans"):
+            ledger.record(
+                agent_id="worker", source="production_task",
+                passed="yes", verified=True, evidence_ref="run://1",
+            )
+        with pytest.raises(ValueError, match="agent_id"):
+            ledger.record(
+                agent_id="w" * 121, source="production_task",
+                passed=True, verified=True, evidence_ref="run://1",
+            )
+        with pytest.raises(ValueError, match="record_id"):
+            ledger.record(
+                agent_id="worker", source="production_task",
+                passed=True, verified=True, evidence_ref="run://1",
+                record_id="r" * 161,
+            )
+    finally:
+        engine.dispose()
