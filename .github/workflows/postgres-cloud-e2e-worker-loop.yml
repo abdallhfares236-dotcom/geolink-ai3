@@ -72,6 +72,10 @@ jobs:
           PY
       - name: Explicitly bootstrap the disposable PostgreSQL queue schema
         run: python -m scripts.initialize_postgres_task_queue_schema --confirm-schema-migration
+      - name: Exercise real PostgreSQL queue idempotency, leases, fencing, and recovery
+        env:
+          GEOLINK_TEST_POSTGRES_URL: ${{ env.GEOLINK_DATABASE_URL }}
+        run: python -m pytest -q test_postgres_task_queue.py
       - name: Persist the goal and its dependency plan
         run: |
           python -m cloud_planner_service create-goal \
