@@ -86,7 +86,10 @@ def record_dispatch_decision(
                 token=env.get("ACTIONS_READ_TOKEN", "").strip(),
             )
             details.update(staging_verifier.approval_details(proposal_id))
-            binding = binding_for_proposal(proposal_id)
+            binding = binding_for_proposal(
+                proposal_id,
+                head_sha=env.get("GITHUB_SHA", ""),
+            )
             if binding is None:
                 raise ValueError("proposal is not bound to a code-reviewed trusted worker skill")
             evaluation_decision = PostgreSQLEvaluationLedger(engine).promotion_decision(
