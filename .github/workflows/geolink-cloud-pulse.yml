@@ -49,7 +49,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Report scheduled cloud operations health
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'schedule'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
