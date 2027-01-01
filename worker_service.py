@@ -898,10 +898,13 @@ def build_default_service(
     if provider_approval_active and queue_backend == "postgresql":
         if not hasattr(queue, "engine"):
             raise ValueError("proposal-bound skill resolution requires the shared PostgreSQL queue")
-        from workforce_worker_bindings import resolve_active_proposal_bindings
+        from workforce_worker_bindings import (
+            resolve_active_proposal_bindings,
+            worker_code_fingerprint,
+        )
         proposal_bindings = resolve_active_proposal_bindings(
             queue.engine,
-            head_sha=os.getenv("GITHUB_SHA", ""),
+            code_fingerprint=worker_code_fingerprint(),
             registry=skill_registry,
         )
 
