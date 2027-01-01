@@ -48,5 +48,6 @@ def test_finalizer_workflow_waits_for_completed_main_staging_run_and_downloads_i
     assert "github.event.workflow_run.event == 'workflow_dispatch'" in workflow
     assert "actions: read" in workflow
     assert "actions/download-artifact@v4" in workflow
+    assert "ref: ${{ github.event.workflow_run.head_sha }}" in workflow
     assert "run-id: ${{ github.event.workflow_run.id }}" in workflow
     assert "scripts.finalize_workforce_staging_evaluation" in workflow
