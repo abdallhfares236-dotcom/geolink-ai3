@@ -1,0 +1,30 @@
+name: GeoLink Cloud Control Plane Scheduler
+
+on:
+  schedule:
+    - cron: "2-57/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: geolink-cloud-control-plane-scheduler
+  cancel-in-progress: false
+
+jobs:
+  planner:
+    name: Run one bounded planner session
+    uses: ./.github/workflows/cloud-planner-session.yml
+    secrets: inherit
+
+  worker:
+    name: Run one bounded task-approved worker session
+    needs: planner
+    if: always()
+    uses: ./.github/workflows/free-model-cloud-worker.yml
+    with:
+      max_tasks: "1"
+      max_runtime_seconds: "120"
+    secrets: inherit
