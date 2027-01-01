@@ -19,3 +19,6 @@ After applying the migrations, the workflow verifies all six tables and both app
 If the role check fails, no migration is attempted. If either migration or verification fails, the workflow stops and the supervisor does not run. Re-running is safe because the reviewed migrations use idempotent table/index/trigger setup.
 
 A successful workflow proves the migration and one bounded supervisor cycle only. It does not prove worker execution, continuous uptime, or 24/7 operation.
+
+
+The final acceptance step reconnects through the runtime role and reads back the exact `schema-migration-<run_id>-<attempt>` cycle. It fails if the cycle row is absent or its JSON record is empty, and it also asserts that no dispatch receipt exists for that cycle. The report contains only bounded metadata and is explicitly read-only. This closes the gap between a successful supervisor process exit and proof that its decision record was durably committed; it still does not prove that proposals were approved, workers dispatched, or tasks executed.
