@@ -132,7 +132,7 @@ def binding_for_proposal(
 def resolve_active_proposal_bindings(
     engine: Any,
     *,
-    head_sha: str,
+    code_fingerprint: str,
     registry: SkillRegistry | None = None,
 ) -> dict[str, WorkforceWorkerBinding]:
     """Resolve one non-rejected proposal per skill; prefer human-staged proposals."""
