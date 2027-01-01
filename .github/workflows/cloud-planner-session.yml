@@ -9,6 +9,8 @@ on:
       - main
     paths:
       - ops/one-time-planner-kickoff.txt
+      - cloud_planner_service.py
+      - .github/workflows/cloud-planner-session.yml
 
 permissions:
   contents: read
