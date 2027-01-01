@@ -178,7 +178,7 @@ def test_cloud_pulse_exits_nonzero_when_scheduled_operations_are_degraded(monkey
             "conclusion": "failure",
         }],
     }
-    monkeypatch.setattr(health_module, "inspect_scheduled_workflows", lambda *args: report)
+    monkeypatch.setattr(health_module, "inspect_scheduled_workflows", lambda *args, **kwargs: report)
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
@@ -241,6 +241,7 @@ def test_reusable_workflow_call_runs_count_only_when_called_from_main():
 
     report = inspect_scheduled_workflows(
         "owner/repo", "test-token", now=now, opener=opener,
+        allow_workflow_call=True,
     )
     assert report["status"] == "healthy", report["components"]
     assert report["components"][0]["source_event"] == "workflow_call"
