@@ -104,6 +104,7 @@ class WorkforceRuntimeGate:
         worker_id: str,
         task_id: str,
         task_type: str,
+        proposal_id: str | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Return a deterministic, non-mutating decision for one exact task.
@@ -120,6 +121,9 @@ class WorkforceRuntimeGate:
             raise WorkforceReadinessError("task_id is invalid")
         if not isinstance(task_type, str) or not task_type.strip():
             raise WorkforceReadinessError("task_type is required")
+        lifecycle_key = proposal_id if proposal_id is not None else worker_id
+        if not isinstance(lifecycle_key, str) or not _TASK_ID.fullmatch(lifecycle_key):
+            raise WorkforceReadinessError("proposal_id is invalid")
         current = now or datetime.now(timezone.utc)
         if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
             raise WorkforceReadinessError("now must be timezone-aware")
@@ -151,7 +155,7 @@ class WorkforceRuntimeGate:
                 blockers.append("worker_presence_unavailable")
 
             try:
-                lifecycle = self.lifecycle_loader(worker_id)
+                lifecycle = self.lifecycle_loader(lifecycle_key)
             except Exception:
                 blockers.append("workforce_lifecycle_unavailable")
             if not isinstance(lifecycle, dict) or not lifecycle:
@@ -213,6 +217,7 @@ class WorkforceRuntimeGate:
             "worker_id": worker_id,
             "task_id": task_id,
             "task_type": task_type,
+            "proposal_id": lifecycle_key,
             "blockers": list(dict.fromkeys(blockers)),
             "evidence": {
                 "verified_samples": verified_samples if isinstance(verified_samples, int) and not isinstance(verified_samples, bool) else None,
