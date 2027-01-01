@@ -19,7 +19,7 @@ CI tests use a trusted in-process fixture and a fake approval verifier. They val
 
 `postgres_workforce_readiness.py` supplies read-only adapters for the latest worker-presence lease, the complete lifecycle hash-chain verifier, and the exact queued-task/provider-approval join. It verifies the task's persisted task type and accepts only an unexpired, approved, free-only OpenRouter approval. The trusted registry route binds that task type to the exact worker identity.
 
-`postgres_agent_evaluation_ledger.py` persists immutable evaluation evidence in `geolink_agent_evaluation_evidence`. Reports reuse the existing Wilson-bound policy and exclude mock and unverified evidence from promotion statistics. Only trusted internal evaluators may write verified evidence; task payloads and model-generated claims are not proof.
+`postgres_agent_evaluation_ledger.py` persists immutable evaluation evidence in `geolink_agent_evaluation_evidence`. Reports reuse the existing Wilson-bound policy and exclude mock and unverified evidence from promotion statistics. Verified records additionally require an injected independent evidence verifier; without one, verified writes are rejected. Only trusted internal evaluators may supply evidence references, and task payloads or model-generated claims are not proof.
 
 Apply `migrations/20270101_agent_evaluation_evidence.sql` with a schema-owner role before using the durable ledger. The read-only preflight now includes this table whenever the free-model worker runtime is enabled; executive supervision retains its separate executive-schema contract. No runtime component applies the migration.
 
