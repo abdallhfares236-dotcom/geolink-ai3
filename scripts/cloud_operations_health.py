@@ -13,8 +13,8 @@ from urllib.request import Request, urlopen
 
 WORKFLOWS = (
     # Planner and worker run every five minutes; three missed intervals degrade health.
-    ("cloud-planner-session.yml", "planner", 0.25, "Process one bounded planner cycle", None),
-    ("free-model-cloud-worker.yml", "worker", 0.25, "Process only task-approved free-model work",
+    ("cloud-planner-session.yml", "planner", 0.5, "Process one bounded planner cycle", None),
+    ("free-model-cloud-worker.yml", "worker", 0.5, "Process only task-approved free-model work",
      "Confirm idle worker session"),
     # The executive supervisor is scheduled every six hours; allow two hours of slack.
     ("executive-supervisor.yml", "executive_supervisor", 8, "Run bounded executive supervision", None),
@@ -114,15 +114,15 @@ def inspect_scheduled_workflows(
         results.append({
             "component": "central_scheduler",
             "workflow": "cloud-control-plane-scheduler.yml",
-            "status": "healthy" if parent and parent_age <= 0.25 and parent_ok else (
-                "stale" if not parent or parent_age is None or parent_age > 0.25
+            "status": "healthy" if parent and parent_age <= 0.5 and parent_ok else (
+                "stale" if not parent or parent_age is None or parent_age > 0.5
                 else "not_executing"
             ),
             "execution_state": "executed" if parent_ok else "not_executed",
             "last_run_at": parent_time.isoformat() if parent_time else None,
             "conclusion": parent.get("conclusion") if parent else None,
             "age_hours": round(parent_age, 2) if parent_age is not None else None,
-            "max_age_hours": 0.25,
+            "max_age_hours": 0.5,
             "run_url": parent.get("html_url") if parent else None,
         })
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
@@ -133,7 +133,7 @@ def inspect_scheduled_workflows(
             "workflow": "cloud-control-plane-scheduler.yml",
             "status": "api_error", "execution_state": "unknown",
             "error_type": type(exc).__name__, "last_run_at": None,
-            "conclusion": None, "age_hours": None, "max_age_hours": 0.25,
+            "conclusion": None, "age_hours": None, "max_age_hours": 0.5,
         })
 
     for filename, component, max_age_hours, execution_step, idle_step in WORKFLOWS:

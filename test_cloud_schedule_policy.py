@@ -16,7 +16,7 @@ def test_planner_and_worker_are_reusable_children_not_duplicate_cron_sessions():
     assert "workflow_call:" in worker
     assert "schedule:" not in planner
     assert "schedule:" not in worker
-    assert 'cron: "2-57/5 * * * *"' in scheduler
+    assert 'cron: "2,12,22,32,42,52 * * * *"' in scheduler
     assert "Process one bounded planner cycle" in planner
     assert "Process only task-approved free-model work" in worker
 
@@ -36,8 +36,10 @@ def test_central_scheduler_calls_reusable_workflows_and_has_bounded_bootstrap():
     assert "workflow_call:" in worker
     assert 'max_tasks: "1"' in scheduler
     assert 'max_runtime_seconds: "120"' in scheduler
+    assert "needs: planner" not in scheduler
+    assert "if: always()" not in scheduler
     assert "ops/central-scheduler-kickoff.txt" in scheduler
-    assert 'cron: "2-57/5 * * * *"' in scheduler
+    assert 'cron: "2,12,22,32,42,52 * * * *"' in scheduler
     assert 'workflows: ["GeoLink Cloud Control Plane Scheduler"]' in pulse
     assert "scheduled-cloud-health:" in pulse
     assert "ops/central-scheduler-kickoff.txt" in supervisor

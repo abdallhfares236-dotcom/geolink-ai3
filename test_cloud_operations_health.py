@@ -156,9 +156,9 @@ def test_failed_central_scheduler_child_job_degrades_health():
     assert report["status"] == "degraded"
 
 
-def test_central_scheduler_stale_after_three_missed_intervals():
+def test_central_scheduler_stale_after_three_missed_ten_minute_intervals():
     now = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
-    old_run = now - timedelta(minutes=16)
+    old_run = now - timedelta(minutes=31)
     report = inspect_scheduled_workflows(
         "owner/repo", "test-token", now=now,
         opener=_fixture_opener(old_run),
