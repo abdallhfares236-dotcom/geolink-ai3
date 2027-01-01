@@ -80,7 +80,7 @@ def make_guard(approval, provider="openai", model="gpt-test", ledger=None):
         }),
         approval=approval,
         project_id="project-1",
-        run_id="run-1",
+        run_id="run-1", usage_recorder=lambda **_: True,
         quote_resolver=lambda *_: {
             "amount_minor": 25,
             "currency": "USD",
@@ -119,7 +119,7 @@ def test_openai_tool_proposal_uses_exact_approval_and_budget_guard():
         }
 
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1",
+        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key", transport=transport,
         environ={"OPENAI_API_KEY": "test-key"},
     )
@@ -161,7 +161,7 @@ def test_anthropic_tool_use_history_and_usage_are_normalized():
         }
 
     gateway = ProviderNeutralAgentGateway(
-        "anthropic", "claude-test", approval=approval, run_id="run-1",
+        "anthropic", "claude-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key", transport=transport,
         environ={"ANTHROPIC_API_KEY": "test-key"},
     )
@@ -200,7 +200,7 @@ def test_openrouter_free_requires_exact_trusted_approval():
         allowed_models=frozenset({"org/model:free"}),
     )
     gateway = ProviderNeutralAgentGateway(
-        "openrouter", "org/model:free", approval=approval, run_id="run-1",
+        "openrouter", "org/model:free", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         transport=lambda **_: {
             "choices": [{"message": {"content": "free response"}}],
         },
@@ -214,7 +214,7 @@ def test_paid_inference_fails_closed_without_trusted_budget_guard():
     approval = paid_approval()
     with pytest.raises(AgentProviderError, match="trusted AgentInferenceBudgetGuard"):
         ProviderNeutralAgentGateway(
-            "openai", "gpt-test", approval=approval, run_id="run-1",
+            "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
             api_key="test-key", environ={"OPENAI_API_KEY": "test-key"},
         )
 
@@ -223,7 +223,7 @@ def test_provider_model_and_run_must_match_trusted_approval():
     approval = paid_approval()
     with pytest.raises(AgentProviderError, match="exact task approval"):
         ProviderNeutralAgentGateway(
-            "openai", "other-model", approval=approval, run_id="run-1",
+            "openai", "other-model", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
             budget_guard=make_guard(approval)[0], api_key="test-key",
             environ={"OPENAI_API_KEY": "test-key"},
         )
@@ -243,7 +243,7 @@ def test_failed_transport_releases_reservation_before_response():
         raise AgentProviderError("transport blocked")
 
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1",
+        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key", transport=fail,
         environ={"OPENAI_API_KEY": "test-key"},
     )
@@ -264,7 +264,7 @@ def test_settlement_failure_retains_reservation_for_reconciliation():
 
     guard.settlement_resolver = fail_settlement
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1",
+        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key",
         transport=lambda **_: {"choices": [{"message": {"content": "billable result"}}]},
         environ={"OPENAI_API_KEY": "test-key"},
@@ -279,7 +279,7 @@ def test_undeclared_tool_proposal_is_rejected_and_reservation_retained():
     approval = paid_approval()
     guard, ledger = make_guard(approval)
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1",
+        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key",
         transport=lambda **_: {
             "choices": [{
@@ -314,7 +314,7 @@ def test_http_error_response_retains_paid_reservation_for_reconciliation():
         )
 
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1",
+        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key", transport=provider_rate_limited,
         environ={"OPENAI_API_KEY": "test-key"},
     )
@@ -347,7 +347,7 @@ def test_response_read_timeout_after_headers_retains_paid_reservation(monkeypatc
 
     monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: _Opener())
     gateway = ProviderNeutralAgentGateway(
-        "openai", "gpt-test", approval=approval, run_id="run-1",
+        "openai", "gpt-test", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         budget_guard=guard, api_key="test-key",
         environ={"OPENAI_API_KEY": "test-key"},
     )
