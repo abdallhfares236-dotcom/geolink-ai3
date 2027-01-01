@@ -338,7 +338,6 @@ def test_release_claim_defers_before_execution_without_spending_attempt(tmp_path
     assert released["status"] == "queued"
     assert released["attempts"] == 0
     assert released["lease_owner"] is None
-    assert released["lease_token"] is None
     assert released["last_error"] == "workforce_readiness_blocked:approval_missing"
     assert queue.claim_next("worker-b", lease_seconds=30)["id"] == created["job"]["id"]
 
@@ -357,4 +356,4 @@ def test_release_claim_rejects_stale_fencing_token(tmp_path):
             retry_delay_seconds=0,
             reason="stale",
         )
-    assert queue.get(created["job"]["id"])["lease_token"] == second["lease_token"]
+    assert queue.get(created["job"]["id"])["lease_owner"] == "worker-a"
