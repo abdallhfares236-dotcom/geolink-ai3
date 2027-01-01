@@ -37,5 +37,7 @@ def test_central_scheduler_calls_reusable_planner_and_worker_and_health_pulse():
     assert 'max_runtime_seconds: "120"' in scheduler
     assert "workflow_call:" in planner
     assert "workflow_call:" in worker
+    supervisor = Path(".github/workflows/executive-supervisor.yml").read_text(encoding="utf-8")
+    assert "ops/central-scheduler-kickoff.txt" in supervisor
     assert 'workflows: ["GeoLink Cloud Control Plane Scheduler"]' in pulse
     assert "scheduled-cloud-health:" in pulse
