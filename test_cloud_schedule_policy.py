@@ -42,3 +42,10 @@ def test_central_scheduler_calls_reusable_workflows_and_has_bounded_bootstrap():
     assert "scheduled-cloud-health:" in pulse
     assert "ops/central-scheduler-kickoff.txt" in supervisor
     assert supervisor.count("\n  push:") == 1
+
+
+def test_push_bootstrap_does_not_run_recurring_schedule_health_assertion():
+    pulse = Path(".github/workflows/geolink-cloud-pulse.yml").read_text(encoding="utf-8")
+    assert "if: github.ref == 'refs/heads/main' && github.event_name == 'schedule'" in pulse
+    assert "scheduled-cloud-health:" in pulse
+    assert "github.event.workflow_run.event == 'schedule'" in pulse
