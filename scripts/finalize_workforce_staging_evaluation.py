@@ -80,7 +80,7 @@ def finalize(
     root = Path(artifact_dir)
     manifest = json.loads((root / "workforce-staging-manifest.json").read_text(encoding="utf-8"))
     proposal_id = manifest.get("proposal_id")
-    binding = binding_for_proposal(proposal_id)
+    binding = binding_for_proposal(proposal_id, head_sha=source_head_sha)
     if binding is None:
         raise ValueError("staging proposal is not bound to a code-reviewed worker skill")
     if (
