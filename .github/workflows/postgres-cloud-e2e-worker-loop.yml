@@ -72,6 +72,10 @@ jobs:
           PY
       - name: Explicitly bootstrap the disposable PostgreSQL queue schema
         run: python -m scripts.initialize_postgres_task_queue_schema --confirm-schema-migration
+      - name: Exercise real PostgreSQL queue idempotency, leases, fencing, and recovery
+        env:
+          GEOLINK_TEST_POSTGRES_URL: ${{ env.GEOLINK_DATABASE_URL }}
+        run: python -m pytest -q test_postgres_task_queue.py
       - name: Persist the goal and its dependency plan
         run: |
           python -m cloud_planner_service create-goal \
@@ -104,6 +108,54 @@ jobs:
               raise SystemExit(f"Goal was not completed: {goal.get('status')}")
           print("PASS: durable goal -> plan -> worker -> result -> completed goal.")
           PY
+      - name: Verify every PostgreSQL worker task has a durable fenced result
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from postgres_task_queue import PostgreSQLTaskQueue
+
+          goal_id = os.environ["GOAL_ID"]
+          queue = PostgreSQLTaskQueue(os.environ["GEOLINK_DATABASE_URL"], initialize=False)
+          evidence = []
+          try:
+              for index in range(1, 4):
+                  task_id = f"{goal_id}-step-{index:02d}"
+                  task = queue.get_by_task_id(task_id)
+                  if task is None:
+                      raise SystemExit(f"Durable task record is missing: {task_id}")
+                  if task.get("status") != "completed":
+                      raise SystemExit(f"Task did not reach completed state: {task_id}")
+                  if not isinstance(task.get("result"), dict) or not task["result"]:
+                      raise SystemExit(f"Worker result was not durably persisted: {task_id}")
+                  if task.get("lease_owner") is not None or task.get("lease_until") is not None:
+                      raise SystemExit(f"Completed task retained lease ownership: {task_id}")
+                  if int(task.get("attempts", 0)) < 1:
+                      raise SystemExit(f"Task has no recorded worker attempt: {task_id}")
+                  evidence.append({
+                      "task_id": task_id,
+                      "status": task["status"],
+                      "attempts": task["attempts"],
+                      "result_type": type(task["result"]).__name__,
+                      "result_persisted": True,
+                      "lease_released": True,
+                  })
+          finally:
+              queue.close()
+          output = os.path.join(os.environ["RUNNER_TEMP"], "worker-task-evidence.json")
+          with open(output, "w", encoding="utf-8") as handle:
+              json.dump(evidence, handle, ensure_ascii=False, indent=2)
+          print(f"PASS: {len(evidence)} PostgreSQL task records contain durable worker results and released leases.")
+          PY
+      - name: Preserve bounded worker execution evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: geolink-worker-task-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/worker-task-evidence.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Publish bounded execution summary
         if: always()
         run: |
