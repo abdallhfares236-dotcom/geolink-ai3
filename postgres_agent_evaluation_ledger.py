@@ -29,6 +29,12 @@ class PostgreSQLEvaluationLedger:
         evidence_ref: str = "", record_id: str = "",
         observed_at: str | None = None,
     ) -> dict[str, Any]:
+        if not isinstance(passed, bool) or not isinstance(verified, bool):
+            raise ValueError("passed and verified must be booleans")
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 120:
+            raise ValueError("agent_id must contain 1-120 characters")
+        if record_id and (not isinstance(record_id, str) or len(record_id) > 160):
+            raise ValueError("record_id must contain at most 160 characters")
         # Reuse the canonical validator and identity generation from the policy ledger.
         validator = AgentEvaluationLedger(
             self.minimum_verified_samples, self.minimum_lower_bound
