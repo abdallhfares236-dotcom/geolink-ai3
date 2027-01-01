@@ -123,7 +123,7 @@ jobs:
               normalize_postgres_database_url(os.environ["GEOLINK_DATABASE_URL"]),
               pool_pre_ping=True,
           )
-          required = ("geolink_executive_cycles", "geolink_workforce_proposals")
+          required = (\n              "geolink_executive_cycles",\n              "geolink_workforce_proposals",\n              "geolink_executive_dispatches",\n              "geolink_workforce_lifecycle_heads",\n              "geolink_workforce_lifecycle_events",\n          )
           try:
               with engine.connect() as connection:
                   missing = [
