@@ -93,9 +93,9 @@ class PostgreSQLWorkforceReadinessAdapters:
             return False
         with self.engine.connect() as connection:
             row = connection.execute(text("""
-                SELECT j.task_type, j.status AS task_status, a.status, a.allowed_providers_json,
-                       a.allowed_models_json, a.allow_paid_calls,
-                       a.allow_free_calls, a.expires_at,
+                SELECT j.task_type, j.status AS task_status, j.lease_owner, j.lease_until,
+                       a.status, a.allowed_providers_json, a.allowed_models_json,
+                       a.allow_paid_calls, a.allow_free_calls, a.expires_at,
                        j.payload_json::jsonb #>> '{task_request,model_name}' AS task_model,
                        EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch
                 FROM geolink_jobs AS j
@@ -105,7 +105,7 @@ class PostgreSQLWorkforceReadinessAdapters:
                 LIMIT 1
             """), {"task_id": task_id}).mappings().first()
         if (row is None or row["task_type"] != task_type
-                or row["task_status"] != "queued"):
+                or row["task_status"] not in {"queued", "running"}):
             return False
         if row["status"] != "approved" or bool(row["allow_paid_calls"]) is True:
             return False
@@ -117,6 +117,8 @@ class PostgreSQLWorkforceReadinessAdapters:
             expires_at = float(row["expires_at"])
             now_epoch = float(row["now_epoch"])
             task_model = row["task_model"]
+            lease_until = float(row["lease_until"]) if row["task_status"] == "running" else None
+            lease_owner = row["lease_owner"]
         except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
             return False
         return (
@@ -130,6 +132,15 @@ class PostgreSQLWorkforceReadinessAdapters:
             and task_model.endswith(":free")
             and task_model != "explicit-model:free"
             and expires_at > now_epoch
+            and (
+                row["task_status"] == "queued"
+                or (
+                    row["task_status"] == "running"
+                    and isinstance(lease_owner, str) and bool(lease_owner.strip())
+                    and lease_until is not None and math.isfinite(lease_until)
+                    and lease_until > now_epoch
+                )
+            )
         )
 
     def gate_callbacks(self) -> tuple[Callable[..., Any], ...]:
