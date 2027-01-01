@@ -131,21 +131,21 @@ class WorkforceRuntimeGate:
                 evaluation_report = self.evaluation_report_loader(worker_id)
             except Exception:
                 blockers.append("evaluation_ledger_unavailable")
-            if not isinstance(evaluation_report, dict):
+            if not isinstance(evaluation_report, dict) or not evaluation_report:
                 blockers.append("evaluation_evidence_unavailable")
 
             try:
                 presence = self.presence_loader(worker_id)
             except Exception:
                 blockers.append("worker_presence_unavailable")
-            if not isinstance(presence, dict):
+            if not isinstance(presence, dict) or not presence:
                 blockers.append("worker_presence_unavailable")
 
             try:
                 lifecycle = self.lifecycle_loader(worker_id)
             except Exception:
                 blockers.append("workforce_lifecycle_unavailable")
-            if not isinstance(lifecycle, dict):
+            if not isinstance(lifecycle, dict) or not lifecycle:
                 blockers.append("workforce_lifecycle_unavailable")
             elif lifecycle.get("chain_valid") is not True:
                 blockers.append("workforce_lifecycle_chain_unverified")
