@@ -182,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("staging evidence may only be recorded by the first main-branch manual workflow run")
     binding = binding_for_proposal(
         args.proposal_id,
-        head_sha=os.environ.get("GITHUB_SHA", ""),
+        head_sha=env.get("GITHUB_SHA", ""),
     )
     if binding is None:
         raise SystemExit(
