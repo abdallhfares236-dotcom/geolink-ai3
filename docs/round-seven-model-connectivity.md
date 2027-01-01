@@ -25,7 +25,7 @@ Provider credentials are read only from deployment environment/secret bindings. 
 
 `ProviderFallbackPlan` is a trusted deployment object, not task-payload data. It contains an ordered list of exact provider/model pairs and a maximum attempt count. Each pair must be included in the task approval. Fallback occurs only for errors explicitly classified as transient (connection errors, timeout, HTTP 408/429/5xx). Approval denials, budget failures, malformed tool proposals, and other policy errors stop immediately.
 
-Every attempt requires a durable audit callback. If audit persistence fails, the gateway stops before making the provider call. Each route must be constructed with its own provider approval and budget guard; a failed paid route does not transfer its reservation to another provider.
+Every attempt requires an audit callback; production wiring must bind it to a durable recorder that raises or returns false on persistence failure. If audit persistence fails, the gateway stops before making the provider call. Each route must be constructed with its own provider approval and budget guard; a failed paid route does not transfer its reservation to another provider.
 
 ## Existing global API connector boundary
 
