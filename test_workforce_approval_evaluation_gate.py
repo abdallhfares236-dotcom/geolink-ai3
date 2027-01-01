@@ -64,7 +64,7 @@ class FakeEvaluationLedger:
 
     def promotion_decision(self, worker_id):
         self.worker_id = worker_id
-        return dict(self.decision)
+        return {**self.decision, "agent_id": worker_id}
 
 
 class FakeLifecycleStore:
