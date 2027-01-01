@@ -27,9 +27,14 @@ def test_central_scheduler_calls_reusable_workflows_and_has_bounded_bootstrap():
     scheduler = Path(".github/workflows/cloud-control-plane-scheduler.yml").read_text(encoding="utf-8")
     planner = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
     worker = Path(".github/workflows/free-model-cloud-worker.yml").read_text(encoding="utf-8")
+    pulse = Path(".github/workflows/geolink-cloud-pulse.yml").read_text(encoding="utf-8")
+    supervisor = Path(".github/workflows/executive-supervisor.yml").read_text(encoding="utf-8")
     assert "workflow_call:" in planner
     assert "workflow_call:" in worker
     assert 'max_tasks: "1"' in scheduler
     assert 'max_runtime_seconds: "120"' in scheduler
     assert "ops/central-scheduler-kickoff.txt" in scheduler
     assert 'cron: "2-57/5 * * * *"' in scheduler
+    assert 'workflows: ["GeoLink Cloud Control Plane Scheduler"]' in pulse
+    assert "scheduled-cloud-health:" in pulse
+    assert "ops/central-scheduler-kickoff.txt" in supervisor
