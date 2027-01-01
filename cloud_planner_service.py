@@ -677,7 +677,7 @@ def main(argv: list[str] | None = None) -> int:
         executive_store = None
         learning_ledger_engine = None
         learning_ledger = None
-        if os.getenv("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() in {"1", "true", "yes"}:
+        if os.getenv("GEOLINK_ENABLE_EXECUTIVE_GOAL_INTAKE", "").strip().lower() in {"1", "true", "yes"}:
             database_url = os.getenv("GEOLINK_DATABASE_URL", "").strip()
             if not database_url:
                 raise ValueError("GEOLINK_DATABASE_URL is required for executive goal intake")
