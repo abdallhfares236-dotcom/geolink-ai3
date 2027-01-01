@@ -25,7 +25,9 @@ def test_executive_workforce_migration_applies_only_reviewed_idempotent_files():
     ).read_text(encoding="utf-8")
 
     assert "migrations/20261223_executive_management.sql" in workflow
+    assert "migrations/20261228_institutional_learning_ledger.sql" in workflow
     assert "migrations/20270101_agent_evaluation_evidence.sql" in workflow
+    assert "geolink_institutional_learning_cycles" in workflow
     assert "geolink_executive_cycles" in workflow
     assert "geolink_executive_dispatches" in workflow
     assert "geolink_workforce_lifecycle_events" in workflow
