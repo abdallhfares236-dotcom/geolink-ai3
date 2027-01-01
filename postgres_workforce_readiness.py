@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from workforce_lifecycle import WorkforceLifecycleStore
+from postgres_agent_evaluation_ledger import PostgreSQLEvaluationLedger
 
 
 EvaluationReportLoader = Callable[[str], dict[str, Any] | None]
@@ -26,7 +27,7 @@ class PostgreSQLWorkforceReadinessAdapters:
         self,
         engine: Engine,
         lifecycle_store: WorkforceLifecycleStore,
-        evaluation_report_loader: EvaluationReportLoader,
+        evaluation_report_loader: EvaluationReportLoader | None = None,
     ) -> None:
         if not isinstance(engine, Engine):
             raise TypeError("engine must be a SQLAlchemy Engine")
@@ -36,11 +37,12 @@ class PostgreSQLWorkforceReadinessAdapters:
             raise TypeError("lifecycle_store must be a WorkforceLifecycleStore")
         if lifecycle_store.engine is not engine:
             raise ValueError("lifecycle store and adapters must share the same engine")
-        if not callable(evaluation_report_loader):
+        if evaluation_report_loader is not None and not callable(evaluation_report_loader):
             raise TypeError("evaluation_report_loader must be callable")
         self.engine = engine
         self.lifecycle_store = lifecycle_store
-        self.evaluation_report_loader = evaluation_report_loader
+        self.evaluation_ledger = PostgreSQLEvaluationLedger(engine)
+        self.evaluation_report_loader = evaluation_report_loader or self.evaluation_ledger.report
 
     def evaluation_report(self, worker_id: str) -> dict[str, Any] | None:
         """Delegate to the deployment's authoritative evaluation evidence reader."""
