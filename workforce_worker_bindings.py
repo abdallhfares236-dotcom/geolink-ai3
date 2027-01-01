@@ -97,7 +97,7 @@ def resolve_active_proposal_bindings(
                     LEFT JOIN geolink_workforce_lifecycle_heads AS h
                       ON h.proposal_id = p.proposal_id
                     WHERE substr(p.proposal_id, 1, LENGTH(:prefix)) = :prefix
-                      AND COALESCE(h.status, 'proposed') NOT IN ('rejected', 'retired')
+                      AND COALESCE(h.status, 'proposed') NOT IN ('rejected', 'retired', 'changes_requested', 'retraining')
                     ORDER BY
                       CASE WHEN COALESCE(h.status, 'proposed')
                                 IN ('staging_approved', 'approved')
