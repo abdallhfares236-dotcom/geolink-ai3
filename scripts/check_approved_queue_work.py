@@ -61,11 +61,9 @@ def queue_readiness_snapshot(database_url: str) -> dict[str, object]:
     engine = create_engine(_postgres_url(database_url), pool_pre_ping=True, future=True)
     try:
         with engine.connect() as connection:
-            now_epoch = float(connection.execute(
-                text("SELECT EXTRACT(EPOCH FROM clock_timestamp())")
-            ).scalar_one())
             rows = connection.execute(text("""
                 SELECT j.status, j.available_at, j.task_type,
+                       EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch,
                        p.status AS approval_status,
                        p.expires_at AS approval_expires_at,
                        p.allow_free_calls, p.allow_paid_calls,
@@ -95,7 +93,7 @@ def queue_readiness_snapshot(database_url: str) -> dict[str, object]:
             if (
                 status == "queued"
                 and route_class == "approved_openrouter"
-                and float(row["available_at"]) <= now_epoch
+                and float(row["available_at"]) <= float(row["now_epoch"])
             ):
                 group["ready_count"] += 1
 
