@@ -152,10 +152,16 @@ def persist_evidence(database_url: str, payloads: dict[str, dict[str, Any]]) -> 
                     FROM geolink_workforce_staging_evidence
                     WHERE proposal_id=:proposal_id AND evidence_type=:evidence_type AND run_id=:run_id
                 """), values).mappings().one()
+                raw_stored_json = row["evidence_json"]
+                stored_canonical = (
+                    json.dumps(raw_stored_json, ensure_ascii=False, allow_nan=False,
+                               sort_keys=True, separators=(",", ":"))
+                    if isinstance(raw_stored_json, dict) else raw_stored_json
+                )
                 if (row["head_sha"] != values["head_sha"]
                         or row["workflow_path"] != values["workflow_path"]
                         or row["passed"] is not True or row["verified"] is not True
-                        or row["evidence_sha256"] != digest or row["evidence_json"] != canonical):
+                        or row["evidence_sha256"] != digest or stored_canonical != canonical):
                     raise ValueError("staging evidence identity was reused with different content")
                 stored.append({"evidence_type": kind, "evidence_sha256": digest, "stored": True})
     finally:
