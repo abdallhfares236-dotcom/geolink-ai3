@@ -130,6 +130,7 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
             ("task_route_mismatch", "route_mismatch"),
             ("approval is required", "approval_required"),
             ("unclassified failure with secret=DO_NOT_EMIT", "other"),
+            ("model.provider_failed: external outcome uncertain", "provider_error"),
         ]
         with engine.begin() as connection:
             for index, (error, _category) in enumerate(samples):
@@ -159,6 +160,23 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
         assert categories["route_mismatch"] >= 1
         assert categories["approval_required"] >= 1
         assert categories["other"] >= 1
+        assert categories["provider_error"] >= 1
+        error_codes = snapshot["failed_queue_error_codes"]
+        assert error_codes["model.provider_policy_denied"] >= 1
+        assert error_codes["model.provider_failed"] >= 1
+        samples_by_code = {
+            item["error_code"]: item
+            for item in snapshot["failed_queue_task_samples"]
+        }
+        assert samples_by_code["model.provider_policy_denied"]["recovery_class"] == (
+            "no_provider_call_policy_fix_and_exact_approval_required"
+        )
+        assert samples_by_code["model.provider_failed"]["recovery_class"] == (
+            "ambiguous_external_outcome_manual_review_no_auto_retry"
+        )
+        assert samples_by_code["model.provider_failed"]["automatic_retry_allowed"] is False
+        assert samples_by_code["model.provider_failed"]["task_id"].startswith("task-")
+        assert len(snapshot["failed_queue_task_samples"]) <= 20
         serialized = json.dumps(snapshot)
         assert "DO_NOT_EMIT" not in serialized
         assert "provider_policy_denied" in serialized
