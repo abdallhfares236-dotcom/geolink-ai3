@@ -1,4 +1,6 @@
 from pathlib import Path
+import re
+import textwrap
 
 
 def test_executive_workforce_migration_is_manual_explicit_and_allowlisted():
@@ -41,3 +43,26 @@ def test_migration_preflights_then_runs_supervisor_without_dispatch():
     supervisor = workflow.index("python -m executive_supervisor")
     assert preflight < supervisor
     assert 'GEOLINK_ENABLE_EXECUTIVE_DISPATCH: "false"' in workflow
+
+
+
+def test_migration_workflow_embedded_python_heredocs_are_syntactically_valid():
+    workflow = Path(
+        ".github/workflows/executive-workforce-schema-migration.yml"
+    ).read_text(encoding="utf-8")
+    blocks = re.findall(
+        r"(?ms)^        run: \\|\\n((?:^          .*\\n|^          \\n)*)",
+        workflow,
+    )
+    scripts = []
+    for block in blocks:
+        marker = "python - <<'PY'\\n"
+        if marker not in block:
+            continue
+        source = block.split(marker, 1)[1].split("\\n          PY", 1)[0]
+        scripts.append(textwrap.dedent(source))
+
+    assert len(scripts) == 1
+    compile(scripts[0], "<executive-workforce-migration>", "exec")
+    assert "python -m pip install -r requirements-dev.txt" in workflow
+    assert "PSQL_MIGRATION_DATABASE_URL" in workflow
