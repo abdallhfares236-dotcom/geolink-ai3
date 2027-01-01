@@ -104,7 +104,7 @@ def test_human_staging_approval_requires_eligible_independently_verified_worker_
         proposal_id=PROPOSAL_ID,
         action="approve_staging",
         reason="Staging checks passed",
-        environ={"GITHUB_RUN_ID": "789", "ACTIONS_READ_TOKEN": "test-token"},
+        environ={"GITHUB_RUN_ID": "789", "GITHUB_SHA": "a" * 40, "ACTIONS_READ_TOKEN": "test-token"},
     )
     assert result["action"] == "approve_staging"
     assert FakeLifecycleStore.called
