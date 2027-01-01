@@ -1,0 +1,21 @@
+# Executive and workforce schema migration
+
+The executive supervisor and durable workforce evaluation ledger use operator-managed PostgreSQL schema. Runtime services are read-only with respect to DDL; they must not create missing tables on startup.
+
+The guarded workflow `.github/workflows/executive-workforce-schema-migration.yml` applies exactly these reviewed, idempotent migrations:
+
+- `migrations/20261223_executive_management.sql`
+- `migrations/20270101_agent_evaluation_evidence.sql`
+
+The workflow is manual-only and requires all of the following:
+
+1. The run is started from `main`.
+2. The operator explicitly selects `YES` for `confirm_apply` (the default is `NO`).
+3. The authenticated GitHub actor appears in the comma-separated `GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST` repository variable.
+4. A PostgreSQL connection is available through `GEOLINK_SCHEMA_OWNER_DATABASE_URL` (preferred) or `GEOLINK_DATABASE_URL`, and the connected role is verified as the current schema owner or a superuser before any DDL.
+
+After applying the migrations, the workflow verifies all six tables and both append-only evaluation triggers, runs the normal read-only schema preflight, then executes one bounded executive supervision cycle with dispatch explicitly disabled. It does not grant provider approvals, claim tasks, start workers, or call model providers.
+
+If the role check fails, no migration is attempted. If either migration or verification fails, the workflow stops and the supervisor does not run. Re-running is safe because the reviewed migrations use idempotent table/index/trigger setup.
+
+A successful workflow proves the migration and one bounded supervisor cycle only. It does not prove worker execution, continuous uptime, or 24/7 operation.
