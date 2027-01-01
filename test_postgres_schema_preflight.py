@@ -143,7 +143,7 @@ def test_schema_report_blocks_executive_tables_with_incomplete_columns():
     assert executive["status"] == "blocked"
     assert executive["missing_tables"] == []
     assert executive["missing_columns"] == ["geolink_executive_cycles.content_hash"]
-    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql"
+    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql and migrations/20270102_workforce_staging_evidence.sql"
 
 
 def test_schema_report_blocks_missing_executive_tables_without_writes():
@@ -161,7 +161,7 @@ def test_schema_report_blocks_missing_executive_tables_without_writes():
         COMPONENT_TABLES["executive_supervisor"]
     )
     assert executive["missing_columns"] == []
-    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql"
+    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql and migrations/20270102_workforce_staging_evidence.sql"
 
 
 
