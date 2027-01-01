@@ -94,13 +94,17 @@ class PostgreSQLWorkforceReadinessAdapters:
     def worker_presence(self, worker_id: str) -> dict[str, Any] | None:
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id is required")
+        lease_clause = (
+            " AND lease_expires_at > EXTRACT(EPOCH FROM clock_timestamp())"
+            if self.engine.dialect.name == "postgresql" else ""
+        )
         rows = self._read(
             """
             SELECT worker_id, status, lease_expires_at
             FROM geolink_worker_presence
             WHERE worker_id=:worker_id
               AND status='online'
-              AND lease_expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+            """ + lease_clause + """
             ORDER BY last_seen_at DESC, instance_id ASC
             LIMIT 1
             """,
