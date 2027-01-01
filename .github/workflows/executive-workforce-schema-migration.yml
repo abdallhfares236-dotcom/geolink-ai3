@@ -61,9 +61,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install application and migration dependencies
+        run: python -m pip install -r requirements-dev.txt
+
       - name: Verify schema-owner privilege before any DDL
         env:
-          DATABASE_URL: ${{ env.MIGRATION_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.GEOLINK_SCHEMA_OWNER_DATABASE_URL || secrets.GEOLINK_DATABASE_URL }}
         run: |
           python - <<'PY'
           import os
@@ -93,7 +96,10 @@ jobs:
                   """)).scalar_one()
                   if not owner:
                       raise SystemExit("Connected role is not the current schema owner or a superuser; no DDL was attempted.")
-                  print("Schema-owner privilege verified; no DDL was executed by this check.")
+                  psql_url = raw.replace("postgresql+psycopg://", "postgresql://", 1)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write("PSQL_MIGRATION_DATABASE_URL=" + psql_url + "\n")
+          print("Schema-owner privilege verified; no DDL was executed by this check.")
           finally:
               engine.dispose()
           PY
@@ -107,21 +113,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          psql --no-psqlrc --set ON_ERROR_STOP=1 "$MIGRATION_DATABASE_URL" \
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
             --file migrations/20261223_executive_management.sql
 
       - name: Apply reviewed append-only evaluation evidence migration
         shell: bash
         run: |
           set -euo pipefail
-          psql --no-psqlrc --set ON_ERROR_STOP=1 "$MIGRATION_DATABASE_URL" \
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
             --file migrations/20270101_agent_evaluation_evidence.sql
 
       - name: Verify all executive and evaluation schema objects
         shell: bash
         run: |
           set -euo pipefail
-          psql --no-psqlrc --set ON_ERROR_STOP=1 "$MIGRATION_DATABASE_URL" <<'SQL'
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" <<'SQL'
           DO $$
           DECLARE
             required_table TEXT;
