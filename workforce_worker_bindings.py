@@ -51,19 +51,22 @@ def skill_id_for_proposal(proposal_id: str) -> str | None:
 def binding_for_proposal(
     proposal_id: str,
     *,
+    head_sha: str,
     registry: SkillRegistry | None = None,
     lifecycle_status: str = "proposed",
 ) -> WorkforceWorkerBinding | None:
     skill_id = skill_id_for_proposal(proposal_id)
     if skill_id is None:
         return None
+    if not isinstance(head_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        raise WorkforceWorkerBindingError("a full main-branch commit SHA is required")
     skills = registry or SkillRegistry()
     skill = skills.get(skill_id)
     if skill is None:
         raise WorkforceWorkerBindingError(
             f"trusted skill {skill_id!r} is not registered"
         )
-    suffix = sha256(proposal_id.encode("utf-8")).hexdigest()[:10]
+    suffix = sha256(f"{proposal_id}:{head_sha}".encode("utf-8")).hexdigest()[:10]
     return WorkforceWorkerBinding(
         proposal_id=proposal_id,
         skill_id=skill_id,
@@ -76,6 +79,7 @@ def binding_for_proposal(
 def resolve_active_proposal_bindings(
     engine: Any,
     *,
+    head_sha: str,
     registry: SkillRegistry | None = None,
 ) -> dict[str, WorkforceWorkerBinding]:
     """Resolve one non-rejected proposal per skill; prefer human-staged proposals."""
@@ -124,6 +128,7 @@ def resolve_active_proposal_bindings(
         )
         binding = binding_for_proposal(
             str(selected["proposal_id"]),
+            head_sha=head_sha,
             registry=skills,
             lifecycle_status=str(selected["lifecycle_status"]),
         )
