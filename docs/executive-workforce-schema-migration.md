@@ -14,7 +14,7 @@ The workflow is manual-only and requires all of the following:
 3. The authenticated GitHub actor appears in the comma-separated `GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST` repository variable.
 4. A PostgreSQL connection is available through `GEOLINK_SCHEMA_OWNER_DATABASE_URL` (preferred) or `GEOLINK_DATABASE_URL`, and the connected role is verified as the current schema owner or a superuser before any DDL.
 
-After applying the migrations, the workflow verifies all six tables and both append-only evaluation triggers, runs the normal read-only schema preflight, then executes one bounded executive supervision cycle with dispatch explicitly disabled. It does not grant provider approvals, claim tasks, start workers, or call model providers.
+After applying the migrations, the workflow verifies all six tables and both append-only evaluation triggers. It then grants the runtime database role only the required schema/table privileges (SELECT/INSERT, plus UPDATE on lifecycle heads), verifies those privileges through the runtime connection, runs the normal read-only schema preflight, and executes one bounded executive supervision cycle with dispatch explicitly disabled. It never grants DELETE, TRUNCATE, or DDL privileges. It does not grant provider approvals, claim tasks, start workers, or call model providers.
 
 If the role check fails, no migration is attempted. If either migration or verification fails, the workflow stops and the supervisor does not run. Re-running is safe because the reviewed migrations use idempotent table/index/trigger setup.
 
