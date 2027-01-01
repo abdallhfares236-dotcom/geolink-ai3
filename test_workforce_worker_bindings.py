@@ -1,0 +1,84 @@
+from sqlalchemy import create_engine, text
+
+from agent_capability_framework import SkillRegistry
+from workforce_worker_bindings import (
+    binding_for_proposal,
+    resolve_active_proposal_bindings,
+    skill_id_for_proposal,
+)
+
+
+def test_only_code_reviewed_proposal_prefixes_bind_to_builtin_skills():
+    binding = binding_for_proposal(
+        "staff-observed-queue-failed_tasks-42d19e06aee6",
+        registry=SkillRegistry(),
+    )
+    assert binding is not None
+    assert binding.skill_id == "coordination"
+    assert binding.base_worker_id == "coordination_worker"
+    assert binding.worker_id.startswith("coordination_worker--")
+    assert binding.proposal_id == "staff-observed-queue-failed_tasks-42d19e06aee6"
+    assert skill_id_for_proposal("staff-unreviewed-new-role-abc123") is None
+
+
+def test_binding_worker_id_is_stable_and_proposal_scoped():
+    first = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6")
+    second = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6")
+    other = binding_for_proposal("staff-observed-queue-failed_tasks-111111111111")
+    assert first.worker_id == second.worker_id
+    assert first.worker_id != other.worker_id
+
+
+def test_resolver_prefers_human_staged_proposal_and_skips_rejected_candidates():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE geolink_workforce_proposals (
+                proposal_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            )
+        """))
+        connection.execute(text("""
+            CREATE TABLE geolink_workforce_lifecycle_heads (
+                proposal_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL
+            )
+        """))
+        connection.execute(text("""
+            INSERT INTO geolink_workforce_proposals (proposal_id, created_at)
+            VALUES
+              ('staff-observed-queue-failed_tasks-old0000000', '2027-01-01T10:00:00+00:00'),
+              ('staff-observed-queue-failed_tasks-new0000000', '2027-01-02T10:00:00+00:00'),
+              ('staff-observed-queue-failed_tasks-reject0000', '2027-01-02T11:00:00+00:00')
+        """))
+        connection.execute(text("""
+            INSERT INTO geolink_workforce_lifecycle_heads (proposal_id, status)
+            VALUES
+              ('staff-observed-queue-failed_tasks-old0000000', 'staging_approved'),
+              ('staff-observed-queue-failed_tasks-new0000000', 'proposed'),
+              ('staff-observed-queue-failed_tasks-reject0000', 'rejected')
+        """))
+
+    bindings = resolve_active_proposal_bindings(engine)
+    binding = bindings["coordination"]
+    assert binding.proposal_id == "staff-observed-queue-failed_tasks-old0000000"
+    assert binding.lifecycle_status == "staging_approved"
+    assert binding.worker_id.startswith("coordination_worker--")
+
+
+def test_resolver_returns_no_binding_when_no_reviewed_proposal_exists():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE geolink_workforce_proposals (
+                proposal_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            )
+        """))
+        connection.execute(text("""
+            CREATE TABLE geolink_workforce_lifecycle_heads (
+                proposal_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL
+            )
+        """))
+    assert resolve_active_proposal_bindings(engine) == {}
