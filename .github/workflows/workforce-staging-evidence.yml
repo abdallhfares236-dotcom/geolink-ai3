@@ -41,6 +41,63 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt pip-audit bandit pip-licenses
 
+      - name: Verify staging evidence schema and least-privilege grants before running checks
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+
+          raw = os.environ["GEOLINK_DATABASE_URL"].strip()
+          if raw.startswith("postgres://"):
+              raw = raw.replace("postgres://", "postgresql+psycopg://", 1)
+          elif raw.startswith("postgresql://"):
+              raw = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+          if not raw.startswith("postgresql+psycopg://"):
+              raise SystemExit("A PostgreSQL runtime URL is required.")
+          engine = create_engine(raw, pool_pre_ping=True, pool_timeout=5,
+                                 connect_args={"connect_timeout": 5})
+          required = {
+              "proposal_id", "evidence_type", "run_id", "head_sha", "workflow_path",
+              "passed", "verified", "evidence_sha256", "evidence_json", "created_at",
+          }
+          try:
+              with engine.connect() as connection:
+                  columns = set(connection.execute(text("""
+                      SELECT column_name FROM information_schema.columns
+                      WHERE table_schema=current_schema()
+                        AND table_name='geolink_workforce_staging_evidence'
+                  """)).scalars())
+                  triggers = set(connection.execute(text("""
+                      SELECT tgname FROM pg_trigger
+                      WHERE tgrelid=to_regclass('geolink_workforce_staging_evidence')
+                        AND NOT tgisinternal
+                  """)).scalars())
+                  can_select = connection.execute(text(
+                      "SELECT has_table_privilege(current_user, 'geolink_workforce_staging_evidence', 'SELECT')"
+                  )).scalar_one()
+                  can_insert = connection.execute(text(
+                      "SELECT has_table_privilege(current_user, 'geolink_workforce_staging_evidence', 'INSERT')"
+                  )).scalar_one()
+              missing = sorted(required - columns)
+              expected_triggers = {
+                  "trg_geolink_workforce_staging_evidence_immutable",
+                  "trg_geolink_workforce_staging_evidence_no_truncate",
+              }
+              missing_triggers = sorted(expected_triggers - triggers)
+              if missing or missing_triggers or not can_select or not can_insert:
+                  raise SystemExit(
+                      "Staging schema is not ready; apply the guarded executive/workforce "
+                      "migration and verify SELECT/INSERT grants. "
+                      f"missing_columns={missing}; missing_triggers={missing_triggers}; "
+                      f"select={can_select}; insert={can_insert}"
+                  )
+              print("Staging evidence schema, immutability triggers and runtime grants verified.")
+          finally:
+              engine.dispose()
+          PY
+
       - name: Evaluate workforce lifecycle and readiness policy
         run: |
           python -m pytest -q --junitxml="$RUNNER_TEMP/workforce-evaluation.xml" \
