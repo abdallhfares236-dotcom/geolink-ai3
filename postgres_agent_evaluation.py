@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
@@ -25,14 +25,18 @@ class PostgreSQLAgentEvaluationLedger:
         engine: Engine | None = None,
         minimum_verified_samples: int = 8,
         minimum_lower_bound: float = 0.65,
+        evidence_verifier: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("a PostgreSQL database URL is required")
         parsed = make_url(database_url)
         if parsed.get_backend_name() != "postgresql":
             raise ValueError("PostgreSQLAgentEvaluationLedger requires PostgreSQL")
+        if evidence_verifier is not None and not callable(evidence_verifier):
+            raise TypeError("evidence_verifier must be callable")
         self.minimum_verified_samples = max(1, int(minimum_verified_samples))
         self.minimum_lower_bound = min(1.0, max(0.0, float(minimum_lower_bound)))
+        self.evidence_verifier = evidence_verifier
         self.engine = engine or create_engine(database_url, pool_pre_ping=True, future=True)
         self._initialize()
 
@@ -129,6 +133,24 @@ class PostgreSQLAgentEvaluationLedger:
         )
         if len(candidate.record_id) > 200 or len(candidate.agent_id) > 120:
             raise ValueError("record_id or agent_id exceeds the PostgreSQL column limit")
+        if candidate.verified:
+            if self.evidence_verifier is None:
+                raise ValueError("verified evidence requires an independent evidence_verifier")
+            evidence_payload = {
+                "record_id": candidate.record_id,
+                "agent_id": candidate.agent_id,
+                "source": candidate.source,
+                "passed": candidate.passed,
+                "verified": candidate.verified,
+                "evidence_ref": candidate.evidence_ref,
+                "observed_at": candidate.observed_at,
+            }
+            try:
+                independently_verified = self.evidence_verifier(evidence_payload)
+            except Exception:
+                independently_verified = False
+            if independently_verified is not True:
+                raise ValueError("evaluation evidence was not independently verified")
         timestamp = datetime.fromisoformat(candidate.observed_at.replace("Z", "+00:00"))
         params = {
             "record_id": candidate.record_id,

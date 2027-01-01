@@ -29,8 +29,16 @@ def ledgers():
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
     engine_a = create_engine(scoped_url, pool_pre_ping=True, future=True)
     engine_b = create_engine(scoped_url, pool_pre_ping=True, future=True)
-    ledger_a = PostgreSQLAgentEvaluationLedger(scoped_url, engine=engine_a)
-    ledger_b = PostgreSQLAgentEvaluationLedger(scoped_url, engine=engine_b)
+    verifier = lambda evidence: (
+        isinstance(evidence.get("evidence_ref"), str)
+        and evidence["evidence_ref"].startswith(("run://", "ci://"))
+    )
+    ledger_a = PostgreSQLAgentEvaluationLedger(
+        scoped_url, engine=engine_a, evidence_verifier=verifier
+    )
+    ledger_b = PostgreSQLAgentEvaluationLedger(
+        scoped_url, engine=engine_b, evidence_verifier=verifier
+    )
     try:
         yield ledger_a, ledger_b, engine_a
     finally:

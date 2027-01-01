@@ -11,8 +11,13 @@ on:
       - executive_supervisor.py
       - executive_management.py
       - executive_management_store.py
+      - workforce_lifecycle.py
+      - workforce_runtime_gate.py
+      - postgres_workforce_readiness.py
+      - postgres_agent_evaluation_ledger.py
       - scripts/postgres_schema_preflight.py
       - migrations/20261223_executive_management.sql
+      - migrations/20270101_agent_evaluation_evidence.sql
       - .github/workflows/executive-supervisor.yml
   workflow_dispatch:
 

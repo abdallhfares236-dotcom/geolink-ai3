@@ -33,6 +33,7 @@ COMPONENT_TABLES = {
     ),
     "provider_approvals": ("geolink_provider_approvals",),
     "portable_skills": ("geolink_portable_skills",),
+    "workforce_evaluation": ("geolink_agent_evaluation_evidence",),
 }
 
 COMPONENT_REQUIRED_COLUMNS = {
@@ -42,6 +43,12 @@ COMPONENT_REQUIRED_COLUMNS = {
             "instance_id", "worker_id", "hostname", "role", "model_provider",
             "task_types_json", "capabilities_json", "status", "started_at",
             "last_seen_at", "lease_expires_at",
+        ),
+    },
+    "workforce_evaluation": {
+        "geolink_agent_evaluation_evidence": (
+            "record_id", "agent_id", "source", "passed", "verified",
+            "evidence_ref", "observed_at",
         ),
     },
     "executive_supervisor": {
@@ -70,6 +77,7 @@ MIGRATION_HINTS = {
     "executive_supervisor": "migrations/20261223_executive_management.sql",
     "provider_approvals": "Review the provider-approval store initialization and migrations before enabling this feature.",
     "portable_skills": "migrations/20261223_portable_skill_catalog.sql",
+    "workforce_evaluation": "migrations/20270101_agent_evaluation_evidence.sql",
 }
 
 
@@ -91,7 +99,7 @@ def enabled_components(environ: dict[str, str] | None = None) -> tuple[str, ...]
     env = os.environ if environ is None else environ
     enabled = ["planner"]
     if env.get("GEOLINK_ENABLE_FREE_MODEL_WORKER", "").strip().lower() == "true":
-        enabled.append("worker_presence")
+        enabled.extend(("worker_presence", "workforce_evaluation"))
     if env.get("GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR", "").strip().lower() == "true":
         enabled.append("executive_supervisor")
     if env.get("GEOLINK_PROVIDER_APPROVAL_BACKEND", "").strip().lower() == "postgresql":

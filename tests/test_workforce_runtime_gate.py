@@ -255,3 +255,26 @@ def test_empty_authoritative_records_fail_closed():
     assert "evaluation_evidence_unavailable" in result["blockers"]
     assert "worker_presence_unavailable" in result["blockers"]
     assert "workforce_lifecycle_unavailable" in result["blockers"]
+
+
+
+def test_lifecycle_lookup_uses_exact_proposal_id_when_supplied():
+    gate, _ = build_gate()
+    observed = []
+    original = gate.lifecycle_loader
+
+    def load(proposal_id):
+        observed.append(proposal_id)
+        return original("research_worker")
+
+    gate.lifecycle_loader = load
+    result = gate.assess(
+        worker_id="research_worker",
+        task_id="task-2027-010",
+        task_type="ai.task.research",
+        proposal_id="staff-research-gap",
+        now=NOW,
+    )
+    assert result["status"] == "ready"
+    assert result["proposal_id"] == "staff-research-gap"
+    assert observed == ["staff-research-gap"]
