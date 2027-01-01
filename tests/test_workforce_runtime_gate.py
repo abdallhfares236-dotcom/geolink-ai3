@@ -46,7 +46,7 @@ def good_inputs():
         "presence": {
             "worker_id": "research_worker",
             "status": "online",
-            "lease_expires_at": (NOW + timedelta(minutes=5)).isoformat(),
+            "lease_expires_at": NOW.timestamp() + 300,
         },
         "lifecycle_status": "staging_approved",
         "now": NOW,
@@ -89,7 +89,7 @@ def test_exact_task_with_all_independent_gates_is_ready_without_dispatch():
                        "lease_expires_at": (NOW + timedelta(minutes=5)).isoformat()}},
          "worker_not_online"),
         ({"presence": {"worker_id": "research_worker", "status": "online",
-                       "lease_expires_at": (NOW - timedelta(seconds=1)).isoformat()}},
+                       "lease_expires_at": NOW.timestamp() - 1}},
          "worker_presence_lease_expired"),
         ({"presence": {"worker_id": "other_worker", "status": "online",
                        "lease_expires_at": (NOW + timedelta(minutes=5)).isoformat()}},
