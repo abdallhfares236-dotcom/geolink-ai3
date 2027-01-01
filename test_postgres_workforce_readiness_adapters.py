@@ -73,6 +73,7 @@ def approved_row(**overrides):
         "allow_free_calls": True,
         "expires_at": 3000.0,
         "now_epoch": 2000.0,
+        "task_model": "model-a:free",
     }
     row.update(overrides)
     return row
@@ -92,7 +93,9 @@ def test_adapters_read_presence_and_verify_exact_task_approval(monkeypatch):
     assert adapters.exact_task_approval(
         "task-001", "research_worker", "ai.task.research"
     ) is True
-    assert "j.id=:task_id" in connection.statements[-1][0]
+    assert "a.task_id=:task_id" in connection.statements[-1][0]
+    assert "task_request,task_id" in connection.statements[-1][0]
+    assert "task_request,model_name" in connection.statements[-1][0]
     assert "j.task_type" in connection.statements[-1][0]
 
 
@@ -105,6 +108,7 @@ def test_approval_adapter_fails_closed_for_route_and_policy_mismatch(monkeypatch
         {"expires_at": 1999.0},
         {"allowed_providers_json": '["other"]'},
         {"allowed_models_json": '["paid-model"]'},
+        {"task_model": "unapproved-model:free"},
         {"allowed_models_json": "not-json"},
     ):
         adapters, _ = make_adapters(monkeypatch, {"approval": approved_row(**overrides)})
