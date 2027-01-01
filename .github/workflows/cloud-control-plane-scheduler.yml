@@ -26,8 +26,6 @@ jobs:
 
   worker:
     name: Run one bounded task-approved worker session
-    needs: planner
-    if: always()
     uses: ./.github/workflows/free-model-cloud-worker.yml
     with:
       max_tasks: "1"
