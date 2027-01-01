@@ -220,10 +220,10 @@ def finalize(
                     evidence_ref=evidence_ref,
                     record_id=f"stg-{source_run_id}-{identity}",
                 )
-                if record.get("inserted"):
-                    inserted += 1
-                else:
+                if record.get("replayed"):
                     replayed += 1
+                else:
+                    inserted += 1
 
         decision = ledger.promotion_decision(binding.worker_id)
         if not decision.get("eligible_for_review"):
