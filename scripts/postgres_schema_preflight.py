@@ -30,6 +30,7 @@ COMPONENT_TABLES = {
         "geolink_executive_dispatches",
         "geolink_workforce_lifecycle_heads",
         "geolink_workforce_lifecycle_events",
+        "geolink_workforce_staging_evidence",
     ),
     "provider_approvals": ("geolink_provider_approvals",),
     "portable_skills": ("geolink_portable_skills",),
@@ -69,12 +70,16 @@ COMPONENT_REQUIRED_COLUMNS = {
             "actor_id", "receipt_id", "receipt_hash", "previous_hash",
             "event_hash", "details_json", "created_at",
         ),
+        "geolink_workforce_staging_evidence": (
+            "proposal_id", "evidence_type", "run_id", "head_sha", "workflow_path",
+            "passed", "verified", "evidence_sha256", "evidence_json", "created_at",
+        ),
     },
 }
 
 MIGRATION_HINTS = {
     "worker_presence": "migrations/20261222_worker_presence.sql",
-    "executive_supervisor": "migrations/20261223_executive_management.sql",
+    "executive_supervisor": "migrations/20261223_executive_management.sql and migrations/20270102_workforce_staging_evidence.sql",
     "provider_approvals": "Review the provider-approval store initialization and migrations before enabling this feature.",
     "portable_skills": "migrations/20261223_portable_skill_catalog.sql",
     "workforce_evaluation": "migrations/20270101_agent_evaluation_evidence.sql",
