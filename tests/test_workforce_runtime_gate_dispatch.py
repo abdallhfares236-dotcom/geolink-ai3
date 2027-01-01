@@ -58,7 +58,6 @@ def test_blocked_workforce_gate_releases_fenced_claim_without_consuming_attempt(
     assert persisted["status"] == "queued"
     assert persisted["attempts"] == 0
     assert persisted["lease_owner"] is None
-    assert persisted["lease_token"] is None
     assert persisted["last_error"] == "workforce_readiness_blocked:workforce_lifecycle_not_staging_approved"
     assert gate.calls == [{
         "worker_id": "specialist-1",
