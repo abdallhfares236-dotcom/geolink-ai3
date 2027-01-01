@@ -180,7 +180,10 @@ def main(argv: list[str] | None = None) -> int:
             or env.get("GITHUB_RUN_ATTEMPT") != "1"
             or not env.get("GITHUB_REPOSITORY")):
         raise SystemExit("staging evidence may only be recorded by the first main-branch manual workflow run")
-    binding = binding_for_proposal(args.proposal_id)
+    binding = binding_for_proposal(
+        args.proposal_id,
+        head_sha=os.environ.get("GITHUB_SHA", ""),
+    )
     if binding is None:
         raise SystemExit(
             "proposal_id is not present in the code-reviewed workforce-to-skill binding registry"
