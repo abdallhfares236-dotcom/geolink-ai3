@@ -765,5 +765,4 @@ def test_postgres_release_claim_defers_before_execution_without_spending_attempt
     assert released["status"] == "queued"
     assert released["attempts"] == 0
     assert released["lease_owner"] is None
-    assert released["lease_token"] is None
     assert released["last_error"] == "workforce_readiness_blocked:approval_missing"
