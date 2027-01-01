@@ -6,6 +6,9 @@ on:
       - main
       - fix/main-cloud-pulse-ref-integrity
   workflow_dispatch:
+  workflow_run:
+    workflows: ["GeoLink Cloud Control Plane Scheduler"]
+    types: [completed]
   schedule:
     - cron: "23 * * * *"
 
@@ -20,6 +23,7 @@ concurrency:
 jobs:
   repository-health:
     name: Triggered ref health check
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -49,4 +53,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GEOLINK_CENTRAL_SCHEDULER_EVENT: ${{ github.event.workflow_run.event }}
+        run: python -m scripts.cloud_operations_health
+
+  scheduled-cloud-health:
+    name: Revalidate scheduled planner and worker sessions
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install health probe dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Report schedule-driven execution health
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GEOLINK_CENTRAL_SCHEDULER_EVENT: ${{ github.event.workflow_run.event }}
         run: python -m scripts.cloud_operations_health
