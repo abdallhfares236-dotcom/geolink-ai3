@@ -53,10 +53,8 @@ class WorkforceRuntimeGate:
                 or not isinstance(minimum_verified_samples, int)
                 or not 1 <= minimum_verified_samples <= 10000):
             raise ValueError("minimum_verified_samples must be between 1 and 10000")
-        if (isinstance(minimum_wilson_lower_bound, bool)
-                or not isinstance(minimum_wilson_lower_bound, (int, float))
-                or not math.isfinite(float(minimum_wilson_lower_bound))
-                or not 0.0 <= float(minimum_wilson_lower_bound) <= 1.0):
+        bound = self._finite_float(minimum_wilson_lower_bound)
+        if bound is None or not 0.0 <= bound <= 1.0:
             raise ValueError("minimum_wilson_lower_bound must be between 0 and 1")
         self.workers = workers
         self.evaluation_report_loader = evaluation_report_loader
@@ -64,7 +62,17 @@ class WorkforceRuntimeGate:
         self.lifecycle_loader = lifecycle_loader
         self.approval_verifier = approval_verifier
         self.minimum_verified_samples = minimum_verified_samples
-        self.minimum_wilson_lower_bound = float(minimum_wilson_lower_bound)
+        self.minimum_wilson_lower_bound = bound
+
+    @staticmethod
+    def _finite_float(value: Any) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except (OverflowError, TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
 
     @staticmethod
     def _parse_timestamp(value: Any) -> datetime | None:
@@ -73,11 +81,12 @@ class WorkforceRuntimeGate:
         if isinstance(value, bool):
             return None
         if isinstance(value, (int, float)):
-            if not math.isfinite(float(value)):
-                return None
             try:
-                return datetime.fromtimestamp(float(value), tz=timezone.utc)
-            except (OverflowError, OSError, ValueError):
+                timestamp = float(value)
+                if not math.isfinite(timestamp):
+                    return None
+                return datetime.fromtimestamp(timestamp, tz=timezone.utc)
+            except (OverflowError, OSError, TypeError, ValueError):
                 return None
         if not isinstance(value, str) or not value.strip():
             return None
@@ -166,9 +175,8 @@ class WorkforceRuntimeGate:
             if (isinstance(verified_samples, bool) or not isinstance(verified_samples, int)
                     or verified_samples < self.minimum_verified_samples):
                 blockers.append("insufficient_verified_non_mock_evidence")
-            if (isinstance(lower_bound, bool) or not isinstance(lower_bound, (int, float))
-                    or not math.isfinite(float(lower_bound))
-                    or float(lower_bound) < self.minimum_wilson_lower_bound):
+            lower_bound_value = self._finite_float(lower_bound)
+            if lower_bound_value is None or lower_bound_value < self.minimum_wilson_lower_bound:
                 blockers.append("verified_reliability_below_threshold")
             if isinstance(verified_tests, bool) or not isinstance(verified_tests, int) or verified_tests < 1:
                 blockers.append("verified_test_evidence_missing")
@@ -208,7 +216,7 @@ class WorkforceRuntimeGate:
             "blockers": list(dict.fromkeys(blockers)),
             "evidence": {
                 "verified_samples": verified_samples if isinstance(verified_samples, int) and not isinstance(verified_samples, bool) else None,
-                "wilson_lower_bound_95": float(lower_bound) if isinstance(lower_bound, (int, float)) and not isinstance(lower_bound, bool) and math.isfinite(float(lower_bound)) else None,
+                "wilson_lower_bound_95": self._finite_float(lower_bound),
                 "verified_test_records": verified_tests if isinstance(verified_tests, int) and not isinstance(verified_tests, bool) else None,
                 "failed_test_records": failed_tests if isinstance(failed_tests, int) and not isinstance(failed_tests, bool) else None,
                 "presence_lease_expires_at": expiry.isoformat() if expiry else None,
