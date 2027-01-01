@@ -237,6 +237,7 @@ class ModelGateway:
     PROVIDER_DEFAULTS = {
         "gemini": ("gemini-2.5-flash", "https://generativelanguage.googleapis.com"),
         "openai": ("gpt-4o-mini", "https://api.openai.com"),
+        "anthropic": ("claude-sonnet-4-5-20250929", "https://api.anthropic.com"),
         "groq": ("llama-3.3-70b-versatile", "https://api.groq.com"),
         "deepseek": ("deepseek-chat", "https://api.deepseek.com"),
         "openrouter": ("explicit-model:free", "https://openrouter.ai/api"),
@@ -260,6 +261,7 @@ class ModelGateway:
         env_names = {
             "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
             "openai": ("OPENAI_API_KEY",),
+            "anthropic": ("ANTHROPIC_API_KEY",),
             "groq": ("GROQ_API_KEY",),
             "deepseek": ("DEEPSEEK_API_KEY",),
             "openrouter": ("OPENROUTER_API_KEY",),
@@ -272,6 +274,13 @@ class ModelGateway:
 
     @staticmethod
     def _extract_text(provider: str, payload: dict[str, Any]) -> str:
+        if provider == "anthropic":
+            blocks = payload.get("content") or []
+            return "".join(
+                str(block.get("text") or "")
+                for block in blocks
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
         if provider == "gemini":
             candidates = payload.get("candidates") or []
             if not candidates:
@@ -296,7 +305,9 @@ class ModelGateway:
         usage = payload.get("usageMetadata") if provider == "gemini" else payload.get("usage")
         if not isinstance(usage, dict):
             return {}
-        if provider == "gemini":
+        if provider == "anthropic":
+            names = {"input_tokens": "input_tokens", "output_tokens": "output_tokens"}
+        elif provider == "gemini":
             names = {
                 "input_tokens": "promptTokenCount",
                 "output_tokens": "candidatesTokenCount",
@@ -340,6 +351,20 @@ class ModelGateway:
             headers = {
                 "Content-Type": "application/json",
                 "x-goog-api-key": api_key,
+            }
+        elif provider == "anthropic":
+            url = f"{base_url}/v1/messages"
+            body = {
+                "model": model,
+                "max_tokens": 1024,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if system_prompt:
+                body["system"] = system_prompt
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": "2026-10-21",
             }
         else:
             url = f"{base_url}/v1/chat/completions"
