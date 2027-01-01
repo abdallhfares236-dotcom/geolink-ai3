@@ -139,23 +139,15 @@ def inspect_scheduled_workflows(
     for filename, component, max_age_hours, execution_step, idle_step in WORKFLOWS:
         try:
             candidates = []
-            direct_payload = _get_json(
-                f"{base}/workflows/{filename}/runs?event=schedule&per_page=10",
-                token, opener,
-            )
-            candidates.extend(
-                run for run in direct_payload.get("workflow_runs", [])
-                if run.get("event") == "schedule" and run.get("head_branch") == "main"
-            )
-            child_payload = _get_json(
-                f"{base}/workflows/{filename}/runs?event=workflow_call&per_page=20",
-                token, opener,
-            )
-            child_runs = [
-                run for run in child_payload.get("workflow_runs", [])
-                if run.get("event") == "workflow_call" and run.get("head_branch") == "main"
-            ]
             if parent_time and parent:
+                child_payload = _get_json(
+                    f"{base}/workflows/{filename}/runs?event=workflow_call&per_page=20",
+                    token, opener,
+                )
+                child_runs = [
+                    run for run in child_payload.get("workflow_runs", [])
+                    if run.get("event") == "workflow_call" and run.get("head_branch") == "main"
+                ]
                 for child in child_runs:
                     child_time = _parse_time(child["created_at"])
                     if abs((child_time - parent_time).total_seconds()) <= 600:
@@ -163,6 +155,17 @@ def inspect_scheduled_workflows(
                         item["_source_event"] = "workflow_call"
                         item["_parent_run_id"] = parent["id"]
                         candidates.append(item)
+            else:
+                # Legacy direct schedules remain visible only when there is no
+                # central scheduled parent. They cannot mask a broken central run.
+                direct_payload = _get_json(
+                    f"{base}/workflows/{filename}/runs?event=schedule&per_page=10",
+                    token, opener,
+                )
+                candidates.extend(
+                    run for run in direct_payload.get("workflow_runs", [])
+                    if run.get("event") == "schedule" and run.get("head_branch") == "main"
+                )
             for run in candidates:
                 run.setdefault("_source_event", "schedule")
                 run.setdefault("_parent_run_id", None)
