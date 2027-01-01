@@ -22,3 +22,7 @@ It does not prove production database migrations, a live external model provider
 ## Institutional lesson
 
 A completed goal is not sufficient evidence that every worker task completed correctly. Verify the task row, attempt count, durable result, and released lease independently. Keep the regression check in the same end-to-end acceptance workflow so the evidence is recreated on each tested commit.
+
+## Cloud Pulse signal integrity
+
+The hourly Cloud Pulse health report now returns a failing process exit code when any scheduled component is stale, missing, preflight-failed, or not executing. A green GitHub job therefore means the scheduled planner, worker (including its valid idle state), and executive supervisor meet their declared freshness and execution-state checks. This is a health signal for scheduled sessions, not a claim of permanent 24/7 residency.
