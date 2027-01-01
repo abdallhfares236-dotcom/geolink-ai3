@@ -8,7 +8,7 @@ def test_registry_lists_only_adapters_with_existing_implementations():
     names = {item.provider_id for item in registry.list_capabilities()}
     assert names == {
         "mock", "local", "offline", "ollama",
-        "gemini", "openai", "groq", "deepseek", "openrouter", "huggingface",
+        "gemini", "openai", "anthropic", "groq", "deepseek", "openrouter", "huggingface",
     }
 
 
@@ -130,4 +130,25 @@ def test_huggingface_missing_token_fails_closed():
             "huggingface", allow_paid_calls=True,
             allowed_providers={"huggingface"},
             model_name="meta-llama/Llama-3.3-70B-Instruct",
+        )
+
+
+def test_anthropic_requires_exact_paid_approval_and_credential():
+    registry = ProviderRegistry(environ={"ANTHROPIC_API_KEY": "configured-test-key"})
+    with pytest.raises(ProviderPolicyError):
+        registry.select("anthropic")
+    selected = registry.select(
+        "anthropic", allow_paid_calls=True, allowed_providers={"anthropic"},
+        model_name="claude-sonnet-4-5-20250929",
+    )
+    assert selected.provider_id == "anthropic"
+    assert selected.requires_budget is True
+
+
+def test_anthropic_missing_credential_fails_closed():
+    registry = ProviderRegistry(environ={})
+    with pytest.raises(ProviderPolicyError, match="credentials"):
+        registry.select(
+            "anthropic", allow_paid_calls=True, allowed_providers={"anthropic"},
+            model_name="claude-sonnet-4-5-20250929",
         )
