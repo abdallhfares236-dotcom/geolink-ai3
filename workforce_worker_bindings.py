@@ -32,6 +32,9 @@ WORKER_CODE_FINGERPRINT_PATHS = (
     "workforce_runtime_gate.py",
     "postgres_workforce_readiness.py",
     "postgres_agent_evaluation_ledger.py",
+    "agent_evaluation.py",
+    "postgres_workforce_staging_evidence.py",
+    "workforce_lifecycle.py",
     "postgres_provider_approval_store.py",
     "postgres_task_queue.py",
     "workforce_worker_bindings.py",
@@ -45,6 +48,7 @@ WORKER_CODE_FINGERPRINT_PATHS = (
     "migrations/20270101_agent_evaluation_evidence.sql",
     "migrations/20270102_workforce_staging_evidence.sql",
     "test_agent_capability_framework.py",
+    "test_workforce_lifecycle.py",
     "test_workforce_worker_bindings.py",
     "test_workforce_approval_evaluation_gate.py",
     "test_workforce_staging_evaluation_finalizer.py",
@@ -54,6 +58,8 @@ WORKER_CODE_FINGERPRINT_PATHS = (
     "test_sandbox_runtime.py",
     "test_postgres_worker_presence.py",
     "tests/test_workforce_runtime_gate.py",
+    "tests/test_workforce_staging_evidence.py",
+    "tests/test_learning_ledger_migration_workflow.py",
 )
 
 
