@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import create_engine, text
 
 from agent_evaluation import AgentEvaluationLedger, wilson_lower_bound
+from postgres_agent_evaluation_ledger import PostgreSQLEvaluationLedger
 
 
 def test_wilson_bound_is_conservative_and_validates_inputs():
@@ -106,3 +108,52 @@ def test_report_separates_unverified_execution_telemetry_from_promotion_evidence
     assert report["observed_execution_unverified_samples"] == 2
     assert report["verified_samples"] == 0
     assert ledger.promotion_decision("worker-telemetry")["eligible_for_review"] is False
+
+
+
+def test_postgres_ledger_persists_idempotent_evidence_and_uses_same_promotion_policy(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    monkeypatch.setattr(engine.dialect, "name", "postgresql")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE geolink_agent_evaluation_evidence (
+                record_id VARCHAR(160) PRIMARY KEY,
+                agent_id VARCHAR(120) NOT NULL,
+                source VARCHAR(40) NOT NULL,
+                passed BOOLEAN NOT NULL,
+                verified BOOLEAN NOT NULL,
+                evidence_ref TEXT NOT NULL,
+                observed_at TEXT NOT NULL
+            )
+        """))
+    ledger = PostgreSQLEvaluationLedger(engine)
+    try:
+        for index in range(8):
+            result = ledger.record(
+                agent_id="durable-worker", source="production_task",
+                passed=True, verified=True,
+                evidence_ref=f"run://task/{index}", record_id=f"durable-task-{index}",
+                observed_at=f"2027-01-01T12:00:{index:02d}+00:00",
+            )
+            assert result["stored"] is True
+            assert result["replayed"] is False
+        replay = ledger.record(
+            agent_id="durable-worker", source="production_task",
+            passed=True, verified=True, evidence_ref="run://task/0",
+            record_id="durable-task-0",
+            observed_at="2027-01-01T12:00:00+00:00",
+        )
+        assert replay["replayed"] is True
+        assert ledger.promotion_decision("durable-worker")["eligible_for_review"] is False
+        ledger.record(
+            agent_id="durable-worker", source="integration_test",
+            passed=True, verified=True, evidence_ref="ci://integration/1",
+            record_id="durable-integration-1",
+            observed_at="2027-01-01T12:01:00+00:00",
+        )
+        decision = ledger.promotion_decision("durable-worker")
+        assert decision["eligible_for_review"] is True
+        assert decision["automatic_approval"] is False
+        assert decision["report"]["verified_samples"] == 9
+    finally:
+        engine.dispose()
