@@ -30,4 +30,10 @@ CREATE TRIGGER trg_geolink_evaluation_evidence_immutable
 BEFORE UPDATE OR DELETE ON geolink_agent_evaluation_evidence
 FOR EACH ROW EXECUTE FUNCTION geolink_reject_evaluation_evidence_mutation();
 
+DROP TRIGGER IF EXISTS trg_geolink_evaluation_evidence_no_truncate
+    ON geolink_agent_evaluation_evidence;
+CREATE TRIGGER trg_geolink_evaluation_evidence_no_truncate
+BEFORE TRUNCATE ON geolink_agent_evaluation_evidence
+FOR EACH STATEMENT EXECUTE FUNCTION geolink_reject_evaluation_evidence_mutation();
+
 COMMIT;
