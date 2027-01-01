@@ -61,7 +61,15 @@ def test_migration_workflow_embedded_python_heredocs_are_syntactically_valid():
         source = block.split(marker, 1)[1].split("\n          PY", 1)[0]
         scripts.append(textwrap.dedent(source))
 
-    assert len(scripts) == 1
-    compile(scripts[0], "<executive-workforce-migration>", "exec")
+    assert len(scripts) == 2
+    for index, source in enumerate(scripts):
+        compile(source, f"<executive-workforce-migration-{index}>", "exec")
     assert "python -m pip install -r requirements-dev.txt" in workflow
     assert "PSQL_MIGRATION_DATABASE_URL" in workflow
+    assert "Grant and verify least-privilege runtime access" in workflow
+    assert "GRANT USAGE ON SCHEMA" in workflow
+    assert "has_table_privilege" in workflow
+    assert "no DELETE, TRUNCATE, or DDL grants" in workflow
+    grants = workflow.index("Grant and verify least-privilege runtime access")
+    preflight = workflow.index("python -m scripts.postgres_schema_preflight")
+    assert grants < preflight
