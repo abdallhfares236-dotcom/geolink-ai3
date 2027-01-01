@@ -54,7 +54,7 @@ def test_migration_workflow_embedded_python_heredocs_are_syntactically_valid():
         workflow,
     )
 
-    assert len(scripts) == 2
+    assert len(scripts) == 3
     for index, source in enumerate(scripts):
         compile(textwrap.dedent(source), f"<executive-workforce-migration-{index}>", "exec")
     assert "python -m pip install -r requirements-dev.txt" in workflow
