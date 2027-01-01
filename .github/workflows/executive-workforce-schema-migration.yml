@@ -245,3 +245,57 @@ jobs:
           GEOLINK_PROVIDER_APPROVAL_BACKEND: postgresql
           GEOLINK_SUPERVISION_CYCLE_ID: schema-migration-${{ github.run_id }}-${{ github.run_attempt }}
         run: python -m executive_supervisor
+
+      - name: Verify durable executive cycle postconditions without dispatch
+        env:
+          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
+          GEOLINK_SUPERVISION_CYCLE_ID: schema-migration-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from sqlalchemy import create_engine, text
+
+          raw = os.environ["GEOLINK_DATABASE_URL"].strip()
+          if raw.startswith("postgres://"):
+              raw = raw.replace("postgres://", "postgresql+psycopg://", 1)
+          elif raw.startswith("postgresql://"):
+              raw = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+          if not raw.startswith("postgresql+psycopg://"):
+              raise SystemExit("Expected the configured PostgreSQL runtime URL.")
+
+          engine = create_engine(raw, pool_pre_ping=True, pool_timeout=5,
+                                 connect_args={"connect_timeout": 5})
+          cycle_id = os.environ["GEOLINK_SUPERVISION_CYCLE_ID"]
+          try:
+              with engine.connect() as connection:
+                  row = connection.execute(text("""
+                      SELECT cycle_id, cycle_json, created_at
+                      FROM geolink_executive_cycles
+                      WHERE cycle_id = :cycle_id
+                  """), {"cycle_id": cycle_id}).mappings().first()
+                  if row is None:
+                      raise SystemExit("Executive supervisor returned without a durable cycle record.")
+                  record = json.loads(row["cycle_json"])
+                  if not isinstance(record, dict) or not record:
+                      raise SystemExit("Persisted executive cycle is not a non-empty JSON object.")
+                  dispatch = connection.execute(text("""
+                      SELECT 1 FROM geolink_executive_dispatches
+                      WHERE cycle_id = :cycle_id
+                  """), {"cycle_id": cycle_id}).first()
+                  if dispatch is not None:
+                      raise SystemExit("A dispatch receipt exists although dispatch was explicitly disabled.")
+                  proposal_count = connection.execute(text("""
+                      SELECT COUNT(*) FROM geolink_workforce_proposals
+                  """)).scalar_one()
+                  print(json.dumps({
+                      "cycle_id": row["cycle_id"],
+                      "cycle_persisted": True,
+                      "cycle_created_at": row["created_at"].isoformat(),
+                      "proposal_inbox_count": int(proposal_count),
+                      "dispatch_receipt_present": False,
+                      "verification": "read_only",
+                  }, ensure_ascii=False, sort_keys=True))
+          finally:
+              engine.dispose()
+          PY
