@@ -232,7 +232,8 @@ def render_markdown(report: dict) -> str:
         lines.append(
             "| {component} | {status} | {execution_state} | {trigger} | {last_run_at} | {age_hours} | {conclusion} |".format(
                 component=item["component"], status=item["status"],
-                execution_state=item["execution_state"],\n                trigger=item.get("source_event") or "schedule",
+                execution_state=item["execution_state"],
+                trigger=item.get("source_event") or "schedule",
                 last_run_at=item.get("last_run_at") or "—",
                 age_hours=item.get("age_hours") if item.get("age_hours") is not None else "—",
                 conclusion=item.get("conclusion") or item.get("error_type") or "—",
