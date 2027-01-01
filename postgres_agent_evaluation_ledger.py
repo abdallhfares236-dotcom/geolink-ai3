@@ -5,7 +5,7 @@ mock simulations and unverified outcomes, matching AgentEvaluationLedger semanti
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -17,12 +17,16 @@ class PostgreSQLEvaluationLedger:
     def __init__(
         self, engine: Engine, *, minimum_verified_samples: int = 8,
         minimum_lower_bound: float = 0.65,
+        evidence_verifier: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         if not isinstance(engine, Engine) or engine.dialect.name != "postgresql":
             raise ValueError("PostgreSQLEvaluationLedger requires a PostgreSQL Engine")
+        if evidence_verifier is not None and not callable(evidence_verifier):
+            raise TypeError("evidence_verifier must be callable")
         self.engine = engine
         self.minimum_verified_samples = minimum_verified_samples
         self.minimum_lower_bound = minimum_lower_bound
+        self.evidence_verifier = evidence_verifier
 
     def record(
         self, *, agent_id: str, source: str, passed: bool, verified: bool,
@@ -52,6 +56,15 @@ class PostgreSQLEvaluationLedger:
             "evidence_ref": candidate.evidence_ref,
             "observed_at": candidate.observed_at,
         }
+        if candidate.verified:
+            if self.evidence_verifier is None:
+                raise ValueError("verified evidence requires an independent evidence_verifier")
+            try:
+                independently_verified = self.evidence_verifier(dict(payload))
+            except Exception:
+                independently_verified = False
+            if independently_verified is not True:
+                raise ValueError("evaluation evidence was not independently verified")
         with self.engine.begin() as connection:
             inserted = connection.execute(text("""
                 INSERT INTO geolink_agent_evaluation_evidence
