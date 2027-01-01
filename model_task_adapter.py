@@ -245,9 +245,16 @@ def create_model_task_handler(
                 model_id=response.get("model") if isinstance(response, dict) else None,
             )
             retryable = isinstance(response, dict) and response.get("retryable") is True
+            status_code = response.get("status_code") if isinstance(response, dict) else None
             if selected.requires_credential:
                 retryable = False
-            raise ModelTaskExecutionError("model.provider_failed", retryable=retryable)
+            if isinstance(status_code, int) and not isinstance(status_code, bool) and 400 <= status_code <= 599:
+                error_code = f"model.provider_http_{status_code}"
+            elif retryable:
+                error_code = "model.provider_temporary_failure"
+            else:
+                error_code = "model.provider_response_rejected"
+            raise ModelTaskExecutionError(error_code, retryable=retryable)
         if usage_ledger is not None:
             try:
                 usage_ledger.record(
