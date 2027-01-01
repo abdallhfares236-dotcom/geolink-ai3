@@ -150,7 +150,8 @@ def finalize(
         stored_reports: dict[str, str] = {}
         stored_hashes: dict[str, str] = {}
         for row in evidence_rows:
-            payload = json.loads(row["evidence_json"])
+            raw_payload = row["evidence_json"]
+            payload = raw_payload if isinstance(raw_payload, dict) else json.loads(raw_payload)
             stored_reports[str(row["evidence_type"])] = str(payload.get("report_sha256", ""))
             stored_hashes[str(row["evidence_type"])] = str(row["evidence_sha256"])
         if stored_reports != {
