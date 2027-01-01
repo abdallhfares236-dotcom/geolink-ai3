@@ -126,7 +126,9 @@ def test_postgres_ledger_persists_idempotent_evidence_and_uses_same_promotion_po
                 observed_at TEXT NOT NULL
             )
         """))
-    ledger = PostgreSQLEvaluationLedger(engine)
+    ledger = PostgreSQLEvaluationLedger(
+        engine, evidence_verifier=lambda evidence: evidence["evidence_ref"].startswith(("run://", "ci://"))
+    )
     try:
         for index in range(8):
             result = ledger.record(
@@ -180,6 +182,29 @@ def test_postgres_ledger_rejects_non_boolean_outcomes_and_oversized_ids(monkeypa
                 agent_id="worker", source="production_task",
                 passed=True, verified=True, evidence_ref="run://1",
                 record_id="r" * 161,
+            )
+    finally:
+        engine.dispose()
+
+
+
+def test_postgres_ledger_requires_independent_verifier_for_verified_records(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    monkeypatch.setattr(engine.dialect, "name", "postgresql")
+    try:
+        ledger = PostgreSQLEvaluationLedger(engine)
+        with pytest.raises(ValueError, match="independent evidence_verifier"):
+            ledger.record(
+                agent_id="worker", source="production_task",
+                passed=True, verified=True, evidence_ref="run://task/1",
+            )
+        rejected = PostgreSQLEvaluationLedger(
+            engine, evidence_verifier=lambda evidence: False
+        )
+        with pytest.raises(ValueError, match="not independently verified"):
+            rejected.record(
+                agent_id="worker", source="production_task",
+                passed=True, verified=True, evidence_ref="run://task/1",
             )
     finally:
         engine.dispose()
