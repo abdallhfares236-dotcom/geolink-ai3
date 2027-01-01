@@ -49,21 +49,14 @@ def test_migration_workflow_embedded_python_heredocs_are_syntactically_valid():
     workflow = Path(
         ".github/workflows/executive-workforce-schema-migration.yml"
     ).read_text(encoding="utf-8")
-    blocks = re.findall(
-        r"(?ms)^        run: \|\n((?:^          .*\n|^          \n)*)",
+    scripts = re.findall(
+        r"(?ms)^          python - <<'PY'\n(.*?)^          PY\s*$",
         workflow,
     )
-    scripts = []
-    for block in blocks:
-        marker = "python - <<'PY'\n"
-        if marker not in block:
-            continue
-        source = block.split(marker, 1)[1].split("\n          PY", 1)[0]
-        scripts.append(textwrap.dedent(source))
 
     assert len(scripts) == 2
     for index, source in enumerate(scripts):
-        compile(source, f"<executive-workforce-migration-{index}>", "exec")
+        compile(textwrap.dedent(source), f"<executive-workforce-migration-{index}>", "exec")
     assert "python -m pip install -r requirements-dev.txt" in workflow
     assert "PSQL_MIGRATION_DATABASE_URL" in workflow
     assert "Grant and verify least-privilege runtime access" in workflow
