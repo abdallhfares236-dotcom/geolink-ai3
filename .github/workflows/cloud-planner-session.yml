@@ -9,6 +9,8 @@ on:
       - main
     paths:
       - ops/one-time-planner-kickoff.txt
+      - cloud_planner_service.py
+      - .github/workflows/cloud-planner-session.yml
 
 permissions:
   contents: read
@@ -115,7 +117,6 @@ jobs:
         env:
           GEOLINK_QUEUE_BACKEND: postgresql
           GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
-          GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR: ${{ vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR }}
           GEOLINK_ENABLE_INSTITUTIONAL_LEARNING_LEDGER: ${{ steps.learning-ledger.outputs.enabled }}
           GEOLINK_PROVIDER_APPROVAL_BACKEND: ${{ vars.GEOLINK_PROVIDER_APPROVAL_BACKEND || (vars.GEOLINK_ENABLE_FREE_MODEL_WORKER == 'true' && 'postgresql' || 'none') }}
           GEOLINK_PLANNER_INTERVAL_SECONDS: "1"
