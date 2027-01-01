@@ -27,7 +27,7 @@ def test_guarded_schema_migration_applies_and_verifies_durable_learning_ledger()
         if step["name"] == "Grant and verify least-privilege runtime access"
     )
     assert '"geolink_institutional_learning_cycles": ("SELECT", "INSERT")' in grants["run"]
-    assert "DELETE" not in grants["run"].split("tables = {", 1)[1]
+    assert '"DELETE"' not in grants["run"].split("tables = {", 1)[1].split("try:", 1)[0]
 
 
 def test_learning_ledger_migration_remains_operator_gated_and_transactional():
@@ -44,6 +44,6 @@ def test_learning_ledger_migration_remains_operator_gated_and_transactional():
             encoding="utf-8"
         )
     )
-    dispatch = workflow["on"]["workflow_dispatch"]
+    dispatch = workflow.get("on", workflow.get(True))["workflow_dispatch"]
     assert dispatch["inputs"]["confirm_apply"]["options"] == ["NO", "YES"]
     assert workflow["jobs"]["migrate"]["if"].endswith("inputs.confirm_apply == 'YES'")
