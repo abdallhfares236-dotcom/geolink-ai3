@@ -84,9 +84,12 @@ def inspect_scheduled_workflows(
                 f"{base}/workflows/{filename}/runs?per_page=30",
                 token, opener,
             )
+            allowed_events = {"schedule"}
+            if allow_workflow_call:
+                allowed_events.add("workflow_call")
             runs = [
                 run for run in payload.get("workflow_runs", [])
-                if run.get("event", "schedule") in {"schedule", "workflow_call"}
+                if run.get("event", "schedule") in allowed_events
                 and run.get("head_branch", "main") == "main"
             ]
             runs.sort(key=lambda run: _parse_time(run["created_at"]), reverse=True)
