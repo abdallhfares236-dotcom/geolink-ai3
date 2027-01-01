@@ -94,3 +94,23 @@ def create_governed_provider_agent_gateway(
         environ=env,
         transport=transport,
     )
+
+
+def create_provider_fallback_agent_gateway(
+    *,
+    plan,
+    gateway_factory,
+    audit_recorder,
+):
+    """Create a fallback gateway only from an explicit trusted route plan.
+
+    The caller supplies a factory that constructs each route with its own
+    approval and budget guard, plus a durable recorder for every attempt.
+    """
+    from provider_fallback_gateway import ProviderFallbackAgentGateway
+
+    return ProviderFallbackAgentGateway(
+        plan=plan,
+        gateway_factory=gateway_factory,
+        audit_recorder=audit_recorder,
+    )
