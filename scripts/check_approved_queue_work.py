@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from sqlalchemy import create_engine, text
 
@@ -19,40 +20,91 @@ def _postgres_url(database_url: str) -> str:
     return url
 
 
+def _json_list(value: object) -> list[object] | None:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, list) else None
+    return None
+
+
+def _has_live_free_openrouter_approval(row: object) -> bool:
+    """Fail closed unless the exact task has a live, free-only OpenRouter approval."""
+    status = row["approval_status"]
+    if status != "approved":
+        return False
+    try:
+        expires_at = float(row["approval_expires_at"])
+        now_epoch = float(row["now_epoch"])
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(expires_at) or not math.isfinite(now_epoch) or expires_at <= now_epoch:
+        return False
+    if row["allow_free_calls"] is not True or row["allow_paid_calls"] is not False:
+        return False
+    providers = _json_list(row["allowed_providers_json"])
+    models = _json_list(row["allowed_models_json"])
+    model = row["task_model"]
+    if providers != ["openrouter"] or not isinstance(models, list):
+        return False
+    if not isinstance(model, str) or not model.strip() or model not in models:
+        return False
+    return model.endswith(":free") and model != "explicit-model:free"
+
+
 def queue_readiness_snapshot(database_url: str) -> dict[str, object]:
     """Return aggregate queue counts without exposing task payloads or credentials."""
     engine = create_engine(_postgres_url(database_url), pool_pre_ping=True, future=True)
     try:
         with engine.connect() as connection:
             rows = connection.execute(text("""
-                SELECT status, route_class, COUNT(*) AS task_count,
-                       COUNT(*) FILTER (
-                           WHERE status = 'queued'
-                             AND available_at <= EXTRACT(EPOCH FROM clock_timestamp())
-                       ) AS ready_count
-                FROM (
-                    SELECT status, available_at,
-                           CASE
-                               WHEN task_type LIKE 'ai.task.approved.openrouter%'
-                                   THEN 'approved_openrouter'
-                               WHEN task_type LIKE 'ai.task.approved.%'
-                                   THEN 'approved_other'
-                               ELSE 'unapproved'
-                           END AS route_class
-                    FROM geolink_jobs
-                ) AS classified
-                GROUP BY status, route_class
-                ORDER BY status, route_class
+                SELECT j.status, j.available_at, j.task_type,
+                       EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch,
+                       p.status AS approval_status,
+                       p.expires_at AS approval_expires_at,
+                       p.allow_free_calls, p.allow_paid_calls,
+                       p.allowed_providers_json, p.allowed_models_json,
+                       j.payload_json::jsonb #>> '{task_request,model_name}' AS task_model
+                FROM geolink_jobs AS j
+                LEFT JOIN geolink_provider_approvals AS p
+                  ON p.task_id = j.payload_json::jsonb #>> '{task_request,task_id}'
             """)).mappings().all()
+
+        counts: dict[tuple[str, str], dict[str, int]] = {}
+        for row in rows:
+            status = str(row["status"])
+            task_type = str(row["task_type"] or "")
+            if task_type.startswith("ai.task.approved.openrouter"):
+                route_class = (
+                    "approved_openrouter"
+                    if _has_live_free_openrouter_approval(row)
+                    else "approved_other"
+                )
+            elif task_type.startswith("ai.task.approved."):
+                route_class = "approved_other"
+            else:
+                route_class = "unapproved"
+            group = counts.setdefault((status, route_class), {"task_count": 0, "ready_count": 0})
+            group["task_count"] += 1
+            if (
+                status == "queued"
+                and route_class == "approved_openrouter"
+                and float(row["available_at"]) <= float(row["now_epoch"])
+            ):
+                group["ready_count"] += 1
 
         groups = [
             {
-                "status": str(row["status"]),
-                "route_class": str(row["route_class"]),
-                "task_count": int(row["task_count"]),
-                "ready_count": int(row["ready_count"]),
+                "status": status,
+                "route_class": route_class,
+                "task_count": values["task_count"],
+                "ready_count": values["ready_count"],
             }
-            for row in rows
+            for (status, route_class), values in sorted(counts.items())
         ]
         queued = [item for item in groups if item["status"] == "queued"]
         ready_openrouter = sum(
