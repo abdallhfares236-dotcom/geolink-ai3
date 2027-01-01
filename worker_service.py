@@ -880,6 +880,15 @@ def build_default_service(
     else:
         skill_registry = SkillRegistry()
 
+    proposal_bindings = {}
+    if provider_approval_active and queue_backend == "postgresql":
+        if not hasattr(queue, "engine"):
+            raise ValueError("proposal-bound skill resolution requires the shared PostgreSQL queue")
+        from workforce_worker_bindings import resolve_active_proposal_bindings
+        proposal_bindings = resolve_active_proposal_bindings(
+            queue.engine, registry=skill_registry,
+        )
+
     registry = WorkerRegistry()
     provider_registry = ProviderRegistry()
     handler = create_model_task_handler(
@@ -929,13 +938,20 @@ def build_default_service(
             "ai.task.approved.openrouter" + skill.task_type[len("ai.task"):]
             if provider_approval_active else skill.task_type
         )
+        workforce_binding = proposal_bindings.get(skill.skill_id)
         definition = WorkerDefinition(
-            worker_id=skill.worker_id,
+            worker_id=(
+                workforce_binding.worker_id if workforce_binding is not None
+                else skill.worker_id
+            ),
             name=skill.name,
             role=skill_roles.get(skill.role, "general"),
             task_types=(specialist_task_type,),
             capabilities=("specialist-skill", skill.skill_id, "task-scoped-provider-policy"),
             model_provider=provider,
+            workforce_proposal_id=(
+                workforce_binding.proposal_id if workforce_binding is not None else None
+            ),
         )
         specialist_handler = create_model_task_handler(
             gateway,
