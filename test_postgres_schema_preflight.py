@@ -34,8 +34,8 @@ def test_enabled_components_are_explicit_and_default_to_planner_only():
         "GEOLINK_PROVIDER_APPROVAL_BACKEND": "postgresql",
         "GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT": "true",
     }) == (
-        "planner", "worker_presence", "executive_supervisor",
-        "workforce_evaluation", "provider_approvals", "portable_skills",
+        "planner", "worker_presence", "workforce_evaluation",
+        "executive_supervisor", "provider_approvals", "portable_skills",
     )
     assert enabled_components({
         "GEOLINK_ENABLE_FREE_MODEL_WORKER": "false",
@@ -165,9 +165,9 @@ def test_schema_report_blocks_missing_executive_tables_without_writes():
 
 
 
-def test_workforce_evaluation_schema_is_required_with_executive_supervision():
+def test_workforce_evaluation_schema_is_required_with_worker_enablement():
     enabled = enabled_components({
-        "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR": "true",
+        "GEOLINK_ENABLE_FREE_MODEL_WORKER": "true",
     })
     assert "workforce_evaluation" in enabled
     report = evaluate_schema(
