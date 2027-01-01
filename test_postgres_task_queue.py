@@ -700,3 +700,51 @@ def test_postgres_crashed_worker_at_attempt_limit_becomes_terminal(pg_queue):
         ).scalar_one()
     assert stored_token is None
     assert persisted["last_error"] == "worker lease expired; retry limit reached"
+
+
+def test_postgres_evaluation_outbox_event_is_claimed_by_only_one_concurrent_worker(pg_queue):
+    """Two independent outbox pollers must never own the same evidence event."""
+    event_id = _completed_outbox_event(pg_queue, "round-six-single-outbox-claimant")
+    start = threading.Barrier(3)
+    outcomes = []
+    errors = []
+    outcomes_lock = threading.Lock()
+
+    def claim(worker_id):
+        try:
+            start.wait(timeout=5)
+            claimed = pg_queue.claim_evaluation_outbox(worker_id, limit=1)
+            with outcomes_lock:
+                outcomes.append((worker_id, claimed))
+        except Exception as exc:
+            with outcomes_lock:
+                errors.append(exc)
+
+    workers = [
+        threading.Thread(target=claim, args=("outbox-worker-a",)),
+        threading.Thread(target=claim, args=("outbox-worker-b",)),
+    ]
+    for worker in workers:
+        worker.start()
+    start.wait(timeout=5)
+    for worker in workers:
+        worker.join(timeout=10)
+        assert not worker.is_alive(), "concurrent outbox claimant did not finish"
+
+    assert errors == []
+    assert len(outcomes) == 2
+    winners = [(worker_id, events) for worker_id, events in outcomes if events]
+    assert len(winners) == 1
+    winner_id, events = winners[0]
+    assert len(events) == 1
+    assert events[0]["event_id"] == event_id
+    assert events[0]["claim_owner"] == winner_id
+    assert events[0]["attempts"] == 1
+
+    persisted = next(
+        row for row in pg_queue.list_evaluation_outbox()
+        if row["event_id"] == event_id
+    )
+    assert persisted["claim_owner"] == winner_id
+    assert persisted["claim_token"] == events[0]["claim_token"]
+    assert persisted["attempts"] == 1
