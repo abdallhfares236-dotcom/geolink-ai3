@@ -44,12 +44,53 @@ class Engine:
         self.disposed = True
 
 
+def _row(*, status="queued", task_type="ai.task.general", available_at=1000,
+         approval_status=None, approval_expires_at=None, allow_free_calls=None,
+         allow_paid_calls=None, allowed_providers_json=None,
+         allowed_models_json=None, task_model=None, now_epoch=2000):
+    return {
+        "status": status,
+        "task_type": task_type,
+        "available_at": available_at,
+        "approval_status": approval_status,
+        "approval_expires_at": approval_expires_at,
+        "allow_free_calls": allow_free_calls,
+        "allow_paid_calls": allow_paid_calls,
+        "allowed_providers_json": allowed_providers_json,
+        "allowed_models_json": allowed_models_json,
+        "task_model": task_model,
+        "now_epoch": now_epoch,
+    }
+
+
 def test_snapshot_reports_queued_route_classes_without_task_payloads(monkeypatch):
     rows = [
-        {"status": "queued", "route_class": "unapproved", "task_count": 7, "ready_count": 7},
-        {"status": "queued", "route_class": "approved_openrouter", "task_count": 2, "ready_count": 1},
-        {"status": "queued", "route_class": "approved_other", "task_count": 1, "ready_count": 1},
-        {"status": "running", "route_class": "unapproved", "task_count": 3, "ready_count": 0},
+        *[_row() for _ in range(7)],
+        _row(
+            task_type="ai.task.approved.openrouter",
+            approval_status="approved",
+            approval_expires_at=3000,
+            allow_free_calls=True,
+            allow_paid_calls=False,
+            allowed_providers_json='["openrouter"]',
+            allowed_models_json='["model-a:free"]',
+            task_model="model-a:free",
+        ),
+        _row(
+            task_type="ai.task.approved.openrouter",
+            approval_status="approved",
+            approval_expires_at=3000,
+            allow_free_calls=True,
+            allow_paid_calls=False,
+            allowed_providers_json='["openrouter"]',
+            allowed_models_json='["model-b:free"]',
+            task_model="model-b:free",
+            available_at=2500,
+        ),
+        _row(task_type="ai.task.approved.gemini"),
+        _row(status="running"),
+        _row(status="running"),
+        _row(status="running"),
     ]
     engine = Engine(rows)
     captured = {}
@@ -70,15 +111,13 @@ def test_snapshot_reports_queued_route_classes_without_task_payloads(monkeypatch
     assert snapshot["has_ready_approved_openrouter_work"] is True
     assert "payload" not in json.dumps(snapshot)
     assert "task_type" not in json.dumps(snapshot)
-    assert "approved.openrouter%" in engine.connection.statement
-    assert "available_at <= EXTRACT(EPOCH FROM clock_timestamp())" in engine.connection.statement
+    assert "JOIN geolink_provider_approvals" in engine.connection.statement
+    assert "EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch" in engine.connection.statement
     assert engine.disposed is True
 
 
 def test_snapshot_reports_idle_worker_when_only_unapproved_tasks_exist(monkeypatch):
-    engine = Engine([
-        {"status": "queued", "route_class": "unapproved", "task_count": 4, "ready_count": 4},
-    ])
+    engine = Engine([_row() for _ in range(4)])
     monkeypatch.setattr(probe, "create_engine", lambda *_args, **_kwargs: engine)
 
     snapshot = probe.queue_readiness_snapshot("postgresql+psycopg://test")
