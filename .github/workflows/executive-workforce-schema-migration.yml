@@ -119,6 +119,13 @@ jobs:
           psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
             --file migrations/20270101_agent_evaluation_evidence.sql
 
+      - name: Apply reviewed durable institutional learning ledger migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set ON_ERROR_STOP=1 "$PSQL_MIGRATION_DATABASE_URL" \
+            --file migrations/20261228_institutional_learning_ledger.sql
+
       - name: Verify all executive and evaluation schema objects
         shell: bash
         run: |
@@ -133,7 +140,8 @@ jobs:
               'geolink_executive_dispatches',
               'geolink_workforce_lifecycle_heads',
               'geolink_workforce_lifecycle_events',
-              'geolink_agent_evaluation_evidence'
+              'geolink_agent_evaluation_evidence',
+              'geolink_institutional_learning_cycles'
             ];
           BEGIN
             FOREACH required_table IN ARRAY required_tables LOOP
@@ -188,6 +196,7 @@ jobs:
               "geolink_workforce_lifecycle_heads": ("SELECT", "INSERT", "UPDATE"),
               "geolink_workforce_lifecycle_events": ("SELECT", "INSERT"),
               "geolink_agent_evaluation_evidence": ("SELECT", "INSERT"),
+              "geolink_institutional_learning_cycles": ("SELECT", "INSERT"),
           }
           try:
               with runtime_engine.connect() as runtime:
