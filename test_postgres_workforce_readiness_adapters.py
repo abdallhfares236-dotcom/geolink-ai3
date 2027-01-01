@@ -68,6 +68,8 @@ def approved_row(**overrides):
     row = {
         "task_type": "ai.task.research",
         "task_status": "queued",
+        "lease_owner": None,
+        "lease_until": None,
         "status": "approved",
         "allowed_providers_json": '["openrouter"]',
         "allowed_models_json": '["model-a:free"]',
@@ -105,6 +107,8 @@ def test_approval_adapter_fails_closed_for_route_and_policy_mismatch(monkeypatch
     for overrides in (
         {"task_type": "ai.task.other"},
         {"task_status": "completed"},
+        {"task_status": "running", "lease_owner": None, "lease_until": 2500.0},
+        {"task_status": "running", "lease_owner": "worker-a", "lease_until": 1999.0},
         {"status": "revoked"},
         {"allow_paid_calls": True},
         {"allow_free_calls": False},
@@ -174,3 +178,29 @@ def test_production_adapter_factory_composes_registry_and_all_evidence_gates(mon
     assert result["status"] == "ready"
     assert result["dispatch_performed"] is False
     assert result["worker_activated"] is False
+
+
+def test_approval_adapter_accepts_only_a_live_fenced_running_claim(monkeypatch):
+    active, connection = make_adapters(monkeypatch, {
+        "approval": approved_row(
+            task_status="running",
+            lease_owner="runtime-worker-1",
+            lease_until=2500.0,
+        ),
+    })
+    assert active.exact_task_approval(
+        "task-claimed", "research_worker", "ai.task.research"
+    ) is True
+    assert "j.lease_owner" in connection.statements[-1][0]
+    assert "j.lease_until" in connection.statements[-1][0]
+
+    expired, _ = make_adapters(monkeypatch, {
+        "approval": approved_row(
+            task_status="running",
+            lease_owner="runtime-worker-1",
+            lease_until=1999.0,
+        ),
+    })
+    assert expired.exact_task_approval(
+        "task-expired", "research_worker", "ai.task.research"
+    ) is False
