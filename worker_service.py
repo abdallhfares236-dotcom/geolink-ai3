@@ -647,6 +647,19 @@ def create_model_worker_handler(
     return handler
 
 
+def _skill_worker_binding_fields(skill: Any, workforce_binding: Any = None) -> dict[str, Any]:
+    """Return the trusted logical identity fields for one built-in skill worker."""
+    return {
+        "worker_id": (
+            workforce_binding.worker_id if workforce_binding is not None
+            else skill.worker_id
+        ),
+        "workforce_proposal_id": (
+            workforce_binding.proposal_id if workforce_binding is not None else None
+        ),
+    }
+
+
 def build_default_service(
     *,
     budget_ledger: BudgetLedgerBackend | None = None,
@@ -950,18 +963,12 @@ def build_default_service(
             )
             continue
         definition = WorkerDefinition(
-            worker_id=(
-                workforce_binding.worker_id if workforce_binding is not None
-                else skill.worker_id
-            ),
+            **_skill_worker_binding_fields(skill, workforce_binding),
             name=skill.name,
             role=skill_roles.get(skill.role, "general"),
             task_types=(specialist_task_type,),
             capabilities=("specialist-skill", skill.skill_id, "task-scoped-provider-policy"),
             model_provider=provider,
-            workforce_proposal_id=(
-                workforce_binding.proposal_id if workforce_binding is not None else None
-            ),
         )
         specialist_handler = create_model_task_handler(
             gateway,
