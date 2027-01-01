@@ -109,12 +109,19 @@ def resolve_active_proposal_bindings(
                 candidates.extend(dict(row) for row in rows)
         if not candidates:
             continue
-        candidates.sort(key=lambda row: (
-            0 if row["lifecycle_status"] in {"staging_approved", "approved"} else 1,
-            str(row["created_at"]),
-            str(row["proposal_id"]),
-        ))
-        selected = candidates[0]
+        priority = min(
+            0 if row["lifecycle_status"] in {"staging_approved", "approved"} else 1
+            for row in candidates
+        )
+        preferred = [
+            row for row in candidates
+            if (0 if row["lifecycle_status"] in {"staging_approved", "approved"} else 1)
+            == priority
+        ]
+        selected = max(
+            preferred,
+            key=lambda row: (str(row["created_at"]), str(row["proposal_id"])),
+        )
         binding = binding_for_proposal(
             str(selected["proposal_id"]),
             registry=skills,
