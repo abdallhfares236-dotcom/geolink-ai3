@@ -166,7 +166,7 @@ class ProviderNeutralAgentGateway:
         try:
             with urllib.request.build_opener(_NoRedirect()).open(req,timeout=timeout) as response:
                 raw=response.read(max_bytes+1)
-            if len(raw)>max_bytes: raise AgentProviderError("provider response exceeded size limit")
+            if len(raw)>max_bytes: raise AgentProviderError("provider response exceeded size limit", response_received=True)
             data=json.loads(raw.decode("utf-8")) if raw else {}
         except urllib.error.HTTPError as exc:
             retryable = exc.code in (408, 429, 500, 502, 503, 504)
@@ -180,7 +180,7 @@ class ProviderNeutralAgentGateway:
             raise AgentProviderError("provider connection failed", retryable=True) from None
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise AgentProviderError("provider returned invalid JSON", response_received=True) from None
-        if not isinstance(data,Mapping): raise AgentProviderError("provider response must be an object")
+        if not isinstance(data,Mapping): raise AgentProviderError("provider response must be an object", response_received=True)
         return data
 
     def generate_agent_step(self,messages:Sequence[AgentMessage],tools:Sequence[AgentToolSpec]|None=None,
