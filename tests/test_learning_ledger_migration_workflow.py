@@ -104,6 +104,6 @@ def test_staging_workflow_is_manual_main_only_and_never_calls_a_model():
     assert job["if"] == "github.ref == 'refs/heads/main'"
     text = "\n".join(step.get("run", "") for step in job["steps"])
     assert "record_workforce_staging_evidence" in text
-    assert "model/provider calls: none" not in text.lower()
+    assert "model/provider calls: none" in text.lower()
     assert "OPENROUTER_API_KEY" not in text
-    assert "paid calls" not in text.lower()
+    assert "paid calls: none" in text.lower()
