@@ -57,6 +57,7 @@ class ProviderRegistry:
         ProviderCapability("ollama", "llama3.2", "loopback-http", local_only=True),
         ProviderCapability("gemini", "gemini-2.5-flash", "https", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), billing_mode="paid"),
         ProviderCapability("openai", "gpt-4o-mini", "https", ("OPENAI_API_KEY",), billing_mode="paid"),
+        ProviderCapability("anthropic", "claude-sonnet-4-5-20250929", "https", ("ANTHROPIC_API_KEY",), billing_mode="paid"),
         ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",), billing_mode="paid"),
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",), billing_mode="paid"),
         ProviderCapability("openrouter", "explicit-model:free", "https", ("OPENROUTER_API_KEY",), billing_mode="free_only"),
