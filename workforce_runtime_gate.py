@@ -56,6 +56,17 @@ class WorkforceRuntimeGate:
 
     @staticmethod
     def _parse_timestamp(value: Any) -> datetime | None:
+        # PostgreSQL worker-presence stores epoch seconds (DOUBLE PRECISION);
+        # ISO-8601 remains accepted for adapter/test interoperability.
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            if not math.isfinite(float(value)):
+                return None
+            try:
+                return datetime.fromtimestamp(float(value), tz=timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                return None
         if not isinstance(value, str) or not value.strip():
             return None
         try:
