@@ -2,7 +2,7 @@ import pytest
 
 from agent_gateway_factory import create_governed_provider_agent_gateway
 from agent_protocol import AgentMessage
-from agent_provider_gateway import AgentProviderError
+from provider_neutral_agent_gateway import AgentProviderError
 from provider_approval import TrustedProviderApproval
 
 
