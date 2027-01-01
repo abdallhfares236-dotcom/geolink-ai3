@@ -80,7 +80,7 @@ def make_guard(approval, provider="openai", model="gpt-test", ledger=None):
         }),
         approval=approval,
         project_id="project-1",
-        run_id="run-1", usage_recorder=lambda **_: True,
+        run_id="run-1",
         quote_resolver=lambda *_: {
             "amount_minor": 25,
             "currency": "USD",
