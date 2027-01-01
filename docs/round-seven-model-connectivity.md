@@ -44,7 +44,7 @@ This code slice is not a claim that Round 7 is complete. The following remain ma
 - A durable route-audit recorder and task-scoped approved-route storage for more than the existing free-only OpenRouter admin path.
 - Human-reviewed deployment of any new schema or secret bindings; no paid approvals are created by this change.
 - At least one real, human-approved provider call with recorded request, response, usage, reservation, settlement, and audit evidence.
-- A controlled failure exercise proving approved fallback across two providers without policy bypass or duplicate billing.
+- A controlled failure exercise proving approved fallback across two providers without policy bypass, untracked attempts, or premature reservation release; ambiguous upstream charges must remain reserved until reconciled.
 - Scheduled repetitions on the current main commit, with evidence that a task was actually completed by a worker. An idle worker poll or successful CI run is not a completed production task.
 - Measured model comparison/evaluation and durable transfer of learned skills into GeoLink workers.
 
