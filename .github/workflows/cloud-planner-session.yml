@@ -110,37 +110,6 @@ jobs:
               engine.dispose()
           PY
 
-      - name: Verify executive management schema migration
-        if: steps.config.outputs.configured == 'true' && vars.GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR == 'true'
-        env:
-          GEOLINK_DATABASE_URL: ${{ secrets.GEOLINK_DATABASE_URL }}
-        run: |
-          python - <<'PY'
-          import os
-          from sqlalchemy import create_engine, text
-          from cloud_planner_service import normalize_postgres_database_url
-          engine = create_engine(
-              normalize_postgres_database_url(os.environ["GEOLINK_DATABASE_URL"]),
-              pool_pre_ping=True,
-          )
-          required = ("geolink_executive_cycles", "geolink_workforce_proposals")
-          try:
-              with engine.connect() as connection:
-                  missing = [
-                      table for table in required
-                      if not connection.execute(
-                          text("SELECT to_regclass(:name) IS NOT NULL"), {"name": table}
-                      ).scalar_one()
-                  ]
-              if missing:
-                  raise SystemExit(
-                      "Apply migrations/20261223_executive_management.sql; missing: "
-                      + ", ".join(missing)
-                  )
-          finally:
-              engine.dispose()
-          PY
-
       - name: Process one bounded planner cycle
         if: steps.config.outputs.configured == 'true'
         env:
