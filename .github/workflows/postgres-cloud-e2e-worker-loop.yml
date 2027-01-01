@@ -161,7 +161,7 @@ jobs:
         run: |
           {
             echo "## GeoLink PostgreSQL cloud acceptance"
-            echo "- Goal: `$GOAL_ID`"
+            printf -- '- Goal: `%s`\n' "$GOAL_ID"
             echo "- Queue: PostgreSQL 16"
             echo "- Worker: mock-only bounded execution"
             echo "- Paid and free provider calls: disabled"
