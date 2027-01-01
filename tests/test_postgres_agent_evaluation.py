@@ -24,7 +24,12 @@ def pg_ledger():
     query = dict(parsed.query)
     query["options"] = f"-csearch_path={schema}"
     scoped_url = parsed.set(query=query).render_as_string(hide_password=False)
-    ledger = PostgreSQLAgentEvaluationLedger(scoped_url)
+    ledger = PostgreSQLAgentEvaluationLedger(
+        scoped_url,
+        evidence_verifier=lambda evidence: evidence["evidence_ref"].startswith(
+            ("task://", "ci://", "mock://")
+        ),
+    )
     try:
         yield ledger, scoped_url
     finally:
@@ -48,7 +53,12 @@ def test_postgres_ledger_persists_and_is_idempotent(pg_ledger):
     first = ledger.record(**args)
     replay = ledger.record(**{**args, "observed_at": "2026-12-21T00:05:00+00:00"})
     assert first == replay
-    second_instance = PostgreSQLAgentEvaluationLedger(url)
+    second_instance = PostgreSQLAgentEvaluationLedger(
+        url,
+        evidence_verifier=lambda evidence: evidence["evidence_ref"].startswith(
+            ("task://", "ci://", "mock://")
+        ),
+    )
     try:
         report = second_instance.report("coder")
         assert report["verified_samples"] == 1
@@ -115,3 +125,18 @@ def test_factory_uses_memory_without_explicit_database_url(monkeypatch):
 
     monkeypatch.delenv("GEOLINK_AGENT_EVALUATION_DATABASE_URL", raising=False)
     assert isinstance(create_agent_evaluation_ledger_from_environment(), AgentEvaluationLedger)
+
+
+
+def test_postgres_ledger_rejects_verified_records_without_independent_verifier(pg_ledger):
+    ledger, _ = pg_ledger
+    unverified_writer = PostgreSQLAgentEvaluationLedger(
+        ledger.engine.url.render_as_string(hide_password=False),
+        engine=ledger.engine,
+    )
+    with pytest.raises(ValueError, match="independent evidence_verifier"):
+        unverified_writer.record(
+            agent_id="coder", source="production_task", passed=True,
+            verified=True, evidence_ref="task://unverified/1",
+            record_id="missing-verifier",
+        )
