@@ -23,7 +23,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 class ProviderNeutralAgentGateway:
-    """OpenAI-compatible and Anthropic adapters; paid calls require reserve/settle/release guard."""
+    """Provider adapters; every response requires usage recording and paid calls require reserve/settle/release."""
     PROVIDER_ENDPOINTS = {
         "openai": ("https://api.openai.com/v1/chat/completions","OPENAI_API_KEY","paid"),
         "groq": ("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","paid"),
