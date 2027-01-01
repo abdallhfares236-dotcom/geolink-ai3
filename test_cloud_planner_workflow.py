@@ -3,7 +3,7 @@ from pathlib import Path
 
 def test_scheduled_cloud_planner_is_opt_in_and_main_only():
     workflow = Path(".github/workflows/cloud-planner-session.yml").read_text(encoding="utf-8")
-    assert 'cron: "*/5 * * * *"' in workflow
+    assert 'cron: "3-58/5 * * * *"' in workflow
     assert "vars.GEOLINK_ENABLE_CLOUD_PLANNER" in workflow
     assert "secrets.GEOLINK_DATABASE_URL" in workflow
     assert "if: github.ref == 'refs/heads/main'" in workflow
