@@ -16,7 +16,7 @@ def test_planner_and_worker_are_reusable_children_not_duplicate_cron_sessions():
     assert "workflow_call:" in worker
     assert "schedule:" not in planner
     assert "schedule:" not in worker
-    assert 'cron: "2-57/5 * * * *"' in scheduler
+    assert 'cron: "2,12,22,32,42,52 * * * *"' in scheduler
     assert "Process one bounded planner cycle" in planner
     assert "Process only task-approved free-model work" in worker
 
