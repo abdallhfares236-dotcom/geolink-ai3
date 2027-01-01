@@ -1,6 +1,11 @@
 name: GeoLink Executive Supervisor
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ops/central-scheduler-kickoff.txt
   schedule:
     - cron: "17 */6 * * *"
   push:
