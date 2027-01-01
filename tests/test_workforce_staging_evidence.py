@@ -62,3 +62,63 @@ def test_evidence_payloads_bind_four_reports_to_exact_proposal_run_and_sha(tmp_p
     assert all(item["passed"] and item["verified"] for item in payloads.values())
     assert all(item["head_sha"] == "a" * 40 for item in payloads.values())
     assert all(len(item["report_sha256"]) == 64 for item in payloads.values())
+
+from postgres_workforce_staging_evidence import (
+    EVIDENCE_TYPES,
+    WORKFLOW_PATH,
+    PostgreSQLWorkforceStagingEvidenceVerifier,
+)
+
+
+def test_independent_verifier_recomputes_all_four_evidence_hashes():
+    verifier = object.__new__(PostgreSQLWorkforceStagingEvidenceVerifier)
+    payloads = {
+        kind: {
+            "proposal_id": "proposal-1",
+            "evidence_type": kind,
+            "run_id": "123456",
+            "head_sha": "a" * 40,
+            "workflow_path": WORKFLOW_PATH,
+            "passed": True,
+            "verified": True,
+            "report_sha256": ("b" if index % 2 else "c") * 64,
+        }
+        for index, kind in enumerate(EVIDENCE_TYPES)
+    }
+    records = []
+    for kind, payload in payloads.items():
+        canonical = verifier._canonical(payload)
+        records.append({
+            **payload,
+            "evidence_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+            "evidence_json": canonical,
+        })
+    assert verifier._verified_group(records, "123456") is not None
+    records[0]["evidence_sha256"] = "0" * 64
+    assert verifier._verified_group(records, "123456") is None
+
+
+def test_github_run_verifier_requires_completed_success_on_exact_main_workflow():
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return json.dumps({
+                "id": 123456,
+                "status": "completed",
+                "conclusion": "success",
+                "event": "workflow_dispatch",
+                "head_branch": "main",
+                "head_sha": "a" * 40,
+                "run_attempt": 1,
+                "path": WORKFLOW_PATH + "@refs/heads/main",
+                "repository": {"full_name": "owner/repo"},
+            }).encode()
+
+    verifier = object.__new__(PostgreSQLWorkforceStagingEvidenceVerifier)
+    verifier.repository = "owner/repo"
+    verifier.token = "test-token"
+    verifier.opener = lambda request, timeout: Response()
+    assert verifier._github_run_is_successful("123456", "a" * 40)
