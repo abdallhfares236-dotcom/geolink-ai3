@@ -133,7 +133,12 @@ def finalize(
         approval_details = staging_verifier.approval_details(proposal_id)
         bundle = approval_details.get("evidence_bundle", {})
         if (
-            bundle.get("run_id") != source_run_id
+            not all(approval_details.get(key) is True for key in (
+                "evaluation_passed", "security_review_passed",
+                "license_verified", "sandbox_tests_passed",
+            ))
+            or bundle.get("proposal_id") != proposal_id
+            or bundle.get("run_id") != source_run_id
             or bundle.get("head_sha") != source_head_sha
             or bundle.get("workflow_path") != WORKFLOW_PATH
             or bundle.get("evidence_hashes") != manifest.get("evidence_sha256")
@@ -186,6 +191,8 @@ def finalize(
                 and reference.get("workflow_path") == WORKFLOW_PATH
                 and reference.get("evidence_hashes") == bundle.get("evidence_hashes")
                 and reference.get("report_sha256") == observed_report_hashes[report_kind]
+                and isinstance(reference.get("test_case"), str)
+                and bool(reference.get("test_case"))
             )
 
         ledger = PostgreSQLEvaluationLedger(engine, evidence_verifier=verify_record)
