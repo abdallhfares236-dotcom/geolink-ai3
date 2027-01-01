@@ -148,6 +148,14 @@ jobs:
               json.dump(evidence, handle, ensure_ascii=False, indent=2)
           print(f"PASS: {len(evidence)} PostgreSQL task records contain durable worker results and released leases.")
           PY
+      - name: Preserve bounded worker execution evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: geolink-worker-task-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/worker-task-evidence.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Publish bounded execution summary
         if: always()
         run: |
