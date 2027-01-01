@@ -23,4 +23,7 @@ jobs:
     needs: planner
     if: always()
     uses: ./.github/workflows/free-model-cloud-worker.yml
+    with:
+      max_tasks: "1"
+      max_runtime_seconds: "120"
     secrets: inherit
