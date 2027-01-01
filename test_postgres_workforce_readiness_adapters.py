@@ -106,6 +106,8 @@ def test_approval_adapter_fails_closed_for_route_and_policy_mismatch(monkeypatch
         {"allow_paid_calls": True},
         {"allow_free_calls": False},
         {"expires_at": 1999.0},
+        {"expires_at": float("inf")},
+        {"expires_at": float("nan")},
         {"allowed_providers_json": '["other"]'},
         {"allowed_models_json": '["paid-model"]'},
         {"task_model": "unapproved-model:free"},
