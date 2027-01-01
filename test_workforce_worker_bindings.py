@@ -82,3 +82,27 @@ def test_resolver_returns_no_binding_when_no_reviewed_proposal_exists():
             )
         """))
     assert resolve_active_proposal_bindings(engine) == {}
+
+
+def test_worker_service_uses_proposal_scoped_identity_for_bound_skill():
+    from worker_service import _skill_worker_binding_fields
+
+    skill = SkillRegistry().get("coordination")
+    binding = binding_for_proposal(
+        "staff-observed-queue-failed_tasks-42d19e06aee6",
+        registry=SkillRegistry(),
+    )
+    fields = _skill_worker_binding_fields(skill, binding)
+    assert fields["worker_id"] == binding.worker_id
+    assert fields["workforce_proposal_id"] == binding.proposal_id
+
+
+def test_worker_service_keeps_unbound_skill_identity_unchanged():
+    from worker_service import _skill_worker_binding_fields
+
+    skill = SkillRegistry().get("research")
+    fields = _skill_worker_binding_fields(skill, None)
+    assert fields == {
+        "worker_id": skill.worker_id,
+        "workforce_proposal_id": None,
+    }
