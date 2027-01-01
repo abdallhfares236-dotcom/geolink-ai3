@@ -144,7 +144,7 @@ class PostgreSQLWorkforceStagingEvidenceVerifier:
             and run.get("head_branch") == "main"
             and run.get("head_sha") == head_sha
             and run.get("run_attempt") == 1
-            and run.get("path") == WORKFLOW_PATH
+            and str(run.get("path", "")).split("@", 1)[0] == WORKFLOW_PATH
             and (repository_name is None or repository_name == self.repository)
         )
 
