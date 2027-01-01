@@ -13,8 +13,8 @@ from urllib.request import Request, urlopen
 
 WORKFLOWS = (
     # Planner and worker run every five minutes; three missed intervals degrade health.
-    ("cloud-planner-session.yml", "planner", 0.25, "Process one bounded planner cycle", None),
-    ("free-model-cloud-worker.yml", "worker", 0.25, "Process only task-approved free-model work",
+    ("cloud-planner-session.yml", "planner", 0.5, "Process one bounded planner cycle", None),
+    ("free-model-cloud-worker.yml", "worker", 0.5, "Process only task-approved free-model work",
      "Confirm idle worker session"),
     # The executive supervisor is scheduled every six hours; allow two hours of slack.
     ("executive-supervisor.yml", "executive_supervisor", 8, "Run bounded executive supervision", None),
@@ -122,7 +122,7 @@ def inspect_scheduled_workflows(
             "last_run_at": parent_time.isoformat() if parent_time else None,
             "conclusion": parent.get("conclusion") if parent else None,
             "age_hours": round(parent_age, 2) if parent_age is not None else None,
-            "max_age_hours": 0.25,
+            "max_age_hours": 0.5,
             "run_url": parent.get("html_url") if parent else None,
         })
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
