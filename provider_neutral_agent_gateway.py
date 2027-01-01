@@ -1,6 +1,7 @@
 """Provider-neutral agent tool-calling adapters with cost and transport gates."""
 from __future__ import annotations
-import json, re, urllib.error, urllib.request
+import json, re, time, urllib.error, urllib.request
+from uuid import uuid4
 from typing import Any, Callable, Mapping, Sequence
 from agent_protocol import AgentMessage, AgentModelTurn, AgentToolCall, AgentToolSpec
 from provider_registry import ProviderPolicyError, ProviderRegistry
@@ -47,6 +48,7 @@ class ProviderNeutralAgentGateway:
         *,
         approval: TrustedProviderApproval,
         run_id: str,
+        usage_recorder: Callable[..., Any],
         budget_guard: AgentInferenceBudgetGuard | None = None,
         api_key: str | None = None,
         timeout: float = 25.0,
@@ -66,6 +68,9 @@ class ProviderNeutralAgentGateway:
             raise AgentProviderError("provider approval does not match the agent run")
         if self.provider not in approval.allowed_providers or model_name not in approval.allowed_models:
             raise AgentProviderError("provider/model is not in the exact task approval")
+        if not callable(usage_recorder):
+            raise AgentProviderError("durable provider usage recorder is required")
+        self.usage_recorder = usage_recorder
         self.model_name = model_name
         self.timeout = max(3.0, min(float(timeout), 60.0))
         self.transport = transport or self._send_json
@@ -189,6 +194,23 @@ class ProviderNeutralAgentGateway:
         if not isinstance(data,Mapping): raise AgentProviderError("provider response must be an object", response_received=True)
         return data
 
+    def _record_usage(
+        self, *, event_id: str, usage: Mapping[str, int], latency_ms: float
+    ) -> None:
+        result = self.usage_recorder(
+            event_id=event_id,
+            provider=self.provider,
+            model=self.model_name,
+            task_id=self.run_id,
+            input_tokens=usage.get("input_tokens"),
+            output_tokens=usage.get("output_tokens"),
+            total_tokens=usage.get("total_tokens"),
+            latency_ms=max(0.0, float(latency_ms)),
+            is_mock=False,
+        )
+        if result is False:
+            raise RuntimeError("usage recorder rejected the event")
+
     def generate_agent_step(self,messages:Sequence[AgentMessage],tools:Sequence[AgentToolSpec]|None=None,
                             mode:str="متكيف")->AgentModelTurn:
         if not messages or any(not isinstance(x,AgentMessage) for x in messages):
@@ -214,6 +236,10 @@ class ProviderNeutralAgentGateway:
             except Exception: raise AgentProviderError("budget reservation failed; inference blocked") from None
             if reservation is None or reservation is False: raise AgentProviderError("project budget insufficient")
         response_received = False
+        usage_recorded = False
+        usage = {}
+        usage_event_id = "agent-usage-" + uuid4().hex
+        request_started_at = time.monotonic()
         try:
             payload=self.transport(url=self.endpoint,headers=headers,body=body,timeout=self.timeout,max_bytes=self.MAX_RESPONSE_BYTES)
             response_received = True
@@ -264,11 +290,30 @@ class ProviderNeutralAgentGateway:
                     # A provider response may already be billable. Keep the reservation
                     # open for reconciliation; never release it after dispatch.
                     raise AgentProviderError("usage settlement failed; budget reservation retained for reconciliation") from None
+            self._record_usage(
+                event_id=usage_event_id,
+                usage=usage,
+                latency_ms=(time.monotonic()-request_started_at)*1000.0,
+            )
+            usage_recorded = True
             return turn
         except Exception as exc:
             # HTTP error responses may still be billable; retain their reservations.
             if getattr(exc, "response_received", False):
                 response_received = True
+            if response_received and not usage_recorded:
+                try:
+                    self._record_usage(
+                        event_id=usage_event_id,
+                        usage=usage,
+                        latency_ms=(time.monotonic()-request_started_at)*1000.0,
+                    )
+                except Exception:
+                    raise AgentProviderError(
+                        "provider usage could not be persisted; response retained for reconciliation",
+                        response_received=True,
+                    ) from None
+                usage_recorded = True
             # Release only when the transport failed before any provider response.
             if self.billing_mode=="paid" and reservation is not None and not response_received:
                 try: self.budget_guard.release(reservation)
