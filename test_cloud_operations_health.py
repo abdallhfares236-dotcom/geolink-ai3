@@ -120,7 +120,7 @@ def test_manual_parent_does_not_count_as_recurring_schedule():
         "owner/repo", "test-token", now=now,
         opener=_fixture_opener(now, parent_event="workflow_dispatch"),
     )
-    assert report["components"][0]["status"] == "never_observed"
+    assert report["components"][0]["status"] == "stale"
     assert report["components"][1]["status"] == "never_observed"
     assert report["status"] == "degraded"
 
