@@ -223,6 +223,6 @@ def test_reusable_workflow_call_runs_count_only_when_called_from_main():
     report = inspect_scheduled_workflows(
         "owner/repo", "test-token", now=now, opener=opener,
     )
-    assert report["status"] == "healthy"
+    assert report["status"] == "healthy", report["components"]
     assert report["components"][0]["source_event"] == "workflow_call"
     assert report["components"][1]["source_event"] == "schedule"
