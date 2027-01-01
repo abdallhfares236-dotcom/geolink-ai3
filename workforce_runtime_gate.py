@@ -136,10 +136,15 @@ class WorkforceRuntimeGate:
         elif expiry <= current:
             blockers.append("worker_presence_lease_expired")
 
-        try:
-            approval_valid = self.approval_verifier(task_id, worker_id, task_type)
-        except Exception:
-            approval_valid = False
+        # Do not query the approval store for an unregistered, unproven, offline,
+        # or otherwise ineligible worker. This avoids unnecessary external reads
+        # and keeps approval checks at the final boundary for a valid candidate.
+        approval_valid = False
+        if not blockers:
+            try:
+                approval_valid = self.approval_verifier(task_id, worker_id, task_type)
+            except Exception:
+                approval_valid = False
         if approval_valid is not True:
             blockers.append("exact_task_scoped_approval_missing_or_invalid")
 
