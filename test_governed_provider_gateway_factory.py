@@ -16,7 +16,7 @@ def test_factory_creates_only_exactly_approved_free_provider_gateway():
         allowed_models=frozenset({"org/model:free"}),
     )
     gateway = create_governed_provider_agent_gateway(
-        "openrouter", "org/model:free", approval=approval, run_id="run-1",
+        "openrouter", "org/model:free", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
         environ={"OPENROUTER_API_KEY": "test-key"},
         transport=lambda **_: {"choices": [{"message": {"content": "approved free route"}}]},
     )
@@ -36,7 +36,7 @@ def test_factory_rejects_paid_gateway_without_trusted_budget_guard():
     with pytest.raises(AgentProviderError, match="trusted AgentInferenceBudgetGuard"):
         create_governed_provider_agent_gateway(
             "anthropic", "claude-sonnet-4-5-20250929",
-            approval=approval, run_id="run-1",
+            approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
             environ={"ANTHROPIC_API_KEY": "test-key"},
         )
 
@@ -52,6 +52,6 @@ def test_factory_rejects_cross_task_approval():
     )
     with pytest.raises(AgentProviderError, match="does not match"):
         create_governed_provider_agent_gateway(
-            "openrouter", "org/model:free", approval=approval, run_id="run-1",
+            "openrouter", "org/model:free", approval=approval, run_id="run-1", usage_recorder=lambda **_: True,
             environ={"OPENROUTER_API_KEY": "test-key"},
         )
