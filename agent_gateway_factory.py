@@ -65,3 +65,32 @@ def create_agent_gateway(
             raise AgentProviderError(str(exc)) from None
         return OpenRouterFreeAgentGateway(model, environ=env)
     raise AgentProviderError("selected model is not enabled")
+
+
+def create_governed_provider_agent_gateway(
+    provider: str,
+    model_name: str,
+    *,
+    approval,
+    run_id: str,
+    budget_guard=None,
+    environ: Mapping[str, str] | None = None,
+    transport=None,
+):
+    """Construct an additional provider adapter only from task-scoped trusted policy.
+
+    Paid providers are not added to the chat selector: callers must supply the
+    exact approval and a verified-price-backed budget guard at the point of use.
+    """
+    from provider_neutral_agent_gateway import ProviderNeutralAgentGateway
+
+    env = environ if environ is not None else os.environ
+    return ProviderNeutralAgentGateway(
+        provider,
+        model_name,
+        approval=approval,
+        run_id=run_id,
+        budget_guard=budget_guard,
+        environ=env,
+        transport=transport,
+    )
