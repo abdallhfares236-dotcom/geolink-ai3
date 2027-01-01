@@ -115,19 +115,6 @@ def finalize(
     if observed_report_hashes != expected_report_hashes:
         raise ValueError("downloaded staging reports do not match the persisted evidence manifest")
 
-    staging_verifier = PostgreSQLWorkforceStagingEvidenceVerifier(
-        database_url, github_token, repository,
-    )
-    approval_details = staging_verifier.approval_details(proposal_id)
-    bundle = approval_details.get("evidence_bundle", {})
-    if (
-        bundle.get("run_id") != source_run_id
-        or bundle.get("head_sha") != source_head_sha
-        or bundle.get("workflow_path") != WORKFLOW_PATH
-        or bundle.get("evidence_hashes") != manifest.get("evidence_sha256")
-    ):
-        raise ValueError("independent staging verifier returned a different evidence bundle")
-
     raw = database_url.strip()
     if raw.startswith("postgres://"):
         raw = raw.replace("postgres://", "postgresql+psycopg://", 1)
@@ -140,6 +127,19 @@ def finalize(
         connect_args={"connect_timeout": 5}, future=True,
     )
     try:
+        staging_verifier = PostgreSQLWorkforceStagingEvidenceVerifier(
+            engine, repository=repository, token=github_token,
+        )
+        approval_details = staging_verifier.approval_details(proposal_id)
+        bundle = approval_details.get("evidence_bundle", {})
+        if (
+            bundle.get("run_id") != source_run_id
+            or bundle.get("head_sha") != source_head_sha
+            or bundle.get("workflow_path") != WORKFLOW_PATH
+            or bundle.get("evidence_hashes") != manifest.get("evidence_sha256")
+        ):
+            raise ValueError("independent staging verifier returned a different evidence bundle")
+
         with engine.connect() as connection:
             evidence_rows = connection.execute(text("""
                 SELECT evidence_type, evidence_json, evidence_sha256
