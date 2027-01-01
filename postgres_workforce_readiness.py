@@ -1,0 +1,127 @@
+"""Read-only PostgreSQL adapters for governed workforce readiness.
+
+This module joins the policy gate to the existing operator-managed lifecycle,
+worker-presence and task-approval tables. Evaluation evidence remains an
+explicit injected reader because the current evaluation ledger is in-memory;
+this adapter deliberately refuses to fabricate durable evaluation evidence.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+from workforce_lifecycle import WorkforceLifecycleStore
+
+
+EvaluationReportLoader = Callable[[str], dict[str, Any] | None]
+
+
+class PostgreSQLWorkforceReadinessAdapters:
+    """Authoritative read-only adapters for three PostgreSQL workforce stores."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        lifecycle_store: WorkforceLifecycleStore,
+        evaluation_report_loader: EvaluationReportLoader,
+    ) -> None:
+        if not isinstance(engine, Engine):
+            raise TypeError("engine must be a SQLAlchemy Engine")
+        if engine.dialect.name != "postgresql":
+            raise ValueError("workforce readiness adapters require PostgreSQL")
+        if not isinstance(lifecycle_store, WorkforceLifecycleStore):
+            raise TypeError("lifecycle_store must be a WorkforceLifecycleStore")
+        if lifecycle_store.engine is not engine:
+            raise ValueError("lifecycle store and adapters must share the same engine")
+        if not callable(evaluation_report_loader):
+            raise TypeError("evaluation_report_loader must be callable")
+        self.engine = engine
+        self.lifecycle_store = lifecycle_store
+        self.evaluation_report_loader = evaluation_report_loader
+
+    def evaluation_report(self, worker_id: str) -> dict[str, Any] | None:
+        """Delegate to the deployment's authoritative evaluation evidence reader."""
+        report = self.evaluation_report_loader(worker_id)
+        return report if isinstance(report, dict) else None
+
+    def worker_presence(self, worker_id: str) -> dict[str, Any] | None:
+        """Read the newest registered presence lease without mutating its state."""
+        with self.engine.connect() as connection:
+            row = connection.execute(text("""
+                SELECT worker_id, status, lease_expires_at
+                FROM geolink_worker_presence
+                WHERE worker_id=:worker_id
+                ORDER BY last_seen_at DESC, instance_id ASC
+                LIMIT 1
+            """), {"worker_id": worker_id}).mappings().first()
+        return dict(row) if row is not None else None
+
+    def workforce_lifecycle(self, proposal_id: str) -> dict[str, Any] | None:
+        """Verify the complete proposal event chain and its stored lifecycle head."""
+        result = self.lifecycle_store.verify_chain(proposal_id)
+        if not isinstance(result, dict):
+            return None
+        return {
+            "status": result.get("status"),
+            "chain_valid": result.get("valid") is True and result.get("complete") is True,
+            "verified_events": result.get("verified_events"),
+            "total_events": result.get("total_events"),
+            "reason": result.get("reason"),
+        }
+
+    def exact_task_approval(
+        self, task_id: str, worker_id: str, task_type: str
+    ) -> bool:
+        """Verify a live free-only approval and exact queued task route.
+
+        The approval schema is task-scoped, not worker-scoped. Worker identity is
+        therefore established by the gate's trusted WorkerRegistry route; this
+        query independently binds the same task ID to the persisted task type.
+        """
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (task_id, worker_id, task_type)):
+            return False
+        with self.engine.connect() as connection:
+            row = connection.execute(text("""
+                SELECT j.task_type, a.status, a.allowed_providers_json,
+                       a.allowed_models_json, a.allow_paid_calls,
+                       a.allow_free_calls, a.expires_at,
+                       EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch
+                FROM geolink_jobs AS j
+                JOIN geolink_provider_approvals AS a ON a.task_id=j.id
+                WHERE j.id=:task_id
+                LIMIT 1
+            """), {"task_id": task_id}).mappings().first()
+        if row is None or row["task_type"] != task_type:
+            return False
+        if row["status"] != "approved" or bool(row["allow_paid_calls"]) is True:
+            return False
+        if bool(row["allow_free_calls"]) is not True:
+            return False
+        try:
+            providers = json.loads(row["allowed_providers_json"])
+            models = json.loads(row["allowed_models_json"])
+            expires_at = float(row["expires_at"])
+            now_epoch = float(row["now_epoch"])
+        except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
+            return False
+        return (
+            isinstance(providers, list)
+            and "openrouter" in providers
+            and isinstance(models, list)
+            and bool(models)
+            and all(isinstance(model, str) and model.endswith(":free") for model in models)
+            and expires_at > now_epoch
+        )
+
+    def gate_callbacks(self) -> tuple[Callable[..., Any], ...]:
+        """Return callbacks in WorkforceRuntimeGate constructor order."""
+        return (
+            self.evaluation_report,
+            self.worker_presence,
+            self.workforce_lifecycle,
+            self.exact_task_approval,
+        )
