@@ -329,15 +329,18 @@ class ModelGateway:
         default_model, base_url = self.PROVIDER_DEFAULTS[provider]
         model = (model_name or default_model).strip()
         if provider == "gemini":
-            query = urllib.parse.urlencode({"key": api_key})
-            url = f"{base_url}/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent?{query}"
+            # Keep credentials out of URLs, query strings, proxy logs, and traces.
+            url = f"{base_url}/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent"
             body: dict[str, Any] = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": max(0.0, min(float(temperature), 2.0))},
             }
             if system_prompt:
                 body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-            headers = {"Content-Type": "application/json"}
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            }
         else:
             url = f"{base_url}/v1/chat/completions"
             messages = ([{"role": "system", "content": system_prompt}] if system_prompt else [])
