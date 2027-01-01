@@ -26,8 +26,12 @@ def test_binding_worker_id_is_stable_and_proposal_scoped():
     first = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6", head_sha="a" * 40)
     second = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6", head_sha="a" * 40)
     other = binding_for_proposal("staff-observed-queue-failed_tasks-111111111111", head_sha="a" * 40)
+    other_revision = binding_for_proposal(
+        "staff-observed-queue-failed_tasks-42d19e06aee6", head_sha="b" * 40
+    )
     assert first.worker_id == second.worker_id
     assert first.worker_id != other.worker_id
+    assert first.worker_id != other_revision.worker_id
 
 
 def test_resolver_prefers_human_staged_proposal_and_skips_rejected_candidates():
