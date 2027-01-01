@@ -42,6 +42,7 @@ This code slice is not a claim that Round 7 is complete. The following remain ma
 
 - Exact-head CI success and merge of the provider gateway, budget guard, pricing catalog, and fallback tests.
 - A durable route-audit recorder and task-scoped approved-route storage for more than the existing free-only OpenRouter admin path.
+- Durable persistence of every agent-turn usage/settlement record into the PostgreSQL usage ledger; the current agent adapter normalizes usage and settles its budget guard, but production usage-ledger wiring is not yet connected.
 - Human-reviewed deployment of any new schema or secret bindings; no paid approvals are created by this change.
 - At least one real, human-approved provider call with recorded request, response, usage, reservation, settlement, and audit evidence.
 - A controlled failure exercise proving approved fallback across two providers without policy bypass, untracked attempts, or premature reservation release; ambiguous upstream charges must remain reserved until reconciled.
