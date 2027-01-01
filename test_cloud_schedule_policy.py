@@ -32,6 +32,8 @@ def test_central_scheduler_calls_reusable_planner_and_worker_and_health_pulse():
     assert "uses: ./.github/workflows/cloud-planner-session.yml" in scheduler
     assert "uses: ./.github/workflows/free-model-cloud-worker.yml" in scheduler
     assert "needs: planner" in scheduler
+    assert 'max_tasks: "1"' in scheduler
+    assert 'max_runtime_seconds: "120"' in scheduler
     assert "workflow_call:" in planner
     assert "workflow_call:" in worker
     assert 'workflows: ["GeoLink Cloud Control Plane Scheduler"]' in pulse
