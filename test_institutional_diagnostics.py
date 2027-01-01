@@ -138,8 +138,14 @@ def test_queue_snapshot_uses_postgres_aggregate_select_without_queue_backend_mut
                     INSERT INTO geolink_jobs
                         (id, task_type, payload_json, status, attempts, max_attempts,
                          available_at, last_error, created_at, updated_at)
-                    VALUES (:id, 'ai.task', '{}', 'failed', 1, 1, :now, :error, :now, :now)
-                """), {"id": f"{marker}-{index}", "now": now, "error": error})
+                    VALUES (:id, 'ai.task', :payload, 'failed', 1, 1, :now, :error, :now, :now)
+                """), {
+                    "id": f"{marker}-{index}", "now": now, "error": error,
+                    "payload": json.dumps({"task_request": {
+                        "task_id": f"task-{marker}-{index}",
+                        "model_name": "free-model:test",
+                    }}),
+                })
         with engine.begin() as connection:
             connection.execute(text("""
                 INSERT INTO geolink_jobs
