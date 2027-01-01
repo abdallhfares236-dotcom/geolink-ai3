@@ -188,32 +188,50 @@ def test_cloud_pulse_exits_nonzero_when_scheduled_operations_are_degraded(monkey
 
 def test_reusable_workflow_call_runs_count_only_when_called_from_main():
     now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
-    calls = []
+    run_meta = {
+        "cloud-planner-session.yml": (801, "workflow_call"),
+        "free-model-cloud-worker.yml": (802, "schedule"),
+        "executive-supervisor.yml": (803, "schedule"),
+    }
 
     def opener(request, timeout):
-        index = len(calls) // 2
-        calls.append(request.full_url)
         if "/workflows/" in request.full_url:
-            event = "workflow_call" if index == 0 else "schedule"
-            runs = [
-                {"id": 900 + index, "event": "workflow_dispatch",
-                 "head_branch": "main", "created_at": now.isoformat(),
-                 "conclusion": "success"},
-                {"id": 800 + index, "event": event,
-                 "head_branch": "main",
-                 "created_at": (now - timedelta(minutes=2)).isoformat(),
-                 "conclusion": "success"},
-                {"id": 700 + index, "event": "workflow_call",
-                 "head_branch": "feature/untrusted", "created_at": now.isoformat(),
-                 "conclusion": "success"},
-            ]
-            return Response({"workflow_runs": runs})
-        if index == 1:
+            filename = next(name for name in run_meta if name in request.full_url)
+            run_id, event = run_meta[filename]
+            return Response({"workflow_runs": [
+                {
+                    "id": run_id + 100,
+                    "event": "workflow_dispatch",
+                    "head_branch": "main",
+                    "created_at": now.isoformat(),
+                    "conclusion": "success",
+                },
+                {
+                    "id": run_id,
+                    "event": event,
+                    "head_branch": "main",
+                    "created_at": (now - timedelta(minutes=2)).isoformat(),
+                    "conclusion": "success",
+                },
+                {
+                    "id": run_id + 200,
+                    "event": "workflow_call",
+                    "head_branch": "feature/untrusted",
+                    "created_at": now.isoformat(),
+                    "conclusion": "success",
+                },
+            ]})
+        if "/runs/802/jobs" in request.full_url:
             return Response({"jobs": [{"steps": [
                 {"name": "Confirm idle worker session",
                  "conclusion": "success", "status": "completed"},
                 {"name": "Process only task-approved free-model work",
                  "conclusion": "skipped", "status": "completed"},
+            ]}]})
+        if "/runs/803/jobs" in request.full_url:
+            return Response({"jobs": [{"steps": [
+                {"name": "Run bounded executive supervision",
+                 "conclusion": "success", "status": "completed"},
             ]}]})
         return Response({"jobs": [{"steps": [
             {"name": "Process one bounded planner cycle",
@@ -226,3 +244,4 @@ def test_reusable_workflow_call_runs_count_only_when_called_from_main():
     assert report["status"] == "healthy", report["components"]
     assert report["components"][0]["source_event"] == "workflow_call"
     assert report["components"][1]["source_event"] == "schedule"
+    assert report["components"][2]["source_event"] == "schedule"
