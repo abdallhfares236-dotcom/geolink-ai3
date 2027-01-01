@@ -23,7 +23,7 @@ jobs:
       - name: Check out protected main
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
