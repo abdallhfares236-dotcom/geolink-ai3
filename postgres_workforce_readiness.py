@@ -15,6 +15,8 @@ from sqlalchemy.engine import Engine
 
 from workforce_lifecycle import WorkforceLifecycleStore
 from postgres_agent_evaluation_ledger import PostgreSQLEvaluationLedger
+from worker_runtime import WorkerRegistry
+from workforce_runtime_gate import WorkforceRuntimeGate
 
 
 EvaluationReportLoader = Callable[[str], dict[str, Any] | None]
@@ -133,4 +135,19 @@ class PostgreSQLWorkforceReadinessAdapters:
             self.worker_presence,
             self.workforce_lifecycle,
             self.exact_task_approval,
+        )
+
+    def create_gate(
+        self,
+        workers: WorkerRegistry,
+        *,
+        minimum_verified_samples: int = 8,
+        minimum_wilson_lower_bound: float = 0.65,
+    ) -> WorkforceRuntimeGate:
+        """Compose the production PostgreSQL readers with a trusted code registry."""
+        return WorkforceRuntimeGate(
+            workers,
+            *self.gate_callbacks(),
+            minimum_verified_samples=minimum_verified_samples,
+            minimum_wilson_lower_bound=minimum_wilson_lower_bound,
         )
