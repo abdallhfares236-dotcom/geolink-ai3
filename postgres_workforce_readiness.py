@@ -93,7 +93,7 @@ class PostgreSQLWorkforceReadinessAdapters:
             return False
         with self.engine.connect() as connection:
             row = connection.execute(text("""
-                SELECT j.task_type, a.status, a.allowed_providers_json,
+                SELECT j.task_type, j.status AS task_status, a.status, a.allowed_providers_json,
                        a.allowed_models_json, a.allow_paid_calls,
                        a.allow_free_calls, a.expires_at,
                        j.payload_json::jsonb #>> '{task_request,model_name}' AS task_model,
@@ -104,7 +104,8 @@ class PostgreSQLWorkforceReadinessAdapters:
                 WHERE a.task_id=:task_id
                 LIMIT 1
             """), {"task_id": task_id}).mappings().first()
-        if row is None or row["task_type"] != task_type:
+        if (row is None or row["task_type"] != task_type
+                or row["task_status"] != "queued"):
             return False
         if row["status"] != "approved" or bool(row["allow_paid_calls"]) is True:
             return False
