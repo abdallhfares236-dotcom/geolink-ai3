@@ -10,6 +10,8 @@ def test_executive_workforce_migration_is_manual_explicit_and_allowlisted():
     assert 'default: "NO"' in workflow
     assert 'inputs.confirm_apply == \'YES\'' in workflow
     assert "GEOLINK_SCHEMA_MIGRATOR_ALLOWLIST" in workflow
+    assert "github.triggering_actor" in workflow
+    assert "RUN_ATTEMPT" not in workflow
     assert "GEOLINK_SCHEMA_OWNER_DATABASE_URL" in workflow
     assert "current schema owner or a superuser" in workflow
     assert "no DDL was attempted" in workflow
