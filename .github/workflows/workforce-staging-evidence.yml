@@ -75,10 +75,10 @@ jobs:
                         AND NOT tgisinternal
                   """)).scalars())
                   can_select = connection.execute(text(
-                      "SELECT has_table_privilege(current_user, 'geolink_workforce_staging_evidence', 'SELECT')"
+                      "SELECT COALESCE(has_table_privilege(current_user, to_regclass('geolink_workforce_staging_evidence'), 'SELECT'), false)"
                   )).scalar_one()
                   can_insert = connection.execute(text(
-                      "SELECT has_table_privilege(current_user, 'geolink_workforce_staging_evidence', 'INSERT')"
+                      "SELECT COALESCE(has_table_privilege(current_user, to_regclass('geolink_workforce_staging_evidence'), 'INSERT'), false)"
                   )).scalar_one()
               missing = sorted(required - columns)
               expected_triggers = {
