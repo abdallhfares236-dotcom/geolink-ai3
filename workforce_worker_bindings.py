@@ -45,6 +45,8 @@ WORKER_CODE_FINGERPRINT_PATHS = (
     ".github/workflows/workforce-staging-evidence.yml",
     ".github/workflows/workforce-staging-evaluation-finalizer.yml",
     ".github/workflows/workforce-approval.yml",
+    "migrations/20261222_provider_approval_task_id_128.sql",
+    "migrations/20261223_executive_management.sql",
     "migrations/20270101_agent_evaluation_evidence.sql",
     "migrations/20270102_workforce_staging_evidence.sql",
     "test_agent_capability_framework.py",
