@@ -60,6 +60,7 @@ class ProviderRegistry:
         ProviderCapability("groq", "llama-3.3-70b-versatile", "https", ("GROQ_API_KEY",), billing_mode="paid"),
         ProviderCapability("deepseek", "deepseek-chat", "https", ("DEEPSEEK_API_KEY",), billing_mode="paid"),
         ProviderCapability("openrouter", "explicit-model:free", "https", ("OPENROUTER_API_KEY",), billing_mode="free_only"),
+        ProviderCapability("huggingface", "meta-llama/Llama-3.3-70B-Instruct", "https", ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN"), billing_mode="paid"),
     )
 
     def __init__(self, environ=None) -> None:
