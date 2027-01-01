@@ -325,3 +325,35 @@ def test_http_error_response_retains_paid_reservation_for_reconciliation():
     assert len(ledger.reservations) == 1
     assert not ledger.releases
     assert not ledger.settlements
+
+
+def test_response_read_timeout_after_headers_retains_paid_reservation(monkeypatch):
+    approval = paid_approval()
+    guard, ledger = make_guard(approval)
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size=-1):
+            raise TimeoutError("socket read timed out")
+
+    class _Opener:
+        def open(self, request, timeout):
+            return _Response()
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: _Opener())
+    gateway = ProviderNeutralAgentGateway(
+        "openai", "gpt-test", approval=approval, run_id="run-1",
+        budget_guard=guard, api_key="test-key",
+        environ={"OPENAI_API_KEY": "test-key"},
+    )
+    with pytest.raises(AgentProviderError) as caught:
+        gateway.generate_agent_step([AgentMessage(role="user", content="hello")])
+    assert caught.value.response_received is True
+    assert caught.value.retryable is True
+    assert len(ledger.reservations) == 1
+    assert not ledger.releases
