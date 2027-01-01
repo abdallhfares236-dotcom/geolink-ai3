@@ -67,6 +67,7 @@ def make_adapters(monkeypatch, rows):
 def approved_row(**overrides):
     row = {
         "task_type": "ai.task.research",
+        "task_status": "queued",
         "status": "approved",
         "allowed_providers_json": '["openrouter"]',
         "allowed_models_json": '["model-a:free"]',
@@ -103,6 +104,7 @@ def test_adapters_read_presence_and_verify_exact_task_approval(monkeypatch):
 def test_approval_adapter_fails_closed_for_route_and_policy_mismatch(monkeypatch):
     for overrides in (
         {"task_type": "ai.task.other"},
+        {"task_status": "completed"},
         {"status": "revoked"},
         {"allow_paid_calls": True},
         {"allow_free_calls": False},
