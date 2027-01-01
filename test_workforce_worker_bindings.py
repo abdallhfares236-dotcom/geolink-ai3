@@ -11,6 +11,7 @@ from workforce_worker_bindings import (
 def test_only_code_reviewed_proposal_prefixes_bind_to_builtin_skills():
     binding = binding_for_proposal(
         "staff-observed-queue-failed_tasks-42d19e06aee6",
+        head_sha="a" * 40,
         registry=SkillRegistry(),
     )
     assert binding is not None
@@ -22,9 +23,9 @@ def test_only_code_reviewed_proposal_prefixes_bind_to_builtin_skills():
 
 
 def test_binding_worker_id_is_stable_and_proposal_scoped():
-    first = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6")
-    second = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6")
-    other = binding_for_proposal("staff-observed-queue-failed_tasks-111111111111")
+    first = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6", head_sha="a" * 40)
+    second = binding_for_proposal("staff-observed-queue-failed_tasks-42d19e06aee6", head_sha="a" * 40)
+    other = binding_for_proposal("staff-observed-queue-failed_tasks-111111111111", head_sha="a" * 40)
     assert first.worker_id == second.worker_id
     assert first.worker_id != other.worker_id
 
@@ -59,7 +60,7 @@ def test_resolver_prefers_human_staged_proposal_and_skips_rejected_candidates():
               ('staff-observed-queue-failed_tasks-reject0000', 'rejected')
         """))
 
-    bindings = resolve_active_proposal_bindings(engine)
+    bindings = resolve_active_proposal_bindings(engine, head_sha="a" * 40)
     binding = bindings["coordination"]
     assert binding.proposal_id == "staff-observed-queue-failed_tasks-old0000000"
     assert binding.lifecycle_status == "staging_approved"
@@ -81,7 +82,7 @@ def test_resolver_returns_no_binding_when_no_reviewed_proposal_exists():
                 status TEXT NOT NULL
             )
         """))
-    assert resolve_active_proposal_bindings(engine) == {}
+    assert resolve_active_proposal_bindings(engine, head_sha="a" * 40) == {}
 
 
 def test_worker_service_uses_proposal_scoped_identity_for_bound_skill():
@@ -90,6 +91,7 @@ def test_worker_service_uses_proposal_scoped_identity_for_bound_skill():
     skill = SkillRegistry().get("coordination")
     binding = binding_for_proposal(
         "staff-observed-queue-failed_tasks-42d19e06aee6",
+        head_sha="a" * 40,
         registry=SkillRegistry(),
     )
     fields = _skill_worker_binding_fields(skill, binding)
