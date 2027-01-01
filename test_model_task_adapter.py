@@ -113,10 +113,10 @@ def test_handler_rejects_expired_deadline_before_provider_call():
 
 
 @pytest.mark.parametrize("response,code", [
-    ({"ok": False, "error": "sensitive provider response"}, "model.provider_failed"),
+    ({"ok": False, "error": "sensitive provider response"}, "model.provider_response_rejected"),
     ({"ok": True, "text": "   "}, "model.empty_response"),
     ({"ok": True, "text": 42}, "model.empty_response"),
-    ("not a response", "model.provider_failed"),
+    ("not a response", "model.provider_response_rejected"),
 ])
 def test_handler_turns_provider_failures_into_safe_retryable_errors(response, code):
     handler = create_model_task_handler(FakeGateway(response))
@@ -199,7 +199,7 @@ def test_transient_provider_failure_is_marked_retryable():
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
         handler(make_payload(), context=None)
-    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.error_code == "model.provider_temporary_failure"
     assert exc.value.retryable is True
 
 
@@ -307,7 +307,7 @@ def test_paid_provider_ambiguous_failure_is_never_retryable():
     )
     with pytest.raises(ModelTaskExecutionError) as exc:
         handler(make_payload(preferred_provider="deepseek"), context=None)
-    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.error_code == "model.provider_response_rejected"
     assert exc.value.retryable is False
 
 
@@ -641,7 +641,7 @@ def test_provider_error_response_records_failure_and_preserves_retry_policy():
             context=SimpleNamespace(definition=SimpleNamespace(worker_id="research-worker")),
         )
 
-    assert exc.value.error_code == "model.provider_failed"
+    assert exc.value.error_code == "model.provider_temporary_failure"
     assert exc.value.retryable is True
     assert len(gateway.calls) == 1
     assert len(evidence.records) == 1
@@ -695,3 +695,47 @@ def test_free_provider_rejects_placeholder_model_identifier():
         handler(make_payload(), context=None)
     assert exc.value.error_code == "model.free_model_not_explicit"
     assert gateway.calls == []
+
+
+@pytest.mark.parametrize(
+    "status_code,retryable,error_code",
+    [
+        (400, False, "model.provider_http_400"),
+        (401, False, "model.provider_http_401"),
+        (429, True, "model.provider_http_429"),
+        (503, True, "model.provider_http_503"),
+    ],
+)
+def test_http_status_diagnostics_are_safe_and_credentialed_attempts_are_not_retried(
+    status_code, retryable, error_code
+):
+    gateway = FakeGateway({
+        "ok": False,
+        "status_code": status_code,
+        "retryable": retryable,
+        "error": "provider response contains private diagnostic text",
+    })
+    handler = create_model_task_handler(
+        gateway,
+        default_provider="openrouter",
+        trusted_approval=TrustedProviderApproval(
+            "approval-http",
+            "task-100",
+            "operator-1",
+            frozenset({"openrouter"}),
+            False,
+            allow_free_calls=True,
+            allowed_models=frozenset({"openai/gpt-oss-20b:free"}),
+        ),
+        provider_registry=ProviderRegistry(environ={"OPENROUTER_API_KEY": "configured"}),
+    )
+    with pytest.raises(ModelTaskExecutionError) as exc:
+        handler(make_payload(
+            preferred_provider="openrouter",
+            model_name="openai/gpt-oss-20b:free",
+        ), context=None)
+
+    assert exc.value.error_code == error_code
+    assert exc.value.retryable is False
+    assert "private diagnostic text" not in str(exc.value)
+    assert len(gateway.calls) == 1
