@@ -1,0 +1,8 @@
+GeoLink round-six one-time central scheduler bootstrap.
+
+This file intentionally triggers the central scheduler once after the reusable
+workflow contracts are merged to main. The resulting push-triggered run is a
+smoke test only. It must not be counted as evidence of recurring scheduled
+operation; Cloud Pulse accepts only a central scheduler parent run whose event
+is schedule. No approvals, paid calls, worker activation or budget changes are
+authorized by this bootstrap.

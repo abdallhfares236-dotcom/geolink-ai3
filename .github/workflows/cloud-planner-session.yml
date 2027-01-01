@@ -1,8 +1,7 @@
 name: GeoLink Bounded PostgreSQL Planner
 
 on:
-  schedule:
-    - cron: "3-58/5 * * * *"
+  workflow_call:
   workflow_dispatch:
   push:
     branches:

@@ -103,6 +103,13 @@ def test_staging_workflow_is_manual_main_only_and_never_calls_a_model():
     job = workflow["jobs"]["staging-evidence"]
     assert job["if"] == "github.ref == 'refs/heads/main'"
     text = "\n".join(step.get("run", "") for step in job["steps"])
+    assert any(
+        step.get("name") == "Verify staging evidence schema and least-privilege grants before running checks"
+        for step in job["steps"]
+    )
+    assert "geolink_workforce_staging_evidence" in text
+    assert "trg_geolink_workforce_staging_evidence_immutable" in text
+    assert "has_table_privilege" in text
     assert "record_workforce_staging_evidence" in text
     assert "model/provider calls: none" in text.lower()
     assert "OPENROUTER_API_KEY" not in text

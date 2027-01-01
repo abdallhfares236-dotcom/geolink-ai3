@@ -7,6 +7,7 @@ on:
     branches:
       - main
     paths:
+      - ops/central-scheduler-kickoff.txt
       - ops/one-time-planner-kickoff.txt
       - executive_supervisor.py
       - executive_management.py
