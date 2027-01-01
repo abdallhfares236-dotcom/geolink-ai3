@@ -106,7 +106,9 @@ class ProviderFallbackAgentGateway:
             "error_code": error_code,
         }
         try:
-            self.audit_recorder(event)
+            recorded = self.audit_recorder(event)
+            if recorded is False:
+                raise RuntimeError("audit recorder returned false")
         except Exception:
             raise ProviderFallbackError(
                 "provider route audit could not be persisted; fallback stopped"
