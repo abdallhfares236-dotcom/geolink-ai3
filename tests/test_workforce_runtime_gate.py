@@ -225,3 +225,29 @@ def test_invalid_policy_bounds_are_rejected():
         WorkforceRuntimeGate(registry, *callbacks, minimum_verified_samples=0)
     with pytest.raises(ValueError):
         WorkforceRuntimeGate(registry, *callbacks, minimum_wilson_lower_bound=float("nan"))
+
+
+def test_empty_authoritative_records_fail_closed():
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition("research_worker", "Research worker", "researcher",
+                         ("ai.task.research",)),
+        lambda payload, context: {"ok": True},
+    )
+    gate = WorkforceRuntimeGate(
+        registry,
+        lambda worker_id: {},
+        lambda worker_id: {},
+        lambda worker_id: {},
+        lambda *_: True,
+    )
+    result = gate.assess(
+        worker_id="research_worker",
+        task_id="task-2027-009",
+        task_type="ai.task.research",
+        now=NOW,
+    )
+    assert result["status"] == "blocked"
+    assert "evaluation_evidence_unavailable" in result["blockers"]
+    assert "worker_presence_unavailable" in result["blockers"]
+    assert "workforce_lifecycle_unavailable" in result["blockers"]
