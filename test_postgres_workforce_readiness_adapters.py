@@ -17,6 +17,9 @@ class Result:
     def first(self):
         return self.row
 
+    def all(self):
+        return [self.row] if self.row is not None else []
+
 
 class Connection:
     def __init__(self, rows):
@@ -151,9 +154,10 @@ def test_production_adapter_factory_composes_registry_and_all_evidence_gates(mon
     now = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
     adapters, _ = make_adapters(monkeypatch, {
         "presence": {
-            "worker_id": "research_worker",
+            "worker_id": "free-model-worker-host",
             "status": "online",
             "lease_expires_at": now.timestamp() + 300,
+            "task_types_json": '["ai.task.research"]',
         },
         "approval": approved_row(),
     })
@@ -204,3 +208,50 @@ def test_approval_adapter_accepts_only_a_live_fenced_running_claim(monkeypatch):
     assert expired.exact_task_approval(
         "task-expired", "research_worker", "ai.task.research"
     ) is False
+
+
+def test_presence_adapter_binds_specialist_to_live_host_advertising_its_routes(monkeypatch):
+    adapters, _ = make_adapters(monkeypatch, {
+        "presence": {
+            "worker_id": "runtime-host-7",
+            "status": "online",
+            "lease_expires_at": 3000.0,
+            "task_types_json": '["ai.task.research", "ai.task.review"]',
+        },
+    })
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            worker_id="research_worker",
+            name="Research worker",
+            role="researcher",
+            task_types=("ai.task.research",),
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    presence = adapters.worker_presence("research_worker", workers=registry)
+    assert presence["worker_id"] == "research_worker"
+    assert presence["instance_worker_id"] == "runtime-host-7"
+    assert presence["status"] == "online"
+
+
+def test_presence_adapter_rejects_host_that_does_not_advertise_specialist_route(monkeypatch):
+    adapters, _ = make_adapters(monkeypatch, {
+        "presence": {
+            "worker_id": "runtime-host-8",
+            "status": "online",
+            "lease_expires_at": 3000.0,
+            "task_types_json": '["ai.task.other"]',
+        },
+    })
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            worker_id="research_worker",
+            name="Research worker",
+            role="researcher",
+            task_types=("ai.task.research",),
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    assert adapters.worker_presence("research_worker", workers=registry) is None
