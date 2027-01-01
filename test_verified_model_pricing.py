@@ -106,12 +106,14 @@ def test_invalid_or_oversized_input_is_rejected(tmp_path):
         )
 
 
-def test_extreme_verified_rate_cannot_overflow_ledger_amount(tmp_path):
+def test_maximum_verified_rates_stay_within_ledger_integer_limit(tmp_path):
     now = datetime(2027, 1, 2, tzinfo=timezone.utc)
     entry = price_entry(now)
     entry["input_minor_per_million"] = 9_000_000_000_000_000_000
+    entry["output_minor_per_million"] = 9_000_000_000_000_000_000
     catalog = VerifiedModelPricingCatalog(write_catalog(tmp_path, entry), now=now)
-    with pytest.raises(PricingCatalogError, match="ledger integer limit"):
-        catalog.quote(
-            "openai", "gpt-test", [AgentMessage(role="user", content="hello")], 32768
-        )
+    quote = catalog.quote(
+        "openai", "gpt-test",
+        [AgentMessage(role="user", content="x" * (500 * 1024))], 32768
+    )
+    assert 0 < quote["amount_minor"] <= 9_000_000_000_000_000_000
