@@ -5,7 +5,7 @@
 1. The task type routes to the exact trusted worker registered in `WorkerRegistry`.
 2. The workforce lifecycle is `staging_approved`; a proposal alone is not approval.
 3. The worker has enough verified, non-mock evidence, a passing Wilson lower-bound threshold, at least one verified test record, and no failed verified tests.
-4. The worker has a matching live presence record with an unexpired timezone-aware lease.
+4. The worker has a matching live presence record with an unexpired lease (PostgreSQL epoch seconds or timezone-aware ISO-8601).
 5. An injected approval verifier confirms the exact `(task_id, worker_id, task_type)` tuple against the authoritative approval store.
 
 The approval verifier is intentionally injected: this module does not trust a boolean, provider configuration, task payload, or model output as approval evidence. A missing store, verifier exception, malformed lease, or mismatched identity fails closed.
