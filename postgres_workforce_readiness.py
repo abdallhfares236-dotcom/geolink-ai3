@@ -54,17 +54,54 @@ class PostgreSQLWorkforceReadinessAdapters:
         report = self.evaluation_report_loader(worker_id)
         return report if isinstance(report, dict) else None
 
-    def worker_presence(self, worker_id: str) -> dict[str, Any] | None:
-        """Read the newest registered presence lease without mutating its state."""
+    def worker_presence(
+        self, worker_id: str, *, workers: WorkerRegistry | None = None,
+    ) -> dict[str, Any] | None:
+        """Resolve a specialist route to a live host presence advertising that route.
+
+        WorkerService publishes one host-level presence row containing the union
+        of its registered task types. When a registry is supplied, bind the
+        specialist identity to a live presence row whose advertised routes
+        contain every task type assigned to that specialist.
+        """
+        if workers is None:
+            with self.engine.connect() as connection:
+                row = connection.execute(text("""
+                    SELECT worker_id, status, lease_expires_at
+                    FROM geolink_worker_presence
+                    WHERE worker_id=:worker_id
+                    ORDER BY last_seen_at DESC, instance_id ASC
+                    LIMIT 1
+                """), {"worker_id": worker_id}).mappings().first()
+            return dict(row) if row is not None else None
+
+        registered = workers.get(worker_id)
+        if registered is None:
+            return None
+        required_routes = set(registered.definition.task_types)
         with self.engine.connect() as connection:
-            row = connection.execute(text("""
-                SELECT worker_id, status, lease_expires_at
+            rows = connection.execute(text("""
+                SELECT worker_id, status, lease_expires_at, task_types_json
                 FROM geolink_worker_presence
-                WHERE worker_id=:worker_id
+                WHERE status='online'
+                  AND lease_expires_at > EXTRACT(EPOCH FROM clock_timestamp())
                 ORDER BY last_seen_at DESC, instance_id ASC
-                LIMIT 1
-            """), {"worker_id": worker_id}).mappings().first()
-        return dict(row) if row is not None else None
+                LIMIT 100
+            """)).mappings().all()
+        for row in rows:
+            try:
+                advertised_routes = json.loads(row["task_types_json"])
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            if (isinstance(advertised_routes, list)
+                    and required_routes.issubset(set(advertised_routes))):
+                return {
+                    "worker_id": worker_id,
+                    "instance_worker_id": row["worker_id"],
+                    "status": row["status"],
+                    "lease_expires_at": row["lease_expires_at"],
+                }
+        return None
 
     def workforce_lifecycle(self, proposal_id: str) -> dict[str, Any] | None:
         """Verify the complete proposal event chain and its stored lifecycle head."""
@@ -93,9 +130,9 @@ class PostgreSQLWorkforceReadinessAdapters:
             return False
         with self.engine.connect() as connection:
             row = connection.execute(text("""
-                SELECT j.task_type, j.status AS task_status, a.status, a.allowed_providers_json,
-                       a.allowed_models_json, a.allow_paid_calls,
-                       a.allow_free_calls, a.expires_at,
+                SELECT j.task_type, j.status AS task_status, j.lease_owner, j.lease_until,
+                       a.status, a.allowed_providers_json, a.allowed_models_json,
+                       a.allow_paid_calls, a.allow_free_calls, a.expires_at,
                        j.payload_json::jsonb #>> '{task_request,model_name}' AS task_model,
                        EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch
                 FROM geolink_jobs AS j
@@ -105,7 +142,7 @@ class PostgreSQLWorkforceReadinessAdapters:
                 LIMIT 1
             """), {"task_id": task_id}).mappings().first()
         if (row is None or row["task_type"] != task_type
-                or row["task_status"] != "queued"):
+                or row["task_status"] not in {"queued", "running"}):
             return False
         if row["status"] != "approved" or bool(row["allow_paid_calls"]) is True:
             return False
@@ -117,6 +154,8 @@ class PostgreSQLWorkforceReadinessAdapters:
             expires_at = float(row["expires_at"])
             now_epoch = float(row["now_epoch"])
             task_model = row["task_model"]
+            lease_until = float(row["lease_until"]) if row["task_status"] == "running" else None
+            lease_owner = row["lease_owner"]
         except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
             return False
         return (
@@ -130,6 +169,15 @@ class PostgreSQLWorkforceReadinessAdapters:
             and task_model.endswith(":free")
             and task_model != "explicit-model:free"
             and expires_at > now_epoch
+            and (
+                row["task_status"] == "queued"
+                or (
+                    row["task_status"] == "running"
+                    and isinstance(lease_owner, str) and bool(lease_owner.strip())
+                    and lease_until is not None and math.isfinite(lease_until)
+                    and lease_until > now_epoch
+                )
+            )
         )
 
     def gate_callbacks(self) -> tuple[Callable[..., Any], ...]:
@@ -149,9 +197,16 @@ class PostgreSQLWorkforceReadinessAdapters:
         minimum_wilson_lower_bound: float = 0.65,
     ) -> WorkforceRuntimeGate:
         """Compose the production PostgreSQL readers with a trusted code registry."""
+        callbacks = self.gate_callbacks()
+        callbacks = (
+            callbacks[0],
+            lambda worker_id: self.worker_presence(worker_id, workers=workers),
+            callbacks[2],
+            callbacks[3],
+        )
         return WorkforceRuntimeGate(
             workers,
-            *self.gate_callbacks(),
+            *callbacks,
             minimum_verified_samples=minimum_verified_samples,
             minimum_wilson_lower_bound=minimum_wilson_lower_bound,
         )
