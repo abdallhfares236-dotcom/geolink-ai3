@@ -17,8 +17,8 @@ def test_candidate_testcase_extractor_keeps_only_trusted_worker_runtime_modules(
         encoding="utf-8",
     )
     assert _candidate_test_cases(report) == [
-        "test_workforce_worker_bindings::binds_proposal",
         "test_worker_service.TestWorkerService::routes_skill",
+        "test_workforce_worker_bindings::binds_proposal",
     ]
 
 
