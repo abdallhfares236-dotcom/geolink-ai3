@@ -33,10 +33,13 @@ class WorkerTaskQueue(Protocol):
     def fail(self, job_id: str, worker_id: str, error: str, *,
              retry_delay_seconds: float = 0.0, retryable: bool = True,
              lease_token: str | None = None) -> dict[str, Any]: ...
+    def release_claim(self, job_id: str, worker_id: str, *, lease_token: str,
+                      retry_delay_seconds: float = 60.0, reason: str) -> dict[str, Any]: ...
 
 
 _WORKER_ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
 _TASK_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{1,99}$")
+_PROPOSAL_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
 _ALLOWED_ROLES = {"general", "planner", "researcher", "coder", "reviewer", "tester", "architect", "integrator", "diagnostician"}
 
 
@@ -48,6 +51,7 @@ class WorkerDefinition:
     task_types: tuple[str, ...]
     capabilities: tuple[str, ...] = field(default_factory=tuple)
     model_provider: str = "mock"
+    workforce_proposal_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +124,11 @@ class WorkerRegistry:
             raise ValueError("capabilities must be non-empty strings of at most 80 characters")
         if not isinstance(definition.model_provider, str) or not definition.model_provider.strip():
             raise ValueError("model_provider must be a non-empty string")
+        if definition.workforce_proposal_id is not None and (
+            not isinstance(definition.workforce_proposal_id, str)
+            or not _PROPOSAL_ID.fullmatch(definition.workforce_proposal_id)
+        ):
+            raise ValueError("workforce_proposal_id must be a valid proposal identifier")
 
         self._workers[definition.worker_id] = RegisteredWorker(definition, handler)
         for task_type in definition.task_types:
@@ -145,6 +154,7 @@ class WorkerRegistry:
                 "task_types": list(item.definition.task_types),
                 "capabilities": list(item.definition.capabilities),
                 "model_provider": item.definition.model_provider,
+                "workforce_proposal_id": item.definition.workforce_proposal_id,
                 "trusted_handler_registered": True,
             }
             for item in self._workers.values()
@@ -154,14 +164,28 @@ class WorkerRegistry:
 class WorkerDispatcher:
     """Claims only supported jobs and invokes their registered trusted handlers."""
 
-    def __init__(self, queue: WorkerTaskQueue, registry: WorkerRegistry) -> None:
+    def __init__(
+        self, queue: WorkerTaskQueue, registry: WorkerRegistry, *, readiness_gate: Any | None = None,
+    ) -> None:
         required = ("claim_next", "heartbeat", "complete", "fail")
         if any(not callable(getattr(queue, name, None)) for name in required):
             raise TypeError("queue must implement the durable worker queue contract")
         if not isinstance(registry, WorkerRegistry):
             raise TypeError("registry must be a WorkerRegistry")
+        gated_workers = [
+            item for item in registry._workers.values()
+            if item.definition.workforce_proposal_id is not None
+        ]
+        if gated_workers:
+            if readiness_gate is None or not callable(getattr(readiness_gate, "assess", None)):
+                raise ValueError("proposal-bound workers require an authoritative workforce readiness gate")
+            if not callable(getattr(queue, "release_claim", None)):
+                raise TypeError("proposal-bound workers require a queue with fenced release_claim support")
+        elif readiness_gate is not None and not callable(getattr(readiness_gate, "assess", None)):
+            raise TypeError("readiness_gate must implement assess")
         self.queue = queue
         self.registry = registry
+        self.readiness_gate = readiness_gate
         self.outcome_tracking_enabled = False
 
     @staticmethod
@@ -239,6 +263,53 @@ class WorkerDispatcher:
             return {"status": failed["status"], "job": failed}
 
         lease_token = job.get("lease_token")
+        proposal_id = registered.definition.workforce_proposal_id
+        if proposal_id is not None:
+            payload = job.get("payload")
+            task_request = payload.get("task_request") if isinstance(payload, dict) else None
+            task_id = task_request.get("task_id") if isinstance(task_request, dict) else None
+            try:
+                readiness = self.readiness_gate.assess(
+                    worker_id=registered.definition.worker_id,
+                    task_id=task_id,
+                    task_type=job["task_type"],
+                    proposal_id=proposal_id,
+                )
+            except Exception:
+                readiness = {
+                    "status": "blocked",
+                    "blockers": ["workforce_readiness_check_failed"],
+                    "worker_id": registered.definition.worker_id,
+                    "task_id": task_id,
+                    "task_type": job["task_type"],
+                    "proposal_id": proposal_id,
+                    "dispatch_performed": False,
+                }
+            if not isinstance(readiness, dict) or readiness.get("status") != "ready":
+                blockers = readiness.get("blockers", []) if isinstance(readiness, dict) else []
+                safe_blockers = [
+                    str(item)[:100] for item in blockers[:8]
+                    if isinstance(item, str) and item.strip()
+                ] if isinstance(blockers, list) else ["workforce_readiness_check_failed"]
+                reason = "workforce_readiness_blocked:" + ",".join(safe_blockers or ["not_ready"])
+                try:
+                    self.queue.release_claim(
+                        job["id"], runtime_worker_id, lease_token=lease_token,
+                        retry_delay_seconds=60.0, reason=reason,
+                    )
+                except LeaseError:
+                    return {
+                        "status": "lease_lost",
+                        "job_id": job["id"],
+                        "error": "worker lease was lost before readiness deferral",
+                    }
+                return {
+                    "status": "idle",
+                    "reason": "workforce_readiness_blocked",
+                    "readiness": readiness,
+                    "job_id": job["id"],
+                }
+
         lease_lost = threading.Event()
         context = WorkerContext(
             job_id=job["id"],

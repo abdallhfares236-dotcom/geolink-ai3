@@ -287,6 +287,38 @@ class PostgreSQLTaskQueue:
             """), {"lease": lease, "id": job_id, "owner": worker_id, "token": lease_token})
             return result.rowcount == 1
 
+    def release_claim(
+        self, job_id: str, worker_id: str, *, lease_token: str,
+        retry_delay_seconds: float = 60.0, reason: str,
+    ) -> dict[str, Any]:
+        """Release a pre-execution claim without consuming an execution attempt."""
+        self._validate_token(lease_token)
+        if (isinstance(retry_delay_seconds, bool)
+                or not isinstance(retry_delay_seconds, (int, float))
+                or not math.isfinite(float(retry_delay_seconds))
+                or not 0 <= float(retry_delay_seconds) <= 3600):
+            raise ValueError("retry_delay_seconds must be between 0 and 3600")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+            raise ValueError("reason must contain 1-1000 characters")
+        with self.engine.begin() as conn:
+            row = conn.execute(text("""
+                UPDATE geolink_jobs
+                SET status='queued', attempts=GREATEST(0, attempts-1),
+                    available_at=EXTRACT(EPOCH FROM clock_timestamp()) + :delay,
+                    last_error=:reason, lease_owner=NULL, lease_until=NULL,
+                    lease_token=NULL, updated_at=EXTRACT(EPOCH FROM clock_timestamp())
+                WHERE id=:id AND status='running' AND lease_owner=:owner
+                  AND lease_token=:token
+                  AND lease_until > EXTRACT(EPOCH FROM clock_timestamp())
+                RETURNING *
+            """), {
+                "delay": float(retry_delay_seconds), "reason": reason[:1000],
+                "id": job_id, "owner": worker_id, "token": lease_token,
+            }).mappings().first()
+            if row is None:
+                raise LeaseError("worker does not own a valid lease for this job")
+            return self._decode(row)
+
     def complete(self, job_id: str, worker_id: str, result: Any = None,
                  *, lease_token: str | None = None) -> dict[str, Any]:
         self._validate_token(lease_token)

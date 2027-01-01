@@ -1004,8 +1004,30 @@ def build_default_service(
             evaluation_ledger,
         ) if resource is not None
     )
+    readiness_gate = None
+    proposal_bound_definitions = [
+        item for item in registered_definitions
+        if item.workforce_proposal_id is not None
+    ]
+    if proposal_bound_definitions:
+        if queue_backend != "postgresql" or not hasattr(queue, "engine"):
+            raise ValueError("proposal-bound workforce workers require the shared PostgreSQL queue")
+        if not presence_enabled:
+            raise ValueError("proposal-bound workforce workers require durable worker presence")
+        if not evaluation_enabled:
+            raise ValueError("proposal-bound workforce workers require verified evaluation telemetry")
+        if approval_backend != "postgresql":
+            raise ValueError("proposal-bound workforce workers require exact PostgreSQL task approvals")
+        if any(item.model_provider.strip().lower() != "openrouter" for item in proposal_bound_definitions):
+            raise ValueError("proposal-bound workforce workers currently require the free-only OpenRouter route")
+        from postgres_workforce_readiness import PostgreSQLWorkforceReadinessAdapters
+        from workforce_lifecycle import WorkforceLifecycleStore
+        lifecycle_store = WorkforceLifecycleStore(queue.engine)
+        readiness_adapters = PostgreSQLWorkforceReadinessAdapters(queue.engine, lifecycle_store)
+        readiness_gate = readiness_adapters.create_gate(registry)
+
     return WorkerService(
-        WorkerDispatcher(queue, registry), worker_id,
+        WorkerDispatcher(queue, registry, readiness_gate=readiness_gate), worker_id,
         resources_to_close=closable_resources,
         evaluation_ledger=evaluation_ledger,
         presence_store=presence_store,
