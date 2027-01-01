@@ -161,7 +161,7 @@ def test_schema_report_blocks_missing_executive_tables_without_writes():
         COMPONENT_TABLES["executive_supervisor"]
     )
     assert executive["missing_columns"] == []
-    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql and migrations/20270102_workforce_staging_evidence.sql"
+    assert executive["migration_hint"] == "migrations/20261223_executive_management.sql"
 
 
 
