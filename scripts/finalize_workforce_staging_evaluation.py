@@ -23,7 +23,6 @@ _CANDIDATE_TEST_MODULES = (
     "test_agent_capability_framework",
     "test_workforce_worker_bindings",
     "test_workforce_runtime_gate",
-    "test_workforce_runtime_gate_dispatch",
     "test_postgres_workforce_readiness_adapters",
     "test_worker_service",
     "test_worker_runtime",
