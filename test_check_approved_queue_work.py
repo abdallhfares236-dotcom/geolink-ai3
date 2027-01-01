@@ -111,7 +111,7 @@ def test_snapshot_reports_queued_route_classes_without_task_payloads(monkeypatch
     assert snapshot["has_ready_approved_openrouter_work"] is True
     assert "payload" not in json.dumps(snapshot)
     assert "task_type" not in json.dumps(snapshot)
-    assert "approved.openrouter" in engine.connection.statement
+    assert "JOIN geolink_provider_approvals" in engine.connection.statement
     assert "EXTRACT(EPOCH FROM clock_timestamp()) AS now_epoch" in engine.connection.statement
     assert engine.disposed is True
 
