@@ -173,6 +173,9 @@ def main() -> int:
     report = inspect_scheduled_workflows(
         os.getenv("GITHUB_REPOSITORY", ""),
         os.getenv("GITHUB_TOKEN", ""),
+        allow_workflow_call=(
+            os.getenv("GEOLINK_CENTRAL_SCHEDULER_EVENT", "").strip() == "schedule"
+        ),
     )
     rendered = render_markdown(report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
