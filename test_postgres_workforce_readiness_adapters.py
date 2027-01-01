@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import create_engine
 
+from worker_runtime import WorkerDefinition, WorkerRegistry
 from workforce_lifecycle import WorkforceLifecycleStore
 from postgres_workforce_readiness import PostgreSQLWorkforceReadinessAdapters
 
@@ -135,3 +136,39 @@ def test_adapter_callbacks_keep_lifecycle_and_evaluation_sources_explicit(monkey
     assert lifecycle["chain_valid"] is True
     assert lifecycle["status"] == "staging_approved"
     assert callbacks[3]("task-003", "research_worker", "ai.task.research") is False
+
+
+
+def test_production_adapter_factory_composes_registry_and_all_evidence_gates(monkeypatch):
+    from datetime import datetime, timezone
+
+    now = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+    adapters, _ = make_adapters(monkeypatch, {
+        "presence": {
+            "worker_id": "research_worker",
+            "status": "online",
+            "lease_expires_at": now.timestamp() + 300,
+        },
+        "approval": approved_row(),
+    })
+    registry = WorkerRegistry()
+    registry.register(
+        WorkerDefinition(
+            worker_id="research_worker",
+            name="Research worker",
+            role="researcher",
+            task_types=("ai.task.research",),
+        ),
+        lambda payload, context: {"ok": True},
+    )
+    gate = adapters.create_gate(registry)
+    result = gate.assess(
+        worker_id="research_worker",
+        task_id="task-004",
+        task_type="ai.task.research",
+        proposal_id="staff-research-gap",
+        now=now,
+    )
+    assert result["status"] == "ready"
+    assert result["dispatch_performed"] is False
+    assert result["worker_activated"] is False
