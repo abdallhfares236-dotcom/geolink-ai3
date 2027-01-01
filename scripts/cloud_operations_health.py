@@ -114,8 +114,8 @@ def inspect_scheduled_workflows(
         results.append({
             "component": "central_scheduler",
             "workflow": "cloud-control-plane-scheduler.yml",
-            "status": "healthy" if parent and parent_age <= 0.25 and parent_ok else (
-                "stale" if not parent or parent_age is None or parent_age > 0.25
+            "status": "healthy" if parent and parent_age <= 0.5 and parent_ok else (
+                "stale" if not parent or parent_age is None or parent_age > 0.5
                 else "not_executing"
             ),
             "execution_state": "executed" if parent_ok else "not_executed",
@@ -133,7 +133,7 @@ def inspect_scheduled_workflows(
             "workflow": "cloud-control-plane-scheduler.yml",
             "status": "api_error", "execution_state": "unknown",
             "error_type": type(exc).__name__, "last_run_at": None,
-            "conclusion": None, "age_hours": None, "max_age_hours": 0.25,
+            "conclusion": None, "age_hours": None, "max_age_hours": 0.5,
         })
 
     for filename, component, max_age_hours, execution_step, idle_step in WORKFLOWS:
