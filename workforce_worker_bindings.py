@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 import re
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
@@ -22,6 +23,55 @@ PROPOSAL_PREFIX_TO_SKILL_ID = {
     "staff-observed-runtime-telemetry_gaps-": "coordination",
 }
 
+# Only changes to these runtime, policy, migration and candidate-test files
+# invalidate the staging identity. Unrelated docs and operational notes do not.
+WORKER_CODE_FINGERPRINT_PATHS = (
+    "worker_service.py",
+    "worker_runtime.py",
+    "agent_capability_framework.py",
+    "workforce_runtime_gate.py",
+    "postgres_workforce_readiness.py",
+    "postgres_agent_evaluation_ledger.py",
+    "postgres_provider_approval_store.py",
+    "postgres_task_queue.py",
+    "workforce_worker_bindings.py",
+    "scripts/record_workforce_staging_evidence.py",
+    "scripts/finalize_workforce_staging_evaluation.py",
+    "scripts/record_workforce_decision.py",
+    ".github/workflows/free-model-cloud-worker.yml",
+    ".github/workflows/workforce-staging-evidence.yml",
+    ".github/workflows/workforce-staging-evaluation-finalizer.yml",
+    ".github/workflows/workforce-approval.yml",
+    "migrations/20270101_agent_evaluation_evidence.sql",
+    "migrations/20270102_workforce_staging_evidence.sql",
+    "test_agent_capability_framework.py",
+    "test_workforce_worker_bindings.py",
+    "test_workforce_approval_evaluation_gate.py",
+    "test_workforce_staging_evaluation_finalizer.py",
+    "test_postgres_workforce_readiness_adapters.py",
+    "test_worker_service.py",
+    "test_worker_runtime.py",
+    "test_sandbox_runtime.py",
+    "test_postgres_worker_presence.py",
+    "tests/test_workforce_runtime_gate.py",
+)
+
+
+def worker_code_fingerprint(repo_root: str | Path | None = None) -> str:
+    root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parent
+    digest = sha256()
+    for relative in WORKER_CODE_FINGERPRINT_PATHS:
+        path = root / relative
+        if not path.is_file():
+            raise WorkforceWorkerBindingError(
+                f"worker staging fingerprint input is missing: {relative}"
+            )
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\\0")
+    return digest.hexdigest()
+
 
 class WorkforceWorkerBindingError(RuntimeError):
     """Raised when the trusted proposal-to-skill registry cannot be resolved."""
@@ -34,6 +84,7 @@ class WorkforceWorkerBinding:
     base_worker_id: str
     worker_id: str
     lifecycle_status: str
+    worker_code_fingerprint: str
 
 
 def skill_id_for_proposal(proposal_id: str) -> str | None:
@@ -52,28 +103,29 @@ def skill_id_for_proposal(proposal_id: str) -> str | None:
 def binding_for_proposal(
     proposal_id: str,
     *,
-    head_sha: str,
+    code_fingerprint: str,
     registry: SkillRegistry | None = None,
     lifecycle_status: str = "proposed",
 ) -> WorkforceWorkerBinding | None:
     skill_id = skill_id_for_proposal(proposal_id)
     if skill_id is None:
         return None
-    if not isinstance(head_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
-        raise WorkforceWorkerBindingError("a full main-branch commit SHA is required")
+    if not isinstance(code_fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", code_fingerprint):
+        raise WorkforceWorkerBindingError("a complete worker code fingerprint is required")
     skills = registry or SkillRegistry()
     skill = skills.get(skill_id)
     if skill is None:
         raise WorkforceWorkerBindingError(
             f"trusted skill {skill_id!r} is not registered"
         )
-    suffix = sha256(f"{proposal_id}:{head_sha}".encode("utf-8")).hexdigest()[:10]
+    suffix = sha256(f"{proposal_id}:{code_fingerprint}".encode("utf-8")).hexdigest()[:10]
     return WorkforceWorkerBinding(
         proposal_id=proposal_id,
         skill_id=skill_id,
         base_worker_id=skill.worker_id,
         worker_id=f"{skill.worker_id}--{suffix}",
         lifecycle_status=lifecycle_status,
+        worker_code_fingerprint=code_fingerprint,
     )
 
 
@@ -129,7 +181,7 @@ def resolve_active_proposal_bindings(
         )
         binding = binding_for_proposal(
             str(selected["proposal_id"]),
-            head_sha=head_sha,
+            code_fingerprint=code_fingerprint,
             registry=skills,
             lifecycle_status=str(selected["lifecycle_status"]),
         )
