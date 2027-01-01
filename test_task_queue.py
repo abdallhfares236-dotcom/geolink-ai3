@@ -323,3 +323,38 @@ def test_sqlite_terminal_mutation_reads_clock_after_write_lock_and_rejects_expir
     persisted = queue.get(job_id)
     assert persisted["status"] == "running"
     assert persisted["lease_until"] < original_time()
+
+
+def test_release_claim_defers_before_execution_without_spending_attempt(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("workforce.task", {"task_request": {"task_id": "task-1"}})
+    claim = queue.claim_next("worker-a", lease_seconds=30)
+    released = queue.release_claim(
+        created["job"]["id"], "worker-a",
+        lease_token=claim["lease_token"],
+        retry_delay_seconds=0,
+        reason="workforce_readiness_blocked:approval_missing",
+    )
+    assert released["status"] == "queued"
+    assert released["attempts"] == 0
+    assert released["lease_owner"] is None
+    assert released["lease_token"] is None
+    assert released["last_error"] == "workforce_readiness_blocked:approval_missing"
+    assert queue.claim_next("worker-b", lease_seconds=30)["id"] == created["job"]["id"]
+
+
+def test_release_claim_rejects_stale_fencing_token(tmp_path):
+    queue = make_queue(tmp_path)
+    created = queue.enqueue("workforce.task", {"task_request": {"task_id": "task-2"}})
+    first = queue.claim_next("worker-a", lease_seconds=30)
+    with sqlite3.connect(queue.database_path) as connection:
+        connection.execute("UPDATE geolink_jobs SET lease_until=0 WHERE id=?", (created["job"]["id"],))
+    second = queue.claim_next("worker-a", lease_seconds=30)
+    with pytest.raises(LeaseError):
+        queue.release_claim(
+            created["job"]["id"], "worker-a",
+            lease_token=first["lease_token"],
+            retry_delay_seconds=0,
+            reason="stale",
+        )
+    assert queue.get(created["job"]["id"])["lease_token"] == second["lease_token"]
