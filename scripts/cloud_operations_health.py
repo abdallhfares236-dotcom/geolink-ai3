@@ -72,6 +72,7 @@ def inspect_scheduled_workflows(
     *,
     now: datetime | None = None,
     opener=urlopen,
+    allow_workflow_call: bool = False,
 ) -> dict:
     if not repository or "/" not in repository or not token:
         raise ValueError("GITHUB_REPOSITORY and GITHUB_TOKEN are required")
