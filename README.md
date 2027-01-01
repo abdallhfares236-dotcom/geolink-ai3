@@ -125,3 +125,6 @@ This blueprint is a strategic reference. The current capability inventory marks 
 ## Governed workforce runtime readiness
 
 `workforce_runtime_gate.py` composes trusted worker registration, verified non-mock evaluation, workforce lifecycle staging approval, live worker-presence leases, and an exact task-scoped approval verifier. It produces a fail-closed readiness assessment only; it does not claim tasks, call providers, or activate workers. See [docs/workforce-runtime-readiness.md](docs/workforce-runtime-readiness.md).
+
+
+Round 6 workforce readiness now includes PostgreSQL adapters for worker presence, proposal lifecycle verification and exact task approvals, plus an append-only PostgreSQL evaluation ledger. See [docs/workforce-runtime-readiness.md](docs/workforce-runtime-readiness.md) and apply the operator migration only through an authorized schema-owner process.
