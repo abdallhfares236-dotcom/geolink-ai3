@@ -748,3 +748,22 @@ def test_postgres_evaluation_outbox_event_is_claimed_by_only_one_concurrent_work
     assert persisted["claim_owner"] == winner_id
     assert persisted["claim_token"] == events[0]["claim_token"]
     assert persisted["attempts"] == 1
+
+
+def test_postgres_release_claim_defers_before_execution_without_spending_attempt(pg_queue):
+    queued = pg_queue.enqueue(
+        "workforce.task",
+        {"task_request": {"task_id": "staging-task-" + uuid.uuid4().hex}},
+    )["job"]
+    claim = pg_queue.claim_next("workforce-worker", lease_seconds=30)
+    released = pg_queue.release_claim(
+        queued["id"], "workforce-worker",
+        lease_token=claim["lease_token"],
+        retry_delay_seconds=0,
+        reason="workforce_readiness_blocked:approval_missing",
+    )
+    assert released["status"] == "queued"
+    assert released["attempts"] == 0
+    assert released["lease_owner"] is None
+    assert released["lease_token"] is None
+    assert released["last_error"] == "workforce_readiness_blocked:approval_missing"
