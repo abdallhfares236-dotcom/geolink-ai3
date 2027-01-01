@@ -30,6 +30,7 @@ class PostgreSQLWorkforceReadinessAdapters:
         engine: Engine,
         lifecycle_store: WorkforceLifecycleStore,
         evaluation_report_loader: EvaluationReportLoader | None = None,
+        evaluation_evidence_verifier: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         if not isinstance(engine, Engine):
             raise TypeError("engine must be a SQLAlchemy Engine")
@@ -43,7 +44,9 @@ class PostgreSQLWorkforceReadinessAdapters:
             raise TypeError("evaluation_report_loader must be callable")
         self.engine = engine
         self.lifecycle_store = lifecycle_store
-        self.evaluation_ledger = PostgreSQLEvaluationLedger(engine)
+        self.evaluation_ledger = PostgreSQLEvaluationLedger(
+            engine, evidence_verifier=evaluation_evidence_verifier
+        )
         self.evaluation_report_loader = evaluation_report_loader or self.evaluation_ledger.report
 
     def evaluation_report(self, worker_id: str) -> dict[str, Any] | None:
