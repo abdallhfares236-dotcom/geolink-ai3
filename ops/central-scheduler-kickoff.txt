@@ -1,0 +1,2 @@
+One-time round-six scheduler bootstrap, 2027-01-02.
+After merge, invoke the bounded central scheduler once to validate reusable planner and worker calls. This push-triggered run is a bootstrap check only; it must never be counted as evidence of recurring scheduled execution or 24/7 uptime. Cloud Pulse validates recurrence only from a central scheduler whose parent event is actually "schedule".
