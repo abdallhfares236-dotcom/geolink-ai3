@@ -35,7 +35,7 @@ def test_enabled_components_are_explicit_and_default_to_planner_only():
         "GEOLINK_ENABLE_PORTABLE_SKILL_CONTEXT": "true",
     }) == (
         "planner", "worker_presence", "executive_supervisor",
-        "provider_approvals", "portable_skills",
+        "workforce_evaluation", "provider_approvals", "portable_skills",
     )
     assert enabled_components({
         "GEOLINK_ENABLE_FREE_MODEL_WORKER": "false",
@@ -162,3 +162,22 @@ def test_schema_report_blocks_missing_executive_tables_without_writes():
     )
     assert executive["missing_columns"] == []
     assert executive["migration_hint"] == "migrations/20261223_executive_management.sql"
+
+
+
+def test_workforce_evaluation_schema_is_required_with_executive_supervision():
+    enabled = enabled_components({
+        "GEOLINK_ENABLE_EXECUTIVE_SUPERVISOR": "true",
+    })
+    assert "workforce_evaluation" in enabled
+    report = evaluate_schema(
+        COMPONENT_TABLES["planner"] + COMPONENT_TABLES["executive_supervisor"],
+        enabled,
+    )
+    item = next(
+        component for component in report["components"]
+        if component["component"] == "workforce_evaluation"
+    )
+    assert item["status"] == "blocked"
+    assert item["missing_tables"] == ["geolink_agent_evaluation_evidence"]
+    assert item["migration_hint"] == "migrations/20270101_agent_evaluation_evidence.sql"
